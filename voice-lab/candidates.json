@@ -1,0 +1,99 @@
+{
+  "candidates": [
+    {
+      "id": "qwen-realtime",
+      "letter": "A",
+      "name": "Qwen3.8 Omni Flash Realtime",
+      "model": "qwen3.8-omni-flash-realtime",
+      "needs": ["DASHSCOPE_API_KEY", "DASHSCOPE_WORKSPACE_ID"],
+      "voices": [
+        { "id": "Andre", "suits": "sterling", "note": "steady, natural male voice" },
+        { "id": "Theo Calm", "suits": "sterling", "note": "calm and reassuring" },
+        { "id": "Li Cassian", "suits": "sterling", "note": "restrained, few words" },
+        { "id": "Zane", "suits": "sterling", "note": "magnetic and charming" },
+        { "id": "Raymond", "suits": "sterling", "note": "clear voice" },
+        { "id": "Mione", "suits": "vesper", "note": "mature British woman" },
+        { "id": "Katerina", "suits": "vesper", "note": "mature, commanding, resonant" },
+        { "id": "Maia", "suits": "vesper", "note": "thoughtful and gentle" },
+        { "id": "Serena", "suits": "vesper", "note": "gentle young woman" },
+        { "id": "Tina", "suits": "vesper", "note": "warm; the provider's default" }
+      ],
+      "default_voice": { "sterling": "Andre", "vesper": "Mione" },
+      "options": {
+        "address": "wss://{workspace}.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime",
+        "transcription_model": "qwen3-asr-flash-realtime"
+      }
+    },
+    {
+      "id": "gemini-live",
+      "letter": "B",
+      "name": "Gemini Live 1",
+      "model": "gemini-live-1",
+      "needs": ["GEMINI_API_KEY"],
+      "voices": [
+        { "id": "Charon", "suits": "sterling", "note": "informative" },
+        { "id": "Iapetus", "suits": "sterling", "note": "clear" },
+        { "id": "Schedar", "suits": "sterling", "note": "even" },
+        { "id": "Algieba", "suits": "sterling", "note": "smooth" },
+        { "id": "Sulafat", "suits": "vesper", "note": "warm" },
+        { "id": "Vindemiatrix", "suits": "vesper", "note": "gentle" },
+        { "id": "Achernar", "suits": "vesper", "note": "soft" },
+        { "id": "Despina", "suits": "vesper", "note": "smooth" }
+      ],
+      "default_voice": { "sterling": "Charon", "vesper": "Sulafat" },
+      "options": {}
+    },
+    {
+      "id": "backup-chain",
+      "letter": "C",
+      "name": "Backup chain through OpenRouter",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "needs": ["OPENROUTER_API_KEY"],
+      "voices": [
+        { "id": "gemini:Charon", "suits": "sterling", "note": "one voice for English and Hindi" },
+        { "id": "gemini:Iapetus", "suits": "sterling", "note": "one voice for English and Hindi, clear" },
+        { "id": "gemini:Schedar", "suits": "sterling", "note": "one voice for English and Hindi, even" },
+        { "id": "kokoro:bm_george", "suits": "sterling", "note": "British man, cannot speak Hindi" },
+        { "id": "kokoro:hm_omega", "suits": "sterling", "note": "Hindi man, cannot speak English well" },
+        { "id": "gemini:Sulafat", "suits": "vesper", "note": "one voice for English and Hindi, warm" },
+        { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "one voice for English and Hindi, gentle" },
+        { "id": "kokoro:bf_emma", "suits": "vesper", "note": "British woman, cannot speak Hindi" },
+        { "id": "kokoro:hf_alpha", "suits": "vesper", "note": "Hindi woman, cannot speak English well" }
+      ],
+      "default_voice": { "sterling": "gemini:Charon", "vesper": "gemini:Sulafat" },
+      "options": {
+        "hear": { "model": "microsoft/mai-transcribe-2.5" },
+        "hear_choices": [
+          { "model": "microsoft/mai-transcribe-2.5" },
+          { "model": "openai/whisper-large-v3-turbo", "only": ["groq"], "language": "hi" },
+          { "model": "openai/whisper-large-v3-turbo", "only": ["groq"] },
+          { "model": "elevenlabs/scribe-v3" }
+        ],
+        "think": { "model": "deepseek/deepseek-v4.1-flash", "reasoning_effort": "none" },
+        "speak": {
+          "gemini": {
+            "model": "google/gemini-3.8-flash-lite-tts",
+            "instructions": {
+              "sterling": "Speak as a calm, precise British butler: unhurried, dry and quietly amused, in a British English accent as heard in London. Read Hindi words naturally.",
+              "vesper": "Speak as a poised, quick British woman: warm and a little wry, in a British English accent as heard in London. Read Hindi words naturally."
+            }
+          },
+          "kokoro": { "model": "hexgrad/kokoro-82m" }
+        }
+      }
+    },
+    {
+      "id": "mock",
+      "letter": "-",
+      "name": "Stand-in (no real voice, no cost)",
+      "model": "mock",
+      "needs": [],
+      "voices": [
+        { "id": "tone-low", "suits": "sterling", "note": "a low tone, for testing the tool" },
+        { "id": "tone-high", "suits": "vesper", "note": "a high tone, for testing the tool" }
+      ],
+      "default_voice": { "sterling": "tone-low", "vesper": "tone-high" },
+      "options": {}
+    }
+  ]
+}

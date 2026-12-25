@@ -6,3 +6,4 @@
 # The logo pack and the design references are kept exactly as delivered
 brand/** -text
 docs/design/** -text
+*.onnx binary

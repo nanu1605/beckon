@@ -338,3 +338,58 @@ export interface RecordingLabel {
   recorded_at: string;
   labelled_by: "level" | "silero";
 }
+
+// ---------------------------------------------------------------------------------------------
+// HTTP, under /api. JSON unless noted. Everything except login and health needs the login cookie.
+//
+//   GET    /api/health                      { ok: true }
+//   POST   /api/login                       { password } -> 204, or 401, or 429 after repeated failures
+//   POST   /api/logout                      204
+//   GET    /api/setup                       SetupReply
+//   GET    /api/recordings                  RecordingInfo[]
+//   GET    /api/recordings/:set/:id.wav     audio/wav
+//   PUT    /api/recordings/:set/:id.wav     audio/wav, 16 kHz mono 16-bit, replaces what was there
+//   PUT    /api/recordings/:set/:id.json    RecordingLabel
+//   DELETE /api/recordings/:set/:id         204
+//   GET    /api/runs                        RunInfo[], newest first
+//   GET    /api/runs/:id                    RunFile
+//   POST   /api/runs                        RunFile -> 201 RunInfo
+//   GET    /api/ratings                     Rating[]
+//   POST   /api/ratings                     Rating -> 201
+//   GET    /api/clips                       ClipInfo[]
+//   POST   /api/clips?candidate=&voice=&character=&said=   audio/wav -> 201 ClipInfo
+//   GET    /api/clips/:id.wav               audio/wav
+//   GET    /api/backup.zip                  application/zip: everything the lab has stored
+// ---------------------------------------------------------------------------------------------
+
+export interface CandidateStatus extends Candidate {
+  /** Every variable it needs is set on the relay. Says nothing about whether the key works. */
+  ready: boolean;
+  missing: string[];
+}
+
+export interface SetupReply {
+  candidates: CandidateStatus[];
+  commands: import("./content/types.ts").CommandSet;
+  prices: PriceTable;
+  defaults: { silence_ms: number; address: string };
+}
+
+export interface RecordingInfo {
+  set: RecordingSet;
+  id: string;
+  /** Null until the recording has been labelled. */
+  label: RecordingLabel | null;
+}
+
+export type RunInfo = Omit<RunFile, "records"> & { turns_done: number; passed: number; judged: number };
+
+export interface ClipInfo {
+  id: string;
+  candidate: string;
+  voice: string;
+  character: Character;
+  said: string;
+  at: string;
+  seconds: number;
+}
