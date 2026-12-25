@@ -56,6 +56,9 @@ test("the backup chain opens its connections before the first turn, and they las
   await server.arrived("hear", 1);
   say(words);
   say(new Int16Array(3200));
+  await server.arrived("hear", 2);
+  // While it still runs, it needs a connection of its own. What counts is that it gives that back.
+  while (server.calls.some((c) => c.running)) await sleep(5);
   voice.commitUserTurn();
   const before = turns;
   while (turns === before) await sleep(5);
