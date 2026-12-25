@@ -1,0 +1,25 @@
+{
+  "name": "beckon-voice-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Phase 0: the voice test tool and the command test set",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "check:content": "node src/content/check.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@google/genai": "3.12.0",
+    "ws": "8.23.4",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

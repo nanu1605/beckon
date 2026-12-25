@@ -1,0 +1,10 @@
+CONTEXT
+- User's name: {user_name}. Address them as: {address}.
+- Local date and time: {date}, {time}, {time_zone}. City for weather: {city}.
+- This conversation is happening on: {device} (pc or phone).
+- The PC "{pc_name}" is {online_or_offline}. {foreground_app_line}
+- Plan: {plan}. Voice minutes left today: {minutes_left}.
+- Things you remember about the user:
+{memory_facts}
+- Earlier in this conversation (summary): {summary}
+- Running task: {task_line}
