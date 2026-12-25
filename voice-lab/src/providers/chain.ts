@@ -21,7 +21,7 @@ import { PauseFinder } from "./chain/pause.ts";
 import { ChainError, explain, OpenRouter, PATIENCE, PRIVATE, refusal, UNSETTLED, type Patience } from "./chain/openrouter.ts";
 import { readReply, type Call, type ChatUsage, type Thinking } from "./chain/reply.ts";
 import { cutSentences, forSpeech, hasWords } from "./chain/sentences.ts";
-import { soundReader } from "./chain/sound.ts";
+import { soundReader, withoutLead } from "./chain/sound.ts";
 import { noUsage, SessionEmitter } from "./emitter.ts";
 
 /** `options` of this candidate in candidates.json. */
@@ -31,11 +31,29 @@ interface Options {
   hear_after_ms: number;
   hear_choices: Hear[];
   think: { model: string; reasoning_effort?: string };
-  /**
-   * By the part of a voice id before the colon. Without `tokens_per_second` a model is paid by the
-   * letter. `may_keep` is for a model that no host offers with a promise to keep nothing.
-   */
-  speak: Record<string, { model: string; tokens_per_second?: number; may_keep?: boolean; instructions?: Partial<Record<Character, string>> }>;
+  /** By the part of a voice id before the colon. */
+  speak: Record<string, Engine>;
+}
+interface Engine {
+  model: string;
+  /** The only host to ask: at another, the same voice sounds a little different and costs more. */
+  host?: string;
+  /** The host that can blend two voices into one. Its price is listed under `model@host`. */
+  blend_host?: string;
+  /** Without it, a model is paid by the letter. */
+  tokens_per_second?: number;
+  /** No host of this model promises to keep nothing. */
+  may_keep?: boolean;
+  /** Reads Hindi better in its own script. */
+  devanagari?: boolean;
+  instructions?: Partial<Record<Character, string>>;
+}
+/** How a sentence is asked for. */
+interface Way {
+  voice: string;
+  provider: object;
+  /** The name of its price in prices.json. */
+  price: string;
 }
 interface Setup {
   hear: Hear;
@@ -43,12 +61,11 @@ interface Setup {
   think: Options["think"];
   speak: {
     model: string;
-    voice: string;
-    /** For a model whose voices speak one language each: the voice for Hindi. */
-    hindiVoice: string | undefined;
+    english: Way;
+    hindi: Way;
+    devanagari: boolean;
     style: string | undefined;
     tokensPerSecond: number | undefined;
-    provider: object;
   };
 }
 
@@ -111,7 +128,7 @@ interface Turn {
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal " +
   "punctuation and nothing else: no markdown, lists, symbols or emoji.";
-/** A voice that is made for Hindi reads Hindi in Roman letters as if it were English. */
+/** Many voices read Hindi in Roman letters as if it were English. */
 const DEVANAGARI = "Write every Hindi word in Devanagari, never in Roman letters. Names of apps and files and other English words stay in English letters.";
 const inHindi = (text: string): boolean => /\p{Script=Devanagari}/u.test(text);
 /**
@@ -142,7 +159,8 @@ export function createChainProvider(
         }
         const setup = readSetup(candidate, env, options.voice);
         const api = new OpenRouter(env, limits);
-        // There is no session to open. This proves the key, and leaves a connection open for the first turn.
+        // There is no session to open. This proves the key, and leaves connections open for the first turn.
+        api.warm();
         await api.checkKey(limits.connectMs);
         return new ChainSession(api, setup, options, limits.silentMs);
       } catch (error) {
@@ -168,13 +186,28 @@ function readSetup(candidate: Candidate, env: Env, voiceId: string): Setup {
   if (!hear) throw new ChainError("other", "lab_hear", `LAB_HEAR on the server must be a number from 1 to ${options.hear_choices.length}, or be left out.`);
 
   const [engine = "", voices = ""] = voiceId.split(":");
-  const [voice, hindiVoice] = voices.split("+");
   const speak = options.speak[engine];
+  // `emma`, `emma+alpha` for a second voice that speaks the Hindi, or `emma~alpha` for one voice that
+  // speaks Hindi by the rules of the other.
+  const [, voice, join, other = ""] = /^([^+~]+)(?:([+~])([^+~]+))?$/.exec(voices) ?? [];
   if (!speak || !voice) throw new ChainError("other", "voice", "The backup chain does not have this voice. Choose one from its list.");
   const suits = candidate.voices.find((v) => v.id === voiceId)?.suits;
   const style = suits && suits !== "either" ? speak.instructions?.[suits] : undefined;
-  const provider = speak.may_keep ? { data_collection: PRIVATE.data_collection } : PRIVATE;
-  return { hear, hearAfterMs: options.hear_after_ms, think: options.think, speak: { model: speak.model, voice, hindiVoice, style, tokensPerSecond: speak.tokens_per_second, provider } };
+  const provider = {
+    ...(speak.may_keep ? { data_collection: PRIVATE.data_collection } : PRIVATE),
+    ...(speak.host ? { only: [speak.host] } : {}),
+  };
+  const english: Way = { voice, provider, price: speak.model };
+  let hindi = english;
+  if (join === "+") hindi = { ...english, voice: other };
+  // In a blend, the first voice decides the language. A tenth of it is not heard.
+  if (join === "~") hindi = { voice: `${other}(1)+${voice}(9)`, provider: { ...PRIVATE, only: [speak.blend_host] }, price: `${speak.model}@${speak.blend_host}` };
+  return {
+    hear,
+    hearAfterMs: options.hear_after_ms,
+    think: options.think,
+    speak: { model: speak.model, english, hindi, devanagari: speak.devanagari ?? hindi !== english, style, tokensPerSecond: speak.tokens_per_second },
+  };
 }
 
 class ChainSession extends SessionEmitter implements VoiceSession {
@@ -207,13 +240,14 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     this.#setup = setup;
     this.#silentMs = silentMs;
     this.#tools = options.tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } }));
-    this.#system = { role: "system", content: `${options.instructions}\n\n${SPOKEN}${setup.speak.hindiVoice ? ` ${DEVANAGARI}` : ""}` };
+    this.#system = { role: "system", content: `${options.instructions}\n\n${SPOKEN}${setup.speak.devanagari ? ` ${DEVANAGARI}` : ""}` };
     this.#messages = [this.#system];
     this.#pauses = this.#newPauses();
   }
 
   sendAudio(frame: Uint8Array): void {
     if (this.#closed) return;
+    if (this.#audio.length === 0) this.#api.warm();
     const copy = new Uint8Array(frame);
     this.#audio.push(copy);
     const found = this.#pauses.hear(toSamples(copy));
@@ -540,19 +574,20 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     const last = before?.out;
     const received = Promise.withResolvers<void>();
     sentence.received = received.promise;
-    const { model, hindiVoice, style, tokensPerSecond, provider } = this.#setup.speak;
+    const { model, english, hindi, style, tokensPerSecond } = this.#setup.speak;
     // The voice stays the same to the end of the turn: a change in the middle would sound like a second person.
     turn.hindi ||= inHindi(sentence.text);
-    const voice = (turn.hindi && hindiVoice) || this.#setup.speak.voice;
+    const { voice, provider, price } = turn.hindi ? hindi : english;
     let bytes = 0;
+    let audible = false;
     // OpenRouter reports no cost for speech, so it is worked out from the text and the sound.
     const estimate = (): ProviderUsage => {
-      if (!tokensPerSecond) return { ...noUsage(model), characters: sentence.text.length, estimated: true };
+      if (!tokensPerSecond) return { ...noUsage(price), characters: sentence.text.length, estimated: true };
       const received = bytes / BYTES_PER_MS / 1000;
       const seconds = sentence.complete ? received : Math.max(received, sentence.text.length / LETTERS_PER_SECOND);
       return {
-        ...noUsage(model),
-        input: { ...noUsage(model).input, text: Math.ceil((sentence.text.length + (style?.length ?? 0)) / LETTERS_PER_TOKEN) },
+        ...noUsage(price),
+        input: { ...noUsage(price).input, text: Math.ceil((sentence.text.length + (style?.length ?? 0)) / LETTERS_PER_TOKEN) },
         output: { text: 0, audio: Math.ceil(seconds * tokensPerSecond) },
         estimated: true,
       };
@@ -579,6 +614,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
           throw refusal(error?.code ?? 502, error, model);
         }
         const read = soundReader(type);
+        const begin = withoutLead();
         const held: Uint8Array[] = [];
         let free = !last;
         last
@@ -587,9 +623,12 @@ class ChainSession extends SessionEmitter implements VoiceSession {
             for (const sound of held) this.#hand(turn, sentence, sound);
           })
           .catch((error: unknown) => turn.stop.abort(explain(error)));
-        const take = (sound: Uint8Array): void => {
+        const take = (made: Uint8Array): void => {
+          // Silence is paid for as well.
+          bytes += made.length;
+          const sound = begin(made);
           if (sound.length === 0) return;
-          bytes += sound.length;
+          audible = true;
           if (free) this.#hand(turn, sentence, sound);
           else held.push(sound);
         };
@@ -599,7 +638,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
         }
         take(read(null));
         received.resolve();
-        if (bytes === 0) throw new ChainError("protocol", "no_sound", "The voice model sent no sound for a sentence. Try again, or choose another voice.");
+        if (!audible) throw new ChainError("protocol", "no_sound", "The voice model sent no sound for a sentence. Try again, or choose another voice.");
         await last;
         sentence.complete = true;
         return null;

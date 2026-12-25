@@ -141,7 +141,7 @@ async function standIn(t: TestContext, settings: Settings = {}): Promise<StandIn
         say({ type: "tool.call", call_id: String(i), action, args });
         say({ type: "tool.result", call_id: String(i), action, took_ms: 1, result: { ok: code === "done", code: code as "done", summary: "x", data: {}, undo_id: null } });
       }
-      if (audioMs > 0) socket.send(new Uint8Array(audioMs * 48));
+      if (audioMs > 0) socket.send(new Int16Array(audioMs * 24).fill(8000));
       if (drop) return socket.terminate();
       if (said) say({ type: "caption", who: "assistant", text: said, final: true });
       if (money !== undefined) say(usage(money));
@@ -203,10 +203,10 @@ const saved = (id: string, more: Partial<RunFile>): RunFile => ({
 describe("the command line", { concurrency: true }, () => {
   test("batch plays each command in its own session, judges it, saves the run and prints a table", async (t) => {
     const answers: Record<string, Answer> = {
-      "open-chrome-en": { calls: [{ action: "app.open", args: { name: "Chrome" } }], said: "Certainly, sir.", audioMs: 20, cost: 0.001, lateCost: 0.0002 },
-      "volume-30-en": { calls: [{ action: "system.volume", args: { level: 13 } }], said: "Thirteen.", audioMs: 20, cost: 0.001 },
-      "how-are-you-en": { said: "Very well.", audioMs: 20, cost: 0.001 },
-      "open-the-report-en": { calls: [{ action: "files.find", args: {} }], said: "Which one?", audioMs: 20, cost: 0.001 },
+      "open-chrome-en": { calls: [{ action: "app.open", args: { name: "Chrome" } }], said: "Certainly, sir.", audioMs: 40, cost: 0.001, lateCost: 0.0002 },
+      "volume-30-en": { calls: [{ action: "system.volume", args: { level: 13 } }], said: "Thirteen.", audioMs: 40, cost: 0.001 },
+      "how-are-you-en": { said: "Very well.", audioMs: 40, cost: 0.001 },
+      "open-the-report-en": { calls: [{ action: "files.find", args: {} }], said: "Which one?", audioMs: 40, cost: 0.001 },
     };
     const { io, runs, opened, printed } = await standIn(t, { answer: (open) => answers[open.test_id!]! });
     await batch([...ON_MOCK, "--only", Object.keys(answers).join(","), "--character", "vesper", "--silence", "30"], io, 100);
@@ -237,9 +237,9 @@ describe("the command line", { concurrency: true }, () => {
 
   test("batch can play several commands in one conversation, and keeps those results apart", async (t) => {
     const answers: Record<string, Answer> = {
-      "open-chrome-en": { calls: [{ action: "app.open", args: { name: "Chrome" } }], said: "Certainly.", audioMs: 20 },
-      "lock-pc-en": { said: "Your PC is locked.", audioMs: 20 },
-      "how-are-you-en": { said: "Very well.", audioMs: 20 },
+      "open-chrome-en": { calls: [{ action: "app.open", args: { name: "Chrome" } }], said: "Certainly.", audioMs: 40 },
+      "lock-pc-en": { said: "Your PC is locked.", audioMs: 40 },
+      "how-are-you-en": { said: "Very well.", audioMs: 40 },
     };
     const played: string[] = [];
     const { io, runs, opened, printed } = await standIn(t, { answer: (_, _turn, test_id) => (played.push(test_id!), answers[test_id!]!) });
@@ -315,7 +315,7 @@ describe("the command line", { concurrency: true }, () => {
   });
 
   test("a scripted session stops when its time is up", async (t) => {
-    const { io, runs, printed } = await standIn(t, { answer: () => ({ said: "Done.", audioMs: 20, cost: 0.001 }) });
+    const { io, runs, printed } = await standIn(t, { answer: () => ({ said: "Done.", audioMs: 40, cost: 0.001 }) });
     const { measure } = await import("../src/cli/cost.ts");
     const { Lab } = await import("../src/cli/lab.ts");
     const { readChoice } = await import("../src/cli/talk.ts");
@@ -332,7 +332,7 @@ describe("the command line", { concurrency: true }, () => {
   });
 
   test("a cost session that breaks off is saved, but says that it does not count", async (t) => {
-    const { io, runs, printed } = await standIn(t, { answer: (_, turn) => ({ said: "Done.", audioMs: 20, cost: 0.001, drop: turn === 3 }) });
+    const { io, runs, printed } = await standIn(t, { answer: (_, turn) => ({ said: "Done.", audioMs: 40, cost: 0.001, drop: turn === 3 }) });
     await cost([...ON_MOCK, "--session", "commands"], io, 0);
     assert.equal(runs[0]!.records.length, 3);
     assert.match(printed(), /broke off after 3 turns[^]*Run it again with --session commands/);
@@ -350,7 +350,7 @@ describe("the command line", { concurrency: true }, () => {
       recorded: ["open-chrome-en", "lock-pc-en"],
       answer: (_, turn) => {
         if (opened.length === 3 && turn === 2) stop.abort();
-        return { said: "Yes.", audioMs: 20, cost: 0.001, drop: opened.length === 1 && turn === 2 };
+        return { said: "Yes.", audioMs: 40, cost: 0.001, drop: opened.length === 1 && turn === 2 };
       },
       refuse: (n) => (n === 2 ? { kind: "rate_limit", code: "429", message: "Too many sessions.", fatal: true } : null),
     });
@@ -363,7 +363,7 @@ describe("the command line", { concurrency: true }, () => {
   });
 
   test("a soak ends in time, without starting a turn that would run over", async (t) => {
-    const { io, runs } = await standIn(t, { answer: () => ({ said: "Yes.", audioMs: 20 }) });
+    const { io, runs } = await standIn(t, { answer: () => ({ said: "Yes.", audioMs: 40 }) });
     const began = performance.now();
     await soak([...ON_MOCK, "--minutes", "0.01"], io, 0);
     // Turns take 125 ms or more, so four fit into 600 ms and a fifth would end too late.

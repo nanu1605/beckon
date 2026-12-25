@@ -36,8 +36,9 @@ class FakeSocket implements SocketLike {
   say(message: RelayMessage): void {
     this.onmessage?.({ data: JSON.stringify(message) } as never);
   }
-  speak(ms: number): void {
-    this.onmessage?.({ data: new Uint8Array(ms * 48).buffer } as never);
+  /** Sound that can be heard, after some silence. The silence can begin with a click. */
+  speak(ms: number, silentMs = 0, clickMs = 0): void {
+    this.onmessage?.({ data: new Int16Array(ms * 24).fill(8000, silentMs * 24).fill(500, 0, clickMs * 24).buffer } as never);
   }
 }
 
@@ -99,10 +100,35 @@ test("hands-free: the reply is timed from the last sound, with the silence wait 
   assert.deepEqual(record.errors, []);
 });
 
+test("silence at the start of a reply is no reply yet", async (t) => {
+  runClock(t);
+  const answer = (...pieces: (readonly [at: number, ms: number, silentMs: number, clickMs?: number])[]) => connect((what, s) => {
+    if (typeof what !== "object" || what.type !== "speech.end") return;
+    for (const [at, ...sound] of pieces) setTimeout(() => s.speak(...sound), at);
+    setTimeout(() => s.say({ type: "turn.end" }), 400);
+  });
+  // Two pieces that arrive at once play one after the other: 200 ms and 50 ms of silence, then the voice.
+  const together = await (await answer([100, 200, 200], [100, 100, 50], [100, 100, 50])).driver.speak(speak);
+  near(together.timings.reply_after_end_ms, 100 + 250);
+  near(together.timings.reply_ms, 200 + 100 + 250);
+  assert.equal(together.assistant_seconds, 0.4, "silence is sound that was sent");
+  // The second arrives when the first is long over.
+  const late = await (await answer([100, 20, 20], [300, 100, 0])).driver.speak(speak);
+  near(late.timings.reply_after_end_ms, 300);
+  // Google's voice clicks faintly long before it speaks.
+  const click = await (await answer([100, 200, 200, 20], [100, 100, 50])).driver.speak(speak);
+  near(click.timings.reply_after_end_ms, 100 + 250);
+  // The voice begins 20 ms before the end of a piece. The next one, which proves it, is late.
+  const split = await (await answer([100, 100, 80], [300, 100, 0])).driver.speak(speak);
+  near(split.timings.reply_after_end_ms, 100 + 80);
+  const never = await (await answer([100, 200, 200])).driver.speak(speak);
+  assert.deepEqual([never.timings.reply_ms, never.timings.reply_after_end_ms], [null, null]);
+});
+
 test("push-to-talk ends the turn at the last sound", async (t) => {
   runClock(t);
   const { driver, socket } = await connect((what, s) => {
-    if (typeof what === "object" && what.type === "speech.end") setTimeout(() => (s.speak(20), s.say({ type: "turn.end" })), 50);
+    if (typeof what === "object" && what.type === "speech.end") setTimeout(() => (s.speak(40), s.say({ type: "turn.end" })), 50);
   });
   const record = await driver.speak({ ...speak, mode: "push-to-talk" });
   near(record.timings.silence_wait_ms, 0);
@@ -138,7 +164,7 @@ test("when the model decides, silence is sent until it answers and no end is sen
     if (what !== "audio") return;
     const samples = new Int16Array(s.frames.at(-1)!.bytes.buffer);
     quiet = samples.every((v) => v === 0) ? quiet + 1 : 0;
-    if (quiet === 15) setTimeout(() => (s.speak(20), s.say({ type: "turn.end" })), 10);
+    if (quiet === 15) setTimeout(() => (s.speak(40), s.say({ type: "turn.end" })), 10);
   });
   const record = await driver.speak({ ...speak, turns: "provider" });
   assert.ok(!socket.messages.some((m) => m.type === "speech.end"));

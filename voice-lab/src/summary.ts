@@ -26,7 +26,7 @@ export interface Correct {
 /** Every measure of spec 6.5 for one candidate. Times are in milliseconds. */
 export interface CandidateSummary {
   candidate: string;
-  /** First assistant audio, over all turns. `only_talk`: hands-free turns in which nothing had to be done. */
+  /** The first moment of the reply that can be heard, over all turns. `only_talk`: hands-free turns in which nothing had to be done. */
   reply: { hands_free: Stat; push_to_talk: Stat; after_end: Stat; only_talk: Stat };
   /** First tool call. */
   command: { hands_free: Stat; push_to_talk: Stat; after_end: Stat };

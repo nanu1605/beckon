@@ -21,13 +21,14 @@ The `.wasm` file of `onnxruntime-web` holds parts of other projects, all free fo
 
 ### Packages of the tool
 
-43 packages, as `npm ci` and `npm prune --omit=dev` leave them.
+44 packages, as `npm ci` and `npm prune --omit=dev` leave them.
 
 | Package | Version | Licence | Why it is there |
 |---|---|---|---|
 | `@google/genai` | 3.12.0 | Apache-2.0 | Gemini Live, candidate B |
 | `fflate` | 0.8.4 | MIT | The backup as one zip file |
 | `ws` | 8.23.4 | MIT | The connections to the page and to the models |
+| `undici` | 8.14.1 | MIT | Keeps the backup chain's connections open |
 | `yaml` | 2.9.1 | ISC | Reads the test commands |
 | `@protobufjs/aspromise` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |
 | `@protobufjs/base64` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |

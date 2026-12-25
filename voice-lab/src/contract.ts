@@ -17,7 +17,7 @@ export interface AudioFormat {
 }
 /** What the page sends: 16 kHz mono, 16-bit, little-endian (spec 8.1). */
 export const INPUT_FORMAT: AudioFormat = { encoding: "pcm16", sampleRate: 16_000, channels: 1 };
-/** What the page plays. All three candidates speak at 24 kHz. */
+/** What the page plays. All three candidates speak at 24 kHz, except HeyGen's voices, which the chain converts. */
 export const OUTPUT_FORMAT: AudioFormat = { encoding: "pcm16", sampleRate: 24_000, channels: 1 };
 /** One frame of microphone audio: 20 ms, 640 bytes at 16 kHz. */
 export const FRAME_MS = 20;
@@ -253,9 +253,9 @@ export type RelayMessage =
 export interface TurnTimings {
   /** Last sound to end: the silence wait. 0 for push-to-talk. */
   silence_wait_ms: number | null;
-  /** Last sound to the first assistant audio at the PC. */
+  /** Last sound to the first moment of the reply that can be heard at the PC. */
   reply_ms: number | null;
-  /** End to the first assistant audio: network and model only. */
+  /** End to that moment: network and model only. */
   reply_after_end_ms: number | null;
   /** Last sound to the first tool call at the PC. */
   tool_call_ms: number | null;

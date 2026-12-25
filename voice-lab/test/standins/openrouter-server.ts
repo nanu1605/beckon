@@ -157,8 +157,18 @@ const speakWith = (voice: Rule, allowed: Record<string, Rule>, provider = object
   object({ model: text, input: sentence, voice, response_format: oneOf("pcm"), provider }, allowed);
 const SPEAK: Record<string, Rule> = {
   "google/gemini-3.8-flash-lite-tts": speakWith(oneOf(...GEMINI_VOICES.split(" ")), { instructions: text, stream_format: oneOf("audio", "sse") }),
-  // Lists no `instructions` and no events.
-  "hexgrad/kokoro-82m": speakWith(like(/^[abefhijpz][fm]_[a-z]+$/), { stream_format: oneOf("audio") }),
+  // Lists no `instructions` and no events. Only one host blends voices: "hf_alpha(1)+bf_emma(9)".
+  "hexgrad/kokoro-82m": (value, at) =>
+    speakWith(
+      like((value as { provider?: { only?: string[] } }).provider?.only?.[0] === "together" ? /^[abefhijpz][fm]_[a-z]+(\(\d+\)\+[abefhijpz][fm]_[a-z]+\(\d+\))?$/ : /^[abefhijpz][fm]_[a-z]+$/),
+      { stream_format: oneOf("audio") },
+    )(value, at),
+  // Takes no directions but tags inside the text. Its only host does not promise to keep nothing.
+  "heygen/heygen-voice-1-turbo": speakWith(
+    oneOf(..."nadine tabitha bram gareth noelle meredith sabrina lucian weston vincent soren elowen jocelyn marielle corinne kieran hugh ewan jonah iona cecily simon felicity rory".split(" ")),
+    { stream_format: oneOf("audio") },
+    object({ data_collection: oneOf("deny") }, HOSTS),
+  ),
   // Its only host does not promise to keep nothing. A request that asks for it is refused.
   "qwen/qwen-audio-3.1-tts-flash": speakWith(
     like(/^([A-Za-z]+_v3\.1|qwen-audio-3\.1-tts-flash-[a-z_]+)$/),
@@ -210,7 +220,8 @@ export class Exchange {
     return !this.ended && !this.dropped;
   }
   begin(status: number, headers: Record<string, string>): void {
-    this.#response.writeHead(status, headers);
+    // The real one does not say how long it keeps a connection. Without this line, Node would add it.
+    this.#response.writeHead(status, { Connection: "keep-alive", ...headers });
     this.#response.flushHeaders();
   }
   /** Sent in two parts, because a network cuts wherever it likes. */
@@ -376,6 +387,8 @@ export interface OpenRouterStandIn {
   problems: string[];
   calls: Exchange[];
   of(path: Path): Exchange[];
+  /** How many connections have been opened to it. */
+  opened(): number;
   /** Waits for a request and returns it. */
   arrived(path: Path, count: number): Promise<Exchange>;
   /** The most sentences that were being spoken at the same moment. */
@@ -389,6 +402,7 @@ export async function startOpenRouter(script: Script): Promise<OpenRouterStandIn
   const left = { hear: [...(script.hear ?? [])], think: [...(script.think ?? [])] };
   const tools = new Map<string, string>();
   let most = 0;
+  let opened = 0;
 
   const answerTo = (call: Exchange): Answer => {
     if (call.path === "key") return script.key ?? keyInfo(null);
@@ -432,6 +446,9 @@ export async function startOpenRouter(script: Script): Promise<OpenRouterStandIn
     }
     await answerTo(call)(call);
   });
+  // Longer than the client keeps a connection, as the real one does.
+  server.keepAliveTimeout = 120_000;
+  server.on("connection", () => opened++);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const of = (path: Path): Exchange[] => calls.filter((c) => c.path === path);
@@ -440,6 +457,7 @@ export async function startOpenRouter(script: Script): Promise<OpenRouterStandIn
     problems,
     calls,
     of,
+    opened: () => opened,
     async arrived(path, count) {
       for (let waited = 0; waited < 5000; waited++) {
         const call = of(path)[count - 1];

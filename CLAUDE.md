@@ -50,7 +50,7 @@ The full layout is in section 5.2. What exists so far:
 
 ## Tests
 
-Everything to test is in `voice-lab/`. It needs Node 22.18 or later, and `npm ci` once.
+Everything to test is in `voice-lab/`. It needs Node 22.19 or later, and `npm ci` once.
 
 | In `voice-lab/` | What it checks |
 |---|---|

@@ -59,7 +59,7 @@ async function talk(t: TestContext, turns: TurnDetection = "client") {
   };
   return {
     sent, phases, records, closed, socket, say, pass, settle,
-    sound: (ms: number): void => socket.onmessage?.({ data: new Uint8Array(ms * 48).buffer } as never),
+    sound: (ms: number): void => socket.onmessage?.({ data: new Int16Array(ms * 24).fill(8000).buffer } as never),
     heardAll: (): void => heardAll(),
     /** The user speaks. It is noticed 100 ms after it began. */
     speaks: async (ms: number): Promise<void> => {

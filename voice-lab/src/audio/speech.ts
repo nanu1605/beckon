@@ -10,6 +10,41 @@ export interface SpeechSpan {
 }
 
 const BLOCK_MS = 10;
+/** This many blocks in a row, louder than this, are a computer voice. Set with 184 real samples. */
+const VOICE_BLOCKS = 4;
+const VOICE_DB = -39;
+
+/**
+ * Finds where a computer voice begins, in sound that arrives in pieces. Many begin with up to half a
+ * second of silence, and some with a faint click or hum before it.
+ */
+export class VoiceStart {
+  readonly #block: number;
+  /** The end of the last piece, when it was no whole block. */
+  #rest = new Int16Array(0);
+  /** Samples in the blocks so far, and how many of the last blocks were loud. */
+  #passed = 0;
+  #run = 0;
+
+  constructor(rate: number) {
+    this.#block = Math.round((rate * BLOCK_MS) / 1000);
+  }
+
+  /** The sample at which the voice begins, counted from the start of all the sound. Null while it has not. */
+  hear(piece: Int16Array): number | null {
+    const samples = new Int16Array(this.#rest.length + piece.length);
+    samples.set(this.#rest);
+    samples.set(piece, this.#rest.length);
+    let at = 0;
+    for (; at + this.#block <= samples.length; at += this.#block) {
+      this.#run = levelDb(samples, at, at + this.#block) > VOICE_DB ? this.#run + 1 : 0;
+      this.#passed += this.#block;
+      if (this.#run === VOICE_BLOCKS) return this.#passed - VOICE_BLOCKS * this.#block;
+    }
+    this.#rest = samples.slice(at);
+    return null;
+  }
+}
 
 /**
  * Finds where speech starts and ends in a clip by loudness alone. Good for a quiet recording.

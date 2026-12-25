@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeWav, encodeWav, fromBase64, levelDb, resample, toBase64, toBytes, toSamples } from "../src/audio/pcm.ts";
-import { findSpeech } from "../src/audio/speech.ts";
+import { findSpeech, VoiceStart } from "../src/audio/speech.ts";
 import { costUsd, inrPerVoiceMinute } from "../src/cost.ts";
 import type { PriceTable } from "../src/contract.ts";
 import { buildInstructions, type PromptInput } from "../src/prompt.ts";
@@ -84,4 +84,16 @@ test("with no form of address, no example uses one and no gap is left", () => {
   assert.match(text, /"Certainly\. Chrome is open\."/);
   assert.match(text, /"Ji, Chrome khol diya\."/);
   assert.match(text, /Address the user as "" at most once/);
+});
+
+test("a voice begins after the hiss and the click before it, in pieces of any size", () => {
+  // As the real voices do: a hiss of -50 dB, 20 ms of a click, the hiss again, then the voice at 470 ms.
+  const hiss = (ms: number): number[] => Array.from({ length: ms * 24 }, (_, i) => (i % 2 ? 104 : -104));
+  const sound = Int16Array.from([...hiss(10), ...Array(20 * 24).fill(500), ...hiss(440), ...tone(180, 0.3, 24_000)]);
+  for (const size of [100, 333, 1441, sound.length]) {
+    const search = new VoiceStart(24_000);
+    let start: number | null = null;
+    for (let at = 0; at < sound.length && start === null; at += size) start = search.hear(sound.slice(at, at + size));
+    assert.equal(start, 470 * 24, `pieces of ${size}`);
+  }
 });

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { EnvHttpProxyAgent, fetch, type Response } from "undici";
 import { need, type Env } from "../../config.ts";
 import type { ErrorKind, ProviderError } from "../../contract.ts";
 
@@ -14,6 +15,16 @@ export interface Patience {
   limitMs: number;
 }
 export const PATIENCE: Patience = { againMs: 500, limitMs: 10_000 };
+
+/**
+ * Node closes a connection after four idle seconds, and a new one costs up to a quarter of a second at
+ * every step of a turn. These stay open for a minute, so that they last from one turn to the next.
+ */
+const IDLE_MS = 60_000;
+const CONNECTIONS = new EnvHttpProxyAgent({ keepAliveTimeout: IDLE_MS, allowH2: false });
+/** What a turn needs at the same moment: one for the text model's answer and two for speech. */
+const AT_ONCE = 3;
+
 interface Waiting {
   /** Is told that the request has to wait. */
   held?: (() => void) | undefined;
@@ -108,6 +119,7 @@ export class OpenRouter {
   readonly #base: string;
   readonly #key: string;
   readonly #patience: Patience;
+  #usedAt = -Infinity;
 
   constructor(env: Env, patience: Patience = PATIENCE) {
     this.#patience = patience;
@@ -137,10 +149,12 @@ export class OpenRouter {
           headers: { Authorization: `Bearer ${this.#key}`, ...(body ? { "Content-Type": "application/json" } : {}) },
           body: body ? JSON.stringify(body) : null,
           signal,
+          dispatcher: CONNECTIONS,
         });
       } catch (error) {
         throw explain(error, signal);
       }
+      this.#usedAt = performance.now();
       if (response.ok) return response;
       const reply = (await response.json().catch(() => null)) as { error?: unknown } | null;
       const error = refusal(response.status, reply?.error, body?.model);
@@ -154,6 +168,16 @@ export class OpenRouter {
         if (until === Infinity) until = performance.now() + this.#patience.limitMs;
         await sleep(this.#patience.againMs, undefined, { signal });
       }
+    }
+  }
+
+  /** Opens the connections of a turn before they are needed, unless they are still open. */
+  warm(): void {
+    if (performance.now() - this.#usedAt < IDLE_MS - 5000) return;
+    this.#usedAt = performance.now();
+    for (let i = 0; i < AT_ONCE; i++) {
+      // Free. Whatever is wrong shows at the first real request.
+      this.send("/key", AbortSignal.timeout(5000)).then((r) => r.arrayBuffer()).catch(() => {});
     }
   }
 

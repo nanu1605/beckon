@@ -6,13 +6,14 @@
  * Every time is taken on this machine's own clock:
  *   last sound   the user really stopped speaking
  *   end          the app decided so and told the model (last sound + the silence wait)
- *   first audio  the first piece of the assistant's voice arrived here
+ *   first sound  the first moment of the reply that can be heard. A reply can begin with silence
  */
 import { FRAME_MS, INPUT_FORMAT, OUTPUT_FORMAT } from "../contract.ts";
 import type {
   ClientMessage, MadeCall, OpenMessage, ProviderError, ProviderUsage, RelayMessage, TurnDetection, TurnRecord,
 } from "../contract.ts";
-import { toBytes } from "../audio/pcm.ts";
+import { toBytes, toSamples } from "../audio/pcm.ts";
+import { VoiceStart } from "../audio/speech.ts";
 
 /** The part of a WebSocket that both browsers and the `ws` package offer. */
 export interface SocketLike {
@@ -72,7 +73,16 @@ interface Turn {
   lastSoundAt: number | null;
   /** Stays null when the model decides, because it does not say when it did. */
   endAt: number | null;
+  /** The first piece of the reply has arrived. */
   firstAudioAt: number | null;
+  /** Its first moment that can be heard is played. */
+  firstSoundAt: number | null;
+  /** Looks for that moment. */
+  voiceStart: VoiceStart;
+  /** The pieces that have arrived without it: which sample each begins with, and when that is played. */
+  quiet: { from: number; at: number }[];
+  /** When everything that has arrived will have been played. */
+  playedAt: number;
   audioBytes: number;
   interruptAt: number | null;
   stoppedAt: number | null;
@@ -171,7 +181,8 @@ export class LabDriver {
   startTurn(test_id: string, attempt = 1): void {
     this.#last = null;
     this.#turn = {
-      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, audioBytes: 0, interruptAt: null, stoppedAt: null,
+      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, firstSoundAt: null,
+      voiceStart: new VoiceStart(OUTPUT_FORMAT.sampleRate), quiet: [], playedAt: 0, audioBytes: 0, interruptAt: null, stoppedAt: null,
       heard: "", said: [], saying: "", calls: [], callTimes: [], usage: [], cost_usd: 0, errors: [], finish: null, done: false,
     };
     this.#send({ type: "speech.start", test_id });
@@ -310,6 +321,7 @@ export class LabDriver {
       this.#quietAt += secondsOfAudio(bytes.byteLength) * 1000;
       if (turn) {
         turn.firstAudioAt ??= at;
+        this.#listen(turn, bytes, at);
         turn.audioBytes += bytes.byteLength;
       }
       this.#options.onEvent?.({ type: "audio", bytes });
@@ -367,6 +379,19 @@ export class LabDriver {
     this.#options.onEvent?.(message);
   }
 
+  /** Looks for the first moment of the reply that can be heard. */
+  #listen(turn: Turn, bytes: Uint8Array, at: number): void {
+    if (turn.firstSoundAt !== null) return;
+    const from = Math.max(turn.playedAt, at);
+    turn.playedAt = from + secondsOfAudio(bytes.byteLength) * 1000;
+    turn.quiet.push({ from: turn.audioBytes / 2, at: from });
+    const start = turn.voiceStart.hear(toSamples(bytes));
+    if (start === null) return;
+    // The voice can begin just before the end of an earlier piece.
+    const piece = turn.quiet.findLast((p) => p.from <= start)!;
+    turn.firstSoundAt = piece.at + secondsOfAudio((start - piece.from) * 2) * 1000;
+  }
+
   #finish(turn: Turn | null): void {
     if (!turn) return;
     turn.done = true;
@@ -397,8 +422,8 @@ export class LabDriver {
       calls: turn.calls,
       timings: {
         silence_wait_ms: since(turn.endAt, turn.lastSoundAt),
-        reply_ms: since(turn.firstAudioAt, turn.lastSoundAt),
-        reply_after_end_ms: since(turn.firstAudioAt, turn.endAt),
+        reply_ms: since(turn.firstSoundAt, turn.lastSoundAt),
+        reply_after_end_ms: since(turn.firstSoundAt, turn.endAt),
         tool_call_ms: since(firstCall, turn.lastSoundAt),
         tool_call_after_end_ms: since(firstCall, turn.endAt),
         model_stop_ms: since(turn.stoppedAt, turn.interruptAt),

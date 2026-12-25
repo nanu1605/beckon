@@ -61,12 +61,22 @@
         { "id": "kokoro:bm_george+hm_omega", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
         { "id": "kokoro:bm_daniel+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
         { "id": "kokoro:bm_fable+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
+        { "id": "kokoro:bm_george~hm_omega", "suits": "sterling", "note": "British man, one voice for English and Hindi" },
+        { "id": "kokoro:bm_daniel~hm_psi", "suits": "sterling", "note": "British man, one voice for English and Hindi" },
         { "id": "qwen:Eric_v3.1", "suits": "sterling", "note": "British man, one voice for both, English accent in Hindi" },
         { "id": "gemini:Sulafat", "suits": "vesper", "note": "one voice for English and Hindi, warm" },
         { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "one voice for English and Hindi, gentle" },
         { "id": "kokoro:bf_emma+hf_alpha", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
         { "id": "kokoro:bf_isabella+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
         { "id": "kokoro:bf_alice+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
+        { "id": "kokoro:bf_alice~hf_alpha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "kokoro:bf_isabella~hf_alpha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:nadine", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:iona", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:elowen", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:felicity", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:tabitha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
+        { "id": "heygen:cecily", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
         { "id": "qwen:Emily_v3.1", "suits": "vesper", "note": "British woman, one voice for both" }
       ],
       "default_voice": { "sterling": "gemini:Charon", "vesper": "gemini:Sulafat" },
@@ -89,7 +99,8 @@
               "vesper": "Speak as a poised, quick British woman: warm and a little wry, in a British English accent as heard in London. Read Hindi words naturally."
             }
           },
-          "kokoro": { "model": "hexgrad/kokoro-82m" },
+          "kokoro": { "model": "hexgrad/kokoro-82m", "host": "deepinfra", "blend_host": "together" },
+          "heygen": { "model": "heygen/heygen-voice-1-turbo", "may_keep": true, "devanagari": true },
           "qwen": { "model": "qwen/qwen-audio-3.1-tts-flash", "tokens_per_second": 12.5, "may_keep": true }
         }
       }

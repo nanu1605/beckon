@@ -140,7 +140,7 @@ function notes(from: ReportInput, candidates: Candidate[], runs: RunFile[], summ
   const lines = [
     "The spec does not say from which moment its times count (docs/spec-review.md, decision 1), so each one is shown from your last word "
       + "and from the moment the turn was ended.",
-    "A reply counts from the first sound of the voice, also after an action. That sound can be a short \"On it\".",
+    "A reply is timed until the first moment you can hear the voice, also after an action. That can be a short \"On it\". If a reply begins with silence, you are still waiting, so the silence is part of the time.",
     "With fewer than 20 turns, the 95% time is simply the slowest one.",
   ];
   for (const c of candidates) {

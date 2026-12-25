@@ -8,6 +8,7 @@ The specification leaves these open, or two parts of it disagree. None of them s
 | Choice | Why |
 |---|---|
 | Reply time is measured from the user's last sound **and** from the moment the turn is ended | The specification does not say which one its 1.0 second target starts from (6.5, 8.3, 8.8). The target itself is for the owner to decide |
+| A reply is timed until the first moment that can be heard | Voices begin with silence, the backup chain's with up to half a second, and the user is still waiting then. The very first results counted the arrival of the first piece of sound instead |
 | Every test loads the full prompt and all 40 tools | The provider charges for the whole conversation on every reply, so a short tool list would hide a real cost |
 | The test set is also played with ten commands in one conversation | The specification tests each command alone (6.4). In a longer talk, a model can start to say that something is done without doing it, and only this shows it |
 | Each command has a prepared answer, and the aim is no false action at all | "2% or less" (6.5) is less than one of the chit-chat items |
@@ -16,6 +17,10 @@ The specification leaves these open, or two parts of it disagree. None of them s
 | Plan limits use the prices that start on 1 January 2027 | Google doubles its prices that day, before any customer pays |
 | The backup chain speaks with a Gemini voice first, Kokoro second | One Gemini voice speaks English, Hindi and a mix of both |
 | Kokoro voices come in pairs, one for English and one for Hindi | A Kokoro voice is made for one language. The Hindi ones read a mix of both well once the Hindi words are in Devanagari, so the model is told to write them that way. The voice never changes in the middle of a reply to Hindi |
+| One Kokoro voice can also speak both languages | The host Together blends two voices, and the first one decides the language. With a tenth of a Hindi voice, a British voice reads Hindi correctly and still sounds like itself. It costs four times as much as Kokoro elsewhere, but only for Hindi and Hinglish |
+| HeyGen's quick voice can be tried in the backup chain as well | It costs about a quarter of the Gemini voice and speaks both languages. Its only host keeps the text it is sent, though OpenRouter says that it does not train on it. Its terms have to be read before anyone chooses it |
+| The backup chain leaves out the silence before each sentence, all but 0.04 seconds | It is the only thing the user waits for at that moment. The end of the sentence before is pause enough |
+| The backup chain keeps three connections to OpenRouter open, for a minute after they were last used | Node closes them after four seconds. Then almost every step of a turn has to open a new one, which cost 0.23 seconds each time in the cloud session. The product's server should do the same |
 | Qwen's speaking voice can be tried in the backup chain as well | It costs about a tenth of the Gemini voice. Its only host, Alibaba, does not promise to keep nothing. It does agree not to train on what it is sent |
 | The backup chain starts to write down what the user said after a pause of 0.16 seconds, while the app still waits for the end of the turn | It saves about half a second. A pause inside a sentence costs one more request, about half a paisa |
 | No provider's own web search is used | With Qwen it cannot be combined with the PC tools, and web text must be labelled before a model sees it (17.2) |

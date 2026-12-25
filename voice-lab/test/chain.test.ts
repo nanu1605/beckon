@@ -635,6 +635,37 @@ test("a voice that breaks off ends the turn, after the sentence before it was he
   assert.match(talk(server.of("think")[1]!.body.messages)[1]![1]!, /^This one is fine\./);
 });
 
+test("the silence before a sentence is left out, but it is paid for", async (t) => {
+  const quiet = (ms: number): Int16Array => new Int16Array(ms * 24);
+  const [first, second] = ["Certainly, sir.", "Chrome is open."] as const;
+  const { voice, log } = await open(t, {
+    think: [answered([`${first} ${second}`]), answered(["Anything else?"])],
+    speak: {
+      // Longer than one piece of sound, which holds 100 ms, and with a faint click in it.
+      [first]: spoken({ sound: joined(quiet(10), new Int16Array(20 * 24).fill(500), quiet(440), speechFor(first)) }),
+      [second]: spoken({ sound: joined(quiet(470), speechFor(second), quiet(300)) }),
+      "Anything else?": spoken({ sound: quiet(500) }),
+    },
+  });
+  voice.sendText("Open Chrome.");
+  await log.until("turn-end");
+  // 40 ms stay, so that a soft first letter is not cut, and up to 10 more, because loudness is taken in
+  // steps. A pause at the end belongs to the speech.
+  const sound = log.sound();
+  const lead = sound.findIndex((sample) => sample !== 0);
+  assert.ok(lead >= 40 * 24 && lead <= 50 * 24, `${lead / 24} ms of silence are left`);
+  const rest = sound.slice(lead + speechFor(first).length);
+  const between = rest.findIndex((sample) => sample !== 0);
+  assert.ok(between >= 40 * 24 && between <= 50 * 24, `${between / 24} ms of silence are left before the second`);
+  assert.deepEqual(rest.slice(between), joined(speechFor(second), quiet(300)));
+  const tokens = log.of("usage").map(([u]) => u.output.audio).filter((n) => n > 0);
+  assert.deepEqual(tokens, [770, 1070].map((ms) => Math.ceil((ms / 1000) * 25)));
+
+  voice.sendText("Thank you.");
+  await log.until("turn-end", 2);
+  assert.equal(log.of("error")[0]![0].code, "no_sound", "nothing but silence is no answer");
+});
+
 test("a silent provider ends the turn, wherever it falls silent", async (t) => {
   const keepAlive: Answer = async (call) => {
     call.begin(200, { "Content-Type": "text/event-stream" });
@@ -680,7 +711,7 @@ test("a turn without words asks for nothing more", async (t) => {
   speak(voice, 60);
   voice.commitUserTurn();
   await log.until("turn-end", 2);
-  assert.deepEqual(server.calls.map((c) => c.path), ["key", "hear"]);
+  assert.deepEqual(server.calls.map((c) => c.path).filter((path) => path !== "key"), ["hear"]);
 });
 
 test("a sentence that is refused stops the turn, but the answer that was still being written is charged", async (t) => {
@@ -773,6 +804,40 @@ test("the voice id chooses the speech model, its style and how it is paid for", 
   assert.ok(priced(spent) > 0);
 });
 
+test("a voice from HeyGen is paid for by the letter, may be kept by its host, and reads Hindi in its own script", async (t) => {
+  const words = "Chrome is open.";
+  const { server, voice, log } = await open(t, { think: [answered([words])], speak: { [words]: spoken({ rate: 44_100, sound: speechFor(words, 44_100) }) } }, { voice: "heygen:nadine" });
+  voice.sendText("Open Chrome.");
+  await log.until("turn-end");
+  const { model, voice: name, provider, ...rest } = server.of("speak")[0]!.body;
+  assert.deepEqual([model, name, provider], ["heygen/heygen-voice-1-turbo", "nadine", { data_collection: "deny" }]);
+  assert.deepEqual(Object.keys(rest), ["input", "response_format"]);
+  assert.equal(log.sound().length, speechFor(words).length, "44.1 kHz becomes 24 kHz");
+  assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
+  const [usage] = log.of("usage").at(-1)!;
+  assert.deepEqual([usage.characters, priced(usage)], [15, (15 * 4) / 1e6]);
+});
+
+test("one Kokoro voice for both languages: a second one, too faint to hear, lends it the rules of Hindi", async (t) => {
+  const { server, voice, log } = await open(t, {
+    hear: [heard("How is the weather?"), heard("क्रोम खोल दो")], think: [answered(["Very well."]), answered(["Chrome खोल दिया है।"])],
+  }, { voice: "kokoro:bm_george~hm_omega" });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  const secret = { data_collection: "deny", zdr: true };
+  assert.deepEqual(server.of("speak").map((c) => [c.body.voice, c.body.provider]), [
+    ["bm_george", { ...secret, only: ["deepinfra"] }], ["hm_omega(1)+bm_george(9)", { ...secret, only: ["together"] }],
+  ]);
+  assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
+  // The host that blends costs four times as much.
+  const paid = log.of("usage").map(([u]) => u).filter((u) => u.characters);
+  assert.deepEqual(paid.map((u) => [u.model, priced(u) / u.characters!]), [
+    ["hexgrad/kokoro-82m", 0.99 / 1e6], ["hexgrad/kokoro-82m@together", 4 / 1e6],
+  ]);
+});
+
 test("a pair of voices: the Hindi one speaks the whole answer to Hindi, and from the first Hindi sentence on", async (t) => {
   const { server, voice, log } = await open(t, {
     hear: [heard("क्रोम खोल दो"), heard("How is the weather?")],
@@ -789,7 +854,7 @@ test("a pair of voices: the Hindi one speaks the whole answer to Hindi, and from
   assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
 });
 
-test("a voice that speaks both languages gets no rule about the script", async (t) => {
+test("Google's voice reads Hindi in Roman letters well, so it gets no rule about the script", async (t) => {
   const { server, voice, log } = await open(t, { think: [answered(["Hello."])] });
   voice.sendText("Hello");
   await log.until("turn-end");
@@ -936,5 +1001,15 @@ test("sound survives odd pieces, and another sample rate becomes 24 kHz without 
   }
   for (const type of ["audio/mpeg", "audio/pcm;rate=24000;channels=2", null]) {
     assert.throws(() => soundReader(type), /kind of sound the lab cannot play/);
+  }
+});
+
+test("every voice in the list is one that its service knows and that has a price, in English and in Hindi", async (t) => {
+  for (const { id } of candidate.voices) {
+    const { voice, log } = await open(t, { think: [answered(["Very well. कल ठंड रहेगी।"])] }, { voice: id });
+    voice.sendText("Hello");
+    await log.until("turn-end");
+    assert.deepEqual(log.of("error"), [], id);
+    assert.ok(log.of("usage").every(([u]) => priced(u) > 0), id);
   }
 });

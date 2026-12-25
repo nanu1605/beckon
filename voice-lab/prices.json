@@ -88,6 +88,17 @@
       "source": "https://openrouter.ai/api/v1/models?output_modalities=speech",
       "checked": "2026-12-25"
     },
+    "hexgrad/kokoro-82m@together": {
+      "per_million_characters": 4.0,
+      "source": "https://openrouter.ai/api/v1/models/hexgrad/kokoro-82m/endpoints",
+      "checked": "2026-12-25",
+      "note": "The only host that blends two voices into one. The other host costs $0.99."
+    },
+    "heygen/heygen-voice-1-turbo": {
+      "per_million_characters": 4.0,
+      "source": "https://openrouter.ai/api/v1/models?output_modalities=speech",
+      "checked": "2026-12-25"
+    },
     "mock": {
       "input_text": 0,
       "input_audio": 0,
