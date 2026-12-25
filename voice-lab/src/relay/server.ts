@@ -15,7 +15,7 @@ import { loadCatalogue, loadCommands } from "../content/load.ts";
 import type { SetupReply } from "../contract.ts";
 import { createProvider } from "../providers/index.ts";
 import { createMockProvider } from "../providers/mock.ts";
-import { Guard } from "./auth.ts";
+import { Guard, schemeOf } from "./auth.ts";
 import { HttpError, readBody, readJson, sendJson } from "./http.ts";
 import { LabSession, type LabContext, type ProviderFactory } from "./session.ts";
 import { FILE_ID, Store } from "./store.ts";
@@ -66,6 +66,10 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+const MINUTE = 60_000;
+/** Every conversation costs money. The page needs one, and the commands on the server one each. */
+const MOST_SESSIONS = 6;
+
 /** The page may load and reach nothing but this relay, and no other website may show it in a frame. */
 const headersFor = (host: string): Record<string, string> => ({
   "content-security-policy": [
@@ -115,7 +119,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
     log,
   };
   const store = await Store.open(options.dataDir);
-  const guard = new Guard(options.password, env.LAB_ALLOWED_HOSTS ?? "", now);
+  const guard = new Guard(options.password, env.LAB_ALLOWED_HOSTS ?? "", now, () => log({ event: "too_many_wrong_passwords" }));
 
   // -- /api -----------------------------------------------------------------------------------
 
@@ -143,7 +147,11 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
   // Recordings carry the id of their command, which never holds a dot. So a name with its ending cannot be mistaken for one.
   const recording = (ending: string): RegExp => new RegExp(`^/api/recordings/(clean|noise)/([a-z0-9-]{1,100})${ending}$`);
   const needsLogin: typeof open = [
-    ["POST", /^\/api\/logout$/, (request, response) => done(response, { "set-cookie": guard.logout(request) })],
+    ["POST", /^\/api\/logout$/, (request, response) => {
+      const login = guard.loginOf(request);
+      for (const [session, opener] of sessions) if (opener === login) session.end("signed_out", "You have signed out.");
+      done(response, { "set-cookie": guard.logout(request) });
+    }],
     ["GET", /^\/api\/setup$/, (_, response) => sendJson(response, 200, setup())],
     ["GET", /^\/api\/recordings$/, async (_, response) => sendJson(response, 200, await store.recordings())],
     ["GET", recording("\\.wav"), async (_, response, [set, id]) => sendWav(response, await store.recording(set!, id!))],
@@ -234,6 +242,13 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
       }
       for (const [name, value] of Object.entries(headersFor(request.headers.host!))) response.setHeader(name, value);
       const reads = request.method === "GET" || request.method === "HEAD";
+      // Under its public name the page is only for https. Without it, somebody on the way could read the password.
+      if (request.headers["x-forwarded-proto"] === "http") {
+        if (!reads) throw new HttpError(403, "Open the page with https:// in front of its address.");
+        response.writeHead(308, { location: `https://${request.headers.host}${request.url}` }).end();
+        return;
+      }
+      if (schemeOf(request) === "https") response.setHeader("strict-transport-security", "max-age=86400");
       if (!reads && !guard.originAllowed(request)) throw new HttpError(403, "This request came from another website, so it was refused.");
       const { path, query } = address(request);
       if (path.startsWith("/api/")) await serveApi(request, response, path, query);
@@ -261,7 +276,8 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
   // -- /lab -----------------------------------------------------------------------------------
 
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MB });
-  const sessions = new Set<LabSession>();
+  /** Each with the login that opened it. */
+  const sessions = new Map<LabSession, string>();
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
     const refuse = (status: string): void => {
@@ -270,14 +286,18 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
     };
     if (!guard.hostAllowed(request) || !guard.originAllowed(request)) return refuse("403 Forbidden");
     if (request.url?.split("?")[0] !== "/lab") return refuse("404 Not Found");
-    if (!guard.loggedIn(request)) return refuse("401 Unauthorized");
+    const login = guard.loginOf(request);
+    if (login === null) return refuse("401 Unauthorized");
+    if (sessions.size >= MOST_SESSIONS) return refuse("503 Service Unavailable");
     sockets.handleUpgrade(request, socket, head, (page) => {
       const session = new LabSession(page, context);
-      sessions.add(session);
+      sessions.set(session, login);
       page.on("close", () => sessions.delete(session));
     });
   });
 
+  // Whoever stops reading or sending is dropped. A conversation has a time limit of its own.
+  server.setTimeout(MINUTE);
   server.listen(options.port ?? 8787, options.host ?? "127.0.0.1");
   await once(server, "listening");
   return {
@@ -285,7 +305,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
     close: async (): Promise<void> => {
       const closed = once(server, "close");
       server.close();
-      for (const session of sessions) session.end("relay_stopped", "The lab server was stopped. Start it again, then try again.");
+      for (const session of sessions.keys()) session.end("relay_stopped", "The lab server was stopped. Start it again, then try again.");
       // A download that is still running, or a page that no longer answers, is not worth waiting for.
       const impatient = setTimeout(() => {
         server.closeAllConnections();

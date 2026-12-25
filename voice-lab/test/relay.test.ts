@@ -248,6 +248,13 @@ test("five wrong passwords close the door for a minute, also for the right one",
   clock += 59_000;
   const refused = await at.ask("POST", "/api/login", { password: PASSWORD });
   assert.deepEqual([refused.status, refused.headers["retry-after"]], [429, "1"]);
+  // Cloudflare says who asks. A stranger who guesses must not keep the owner out.
+  const from = (visitor: string, password: string): Promise<Answer> => at.ask("POST", "/api/login", { password }, { "cf-connecting-ip": visitor });
+  assert.equal((await from("203.0.113.7", PASSWORD)).status, 204);
+  for (let i = 0; i < 5; i++) assert.equal((await from("198.51.100.9", "wrong")).status, 401);
+  assert.equal((await from("198.51.100.9", PASSWORD)).status, 429);
+  assert.equal((await from("203.0.113.7", PASSWORD)).status, 204);
+  assert.deepEqual(at.log.map((line) => (JSON.parse(line) as { event: string }).event), ["too_many_wrong_passwords", "too_many_wrong_passwords"]);
   assert.match(refused.json<{ error: string }>().error, /Wait a minute/);
   clock += 1000;
   const right = await at.ask("POST", "/api/login", { password: PASSWORD });
@@ -311,11 +318,43 @@ test("another website in the same browser gets nowhere", async () => {
   assert.equal((await at.ask("POST", "/api/login", { password: PASSWORD })).status, 204);
 });
 
-test("a login that was given over https never goes out over http", async () => {
-  const at = await lab({}, false);
-  const cookie = async (headers: Headers): Promise<string> => (await at.ask("POST", "/api/login", { password: PASSWORD }, headers)).headers["set-cookie"]![0]!;
-  assert.match(await cookie({ "x-forwarded-proto": "https" }), /; HttpOnly; SameSite=Strict; .*; Secure$/);
-  assert.doesNotMatch(await cookie({}), /Secure/);
+test("under its public name, the page is only for https", async () => {
+  const at = await lab({ env: { LAB_ALLOWED_HOSTS: ".tunnel.example" } }, false);
+  const host = "four-random-words.tunnel.example";
+  const ask = (method: string, headers: Headers): Promise<Answer> =>
+    at.ask(method, method === "GET" ? "/?a=1" : "/api/login", method === "GET" ? undefined : { password: PASSWORD }, headers);
+  const open = await ask("GET", { host, "x-forwarded-proto": "http" });
+  assert.deepEqual([open.status, open.headers.location], [308, `https://${host}/?a=1`]);
+  assert.equal((await ask("POST", { host, "x-forwarded-proto": "http" })).status, 403);
+
+  const secure = { host, "x-forwarded-proto": "https" };
+  assert.match(String((await ask("GET", secure)).headers["strict-transport-security"]), /^max-age=\d+$/);
+  const login = await ask("POST", { ...secure, origin: `https://${host}` });
+  // The login never goes out over http.
+  assert.match(login.headers["set-cookie"]![0]!, /; HttpOnly; SameSite=Strict; .*; Secure$/);
+  assert.equal(await knock(at, { ...secure, cookie: cookieOf(login), origin: `https://${host}` }), 101);
+  // Somebody on the way can put a page under the same name, but only by http.
+  assert.equal((await ask("POST", { ...secure, origin: `http://${host}` })).status, 403);
+  assert.equal(await knock(at, { ...secure, cookie: cookieOf(login), origin: `http://${host}` }), 403);
+
+  const local = await ask("POST", {});
+  assert.doesNotMatch(local.headers["set-cookie"]![0]!, /Secure/);
+  assert.equal(local.headers["strict-transport-security"], undefined);
+});
+
+test("only a few conversations at once, and none goes on after its login has ended", async () => {
+  const at = await lab();
+  const mine = at.cookie;
+  const pages = [await page(at), await page(at)];
+  at.cookie = cookieOf(await at.ask("POST", "/api/login", { password: PASSWORD }));
+  const others = await Promise.all([1, 2, 3, 4].map(() => page(at)));
+  assert.equal(await knock(at, { cookie: at.cookie }), 503);
+
+  assert.equal((await at.ask("POST", "/api/logout", undefined, { cookie: mine })).status, 204);
+  for (const it of pages) await it.until("the end", () => it.closed);
+  assert.deepEqual(pages.map((it) => it.of("closed")[0]!.reason), ["You have signed out.", "You have signed out."]);
+  assert.ok(others.every((it) => !it.closed));
+  assert.equal(await knock(at, { cookie: at.cookie }), 101);
 });
 
 test("a connection on which nothing is said gets a sign of life twice a minute", async (t) => {

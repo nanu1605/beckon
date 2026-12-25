@@ -95,7 +95,13 @@ Make it readable for you alone:
 chmod 600 .env
 ```
 
-Open it:
+Let the server make up a password for the test page. This writes it into the file and shows it:
+
+```
+sed -i "s/^LAB_PASSWORD=.*/LAB_PASSWORD=$(tr -dc 'a-z0-9' </dev/urandom | head -c 20)/" .env; grep LAB_PASSWORD .env
+```
+
+Copy the 20 letters and digits after the `=` into your password manager. You need them in step 6. Then open the file:
 
 ```
 nano .env
@@ -103,7 +109,6 @@ nano .env
 
 A small editor opens. Move with the arrow keys, and paste with a right click.
 
-- After `LAB_PASSWORD=`, type a password that you make up now: at least 12 letters, digits and dashes.
 - Paste your two keys straight after `OPENROUTER_API_KEY=` and `GEMINI_API_KEY=`.
 - Leave everything else as it is.
 
@@ -134,7 +139,7 @@ sudo docker compose logs address | grep -oE 'https://[a-z0-9]+-[a-z0-9-]+\.trycl
 It looks like `https://four-random-words-here.trycloudflare.com`. This is what you should know about it:
 
 - It comes from Cloudflare, free of charge, and is meant for tests like this one. No port of your server is opened, and none of your websites, domains or accounts is touched.
-- Nobody can guess it. Whoever knew it would still need your password, and after five wrong ones the lab waits a minute. Do not pass it on.
+- Nobody can guess it. Whoever knew it would still need your password, and has to wait a minute after five wrong ones. Do not pass it on.
 - What you say goes through Cloudflare on its way to your server.
 - It stays the same until the server restarts. Then there is a new one, and the second command shows it.
 
@@ -148,7 +153,7 @@ sudo docker compose rm --stop --force address
 
 Open the address from step 5 in Chrome or Edge on your PC. If the browser cannot find it, wait a minute and reload the page: a new address takes a moment to be known everywhere.
 
-Type the password that you made up in step 4 and press **Sign in**. Later, when the browser asks for the microphone, choose **Allow**.
+Paste the password from step 4 and press **Sign in**. Later, when the browser asks for the microphone, choose **Allow**.
 
 ## 7. Run the test
 
@@ -250,7 +255,7 @@ Docker itself stays on the server. Beckon needs it again later.
 |---|---|
 | `git` or `docker` with `command not found` | That program is not on the server. Stop here and tell me. |
 | `no configuration file provided: not found` | You are not in the folder of the lab. Type `cd ~/beckon/voice-lab` and try again. |
-| `required variable LAB_PASSWORD is missing a value` | The settings file has no password yet. Go back to `nano .env` in step 4. |
+| `required variable LAB_PASSWORD is missing a value` | The settings file has no password yet. Repeat the command of step 4 that makes one up. |
 | The start does not end with `Healthy` | Ask the lab what is wrong, with the command below this table. |
 | The first command of step 5 does not end with `Healthy` | Type it once more. If it fails again, send me what this shows: `sudo docker compose -p beckon-voice-lab logs --tail 20 address` |
 | The browser cannot open the page | Wait a minute and reload it. If that does not help, let step 5 show you the address again: it may be a new one. |
