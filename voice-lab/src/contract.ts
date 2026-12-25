@@ -1,0 +1,340 @@
+/**
+ * The shapes every part of the voice lab agrees on: the voice provider interface of spec 8.6,
+ * the messages between the page and the relay, and the files that hold results.
+ *
+ * Nothing here runs. Both the browser page and the relay import it.
+ */
+import type { ActionResult, ParamSchema } from "./content/types.ts";
+
+// ---------------------------------------------------------------------------------------------
+// Voice providers (spec 8.6)
+// ---------------------------------------------------------------------------------------------
+
+export interface AudioFormat {
+  encoding: "pcm16";
+  sampleRate: number;
+  channels: 1;
+}
+/** What the page sends: 16 kHz mono, 16-bit, little-endian (spec 8.1). */
+export const INPUT_FORMAT: AudioFormat = { encoding: "pcm16", sampleRate: 16_000, channels: 1 };
+/** What the page plays. All three candidates speak at 24 kHz. */
+export const OUTPUT_FORMAT: AudioFormat = { encoding: "pcm16", sampleRate: 24_000, channels: 1 };
+/** One frame of microphone audio: 20 ms, 640 bytes at 16 kHz. */
+export const FRAME_MS = 20;
+
+export interface ToolDefinition {
+  /** With underscores: `app_open`. */
+  name: string;
+  description: string;
+  parameters: ParamSchema;
+}
+
+export interface ToolCall {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  /** Set when the model sent arguments that are not valid JSON. `arguments` is then empty. */
+  invalidArguments?: string;
+}
+
+export type ToolResult = ActionResult;
+
+export type ErrorKind =
+  | "auth" | "quota" | "rate_limit" | "timeout" | "network" | "protocol" | "refused" | "other";
+
+export interface ProviderError {
+  kind: ErrorKind;
+  /** The provider's own code where there is one. */
+  code: string;
+  /** Plain English. Never contains keys, audio or what was said. */
+  message: string;
+  /** True when the session cannot go on. */
+  fatal: boolean;
+}
+
+export interface ProviderHealth {
+  ok: boolean;
+  detail: string;
+}
+
+/** What one billed call to a model used, in the provider's own numbers. */
+export interface ProviderUsage {
+  /** The key in `prices.json`. */
+  model: string;
+  /** Tokens. Audio, text and image are counted apart because they are priced apart. */
+  input: { text: number; audio: number; image: number; cached_text: number; cached_audio: number };
+  output: { text: number; audio: number };
+  /** For speech-to-text priced by time. */
+  audio_seconds?: number;
+  /** For text-to-speech priced by length. */
+  characters?: number;
+  /** When the provider reports the money itself, it wins over the price table. */
+  reported_cost_usd?: number;
+  /** True when the provider gave no numbers, for example after a cancelled reply. */
+  estimated?: boolean;
+}
+
+export type TurnDetection = "client" | "provider";
+
+export interface VoiceSessionOptions {
+  /** Character prompt and context. */
+  instructions: string;
+  /** The provider's own voice id. */
+  voice: string;
+  tools: ToolDefinition[];
+  inputFormat: AudioFormat;
+  outputFormat: AudioFormat;
+  /** `client`: the app says when the user has finished. `provider`: the model decides. */
+  turnDetection: TurnDetection;
+  /** With `provider`: how much silence ends a turn, where the provider allows it to be set. */
+  silenceMs?: number;
+}
+
+export interface VoiceProvider {
+  id: string;
+  connect(options: VoiceSessionOptions): Promise<VoiceSession>;
+  health(): Promise<ProviderHealth>;
+}
+
+export interface VoiceSessionEvents {
+  /** The assistant's speech, in `outputFormat`. */
+  audio: [frame: Uint8Array];
+  /**
+   * `text` is the whole transcript of the current sentence or turn so far, not the newest piece.
+   * `final` is true once, when it will not change again.
+   */
+  "user-transcript": [text: string, final: boolean];
+  "assistant-transcript": [text: string, final: boolean];
+  /** Fired as soon as the arguments are complete, before the model's reply has ended. */
+  "tool-call": [call: ToolCall];
+  /** The assistant has finished and is not waiting for a tool result. Also after an interruption. */
+  "turn-end": [];
+  /** Once for every billed call to a model. A turn with a tool call has at least two. */
+  usage: [usage: ProviderUsage];
+  error: [error: ProviderError];
+  /** Added for the voice test: the model has stopped the reply that was cancelled. */
+  interrupted: [];
+  /** Added for the voice test: the provider ended the session. */
+  closed: [reason: string];
+}
+
+export interface VoiceSession {
+  sendAudio(frame: Uint8Array): void;
+  /** With `client` turn detection: the user has finished, answer now. */
+  commitUserTurn(): void;
+  /** Typed input inside a voice session. */
+  sendText(text: string): void;
+  sendToolResult(callId: string, result: ToolResult): void;
+  /** The user talked over the reply after hearing this much of it. */
+  cancelReply(heardMs: number): void;
+  updateContext(text: string): void;
+  close(): Promise<void>;
+  on<E extends keyof VoiceSessionEvents>(event: E, cb: (...args: VoiceSessionEvents[E]) => void): void;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Configuration files
+// ---------------------------------------------------------------------------------------------
+
+export type Character = "sterling" | "vesper";
+
+export interface VoiceChoice {
+  /** The provider's own id, exactly as it wants it. */
+  id: string;
+  /** The character it might suit. */
+  suits: Character | "either";
+  /** What the provider says about it, in a few words. */
+  note: string;
+}
+
+/** `candidates.json`: what is being tested (spec 6.3). */
+export interface Candidate {
+  /** `qwen-realtime`, `gemini-live`, `backup-chain` or `mock`. */
+  id: string;
+  /** A, B or C as in spec 6.3. */
+  letter: string;
+  name: string;
+  /** The model id sent to the provider, and the key in `prices.json`. */
+  model: string;
+  /** Environment variables that must be set on the relay. */
+  needs: string[];
+  voices: VoiceChoice[];
+  default_voice: Record<Character, string>;
+  /** Settings only this provider understands. */
+  options: Record<string, unknown>;
+}
+
+/** `prices.json`. Dollars per million tokens unless the name says otherwise. */
+export interface ModelPrice {
+  input_text?: number;
+  input_audio?: number;
+  input_image?: number;
+  cached_text?: number;
+  cached_audio?: number;
+  output_text?: number;
+  output_audio?: number;
+  per_audio_second?: number;
+  per_million_characters?: number;
+  source: string;
+  checked: string;
+  /** Free text, for example a price change that is already announced. */
+  note?: string;
+}
+export interface PriceTable {
+  usd_inr: { rate: number; date: string; source: string };
+  models: Record<string, ModelPrice>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Page <-> relay, over one WebSocket at /lab
+//
+// JSON text messages carry control. Binary messages carry raw audio with no header:
+// page to relay in INPUT_FORMAT, relay to page in OUTPUT_FORMAT.
+// ---------------------------------------------------------------------------------------------
+
+export interface OpenMessage {
+  type: "open";
+  candidate: string;
+  character: Character;
+  voice: string;
+  turns: TurnDetection;
+  silence_ms: number;
+  /** How the assistant addresses the user. Empty for none. */
+  address: string;
+  /** With a test id, the pretend actions give that command's prepared answers. */
+  test_id?: string;
+}
+export type ClientMessage =
+  | OpenMessage
+  /** The user has started a turn. Audio frames follow. */
+  | { type: "speech.start" }
+  /** The user has finished. Only with `client` turn detection. */
+  | { type: "speech.end" }
+  /** The user talked over the assistant. The page has already stopped its own playback. */
+  | { type: "interrupt"; heard_ms: number }
+  | { type: "text"; text: string }
+  | { type: "close" };
+
+export type RelayMessage =
+  | { type: "ready"; candidate: string; model: string; voice: string; connect_ms: number }
+  | { type: "caption"; who: "user" | "assistant"; text: string; final: boolean }
+  /** Sent the moment the relay has the call, so the page can time it. */
+  | { type: "tool.call"; call_id: string; action: string; args: Record<string, unknown> }
+  | { type: "tool.result"; call_id: string; action: string; result: ActionResult; took_ms: number }
+  | { type: "usage"; usage: ProviderUsage; cost_usd: number }
+  | { type: "interrupted" }
+  | { type: "turn.end" }
+  | { type: "error"; error: ProviderError }
+  | { type: "closed"; reason: string };
+
+// ---------------------------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * All times are in milliseconds on the clock of the machine running the page or the batch runner.
+ * "Last sound" is when the user really stopped speaking. "End" is when the app decided so and told
+ * the model. Both are kept because the spec does not say which one its targets start from.
+ */
+export interface TurnTimings {
+  /** Last sound to end: the silence wait. 0 for push-to-talk. */
+  silence_wait_ms: number | null;
+  /** Last sound to the first assistant audio at the PC. */
+  reply_ms: number | null;
+  /** End to the first assistant audio: network and model only. */
+  reply_after_end_ms: number | null;
+  /** Last sound to the first tool call at the PC. */
+  tool_call_ms: number | null;
+  tool_call_after_end_ms: number | null;
+  /** The user talks over the assistant, to the last assistant audio that still arrived. */
+  model_stop_ms: number | null;
+  /** The user talks over the assistant, to silence from the speakers. Live talk only. */
+  playback_stop_ms: number | null;
+}
+
+export interface MadeCall {
+  action: string;
+  args: Record<string, unknown>;
+  /** Last sound to this call. */
+  at_ms: number;
+  result_code: string;
+}
+
+export interface Verdict {
+  pass: boolean;
+  /** Short reasons, empty when it passed. */
+  reasons: string[];
+  /** Chit-chat that called a tool. */
+  false_action: boolean;
+  /** The words need a person to judge them, for example whether a refusal was polite and true. */
+  needs_ear: boolean;
+}
+
+export interface TurnRecord {
+  /** The command id, or the line number of a scripted session. */
+  test_id: string;
+  attempt: number;
+  /** What the model understood. */
+  heard: string;
+  /** What the assistant said. */
+  said: string;
+  calls: MadeCall[];
+  timings: TurnTimings;
+  user_seconds: number;
+  assistant_seconds: number;
+  usage: ProviderUsage[];
+  cost_usd: number;
+  connect_ms: number | null;
+  errors: ProviderError[];
+  verdict: Verdict | null;
+}
+
+export type RunKind = "commands" | "cost" | "soak" | "talk";
+export type RecordingSet = "clean" | "noise";
+
+export interface RunFile {
+  version: 1;
+  id: string;
+  kind: RunKind;
+  /** For cost runs: `commands`, `chat` or `long` (the three scripted sessions of spec 6.5). */
+  script?: string;
+  candidate: string;
+  model: string;
+  voice: string;
+  character: Character;
+  turns: TurnDetection;
+  /** `hands-free` waits for silence; `push-to-talk` ends the turn at the last sound. */
+  mode: "hands-free" | "push-to-talk";
+  silence_ms: number;
+  recordings: RecordingSet | "synthetic" | "live";
+  /** Where the clock was: on the owner's PC, on the server, or an automatic test. */
+  measured_from: "pc" | "server" | "test";
+  started_at: string;
+  ended_at: string;
+  records: TurnRecord[];
+}
+
+/** One rating by the owner, 1 to 5 (spec 6.5). */
+export interface Rating {
+  at: string;
+  candidate: string;
+  voice: string;
+  character: Character;
+  /** `understanding` and `natural` together make the Hinglish score. `voice` rates the voice itself. */
+  question: "understanding" | "natural" | "voice";
+  score: 1 | 2 | 3 | 4 | 5;
+  note: string;
+}
+
+/** Kept beside each recording as `<id>.json`. */
+export interface RecordingLabel {
+  id: string;
+  duration_ms: number;
+  speech_start_ms: number;
+  speech_end_ms: number;
+  /** Loudest sample and background level, in decibels below full scale. */
+  peak_db: number;
+  noise_db: number;
+  recorded_at: string;
+  labelled_by: "level" | "silero";
+}

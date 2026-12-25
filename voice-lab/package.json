@@ -9,7 +9,8 @@
   },
   "scripts": {
     "check:content": "node src/content/check.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@google/genai": "3.12.0",
