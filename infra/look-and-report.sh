@@ -183,17 +183,6 @@ firewall_part() {
   line "Note" "the hosting company may have a firewall of its own, which cannot be seen from here"
 }
 
-tunnel_state() {
-  local rules
-  if as_root && rules=$(sshd -T 2>/dev/null); then
-    if printf '%s\n' "$rules" | grep -qE '^(allowtcpforwarding (no|remote)|disableforwarding yes)$'; then echo "forbidden by the ssh settings"; else echo "allowed"; fi
-  elif cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | grep -qiE '^\s*(AllowTcpForwarding\s+(no|remote)|DisableForwarding\s+yes)'; then
-    echo "forbidden by the ssh settings"
-  else
-    echo "not forbidden in the settings this user may read"
-  fi
-}
-
 lab_part() {
   title "FOR THE VOICE TEST"
   line "Docker" "$DOCKER"
@@ -202,7 +191,6 @@ lab_part() {
   local room=/var/lib/docker
   [ -d "$room" ] || room=/
   line "Disk" "$(df -k --output=avail "$room" 2>/dev/null | awk 'NR == 2 { print ($1 >= 3145728 ? "enough" : "less than 3 GB free") }')"
-  line "SSH tunnel" "$(tunnel_state)"
 }
 
 report() {

@@ -137,7 +137,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
     ["GET", /^\/api\/health$/, (_, response) => sendJson(response, 200, { ok: true })],
     ["POST", /^\/api\/login$/, async (request, response) => {
       const body = (await readJson(request, LIMIT.login)) as { password?: unknown } | null;
-      done(response, { "set-cookie": guard.login(body?.password) });
+      done(response, { "set-cookie": guard.login(body?.password, request) });
     }],
   ];
   // Recordings carry the id of their command, which never holds a dot. So a name with its ending cannot be mistaken for one.
@@ -230,7 +230,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
   const server = createServer(async (request, response) => {
     try {
       if (!guard.hostAllowed(request)) {
-        throw new HttpError(403, "The voice lab does not answer to this address. Open it as http://localhost, or add the name to LAB_ALLOWED_HOSTS.");
+        throw new HttpError(403, "The voice lab does not answer to this address. Open the one from step 5 of the guide, or add the name to LAB_ALLOWED_HOSTS.");
       }
       for (const [name, value] of Object.entries(headersFor(request.headers.host!))) response.setHeader(name, value);
       const reads = request.method === "GET" || request.method === "HEAD";

@@ -64,13 +64,13 @@ const session = { instructions: "You are Sterling.", voice: "gemini:Charon", too
 
 /** Connects to a stand-in. Whatever a request did wrong fails the test at its end. */
 async function open(
-  t: TestContext, script: Script, more: { voice?: string; env?: Env; silentMs?: number; settleMs?: number; candidate?: Candidate } = {},
+  t: TestContext, script: Script, more: { voice?: string; context?: string; env?: Env; silentMs?: number; settleMs?: number; candidate?: Candidate } = {},
 ): Promise<{ server: OpenRouterStandIn; voice: VoiceSession; log: Log }> {
   const server = await startOpenRouter(script);
   const provider = createChainProvider(more.candidate ?? candidate, settings(server, more.env), {
     connectMs: 3000, silentMs: more.silentMs ?? 4000, againMs: 10, limitMs: more.settleMs ?? 3000,
   });
-  const voice = await provider.connect({ ...session, voice: more.voice ?? session.voice });
+  const voice = await provider.connect({ ...session, voice: more.voice ?? session.voice, ...(more.context ? { context: more.context } : {}) });
   t.after(async () => {
     await voice.close();
     await server.close();
@@ -90,7 +90,7 @@ function sayAndCommit(voice: VoiceSession): void {
   voice.commitUserTurn();
 }
 const joined = (...parts: Int16Array[]): Int16Array => Int16Array.from(parts.flatMap((p) => [...p]));
-const talk = (messages: Message[]): (string | null)[][] => messages.slice(1).map((m) => [m.role, m.content]);
+const talk = (messages: Message[]): (string | null)[][] => messages.filter((m) => m.role !== "system").map((m) => [m.role, m.content]);
 const finals = (log: Log): string[] => log.of("assistant-transcript").filter(([, final]) => final).map(([text]) => text);
 const priced = (usage: ProviderUsage): number => costUsd(usage, prices);
 
@@ -218,18 +218,25 @@ test("speech runs two sentences at a time and hands them on in order", async (t)
   assert.equal(server.mostSpeaking(), 2);
 });
 
-test("the conversation is remembered, and news about the PC joins the one system message", async (t) => {
-  const { server, voice, log } = await open(t, { think: [answered(["It is four o'clock."]), answered(["Yes, sir."])] });
-  voice.sendText("What time is it?");
-  await log.until("turn-end");
-  voice.updateContext("The app in front is now Excel.");
-  voice.sendText("Is that right?");
-  await log.until("turn-end", 2);
-  assert.equal(server.of("hear").length, 0);
-  const { messages } = server.of("think")[1]!.body;
-  assert.match(messages[0].content, /You are Sterling\.[^]*The app in front is now Excel\.$/);
-  assert.deepEqual(talk(messages), [["user", "What time is it?"], ["assistant", "It is four o'clock."], ["user", "Is that right?"]]);
-  assert.deepEqual(finals(log), ["It is four o'clock.", "Yes, sir."]);
+test("the conversation is remembered, and whatever changes stays out of the first message", async (t) => {
+  for (const context of ["It is 16:00.", undefined]) {
+    const { server, voice, log } = await open(t, { think: [answered(["It is four o'clock."]), answered(["Yes, sir."])] }, context ? { context } : {});
+    voice.sendText("What time is it?");
+    await log.until("turn-end");
+    voice.updateContext("The app in front is now Excel.");
+    voice.updateContext("The PC is offline.");
+    voice.sendText("Is that right?");
+    await log.until("turn-end", 2);
+    assert.equal(server.of("hear").length, 0);
+    // The model reads the first message and then the actions. Its host remembers both only as long as neither changes.
+    const [before, after] = server.of("think").map((c) => (c.body.messages as Message[]).filter((m) => m.role === "system").map((m) => m.content));
+    const [first] = before!;
+    assert.match(first!, /^You are Sterling\.[^]*reads aloud exactly what you write/);
+    const news = "The app in front is now Excel.\n\nThe PC is offline.";
+    assert.deepEqual([before, after], context ? [[first, context], [first, `${context}\n\n${news}`]] : [[first], [first, news]]);
+    assert.deepEqual(talk(server.of("think")[1]!.body.messages), [["user", "What time is it?"], ["assistant", "It is four o'clock."], ["user", "Is that right?"]]);
+    assert.deepEqual(finals(log), ["It is four o'clock.", "Yes, sir."]);
+  }
 });
 
 // -- Interruptions ------------------------------------------------------------------------------

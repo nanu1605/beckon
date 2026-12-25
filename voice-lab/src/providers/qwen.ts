@@ -8,6 +8,7 @@
 import WebSocket from "ws";
 import { fromBase64, toBase64 } from "../audio/pcm.ts";
 import type { Env } from "../config.ts";
+import { wholePrompt } from "../contract.ts";
 import type {
   Candidate, ProviderError, ProviderHealth, ProviderUsage, ToolCall, ToolResult, VoiceProvider, VoiceSession,
   VoiceSessionEvents, VoiceSessionOptions,
@@ -279,11 +280,11 @@ class QwenSession extends SessionEmitter implements VoiceSession {
   constructor(candidate: Candidate, options: VoiceSessionOptions, route: Route) {
     super();
     this.#candidate = candidate;
-    this.#options = options;
+    this.#instructions = wholePrompt(options);
+    this.#options = { ...options, instructions: this.#instructions };
     this.#route = route;
     this.#byClient = options.turnDetection === "client";
-    this.#instructions = options.instructions;
-    this.#context = { text: PROVIDER_PROMPT_TOKENS + textTokens(options.instructions + JSON.stringify(options.tools)), audio: 0 };
+    this.#context = { text: PROVIDER_PROMPT_TOKENS + textTokens(this.#instructions + JSON.stringify(options.tools)), audio: 0 };
   }
 
   /** Resolves when the model can take sound. */

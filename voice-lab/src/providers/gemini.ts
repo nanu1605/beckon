@@ -18,6 +18,7 @@ import {
 import { WebSocket, type ClientOptions } from "ws";
 import { fromBase64, toBase64 } from "../audio/pcm.ts";
 import { need, type Env } from "../config.ts";
+import { wholePrompt } from "../contract.ts";
 import type {
   AudioFormat, Candidate, ErrorKind, ProviderError, ProviderHealth, ProviderUsage, ToolResult, VoiceProvider, VoiceSession,
   VoiceSessionEvents, VoiceSessionOptions,
@@ -142,7 +143,7 @@ function setup(options: VoiceSessionOptions): LiveConnectConfig {
     responseModalities: [Modality.AUDIO],
     // Without a language, the voices that can speak in any accent speak American English.
     speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice } }, languageCode: "en-GB" },
-    systemInstruction: { parts: [{ text: `${options.instructions}\n\n${ACCENT}` }] },
+    systemInstruction: { parts: [{ text: `${wholePrompt(options)}\n\n${ACCENT}` }] },
     ...(functionDeclarations.length > 0 ? { tools: [{ functionDeclarations }] } : {}),
     ...(detection ? { realtimeInputConfig: { automaticActivityDetection: detection } } : {}),
     inputAudioTranscription: {},
@@ -216,7 +217,7 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
     this.#input = options.inputFormat;
     this.#output = options.outputFormat;
     this.#manual = options.turnDetection === "client";
-    this.#promptTokens = Math.ceil((options.instructions.length + JSON.stringify(options.tools).length) / 4);
+    this.#promptTokens = Math.ceil((wholePrompt(options).length + JSON.stringify(options.tools).length) / 4);
   }
 
   // -- From the app ---------------------------------------------------------------------------

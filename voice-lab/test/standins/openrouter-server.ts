@@ -123,14 +123,14 @@ export interface Message {
   reasoning_details?: unknown[];
 }
 
-/** One system message at the top; every tool call answered straight after it was made; then the next word is ours. */
+/** One or two system messages at the top; every tool call answered straight after it was made; then the next word is ours. */
 function checkOrder(messages: Message[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
   let owed: string[] = [];
   messages.forEach((m, i) => {
     const at = `messages[${i}]`;
-    if ((m.role === "system") !== (i === 0)) problems.push(`${at}: there must be one system message, at the top`);
+    if (m.role === "system" ? i > 1 : i === 0) problems.push(`${at}: a system message must be at the top, and there may be two`);
     if (m.role === "tool") {
       if (!owed.includes(m.tool_call_id!)) problems.push(`${at} answers a call that was not made just before`);
       owed = owed.filter((id) => id !== m.tool_call_id);

@@ -16,6 +16,7 @@ import type {
   Candidate, ClientMessage, ClipInfo, OpenMessage, PriceTable, Rating, RecordingInfo, RecordingLabel, RelayMessage, RunFile,
   RunInfo, SetupReply, ToolResult, VoiceProvider, VoiceSession, VoiceSessionEvents, VoiceSessionOptions,
 } from "../src/contract.ts";
+import { wholePrompt } from "../src/contract.ts";
 import { noUsage, SessionEmitter } from "../src/providers/emitter.ts";
 import { createMockProvider } from "../src/providers/mock.ts";
 import { createRelay, type RelayOptions } from "../src/relay/server.ts";
@@ -283,12 +284,12 @@ test("everything but health and login needs the login", async () => {
 });
 
 test("another website in the same browser gets nowhere", async () => {
-  const at = await lab({ env: { LAB_ALLOWED_HOSTS: "lab.example, other.example" } });
+  const at = await lab({ env: { LAB_ALLOWED_HOSTS: "lab.example, other.example, .tunnel.example" } });
   const here = `localhost:${at.port}`;
   const rating: Rating = { at: "2026-12-25T05:00:00Z", candidate: "mock", voice: "tone-low", character: "sterling", question: "voice", score: 4, note: "" };
   const post = async (headers: Headers): Promise<number> => (await at.ask("POST", "/api/ratings", rating, headers)).status;
 
-  for (const host of [here, `127.0.0.1:${at.port}`, "lab.example", "OTHER.example:443"]) {
+  for (const host of [here, `127.0.0.1:${at.port}`, "lab.example", "OTHER.example:443", "four-random-words-here.tunnel.example"]) {
     assert.equal(await post({ host, origin: `http://${host}` }), 201, host);
     assert.equal(await knock(at, { cookie: at.cookie, host, origin: `http://${host}` }), 101, host);
   }
@@ -301,13 +302,32 @@ test("another website in the same browser gets nowhere", async () => {
   }
   assert.equal(await post({ host: here, "sec-fetch-site": "cross-site" }), 403);
   // A website that has pointed its own name at this computer.
-  for (const host of ["evil.example", `evil.example:${at.port}`, "localhost.evil.example", "localhost@evil.example", "[::1]"]) {
+  for (const host of ["evil.example", `evil.example:${at.port}`, "localhost.evil.example", "localhost@evil.example", "[::1]", "tunnel.example", ".tunnel.example", "eviltunnel.example", "a.tunnel.example.evil.example"]) {
     for (const path of ["/", "/api/health", "/api/ratings"]) assert.equal((await at.ask("GET", path, undefined, { host })).status, 403, host);
     assert.equal(await knock(at, { cookie: at.cookie, host, origin: `http://${host}` }), 403, host);
   }
   // Its guesses do not count, or it could lock the owner out.
   for (let i = 0; i < 6; i++) assert.equal((await at.ask("POST", "/api/login", { password: "x" }, { host: here, origin: "https://evil.example" })).status, 403);
   assert.equal((await at.ask("POST", "/api/login", { password: PASSWORD })).status, 204);
+});
+
+test("a login that was given over https never goes out over http", async () => {
+  const at = await lab({}, false);
+  const cookie = async (headers: Headers): Promise<string> => (await at.ask("POST", "/api/login", { password: PASSWORD }, headers)).headers["set-cookie"]![0]!;
+  assert.match(await cookie({ "x-forwarded-proto": "https" }), /; HttpOnly; SameSite=Strict; .*; Secure$/);
+  assert.doesNotMatch(await cookie({}), /Secure/);
+});
+
+test("a connection on which nothing is said gets a sign of life twice a minute", async (t) => {
+  const at = await lab();
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { page: it } = await talk(at);
+  let signs = 0;
+  it.socket.on("ping", () => signs++);
+  for (const seen of [1, 2, 3]) {
+    t.mock.timers.tick(30_000);
+    await it.until("a sign of life", () => signs === seen);
+  }
 });
 
 // -- The page and the files -------------------------------------------------------------------
@@ -556,16 +576,16 @@ test("a test happens at the moment of commands.yaml, live talk happens now", asy
   // 25 December, 23:40 in London is already the 26th in India.
   const at = await lab({ now: () => Date.UTC(2026, 11, 25, 23, 40) });
   const { voice: inTest } = await talk(at, { test_id: "open-budget", address: "" });
-  assert.match(inTest.options.instructions, /Friday, 2026-12-25, 10:24, Asia\/Kolkata\. City for weather: Indore/);
-  assert.match(inTest.options.instructions, /summary\): The user was just talking about invoices\./);
+  assert.match(inTest.options.context!, /Friday, 2026-12-25, 10:24, Asia\/Kolkata\. City for weather: Indore/);
+  assert.match(inTest.options.context!, /summary\): The user was just talking about invoices\./);
   const { voice: live } = await talk(at, { character: "vesper", turns: "provider", silence_ms: 450 });
-  const text = live.options.instructions;
+  const text = wholePrompt(live.options);
   assert.match(text, /Saturday, 2026-12-26, 05:10, Asia\/Kolkata/);
   assert.match(text, /summary\): \(nothing yet\)/);
   for (const part of ["CHARACTER: VESPER", 'Address the user as "sir"', 'The PC "Office-PC" is online', "Plan: Standard. Voice minutes left today: 14", "Humour level: Light", "use Roman letters"]) {
     assert.ok(text.includes(part), part);
   }
-  const { instructions: _, ...rest } = live.options;
+  const { instructions: _, context: __, ...rest } = live.options;
   assert.deepEqual(rest.tools.map((t) => t.name), ["app_open", "files_find", "files_open"]);
   assert.deepEqual([rest.voice, rest.turnDetection, rest.silenceMs, rest.inputFormat.sampleRate, rest.outputFormat.sampleRate], ["tone-low", "provider", 450, 16_000, 24_000]);
   assert.equal(inTest.options.silenceMs, undefined);

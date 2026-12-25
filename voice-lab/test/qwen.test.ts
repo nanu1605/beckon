@@ -142,6 +142,8 @@ test("the session is set up as the documentation asks", limit, async (t) => {
     turn_detection: null,
     tools: [{ type: "function", function: settings.tools[0] }],
   });
+  const { server: told } = await talk(t, { context: "It is 16:00." });
+  assert.equal(told.got[0]!.session!["instructions"], "You are Sterling.\n\nIt is 16:00.");
   for (const [asked, sent] of [[600, 600], [50, 200], [9_000, 6_000]] as const) {
     const { server } = await talk(t, { turnDetection: "provider", silenceMs: asked });
     assert.deepEqual(server.got[0]!.session!["turn_detection"], { type: "server_vad", silence_duration_ms: sent });

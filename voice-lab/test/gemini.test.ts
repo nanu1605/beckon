@@ -88,7 +88,7 @@ interface Setting extends Behaviour {
 
 const connect = (standIn: GeminiStandIn, turns: TurnDetection = "client", options: Record<string, unknown> = {}): Promise<VoiceSession> =>
   createGeminiProvider(candidate({ address: standIn.address, ...options }), { GEMINI_API_KEY: KEY }).connect({
-    instructions: "You are Sterling.", voice: "Charon", tools: TOOLS, inputFormat: INPUT_FORMAT, outputFormat: OUTPUT_FORMAT, turnDetection: turns,
+    instructions: "You are Sterling.", context: "It is 16:00.", voice: "Charon", tools: TOOLS, inputFormat: INPUT_FORMAT, outputFormat: OUTPUT_FORMAT, turnDetection: turns,
     ...(turns === "provider" ? { silenceMs: 600 } : {}),
   });
 
@@ -160,7 +160,7 @@ test("the stand-in is as strict as the reference: wrong fields, wrong places and
 test("the setup is what Google's pages ask for", async (t) => {
   const setup = (await lab(t)).line.setup!;
   assert.deepEqual(setup.generationConfig.speechConfig, { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } }, languageCode: "en-GB" });
-  assert.match(setup.systemInstruction.parts[0]!.text, /^You are Sterling\.\n\n.*British accent.*Hindi/);
+  assert.match(setup.systemInstruction.parts[0]!.text, /^You are Sterling\.\n\nIt is 16:00\.\n\n.*British accent.*Hindi/);
   assert.deepEqual(setup.realtimeInputConfig, { automaticActivityDetection: { disabled: true } });
   assert.deepEqual([setup.inputAudioTranscription, setup.outputAudioTranscription], [{}, {}]);
   assert.deepEqual(setup.contextWindowCompression, { slidingWindow: {} }, "without this a session ends after 15 minutes");

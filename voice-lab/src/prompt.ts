@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { PROMPTS_DIR } from "./content/load.ts";
-import type { Character } from "./contract.ts";
+import type { Character, VoiceSessionOptions } from "./contract.ts";
 
 /** Everything the server fills into the prompts of Appendix A. */
 export interface PromptInput {
@@ -28,16 +28,12 @@ export interface PromptInput {
 const NAMES: Record<Character, string> = { sterling: "Sterling", vesper: "Vesper" };
 const read = (name: string): string => readFileSync(`${PROMPTS_DIR}${name}.txt`, "utf8").trimEnd();
 
-/** Shared rules, then the character, then the live context (Appendix A). */
-export function buildInstructions(input: PromptInput): string {
+/** Shared rules, then the character, then the live context (Appendix A). The context is apart, because the actions may come in between. */
+export function buildPrompt(input: PromptInput): Required<Pick<VoiceSessionOptions, "instructions" | "context">> {
   // The examples come in both scripts, and the model may see only the one it has to write.
   const unused = input.hindi_script === "Devanagari" ? "Roman letters" : "Devanagari";
   const character = read(input.character).split("\n").filter((line) => !line.startsWith(`- Hinglish in ${unused}:`)).join("\n");
-  let text = [read("shared-rules"), character.replace(`- Hinglish in ${input.hindi_script}:`, "- Hinglish:"), read("live-context")].join("\n\n");
-  if (input.address === "") {
-    // Keep the rule that names the setting, and drop the word from the example lines.
-    text = text.replaceAll('"{address}"', '""').replaceAll(", {address}", "").replaceAll(" {address}", "");
-  }
+  const rules = [read("shared-rules"), character.replace(`- Hinglish in ${input.hindi_script}:`, "- Hinglish:")].join("\n\n");
   const values: Record<string, string> = {
     character_name: NAMES[input.character],
     address: input.address,
@@ -58,9 +54,14 @@ export function buildInstructions(input: PromptInput): string {
     summary: input.summary || "(nothing yet)",
     task_line: input.task || "none",
   };
-  return text.replace(/\{([a-z_]+)\}/g, (_, name: string) => {
-    const value = values[name];
-    if (value === undefined) throw new Error(`The prompt uses {${name}}, which nothing fills in.`);
-    return value;
-  });
+  const fill = (text: string): string => {
+    // With no form of address, keep the rule that names the setting, and drop the word from the example lines.
+    const lines = input.address === "" ? text.replaceAll('"{address}"', '""').replaceAll(", {address}", "").replaceAll(" {address}", "") : text;
+    return lines.replace(/\{([a-z_]+)\}/g, (_, name: string) => {
+      const value = values[name];
+      if (value === undefined) throw new Error(`The prompt uses {${name}}, which nothing fills in.`);
+      return value;
+    });
+  };
+  return { instructions: fill(rules), context: fill(read("live-context")) };
 }

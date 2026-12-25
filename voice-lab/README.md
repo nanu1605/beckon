@@ -6,13 +6,13 @@ Nothing really happens on your PC. When a voice says "Chrome is open", the lab h
 
 **Most of it is done.** All three models have been measured from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) speak for C, the backup chain. What is missing is how quick it is and how it feels on your own PC. That is what this guide is for.
 
-This time the lab runs on your own server in Mumbai, so that the delays are real. You start it there in step 4. Only you can reach it, and it is removed again at the end.
+This time the lab runs on your own server in Mumbai, so that the delays are real. You start it there in step 4. Nobody gets in without your password, and it is removed again at the end.
 
 **It takes** about two hours: half an hour to start it, an hour to test, and half an hour in which it works alone.
 
 **It costs** less than ₹100, out of the money that you have already paid in. The server costs nothing extra.
 
-**You need:** a Windows PC with a microphone, Chrome or Edge, and the address and login of your server.
+**You need:** a Windows PC with a microphone, Chrome or Edge, and the login of your server.
 
 **The steps**
 
@@ -20,7 +20,7 @@ This time the lab runs on your own server in Mumbai, so that the delays are real
 2. [Save your recordings](#2-save-your-recordings)
 3. [Look at the server](#3-look-at-the-server)
 4. [Start the lab](#4-start-the-lab)
-5. [Open the tunnel](#5-open-the-tunnel)
+5. [Give the page an address](#5-give-the-page-an-address)
 6. [Open the page](#6-open-the-page)
 7. [Run the test](#7-run-the-test)
 8. [Save a backup](#8-save-a-backup)
@@ -49,13 +49,7 @@ I send you the file `beckon-recordings-checked.zip` in the chat. Save it on your
 
 Other programs already run on your server, so we look before we touch anything.
 
-Open PowerShell on your PC: press the Windows key, type `powershell` and press Enter. Log in to the server. Put your own user name and address in the place of the two words in capitals:
-
-```
-ssh YOUR-USER@YOUR-SERVER
-```
-
-The first time, it asks whether you trust this server. Type `yes`. Then type the password of the server. Nothing appears while you type it, which is normal. The line then starts with your user name on the server, and everything you type in this window happens there.
+Log in to the server the way you always do. Everything that you type in that window happens on the server.
 
 Fetch the lab:
 
@@ -77,10 +71,16 @@ Mark the whole report with the mouse, copy it with a right click, and paste it t
 
 ## 4. Start the lab
 
-If you have closed the window in the meantime, log in to the server again as in step 3. Go into the folder of the lab:
+If you have closed the window in the meantime, log in to the server again. Go into the folder of the lab:
 
 ```
 cd ~/beckon/voice-lab
+```
+
+Fetch the newest version, because the lab may have changed since step 3:
+
+```
+git pull
 ```
 
 Make your own settings file from the example:
@@ -115,37 +115,40 @@ sudo docker compose up --build --wait --wait-timeout 90
 
 The first time takes a few minutes and prints a lot. It is ready when the last line ends with `Healthy`.
 
-It now runs until you remove it, also after the server restarts. To change a key later, open the file again and repeat this last command.
+It now runs until you remove it, also after the server restarts. To change a key later, open the file again and repeat this last command. When I tell you that there is a newer version, type `git pull` and then this last command.
 
-When I tell you that there is a newer version, fetch it first and then repeat the last command too:
+## 5. Give the page an address
 
-```
-git pull
-```
-
-## 5. Open the tunnel
-
-The lab is not open to the internet. Your PC reaches it through a tunnel inside your ssh login.
-
-Open a **second** PowerShell window on your PC. Put in your user name and address again:
+The lab runs now, but nobody can reach it from outside, not even you. This gives its page a temporary address on the internet:
 
 ```
-ssh -N -o ServerAliveInterval=30 -L 8787:127.0.0.1:8787 YOUR-USER@YOUR-SERVER
+sudo docker compose up --wait --wait-timeout 90 address
 ```
 
-Type the password of the server. After that nothing more appears, and you cannot type a new command. That is right: the tunnel is open for as long as this window is.
+It is ready when the last lines end with `Healthy`. Now let the lab show you the address:
 
-You need the tunnel every time you use the lab. The first window can be closed.
+```
+sudo docker compose logs address | grep -oE 'https://[a-z0-9]+-[a-z0-9-]+\.trycloudflare\.com' | tail -1
+```
+
+It looks like `https://four-random-words-here.trycloudflare.com`. This is what you should know about it:
+
+- It comes from Cloudflare, free of charge, and is meant for tests like this one. No port of your server is opened, and none of your websites, domains or accounts is touched.
+- Nobody can guess it. Whoever knew it would still need your password, and after five wrong ones the lab waits a minute. Do not pass it on.
+- What you say goes through Cloudflare on its way to your server.
+- It stays the same until the server restarts. Then there is a new one, and the second command shows it.
+
+When you stop for the day, you can switch it off. The lab and your results stay. To go on, start again with this step:
+
+```
+sudo docker compose rm --stop --force address
+```
 
 ## 6. Open the page
 
-Open this address in Chrome or Edge:
-
-<http://localhost:8787>
+Open the address from step 5 in Chrome or Edge on your PC. If the browser cannot find it, wait a minute and reload the page: a new address takes a moment to be known everywhere.
 
 Type the password that you made up in step 4 and press **Sign in**. Later, when the browser asks for the microphone, choose **Allow**.
-
-`localhost` means your own PC. The tunnel carries it on to the server.
 
 ## 7. Run the test
 
@@ -158,7 +161,7 @@ Plan about an hour. The lab keeps everything, so you can stop at any time and ca
 
 Then switch the fan or the music off again. With music on, C answers about half a second later, and the times of your talk would be wrong.
 
-**Try the lab without spending anything.** On the **Talk** tab, choose the voice model **Stand-in (no real voice, no cost)**. Press **Connect**, then **Start listening**, and say something. You hear a tone in place of a voice. That proves that the microphone, the tunnel and the lab all work. Then press **End the talk**. The lab asks for ratings now: press **Skip**, because there is nothing to rate here.
+**Try the lab without spending anything.** On the **Talk** tab, choose the voice model **Stand-in (no real voice, no cost)**. Press **Connect**, then **Start listening**, and say something. You hear a tone in place of a voice. That proves that the microphone, the connection and the lab all work. Then press **End the talk**. The lab asks for ratings now: press **Skip**, because there is nothing to rate here.
 
 **Talk to C for ten minutes.** Still on the **Talk** tab, choose **C. Backup chain through OpenRouter**. Talk to Sterling for about five minutes, in English, in Hindi and in both at once. Speak over him a few times. Press **Keep this reply** under the three best ones. Then press **End the talk** and give your ratings. After that, choose the character **Vesper** and do the same.
 
@@ -171,7 +174,7 @@ Then switch the fan or the music off again. With music on, C answers about half 
 
 Keep the page in front, or the test pauses. After each run the lab shows the replies that only a person can judge, about 20 after the first one. Listen to them and press **Yes** or **No** before you start the next run, because the next run clears the list. What you left out is still on the **Results** tab, but only as text.
 
-**Let the lab work alone.** Last, the lab talks to C for 30 minutes without a break, to count lost connections. This runs on the server, and you do not have to listen. Log in to it as in step 3 and start it:
+**Let the lab work alone.** Last, the lab talks to C for 30 minutes without a break, to count lost connections. This runs on the server, and you do not have to listen. Start it there:
 
 ```
 sudo docker compose -p beckon-voice-lab exec lab node src/cli/main.ts soak --candidate C
@@ -197,19 +200,19 @@ Save it in a private folder. It has your voice in it, so never put it on GitHub:
 
 ## 9. Remove everything
 
-Do this when the voice is chosen and the backup is safe on your PC. Log in to the server as in step 3 and go into the folder:
+Do this when the voice is chosen and the backup is safe on your PC. Log in to the server and go into the folder:
 
 ```
 cd ~/beckon/voice-lab
 ```
 
-Remove the lab with everything it stored:
+Remove the lab with everything it stored, and its address:
 
 ```
-sudo docker compose down --volumes --rmi all
+sudo docker compose --profile address down --volumes --rmi all
 ```
 
-Every line ends with `Removed`. Your recordings and results are now gone from the server.
+The lines end with `Removed`. Your recordings and results are now gone from the server, and the address leads nowhere.
 
 Remove the older versions that updates may have left behind:
 
@@ -237,7 +240,7 @@ Delete it, with your keys in it. Type this one exactly:
 rm -rf ~/beckon
 ```
 
-Last, switch off the two keys of this server, so that nobody can ever use them: delete the ones called `beckon server` at <https://openrouter.ai/keys> and at <https://aistudio.google.com/api-keys>. The keys of the test in the data centre are other ones. I tell you when to delete those. Close the window with the tunnel.
+Last, switch off the two keys of this server, so that nobody can ever use them: delete the ones called `beckon server` at <https://openrouter.ai/keys> and at <https://aistudio.google.com/api-keys>. The keys of the test in the data centre are other ones. I tell you when to delete those.
 
 Docker itself stays on the server. Beckon needs it again later.
 
@@ -245,24 +248,21 @@ Docker itself stays on the server. Beckon needs it again later.
 
 | You see | Do this |
 |---|---|
-| `ssh` is not recognized | Windows has it switched off. Press the Windows key, type `optional features`, open it and add **OpenSSH Client**. Then open PowerShell again. |
-| `Connection timed out` | The address is wrong, or the server is off. |
-| `Permission denied` after the password | The user name or the password is wrong. Nothing is broken. Try again. |
 | `git` or `docker` with `command not found` | That program is not on the server. Stop here and tell me. |
 | `no configuration file provided: not found` | You are not in the folder of the lab. Type `cd ~/beckon/voice-lab` and try again. |
 | `required variable LAB_PASSWORD is missing a value` | The settings file has no password yet. Go back to `nano .env` in step 4. |
 | The start does not end with `Healthy` | Ask the lab what is wrong, with the command below this table. |
-| `cannot listen to port: 8787` | A tunnel is already open in another window. Close that window and try again. If that does not help, restart your PC. |
-| The browser cannot open the page | The tunnel is closed. Repeat step 5, then reload the page. |
-| The page is open and says that the lab server does not answer | The tunnel is closed. Repeat step 5. Do not reload the page: press **Continue** or **Save it again**. |
-| A model cannot be chosen, and something is "not set on the server" | Its key is missing. Log in as in step 3, type `cd ~/beckon/voice-lab` and then `nano .env`. Do not copy the example again, because that would empty the file. Put the key in, save, and repeat the last command of step 4. |
+| The first command of step 5 does not end with `Healthy` | Type it once more. If it fails again, send me what this shows: `sudo docker compose -p beckon-voice-lab logs --tail 20 address` |
+| The browser cannot open the page | Wait a minute and reload it. If that does not help, let step 5 show you the address again: it may be a new one. |
+| The page is open and says that the lab server does not answer | Check the internet connection of your PC. Do not reload the page: press **Continue** or **Save it again**. |
+| A model cannot be chosen, and something is "not set on the server" | Its key is missing. On the server, type `cd ~/beckon/voice-lab` and then `nano .env`. Do not copy the example again, because that would empty the file. Put the key in, save, and repeat the last command of step 4. |
 | The OpenRouter balance is "so low that this turn had to wait" | Nothing is wrong. Its delay does not count. If you see it in more than 10 of the 100 sentences, tell me before you pay in more. |
 | A message says that credit or a limit is used up | Stop, and tell me before you pay in more. What was measured so far is saved. Qwen needs about $1 in the OpenRouter account just to start. |
 
 This shows the last lines the lab wrote. They never hold a key or anything you said, so you can send them to me:
 
 ```
-sudo docker compose -p beckon-voice-lab logs --tail 20
+sudo docker compose -p beckon-voice-lab logs --tail 20 lab
 ```
 
 ## Not needed now: the whole test of a model

@@ -9,7 +9,7 @@ import type {
   ToolCall, VoiceChoice, VoiceProvider, VoiceSession, VoiceSessionEvents,
 } from "../contract.ts";
 import { costUsd } from "../cost.ts";
-import { buildInstructions } from "../prompt.ts";
+import { buildPrompt } from "../prompt.ts";
 import { toolDefinitions } from "../tools.ts";
 import { PretendActions } from "./actions.ts";
 
@@ -36,6 +36,8 @@ const OPEN_WITHIN_MS = 10_000;
 const CONNECT_WITHIN_MS = 15_000;
 /** A forgotten tab must not go on spending money. */
 const IDLE_LIMIT_MS = 5 * MINUTE;
+/** What lies between the page and the relay may close a connection on which nothing has moved for a minute or two. */
+const SIGN_OF_LIFE_MS = MINUTE / 2;
 const SESSION_LIMIT_MS = 45 * MINUTE;
 /** A model that never stops calling actions would never stop costing money. */
 const MOST_CALLS = 20;
@@ -73,6 +75,7 @@ export class LabSession {
   readonly #socket: WebSocket;
   readonly #context: LabContext;
   readonly #watch: NodeJS.Timeout;
+  readonly #signs: NodeJS.Timeout;
   readonly #actionsUnderWay = new Set<NodeJS.Timeout>();
   /** When the page connected, and later when it asked for a model. */
   #startedAt: number;
@@ -96,6 +99,7 @@ export class LabSession {
     this.#actions = new PretendActions(context.catalogue, context.commands, undefined);
     this.#startedAt = context.now();
     this.#watch = setInterval(() => this.#checkLimits(), 250);
+    this.#signs = setInterval(() => socket.ping(), SIGN_OF_LIFE_MS);
     socket.on("message", (data, binary) => this.#receive(data as Buffer, binary));
     socket.on("close", () => this.end("page_left"));
     // The close that always follows does the work. Without a listener, a fault here would stop the relay.
@@ -108,6 +112,7 @@ export class LabSession {
     if (reason !== undefined) this.#send({ type: "closed", reason });
     this.#ended = true;
     clearInterval(this.#watch);
+    clearInterval(this.#signs);
     for (const timer of this.#actionsUnderWay) clearTimeout(timer);
     if (this.#voice) closeQuietly(this.#voice);
     this.#socket.close();
@@ -235,7 +240,7 @@ export class LabSession {
     const startedAt = performance.now();
     try {
       const voice = await createProvider(candidate, env, () => this.#command).connect({
-        instructions: instructionsFor(message, chosen, commands, command, new Date(now())),
+        ...promptFor(message, chosen, commands, command, new Date(now())),
         voice: message.voice,
         tools: toolDefinitions(catalogue),
         inputFormat: INPUT_FORMAT,
@@ -453,12 +458,12 @@ function asProviderError(error: unknown): ProviderError {
  * The full prompt a user would get, with an invented user and PC. A test happens at the fixed moment
  * of `commands.yaml`, so that "today" and "at four" have one right answer. Live talk happens now.
  */
-function instructionsFor(open: OpenMessage, voice: VoiceChoice, commands: CommandSet, command: TestCommand | undefined, now: Date): string {
+function promptFor(open: OpenMessage, voice: VoiceChoice, commands: CommandSet, command: TestCommand | undefined, now: Date): ReturnType<typeof buildPrompt> {
   const { time_zone, city } = commands.now;
   const [date = "", time = ""] = now.toLocaleString("sv-SE", { timeZone: time_zone, dateStyle: "short", timeStyle: "short" }).split(" ");
   const live = { date, time, weekday: now.toLocaleDateString("en-GB", { timeZone: time_zone, weekday: "long" }) };
   const moment = command ? commands.now : live;
-  return buildInstructions({
+  return buildPrompt({
     character: open.character,
     address: open.address.trim(),
     user_name: "Kiran",

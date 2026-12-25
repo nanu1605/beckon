@@ -4,8 +4,8 @@ import { decodeWav, encodeWav, fromBase64, levelDb, resample, toBase64, toBytes,
 import { findSpeech, VoiceStart } from "../src/audio/speech.ts";
 import { loadCandidates } from "../src/config.ts";
 import { costUsd, inrPerVoiceMinute } from "../src/cost.ts";
-import type { PriceTable } from "../src/contract.ts";
-import { buildInstructions, type PromptInput } from "../src/prompt.ts";
+import { wholePrompt, type PriceTable } from "../src/contract.ts";
+import { buildPrompt, type PromptInput } from "../src/prompt.ts";
 import { noUsage } from "../src/providers/emitter.ts";
 
 const tone = (hz: number, seconds: number, rate: number, volume = 0.5): Int16Array =>
@@ -72,20 +72,31 @@ const input: PromptInput = {
 
 test("the prompt is filled in completely", () => {
   for (const character of ["sterling", "vesper"] as const) {
-    const text = buildInstructions({ ...input, character });
+    const text = wholePrompt(buildPrompt({ ...input, character }));
     assert.doesNotMatch(text, /\{[a-z_]+\}/);
     assert.match(text, /On it, sir\./);
     assert.match(text, character === "sterling" ? /CHARACTER: STERLING/ : /CHARACTER: VESPER/);
   }
 });
 
+test("nothing that changes from one conversation to the next stands in the rules or in the character", () => {
+  const now = buildPrompt(input);
+  const later = buildPrompt({
+    ...input, date: "2026-12-26", time: "18:07", city: "Pune", pc_name: "Laptop", pc_online: false, foreground_app: "Excel", minutes_left: 2,
+    memory: ["Likes tea."], summary: "They spoke about invoices.", task: "Building a sheet",
+  });
+  assert.equal(later.instructions, now.instructions);
+  assert.match(now.context, /^CONTEXT\n[^]*2026-12-25, 10:24/);
+  for (const news of ["2026-12-26, 18:07", "Pune", '"Laptop" is offline', "front is Excel", "today: 2.", "Likes tea.", "about invoices.", "Building a sheet"]) assert.ok(later.context.includes(news), news);
+});
+
 test("the prompt shows Hindi in one script only, the one that the model has to write", () => {
   for (const character of ["sterling", "vesper"] as const) {
-    const roman = buildInstructions({ ...input, character });
+    const roman = wholePrompt(buildPrompt({ ...input, character }));
     assert.match(roman, /use Roman letters\./);
     assert.doesNotMatch(roman, /\p{Script=Devanagari}|Devanagari/u);
     assert.match(roman, /^- Hinglish: "[^"]*Chrome kh/m);
-    const own = buildInstructions({ ...input, character, hindi_script: "Devanagari" });
+    const own = wholePrompt(buildPrompt({ ...input, character, hindi_script: "Devanagari" }));
     assert.match(own, /use Devanagari\./);
     assert.doesNotMatch(own, /Roman|khol diya|khul gaya|aasman|tees par/);
     assert.match(own, /^- Hinglish: "[^"]*Chrome ख/m);
@@ -103,7 +114,7 @@ test("the usual voice of each character is in the model's list and suits the cha
 });
 
 test("with no form of address, no example uses one and no gap is left", () => {
-  const text = buildInstructions({ ...input, address: "" });
+  const text = wholePrompt(buildPrompt({ ...input, address: "" }));
   assert.match(text, /"On it\."/);
   assert.match(text, /"Certainly\. Chrome is open\."/);
   assert.match(text, /"Ji, Chrome khol diya\."/);

@@ -1,6 +1,7 @@
 /**
- * Who may talk to the relay. The page is opened as http://localhost through a tunnel, so every
- * website open in the same browser can reach this address too. Each check here is about them.
+ * Who may talk to the relay. The page has a temporary address on the internet, or is opened as
+ * http://localhost. The password keeps strangers out. The checks of names and origins are about other
+ * websites that are open in the same browser: they can reach both addresses, with the owner's login.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -20,6 +21,8 @@ const digest = (text: string): Buffer => createHash("sha256").update(text).diges
 export class Guard {
   readonly #password: Buffer;
   readonly #hosts: Set<string>;
+  /** Ends of names: ".example.com" stands for every name below it. */
+  readonly #ends: string[];
   readonly #now: () => number;
   /** The value of each login cookie, with the time it stops working. A restart forgets them all. */
   readonly #logins = new Map<string, number>();
@@ -28,14 +31,16 @@ export class Guard {
 
   constructor(password: string, extraHosts: string, now: () => number) {
     this.#password = digest(password);
-    this.#hosts = new Set(["localhost", "127.0.0.1", ...extraHosts.split(",").map(hostName).filter((name) => name !== null)]);
+    const extra = extraHosts.split(",").map(hostName).filter((name) => name !== null);
+    this.#ends = extra.filter((name) => name.startsWith("."));
+    this.#hosts = new Set(["localhost", "127.0.0.1", ...extra.filter((name) => !name.startsWith("."))]);
     this.#now = now;
   }
 
   /** A website can point its own name at this computer and so pass as the same origin. Its name still shows here. */
   hostAllowed(request: IncomingMessage): boolean {
     const name = hostName(request.headers.host);
-    return name !== null && this.#hosts.has(name);
+    return name !== null && (this.#hosts.has(name) || this.#ends.some((end) => name.endsWith(end) && !name.startsWith(".")));
   }
 
   /**
@@ -57,8 +62,8 @@ export class Guard {
     return this.#cookies(request).some((value) => (this.#logins.get(value) ?? 0) > this.#now());
   }
 
-  /** Returns the cookie to set. */
-  login(password: unknown): string {
+  /** Returns the cookie to set. One that was given over https never goes out over http. */
+  login(password: unknown, request: IncomingMessage): string {
     const now = this.#now();
     if (now < this.#lockedUntil) {
       const seconds = Math.ceil((this.#lockedUntil - now) / 1000);
@@ -75,7 +80,8 @@ export class Guard {
     this.#failures = 0;
     const value = randomBytes(32).toString("base64url");
     this.#logins.set(value, now + LOGIN_LASTS_S * 1000);
-    return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${LOGIN_LASTS_S}`;
+    const secure = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+    return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${LOGIN_LASTS_S}${secure}`;
   }
 
   /** Returns the cookie that clears the old one. */

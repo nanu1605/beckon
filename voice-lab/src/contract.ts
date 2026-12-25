@@ -77,8 +77,10 @@ export interface ProviderUsage {
 export type TurnDetection = "client" | "provider";
 
 export interface VoiceSessionOptions {
-  /** Character prompt and context. */
+  /** The rules and the character. */
   instructions: string;
+  /** What changes from one conversation to the next: the time, the PC, what is remembered. It comes after the instructions. */
+  context?: string;
   /** The provider's own voice id. */
   voice: string;
   tools: ToolDefinition[];
@@ -89,6 +91,10 @@ export interface VoiceSessionOptions {
   /** With `provider`: how much silence ends a turn, where the provider allows it to be set. */
   silenceMs?: number;
 }
+
+/** For a model that takes its instructions in one piece. */
+export const wholePrompt = ({ instructions, context }: Pick<VoiceSessionOptions, "instructions" | "context">): string =>
+  context ? `${instructions}\n\n${context}` : instructions;
 
 export interface VoiceProvider {
   id: string;

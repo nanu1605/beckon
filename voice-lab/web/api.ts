@@ -8,13 +8,15 @@ let askPassword: () => Promise<void> = () => Promise.reject(new Error("Sign in f
 /** How to ask for the password. The server forgets who signed in when it is restarted. */
 export const onSignedOut = (ask: () => Promise<void>): void => void (askPassword = ask);
 
+const GONE = "The lab server does not answer. Check your internet connection, then try again. When the lab has been started again, it has a new address (step 5 of the guide).";
+
 async function call(method: string, path: string, body?: BodyInit, type?: string): Promise<Response> {
   for (;;) {
     let reply: Response;
     try {
       reply = await fetch(`/api/${path}`, { method, ...(body === undefined ? {} : { body }), ...(type ? { headers: { "content-type": type } } : {}) });
     } catch {
-      throw new Error("The lab server does not answer. Look whether the window with the tunnel is still open (step 5 of the guide), then try again.");
+      throw new Error(GONE);
     }
     if (reply.ok) return reply;
     if (reply.status !== 401 || path === "login") throw new Error(await reason(reply));
@@ -25,7 +27,9 @@ async function call(method: string, path: string, body?: BodyInit, type?: string
 /** The server explains itself in plain words. */
 async function reason(reply: Response): Promise<string> {
   const said = (await reply.json().catch(() => null)) as { error?: unknown } | null;
-  return typeof said?.error === "string" ? said.error : `The lab server refused this (${reply.status}). Reload the page and try again.`;
+  if (typeof said?.error === "string") return said.error;
+  // What lies between answers for itself when it finds nobody there.
+  return reply.status >= 502 ? GONE : `The lab server refused this (${reply.status}). Reload the page and try again.`;
 }
 
 const get = async <T>(path: string): Promise<T> => (await call("GET", path)).json() as Promise<T>;

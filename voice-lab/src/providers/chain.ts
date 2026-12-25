@@ -221,6 +221,11 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   /** Tells OpenRouter which requests are one conversation. Which host gets them is settled by the order of `hosts`. */
   readonly #id = randomUUID();
   readonly #system: { role: "system"; content: string };
+  /**
+   * What changes from one conversation to the next. The model reads the actions right after the first message,
+   * and its host remembers everything up to the first word that is new. So this comes after both.
+   */
+  readonly #context: { role: "system"; content: string };
   readonly #callIds = new Set<string>();
   #messages: Message[];
   /** What has been said since the last turn was committed. */
@@ -244,7 +249,8 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     this.#silentMs = silentMs;
     this.#tools = options.tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } }));
     this.#system = { role: "system", content: `${options.instructions}\n\n${SPOKEN}${setup.speak.devanagari ? ` ${DEVANAGARI}` : ""}` };
-    this.#messages = [this.#system];
+    this.#context = { role: "system", content: options.context ?? "" };
+    this.#messages = this.#context.content ? [this.#system, this.#context] : [this.#system];
     this.#pauses = this.#newPauses();
   }
 
@@ -290,8 +296,8 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   }
 
   updateContext(text: string): void {
-    // Not a message of its own: some models accept only one from the system.
-    this.#system.content += `\n\n${text}`;
+    if (!this.#context.content) this.#messages.splice(1, 0, this.#context);
+    this.#context.content += this.#context.content ? `\n\n${text}` : text;
   }
 
   async close(): Promise<void> {
