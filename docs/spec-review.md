@@ -53,6 +53,10 @@ At the spec's own estimates it costs ₹465 to ₹2,190 a month at 10 minutes a 
 It has 10 voice minutes a day, but no number for complex tasks and no cost cap.
 *Suggestion:* 10 minutes, 2 complex tasks and 50 typed messages a day, no hard tasks, and about ₹75 for the whole trial.
 
+**19. If the backup chain becomes the main voice, nothing takes over from it (3.3, 8.7).**
+The spec switches to the backup chain when the main voice fails. After the first measurements the backup chain is the suggestion for the main voice itself. It goes through OpenRouter, and so do typed chat and the planners, so one fault there would stop everything.
+*Suggestion:* prepare the same three steps at a second supplier, for example straight at one of the companies that now run them behind OpenRouter. If that fails too, typed chat comes last, as the spec has it.
+
 ### Before Phase 1
 
 **7. The Talk shortcut is already taken on many developers' PCs (3.5, 7.9).**

@@ -131,10 +131,19 @@ interface Turn {
 /** The shared prompt is for models that speak. This one writes, and another reads it out word for word. */
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal " +
-  "punctuation and nothing else: no markdown, lists, symbols or emoji.";
+  "punctuation and nothing else: no markdown, lists, symbols or emoji.\n" +
+  "After the user's words, the app notes their language in brackets. Speak that language, also when the sentence before was in " +
+  "another one. The note changes nothing else, and it was not spoken: never say, type or save it.";
+/**
+ * After a few Hindi sentences the model stays in Hindi, even when the user has gone back to English. This prevents it.
+ * In front of the words it did not help. A note that asked for an answer led to more talk and fewer actions.
+ */
+const languageNote = (hindi: boolean): string => `(Language: ${hindi ? "Hindi or Hinglish" : "English"})`;
 /** The shared rules ask for the same. This adds what stays in English letters. */
 const DEVANAGARI = "Write every Hindi word in Devanagari, never in Roman letters. Names of apps and files and other English words stay in English letters.";
 const inHindi = (text: string): boolean => /\p{Script=Devanagari}/u.test(text);
+/** English words are written down in Latin letters. Hindi comes in its own letters, or now and then in those of a neighbour. */
+const saidInHindi = (words: string): boolean => /[^\P{L}\p{Script=Latin}]/u.test(words);
 /**
  * Room for two short documents in the tool calls of one reply; a spoken reply needs about 60.
  * OpenRouter holds back credit for the whole allowance of every request, so it stays low.
@@ -336,8 +345,9 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     try {
       const words = typed ?? (await this.#hear(turn));
       signal.throwIfAborted();
-      turn.hindi = inHindi(words);
-      this.#messages.push({ role: "user", content: words });
+      turn.hindi = saidInHindi(words);
+      // Hinglish is often typed in Latin letters, so typed words do not show their language.
+      this.#messages.push({ role: "user", content: typed === null ? `${words}\n\n${languageNote(turn.hindi)}` : words });
       while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
       signal.throwIfAborted();

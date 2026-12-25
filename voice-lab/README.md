@@ -272,7 +272,7 @@ sudo docker compose -p beckon-voice-lab logs --tail 20 lab
 
 ## Not needed now: the whole test of a model
 
-This is the way to test another model later. In the data centre, A, B and C went through the parts that need no person, except **Push-to-talk** and **The voice model**. Nobody has tried those two yet. It takes about two hours for each model, and for half of that time the lab works alone.
+This is the way to test another model later. In the data centre, A, B and C went through the parts that need no person. **Push-to-talk** was tried only with C, and **The voice model** with none of them. It takes about two hours for each model, and for half of that time the lab works alone.
 
 1. On the **Talk** tab, talk for about five minutes. Keep the three best replies and give your ratings.
 2. On the **Voices** tab, listen to every voice and rate it.

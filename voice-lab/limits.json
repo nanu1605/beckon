@@ -158,12 +158,12 @@
     "message": {
       "what": "A typed message",
       "model": "deepseek/deepseek-v4.1-flash",
-      "new_tokens": 2350,
-      "repeated_tokens": 9650,
-      "written_tokens": 120,
+      "new_tokens": 210,
+      "repeated_tokens": 15240,
+      "written_tokens": 98,
       "search_usd": 0,
-      "how": "assumed",
-      "source": "The instructions and the 40 tools are 26,700 characters, about 6,700 tokens (counted). With the conversation that is about 8,000 a call, and 1.5 calls a message, because an action needs a second one. In a conversation of five messages the instructions are paid in full once. Phase 2 measures it."
+      "how": "measured",
+      "source": "What the backup chain's text model read and wrote for 506 spoken turns on 25 December 2026. A typed message takes the same way without the voice. An action needs a second request, so there were 1.8 a turn. The host remembered the instructions and the 40 actions for at least 40 minutes. Phase 2 measures it with typed messages."
     },
     "search": {
       "what": "A live answer from the web",

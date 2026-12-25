@@ -90,7 +90,9 @@ function sayAndCommit(voice: VoiceSession): void {
   voice.commitUserTurn();
 }
 const joined = (...parts: Int16Array[]): Int16Array => Int16Array.from(parts.flatMap((p) => [...p]));
-const talk = (messages: Message[]): (string | null)[][] => messages.filter((m) => m.role !== "system").map((m) => [m.role, m.content]);
+/** What was said, without the note on its language. */
+const talk = (messages: Message[]): (string | null)[][] =>
+  messages.filter((m) => m.role !== "system").map((m) => [m.role, m.role === "user" ? m.content!.replace(/\n\n\(Language: [^)]+\)$/, "") : m.content]);
 const finals = (log: Log): string[] => log.of("assistant-transcript").filter(([, final]) => final).map(([text]) => text);
 const priced = (usage: ProviderUsage): number => costUsd(usage, prices);
 
@@ -156,7 +158,7 @@ test("a tool call is handed over once, the acknowledgement is spoken meanwhile, 
   await log.until("turn-end");
   const { messages } = server.of("think")[1]!.body as { messages: Message[] };
   assert.deepEqual(messages.slice(1), [
-    { role: "user", content: "Chrome kholo" },
+    { role: "user", content: "Chrome kholo\n\n(Language: English)" },
     { role: "assistant", content: "On it, sir.", tool_calls: [{ id: "call_00_x1", type: "function", function: { name: "app_open", arguments: '{"name":"Chrome"}' } }] },
     { role: "tool", tool_call_id: "call_00_x1", content: JSON.stringify(done) },
   ]);
@@ -237,6 +239,26 @@ test("the conversation is remembered, and whatever changes stays out of the firs
     assert.deepEqual(talk(server.of("think")[1]!.body.messages), [["user", "What time is it?"], ["assistant", "It is four o'clock."], ["user", "Is that right?"]]);
     assert.deepEqual(finals(log), ["It is four o'clock.", "Yes, sir."]);
   }
+});
+
+test("the model is told the language of everything that is said, but not of what is typed", async (t) => {
+  const { server, voice, log } = await open(t, {
+    hear: [heard("Chrome खोल दो।"), heard("Is it open?"), heard("ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.")],
+    think: Array.from({ length: 4 }, () => answered(["Yes."])),
+  }, { voice: "kokoro:bm_george~hm_omega" });
+  for (const turn of [1, 2, 3]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  voice.sendText("Volume kam karo");
+  await log.until("turn-end", 4);
+  const { messages } = server.of("think")[3]!.body as { messages: Message[] };
+  const [hindi, english] = ["(Language: Hindi or Hinglish)", "(Language: English)"];
+  assert.deepEqual(messages.filter((m) => m.role === "user").map((m) => m.content), [
+    `Chrome खोल दो।\n\n${hindi}`, `Is it open?\n\n${english}`, `ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.\n\n${hindi}`, "Volume kam karo",
+  ]);
+  // The voice follows the language of the question.
+  assert.deepEqual(server.of("speak").map((c) => c.body.voice.includes("hm_omega")), [true, false, true, false]);
 });
 
 // -- Interruptions ------------------------------------------------------------------------------
