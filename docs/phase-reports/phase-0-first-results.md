@@ -5,10 +5,10 @@
 
 ## In short
 
-- **The backup chain (C) is the one to choose.** It is the only one that meets both targets for the right action, it is as reliable in a long conversation as alone, and it costs about a tenth of Qwen and a thirtieth of Gemini.
+- **The suggestion is the backup chain (C).** It is the only one that meets both targets for the right action, it is as reliable in a long conversation as alone, and it costs about a tenth of Qwen and a thirtieth of Gemini.
 - **Its weak point is speed.** It acts 1.4 seconds after the last word (target 1.2) and speaks after 1.6 seconds (target 1.0). From India it will be somewhat slower.
-- **Gemini Live (B) is the fastest and the most natural, but far too expensive.** Ten voice minutes a day would cost more than Premium brings in.
-- **Qwen (A) is out.** From the second command of a conversation on, it often says that something is done and does nothing.
+- **Gemini Live (B) is by far the fastest, but far too expensive.** Ten voice minutes a day would cost more than Premium brings in.
+- **Qwen (A) is not reliable enough.** From the second command of a conversation on, it often says that something is done and does nothing.
 
 ## Results
 
