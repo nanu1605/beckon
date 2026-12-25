@@ -1,0 +1,233 @@
+# The three scripted sessions that measure what a voice minute costs (spec 6.5).
+#
+#   commands   ten short commands from commands.yaml, in the owner's own voice
+#   chat       a 5-minute chat
+#   long       a 20-minute session with history, a whole day in short
+#
+# Each one runs in a single session, at the pace of a person: the next line comes when the reply
+# would have been heard, plus a pause. A session stops when its time is up, so there are more lines
+# than a normal pace needs.
+#
+# The lines of chat and long are spoken once by a computer voice (the prepare-scripts command).
+# Hindi words are in Devanagari here, so that it cannot take them for English.
+# The pretend PC always gives the default answers of commands.yaml in these sessions, and the lines
+# fit those answers. Every person and figure is made up.
+
+version: 1
+
+# How long a person waits after the reply before speaking again.
+pause_ms: 1500
+
+speaker:
+  model: google/gemini-3.8-flash-lite-tts
+  voice: Zubenelgenubi
+  instructions: >-
+    A young professional in India talks to the voice assistant on their laptop: relaxed, at an everyday
+    pace, in Indian English. Hindi words sound the way a native Hindi speaker says them.
+
+sessions:
+  commands:
+    ids:
+      - open-chrome-en
+      - open-youtube-hg
+      - volume-30-en
+      - pause-song-hg
+      - next-song-en
+      - brightness-up-hg
+      - weather-indore-hi
+      - timer-ten-minutes-hi
+      - remind-bank-at-four-en
+      - pc-status-hg
+
+  chat:
+    minutes: 5
+    lines:
+      - "Good morning. How are you today?"
+      - "I slept late, so I am still waking up. What is a good way to start a slow morning?"
+      - "अच्छा, चाय से शुरू करते हैं। वैसे आज इंदौर का मौसम कैसा है?"
+      - "Nice. Then I might go for a short walk before work. Do fifteen minutes even make a difference?"
+      - "ठीक है, पंद्रह मिनट का timer लगा दो।"
+      - "While I get ready, tell me something interesting about owls."
+      - "क्या वो सच में अपना सिर पूरा घुमा सकते हैं?"
+      - "अच्छा ये बताओ, काम सुबह करना better है या रात को?"
+      - "I think I am more of a night person, but my manager likes early meetings."
+      - "कल मेरी presentation है और मैं थोड़ा nervous हूँ।"
+      - "How do I stop saying um all the time when I speak?"
+      - "That helps. Save a note: speak slowly, pause, and look at one person at a time."
+      - "Volume थोड़ा कम कर दो, मेरी बहन सो रही है।"
+      - "Do you think people decide in the first minute whether a talk is good?"
+      - "मैं हमेशा slides में बहुत ज़्यादा लिख देता हूँ।"
+      - "How many words on one slide are too many?"
+      - "चलो, एक छोटा सा joke सुनाओ, mood हल्का हो जाए।"
+      - "हा हा, ठीक था। Not your best."
+      - "If you had to explain a pivot table to my mother, how would you do it?"
+      - "She would probably say, just use a notebook. और वो गलत भी नहीं है।"
+      - "Play some soft instrumental music on YouTube."
+      - "खाने में आज क्या बनाऊँ? घर पर बस आलू, टमाटर और पनीर हैं।"
+      - "पनीर वाला अच्छा लगा। How long will it take?"
+      - "Remind me to buy coriander at six in the evening."
+      - "What is the difference between a latte and a cappuccino?"
+      - "मुझे तो filter coffee ही पसंद है, honestly."
+      - "How many steps should a person walk in a day?"
+      - "मेरी screen पर क्या खुला है, ज़रा देखो।"
+      - "अच्छा, वो घर की list है। Leave it open."
+      - "Do you ever get bored of my questions?"
+      - "Good answer. एक आख़िरी बात, battery कितनी बची है?"
+      - "ठीक है, थोड़ी देर में charge करूँगा।"
+      - "Is it better to eat before a presentation, or after it?"
+      - "समझ गया, बस एक केला खा लूँगा।"
+      - "Can you suggest one small thing I can do today to feel less tired?"
+      - "I will try that. चलो, अब काम शुरू करता हूँ।"
+      - "Thanks, that is all for now."
+
+  long:
+    minutes: 20
+    lines:
+      # Morning
+      - "Good morning. Did you miss me?"
+      - "हफ़्ता कितनी जल्दी निकल जाता है, पता ही नहीं चलता।"
+      - "आज इंदौर में ठंड कितनी है?"
+      - "Alright, I will wear a jacket then. Set the volume to forty."
+      - "Open Outlook and Chrome for me."
+      - "While they open, tell me how I can keep my inbox under control. I have more than two thousand unread mails."
+      - "Two minutes for each mail sounds nice, but some of them are really long."
+      - "ठीक है, पहले बड़े वाले छोड़ देता हूँ।"
+      - "Remind me at eleven to call the dentist."
+      - "और याद रखना, मुझे सुबह दस बजे से पहले meetings पसंद नहीं हैं।"
+      - "What did I just ask you to remember?"
+      - "Good. आज का पहला काम है price list check करना। वो file ढूँढ दो।"
+      - "हाँ वही वाली, खोल दो।"
+      - "How do I freeze the top row in Excel? I always forget."
+      - "And if I want to freeze the first column as well?"
+      - "Which is faster for this, the mouse or the keyboard?"
+      - "मुझे shortcuts कभी याद नहीं रहते।"
+      - "मिल गया, thanks. Percentage change निकालने का formula क्या होता है?"
+      - "So if the old price is five hundred and the new one is five seventy five, what is the change?"
+      - "इतना ज़्यादा! मैं Rahul से बात करता हूँ।"
+      - "Draft an email to Rahul asking why the prices went up, and keep it polite."
+      - "Can you make it shorter? He never reads long mails."
+      - "ठीक है, मैं check करके भेज दूँगा।"
+      - "वैसे formal email में regards लिखना चाहिए या thanks?"
+      - "Does it really matter, or am I thinking too much?"
+      - "Play some piano music on YouTube, something without singing."
+      - "थोड़ी आवाज़ कम करो।"
+      - "Perfect. अब एक घंटे तक मुझे focus करना है। Any tips?"
+      - "Set a timer for twenty five minutes."
+      - "What is that method called, the one with twenty five minute blocks?"
+      - "Who came up with it?"
+      - "टमाटर के नाम पर technique, that is very Italian."
+      - "मेरे laptop का fan बहुत आवाज़ कर रहा है, क्या चल रहा है इसमें?"
+      - "Chrome is always the one, isn't it?"
+      - "कितने tabs तक ठीक रहता है normally?"
+      - "I have sixty open. Don't judge me."
+      - "Close Spotify at least, I am not using it."
+      - "Screenshot ले लो, मुझे बाद में काम आएगा।"
+      - "Now tell me, what is the difference between RAM and storage? Explain it like I am ten."
+      - "अच्छा example था। तो RAM मेरी table है और storage almirah, right?"
+      - "And what happens when the table is full?"
+      - "समझ गया, इसलिए सब slow हो जाता है।"
+      - "What was the name of the file you opened for me earlier?"
+      - "Make a note: ask Rahul about the new price list before Monday."
+      - "Also add that I need the old one for comparison."
+      - "मेरे पास office का एक notice आया था, उसमें क्या लिखा है?"
+      - "मतलब मुझे Friday तक desk खाली करनी है।"
+      - "Remind me on Friday at four to clear my desk."
+      - "And when does work start again?"
+
+      # Lunch
+      - "चलो, lunch का time हो गया। What should I eat? I want something light."
+      - "Salad से मेरा पेट नहीं भरता, honestly."
+      - "पोहा और दही, that sounds perfect."
+      - "How much protein is there in a bowl of dal?"
+      - "और एक कटोरी पनीर में?"
+      - "My trainer says I need about a hundred grams a day. Is that too much?"
+      - "ठीक है, इतना तो मुश्किल नहीं है।"
+      - "What is one dish I can make in ten minutes on a lazy day?"
+      - "उसमें अदरक डालूँ या नहीं?"
+      - "Tell me a short story while I eat. Something about a king and a very lazy minister."
+      - "हा हा, minister तो मेरे जैसा निकला।"
+      - "Does the story have a moral, or is it just for fun?"
+      - "मेरी नानी ऐसी कहानियाँ सुनाती थीं, every single night."
+      - "अच्छा, पानी पीने का reminder लगा दो, हर दिन दो बजे।"
+
+      # Afternoon
+      - "I am back at my desk. What is on my screen right now?"
+      - "अरे हाँ, वो list घर के लिए है। Send a screenshot of it to my phone."
+      - "PC lock मत करना, मैं यहीं हूँ।"
+      - "What was the timer for, do you remember?"
+      - "I have to write a short introduction about our team for the website. Where do I begin?"
+      - "We are six people, we build billing software for small shops, and we answer every call ourselves."
+      - "Nice, but make it sound less like an advertisement."
+      - "That is better. Save it as a Word document called Team introduction."
+      - "इसका Hindi version कैसा लगेगा, एक line में बताओ।"
+      - "सुनने में अच्छा लग रहा है।"
+      - "How do you spell the word accommodate? I always get it wrong."
+      - "Two c and two m. Got it."
+      - "मैंने सुबह कुछ copy किया था, वो क्या था?"
+      - "अच्छा, lunch वाला message। Type this for me: I will be there."
+      - "Brightness थोड़ी बढ़ा दो, धूप आ रही है।"
+      - "My eyes hurt a little. How often should I look away from the screen?"
+      - "How do I say no to a meeting without being rude?"
+      - "हाँ, ये वाली line अच्छी है, मैं यही बोलूँगा।"
+      - "And that rule for the eyes, twenty twenty twenty, that is easy to remember."
+      - "मुझे हर घंटे ये याद दिलाते रहना।"
+      - "On second thought, that will annoy me. Cancel it."
+      - "What is a good name for a small grey cat?"
+      - "मेरी बहन ने कल एक rescue की है, she is very shy."
+      - "How long does a new cat usually take to settle down?"
+      - "Did I already tell you her name?"
+      - "चलो, काम पर वापस। Research the best small printers for a home office and write a short report."
+      - "How far along is it?"
+      - "ठीक है, उसे चलने दो।"
+      - "In the meantime, what should I check before I buy a printer?"
+      - "Ink का खर्चा तो कोई बताता ही नहीं है।"
+      - "My old one used to jam on every second page."
+      - "Make a small Excel sheet: rent twelve thousand, electricity eighteen hundred, internet nine hundred, groceries seven thousand, with a total."
+      - "What does that come to?"
+      - "And if the rent goes up by ten percent, what will the total be?"
+      - "इस महीने बचत करनी पड़ेगी।"
+      - "Any simple trick to save money without making a big plan?"
+      - "That one actually works, मैंने पहले try किया था।"
+
+      # Evening
+      - "What have I asked you to remind me about today?"
+      - "Dentist वाला हो गया, उसे हटा दो।"
+      - "I am thinking of learning the guitar. Is it too late to start at thirty four?"
+      - "How long before I can play one simple song?"
+      - "रोज़ पंद्रह मिनट तो निकाल ही सकता हूँ।"
+      - "Which three chords should I learn first?"
+      - "Search YouTube for a beginner guitar lesson."
+      - "बाद में देखूँगा, अभी pause कर दो।"
+      - "Tell me something nice about Indore that a tourist would not know."
+      - "सराफ़ा तो सब जानते हैं, कुछ और बताओ।"
+      - "मेरे दोस्त weekend पर आ रहे हैं, उन्हें कहाँ ले जाऊँ?"
+      - "They love food more than monuments, to be honest."
+      - "Plan one evening for us, in two or three sentences."
+      - "Sounds good. इसे note में डाल दो, title रखना weekend plan."
+      - "Which notes did we make today?"
+      - "What is a good book to start with if I have not read anything for a year?"
+      - "छोटी किताब बताओ, मोटी वाली मैं पूरी नहीं करता।"
+      - "How was your day, by the way?"
+      - "That is a very polite answer."
+      - "मेरा दिन लंबा था, but not a bad one."
+      - "What is the one thing I still have to do about the prices?"
+      - "हाँ, Rahul को call करना है, कल सुबह करता हूँ।"
+
+      # Night
+      - "Put some lo-fi on, and set the volume to twenty five."
+      - "Why does rain make people sleepy?"
+      - "आज तो बारिश भी नहीं है, फिर भी नींद आ रही है।"
+      - "Is it bad to nap for twenty minutes in the evening?"
+      - "तो फिर रहने दो, सीधा रात को सोऊँगा।"
+      - "Do plants sleep at night?"
+      - "मेरी balcony में तुलसी है, शायद उसे भी नींद आती होगी।"
+      - "How much battery is left?"
+      - "ठीक है, सोने से पहले charge पर लगा दूँगा।"
+      - "What time should I go to bed if I want eight hours of sleep and wake up at half past six?"
+      - "Remind me every weekday at that time to put the laptop away."
+      - "Before I go, give me one good thought for tomorrow."
+      - "I like that. Remember it for me, please."
+      - "Stop the music."
+      - "सारी windows minimise कर दो।"
+      - "अच्छा लगा आज तुमसे बात करके।"
+      - "Good night. That is all for today."

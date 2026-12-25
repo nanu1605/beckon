@@ -23,7 +23,8 @@ export function fromBase64(text: string): Uint8Array {
 export function toSamples(bytes: Uint8Array): Int16Array {
   const even = bytes.byteLength - (bytes.byteLength % 2);
   if (bytes.byteOffset % 2 === 0) return new Int16Array(bytes.buffer, bytes.byteOffset, even / 2);
-  return new Int16Array(bytes.slice(0, even).buffer);
+  // Not `slice`: on a Node Buffer it copies nothing.
+  return new Int16Array(new Uint8Array(bytes.subarray(0, even)).buffer);
 }
 
 export function toBytes(samples: Int16Array): Uint8Array {

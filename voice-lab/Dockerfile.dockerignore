@@ -1,0 +1,10 @@
+# Only what the image needs is handed to Docker. Everything else stays out, above all keys (.env),
+# recordings and results.
+*
+!shared/actions
+!voice-lab/*.json
+!voice-lab/*.yaml
+!voice-lab/prompts
+!voice-lab/scripts
+!voice-lab/src
+!voice-lab/web

@@ -92,6 +92,7 @@ export interface VoiceSessionOptions {
 
 export interface VoiceProvider {
   id: string;
+  /** Fails with an `Error` that also has the fields of a `ProviderError`, or with a plain one. */
   connect(options: VoiceSessionOptions): Promise<VoiceSession>;
   health(): Promise<ProviderHealth>;
 }
@@ -101,7 +102,8 @@ export interface VoiceSessionEvents {
   audio: [frame: Uint8Array];
   /**
    * `text` is the whole transcript of the current sentence or turn so far, not the newest piece.
-   * `final` is true once, when it will not change again.
+   * `final` is true once, when it will not change again. What the user said can come after
+   * `turn-end`, because some providers write it down in a step of its own.
    */
   "user-transcript": [text: string, final: boolean];
   "assistant-transcript": [text: string, final: boolean];
@@ -109,10 +111,13 @@ export interface VoiceSessionEvents {
   "tool-call": [call: ToolCall];
   /** The assistant has finished and is not waiting for a tool result. Also after an interruption. */
   "turn-end": [];
-  /** Once for every billed call to a model. A turn with a tool call has at least two. */
+  /**
+   * Once for every billed call to a model, so at least twice in a turn with a tool call. Only Google
+   * adds up the whole turn. It can come after `turn-end`.
+   */
   usage: [usage: ProviderUsage];
   error: [error: ProviderError];
-  /** Added for the voice test: the model has stopped the reply that was cancelled. */
+  /** Added for the voice test: the model has stopped the reply that was cancelled. `turn-end` follows. */
   interrupted: [];
   /** Added for the voice test: the provider ended the session. */
   closed: [reason: string];
@@ -125,7 +130,10 @@ export interface VoiceSession {
   /** Typed input inside a voice session. */
   sendText(text: string): void;
   sendToolResult(callId: string, result: ToolResult): void;
-  /** The user talked over the reply after hearing this much of it. */
+  /**
+   * The user talked over the reply after hearing this much of it. When the reply has already ended,
+   * there is nothing to stop, and no event follows.
+   */
   cancelReply(heardMs: number): void;
   updateContext(text: string): void;
   close(): Promise<void>;
@@ -223,6 +231,7 @@ export type RelayMessage =
   | { type: "tool.result"; call_id: string; action: string; result: ActionResult; took_ms: number }
   | { type: "usage"; usage: ProviderUsage; cost_usd: number }
   | { type: "interrupted" }
+  /** Ends the one turn that is running. After an interruption, the next turn has to wait for it. */
   | { type: "turn.end" }
   | { type: "error"; error: ProviderError }
   | { type: "closed"; reason: string };
@@ -246,9 +255,12 @@ export interface TurnTimings {
   /** Last sound to the first tool call at the PC. */
   tool_call_ms: number | null;
   tool_call_after_end_ms: number | null;
-  /** The user talks over the assistant, to the last assistant audio that still arrived. */
+  /**
+   * The model is told that the user talks over it, to its word that it has stopped. Null when it had
+   * nothing to stop: no sound had come yet, or the whole reply was here already.
+   */
   model_stop_ms: number | null;
-  /** The user talks over the assistant, to silence from the speakers. Live talk only. */
+  /** The user's first sound over the assistant, to silence from the speakers. Live talk only. */
   playback_stop_ms: number | null;
 }
 
@@ -341,6 +353,7 @@ export interface RecordingLabel {
 
 // ---------------------------------------------------------------------------------------------
 // HTTP, under /api. JSON unless noted. Everything except login and health needs the login cookie.
+// Every refusal is { error }, with words for the owner.
 //
 //   GET    /api/health                      { ok: true }
 //   POST   /api/login                       { password } -> 204, or 401, or 429 after repeated failures
@@ -348,12 +361,12 @@ export interface RecordingLabel {
 //   GET    /api/setup                       SetupReply
 //   GET    /api/recordings                  RecordingInfo[]
 //   GET    /api/recordings/:set/:id.wav     audio/wav
-//   PUT    /api/recordings/:set/:id.wav     audio/wav, 16 kHz mono 16-bit, replaces what was there
+//   PUT    /api/recordings/:set/:id.wav     audio/wav, 16 kHz mono 16-bit, replaces what was there and its label
 //   PUT    /api/recordings/:set/:id.json    RecordingLabel
 //   DELETE /api/recordings/:set/:id         204
 //   GET    /api/runs                        RunInfo[], newest first
 //   GET    /api/runs/:id                    RunFile
-//   POST   /api/runs                        RunFile -> 201 RunInfo
+//   POST   /api/runs                        RunFile -> 201 RunInfo. The same id replaces the old one
 //   GET    /api/ratings                     Rating[]
 //   POST   /api/ratings                     Rating -> 201
 //   GET    /api/clips                       ClipInfo[]

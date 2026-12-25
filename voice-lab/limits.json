@@ -1,0 +1,190 @@
+{
+  "about": "What goes into the plan limits of spec 6.6 and the targets of spec 6.5. Prices per token are in prices.json. Change a number, then run the limits again.",
+  "inputs": {
+    "standard_year": {
+      "value": 5489,
+      "what": "Standard, price for a year without GST, in rupees",
+      "how": "looked up",
+      "source": "Spec 3.2. Divided by 12 it is lower than the monthly price, so spec 6.6 counts with it."
+    },
+    "premium_year": {
+      "value": 16489,
+      "what": "Premium, price for a year without GST, in rupees",
+      "how": "looked up",
+      "source": "Spec 3.2, used in the same way"
+    },
+    "top_up_price": {
+      "value": 99,
+      "what": "Top-up, price without GST, in rupees",
+      "how": "looked up",
+      "source": "Spec 3.2"
+    },
+    "gst_percent": {
+      "value": 18,
+      "what": "GST on the price, and on the payment fee, in percent",
+      "how": "looked up",
+      "source": "Spec 12.9 and https://razorpay.com/pricing.md, read on 25 December 2026"
+    },
+    "payment_fee_percent": {
+      "value": 2,
+      "what": "Payment fee, in percent of what the customer pays with GST",
+      "how": "looked up",
+      "source": "https://razorpay.com/pricing.md, read on 25 December 2026"
+    },
+    "card_renewal_percent": {
+      "value": 0.9,
+      "what": "Added to the payment fee when a card renews by itself, in percent",
+      "how": "looked up",
+      "source": "https://razorpay.com/pricing.md, read on 25 December 2026. Counted for both plans, because it is the dearest way to pay."
+    },
+    "budget_percent": {
+      "value": 50,
+      "what": "The profit rule: what full use may cost, in percent of what reaches you",
+      "how": "looked up",
+      "source": "Spec 3.2 and 6.6"
+    },
+    "credit_fee_percent": {
+      "value": 5.5,
+      "what": "OpenRouter's fee for buying credit by card, in percent",
+      "how": "looked up",
+      "source": "https://openrouter.ai/docs/faq, read on 25 December 2026. Added to everything that is bought there."
+    },
+    "server_month": {
+      "value": 2400,
+      "what": "The server for a month, in rupees without GST",
+      "how": "assumed",
+      "source": "The renewal price of a server of this size (4 cores, 16 GB) at a large host, read on 25 December 2026. Replace it with your own bill."
+    },
+    "users": {
+      "value": 100,
+      "what": "Paying users who share the server",
+      "how": "assumed",
+      "source": "A round number for the first year. With 20 users the share is five times as high."
+    },
+    "standard_minutes": {
+      "value": [20, 15, 12, 10],
+      "what": "Standard, voice minutes a day, tried in this order",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 1. Never below the last one without asking you."
+    },
+    "standard_tasks": {
+      "value": 3,
+      "what": "Standard, complex tasks a day",
+      "how": "looked up",
+      "source": "Spec 3.2, PROVISIONAL"
+    },
+    "premium_times": {
+      "value": 2,
+      "what": "Premium, voice minutes as a multiple of Standard's",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 2"
+    },
+    "premium_hard": {
+      "value": 30,
+      "what": "Premium, hard tasks a month, the number to aim for",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 2"
+    },
+    "premium_tasks": {
+      "value": 8,
+      "what": "Premium, complex tasks a day, the number to aim for",
+      "how": "looked up",
+      "source": "Spec 3.2, PROVISIONAL"
+    },
+    "typed_messages": {
+      "value": [300, 50],
+      "what": "Typed messages a day, both plans. The limits are worked out for each of these.",
+      "how": "looked up",
+      "source": "300 is the cap of spec 8.9, PROVISIONAL. 50 is the suggestion in docs/spec-review.md, decision 5, which is yours to make."
+    },
+    "standard_searches": {
+      "value": 2,
+      "what": "Standard, live answers from the web a day",
+      "how": "assumed",
+      "source": "The spec sets no limit. The weather and one question about the news or a price."
+    },
+    "premium_searches": {
+      "value": 4,
+      "what": "Premium, live answers from the web a day",
+      "how": "assumed",
+      "source": "Double, like the voice minutes"
+    },
+    "top_up_minutes": {
+      "value": [100, 75],
+      "what": "Top-up, minutes when a voice minute is cheap enough, and otherwise",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 3"
+    },
+    "top_up_most": {
+      "value": 0.65,
+      "what": "Top-up, the most a voice minute may cost for the larger size, in rupees",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 3"
+    },
+    "trial_percent": {
+      "value": 50,
+      "what": "Trial, voice minutes in percent of Standard's",
+      "how": "looked up",
+      "source": "Spec 6.6, rule 4"
+    },
+    "trial_days": {
+      "value": 7,
+      "what": "Trial, days",
+      "how": "looked up",
+      "source": "Spec 3.2"
+    }
+  },
+  "jobs": {
+    "task": {
+      "what": "A complex task",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "new_tokens": 60000,
+      "repeated_tokens": 90000,
+      "written_tokens": 8500,
+      "search_usd": 0,
+      "how": "assumed",
+      "source": "The spec's ₹1 a task (9.1, 22), turned back into tokens at the prices it used ($0.05, $0.48 and ₹86): about 150,000 read and 8,500 written. 90,000 are taken to be the same text sent again at each step, which every host of this model sells at a lower price. Without that it is about ₹2.40. Gate 4 measures it."
+    },
+    "hard": {
+      "what": "A hard task",
+      "model": "google/gemini-3.8-flash",
+      "new_tokens": 120000,
+      "repeated_tokens": 0,
+      "written_tokens": 14750,
+      "search_usd": 0,
+      "how": "assumed",
+      "source": "The middle of the spec's ₹10 to ₹15 (9.1, 22), turned back into tokens at the prices it used ($0.75, $3.75 and ₹86). No lower price for repeated text, because Google does not promise it. Gate 4 measures it."
+    },
+    "message": {
+      "what": "A typed message",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "new_tokens": 2500,
+      "repeated_tokens": 10500,
+      "written_tokens": 120,
+      "search_usd": 0,
+      "how": "assumed",
+      "source": "The instructions and the 40 tools are 29,500 characters, about 7,400 tokens (counted). With the conversation that is about 8,700 a call, and 1.5 calls a message, because an action needs a second one. In a conversation of five messages the instructions are paid in full once. Phase 2 measures it."
+    },
+    "search": {
+      "what": "A live answer from the web",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "new_tokens": 4500,
+      "repeated_tokens": 0,
+      "written_tokens": 200,
+      "search_usd": 0.005,
+      "how": "assumed",
+      "source": "One search is $0.005 (https://openrouter.ai/docs/guides/features/server-tools/web-search, Parallel or Perplexity, read on 25 December 2026). Reading five results and writing the answer is assumed."
+    }
+  },
+  "targets": {
+    "reply_median_ms": { "value": 1000, "what": "Reply delay, median", "how": "looked up", "source": "Spec 6.5" },
+    "reply_p95_ms": { "value": 1800, "what": "Reply delay, 95th percentile", "how": "looked up", "source": "Spec 6.5" },
+    "command_median_ms": { "value": 1200, "what": "Simple command time, median", "how": "looked up", "source": "Spec 6.5" },
+    "interruption_ms": { "value": 300, "what": "Interruption, until the model stops", "how": "looked up", "source": "Spec 6.5" },
+    "top_five_percent": { "value": 95, "what": "Correct action, top five", "how": "looked up", "source": "Spec 6.5, PROVISIONAL" },
+    "all_percent": { "value": 90, "what": "Correct action, overall", "how": "looked up", "source": "Spec 6.5, PROVISIONAL" },
+    "false_percent": { "value": 2, "what": "Chit-chat that calls a tool, at most", "how": "looked up", "source": "Spec 6.5" },
+    "hinglish": { "value": 4, "what": "Hinglish, your rating from 1 to 5", "how": "looked up", "source": "Spec 6.5" },
+    "voice": { "value": 4, "what": "Voice quality, your rating from 1 to 5", "how": "looked up", "source": "Spec 6.5" }
+  }
+}

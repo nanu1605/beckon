@@ -29,7 +29,7 @@ export type DriverEvent = RelayMessage | { type: "audio"; bytes: Uint8Array };
 
 export interface DriverOptions {
   openSocket: () => SocketLike;
-  /** Called for everything the relay sends, so that a page can show and play it. */
+  /** Called for everything the relay sends, and with `closed` when the line drops without a word from it. */
   onEvent?: (event: DriverEvent) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -50,7 +50,7 @@ export interface SpeakInput {
   mode: "hands-free" | "push-to-talk";
   silence_ms: number;
   turns: TurnDetection;
-  /** Give up when the turn has not finished this long after the last sound. */
+  /** Give up when nothing has come from the model for this long. */
   timeout_ms?: number;
   /** Talk over the reply after hearing this much of it, to time how fast it stops. */
   interrupt_after_ms?: number;
@@ -61,25 +61,26 @@ const LEAD_MS = 300;
 /** With the model's own turn detection: how long to keep sending silence before giving up. */
 const TAIL_LIMIT_MS = 8_000;
 const FRAME_SAMPLES = (INPUT_FORMAT.sampleRate * FRAME_MS) / 1000;
+const GIVE_UP_MS = 45_000;
 
 interface Turn {
   test_id: string;
   attempt: number;
   frames: number;
   lastSoundAt: number | null;
+  /** Stays null when the model decides, because it does not say when it did. */
   endAt: number | null;
   firstAudioAt: number | null;
-  lastAudioAt: number | null;
   audioBytes: number;
   interruptAt: number | null;
-  silentAt: number | null;
+  stoppedAt: number | null;
   heard: string;
   said: string[];
   saying: string;
   calls: MadeCall[];
   callTimes: number[];
   usage: ProviderUsage[];
-  cost: number;
+  cost_usd: number;
   errors: ProviderError[];
   finish: (() => void) | null;
   done: boolean;
@@ -91,6 +92,12 @@ export class LabDriver {
   readonly #sleep: (ms: number) => Promise<void>;
   #socket: SocketLike | null = null;
   #turn: Turn | null = null;
+  /** The turn that ended last. What still comes in before the next one belongs to it. */
+  #last: TurnRecord | null = null;
+  /** By the id of the call, because two calls of one action can get their results in any order. */
+  readonly #calls = new Map<string, MadeCall>();
+  /** When the user will have heard everything that has arrived, or the last message if that was later. */
+  #quietAt = 0;
   #ready: ((message: Extract<RelayMessage, { type: "ready" }>) => void) | null = null;
   #refuse: ((error: Error) => void) | null = null;
   #connectMs: number | null = null;
@@ -107,6 +114,11 @@ export class LabDriver {
     return this.#closed;
   }
 
+  /** How long the sound that has arrived would still take to play. */
+  get playingMs(): number {
+    return Math.max(0, this.#quietAt - this.#now());
+  }
+
   /** Connects and waits until the model is ready. */
   async open(message: Omit<OpenMessage, "type">, timeoutMs = 20_000): Promise<Extract<RelayMessage, { type: "ready" }>> {
     const socket = this.#options.openSocket();
@@ -118,8 +130,14 @@ export class LabDriver {
     });
     socket.onopen = (): void => this.#send({ type: "open", ...message });
     socket.onmessage = (event: { data: unknown }): void => this.#receive(event.data);
-    socket.onerror = (): void => this.#refuse?.(new Error("The connection to the relay failed."));
-    socket.onclose = (): void => this.#onClosed("The relay closed the connection.");
+    socket.onerror = (): void => this.#refuse?.(new Error("The lab server could not be reached. Check that the connection to it is open."));
+    socket.onclose = (): void => {
+      if (this.#closed) return;
+      // The relay says why before it closes. Without a word from it, the line has dropped.
+      const reason = "The connection to the lab server was lost.";
+      this.#over(reason);
+      this.#options.onEvent?.({ type: "closed", reason });
+    };
     const timer = setTimeout(() => this.#refuse?.(new Error("The model was not ready in time.")), timeoutMs);
     try {
       const reply = await ready;
@@ -137,13 +155,12 @@ export class LabDriver {
   }
 
   close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
     try {
       this.#send({ type: "close" });
     } catch {
-      // The socket is already gone.
+      // The socket is not open yet.
     }
+    this.#over();
     this.#socket?.close();
   }
 
@@ -151,10 +168,10 @@ export class LabDriver {
 
   /** The user starts speaking. */
   startTurn(test_id: string, attempt = 1): void {
+    this.#last = null;
     this.#turn = {
-      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, lastAudioAt: null, audioBytes: 0,
-      interruptAt: null, silentAt: null, heard: "", said: [], saying: "", calls: [], callTimes: [], usage: [], cost: 0,
-      errors: [], finish: null, done: false,
+      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, audioBytes: 0, interruptAt: null, stoppedAt: null,
+      heard: "", said: [], saying: "", calls: [], callTimes: [], usage: [], cost_usd: 0, errors: [], finish: null, done: false,
     };
     this.#send({ type: "speech.start" });
   }
@@ -171,8 +188,9 @@ export class LabDriver {
     const turn = this.#turn;
     if (!turn) return;
     turn.lastSoundAt = lastSoundAt;
+    if (turns === "provider") return;
     turn.endAt = this.#now();
-    if (turns === "client") this.#send({ type: "speech.end" });
+    this.#send({ type: "speech.end" });
   }
 
   sendText(test_id: string, text: string): void {
@@ -183,32 +201,42 @@ export class LabDriver {
     this.#send({ type: "text", text });
   }
 
-  /** The user talks over the assistant. `silentAt` is when the speakers went quiet, if known. */
-  interrupt(heardMs: number, silentAt: number | null = null): void {
-    if (this.#turn) {
-      this.#turn.interruptAt = this.#now();
-      this.#turn.silentAt = silentAt;
-    }
+  /** The user talks over the assistant, who has fallen silent here. */
+  interrupt(heardMs: number): void {
+    this.#quietAt = this.#now();
+    if (this.#turn) this.#turn.interruptAt = this.#quietAt;
     this.#send({ type: "interrupt", heard_ms: Math.round(heardMs) });
   }
 
-  /** Waits until the assistant has finished the current turn, then returns what happened. */
-  async finishTurn(timeoutMs = 45_000): Promise<TurnRecord> {
+  /**
+   * Waits until the assistant has finished the current turn, then returns what happened. Some models
+   * send a long reply at once and end the turn when it should have been heard. So it gives up only
+   * when the reply would be over and nothing more has come for this long.
+   */
+  async finishTurn(timeoutMs = GIVE_UP_MS): Promise<TurnRecord> {
     const turn = this.#turn;
     if (!turn) throw new Error("No turn is running.");
-    if (!turn.done) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
+    this.#quietAt = Math.max(this.#quietAt, this.#now());
+    const left = (): number => this.#quietAt + timeoutMs - this.#now();
+    while (!turn.done && left() > 0) {
       await new Promise<void>((resolve) => {
-        turn.finish = resolve;
-        timer = setTimeout(() => {
-          turn.errors.push({ kind: "timeout", code: "turn_timeout", message: "The turn did not finish in time.", fatal: false });
+        const timer = setTimeout(resolve, left());
+        turn.finish = (): void => {
+          clearTimeout(timer);
           resolve();
-        }, timeoutMs);
+        };
       });
-      clearTimeout(timer);
     }
+    return this.takeTurn();
+  }
+
+  /** Returns the current turn as it stands. One that the model has not finished counts as an error. */
+  takeTurn(): TurnRecord {
+    const turn = this.#turn;
+    if (!turn) throw new Error("No turn is running.");
+    if (!turn.done) turn.errors.push({ kind: "timeout", code: "turn_timeout", message: "The model did not finish this turn in time. Try it again.", fatal: false });
     this.#turn = null;
-    return this.#record(turn);
+    return (this.#last = this.#record(turn));
   }
 
   // -- A whole recorded command ---------------------------------------------------------------
@@ -246,71 +274,71 @@ export class LabDriver {
       const next = Math.min(limit, startedAt + (frame + 1) * FRAME_MS);
       await this.#sleep(Math.max(1, next - this.#now()));
     }
-    if (turns === "client") {
+    if (turns === "client" && !this.#closed) {
       sendDue(endAt);
       this.endTurn(lastSoundAt, turns);
     }
 
     if (input.interrupt_after_ms !== undefined) await this.#talkOver(turn, input.interrupt_after_ms);
-    return this.finishTurn(input.timeout_ms ?? 45_000);
-  }
-
-  /** How long the reply would still be playing, for sessions that must keep a natural pace. */
-  static playbackLeftMs(record: TurnRecord, finishedAfterFirstAudioMs: number): number {
-    return Math.max(0, record.assistant_seconds * 1000 - finishedAfterFirstAudioMs);
+    return this.finishTurn(input.timeout_ms);
   }
 
   async #talkOver(turn: Turn, afterMs: number): Promise<void> {
-    while (turn.firstAudioAt === null && !turn.done && !this.#closed) await this.#sleep(5);
-    if (turn.firstAudioAt === null || turn.done) return;
-    await this.#sleep(Math.max(0, turn.firstAudioAt + afterMs - this.#now()));
-    this.interrupt(afterMs);
+    while (turn.firstAudioAt === null && !turn.done) await this.#sleep(5);
+    if (turn.firstAudioAt !== null) await this.#sleep(Math.max(0, turn.firstAudioAt + afterMs - this.#now()));
+    // A short reply can be complete by now, and then there is nothing left to talk over.
+    if (!turn.done) this.interrupt(afterMs);
   }
 
   // -- Messages from the relay ----------------------------------------------------------------
 
   #send(message: ClientMessage): void {
-    this.#socket?.send(JSON.stringify(message));
+    if (!this.#closed) this.#socket?.send(JSON.stringify(message));
   }
 
   #receive(data: unknown): void {
     const at = this.#now();
     const turn = this.#turn;
+    this.#quietAt = Math.max(this.#quietAt, at);
     if (typeof data !== "string") {
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data as Uint8Array);
+      this.#quietAt += secondsOfAudio(bytes.byteLength) * 1000;
       if (turn) {
         turn.firstAudioAt ??= at;
-        turn.lastAudioAt = at;
         turn.audioBytes += bytes.byteLength;
       }
       this.#options.onEvent?.({ type: "audio", bytes });
       return;
     }
     const message = JSON.parse(data) as RelayMessage;
+    const owner = turn ?? this.#last;
     switch (message.type) {
       case "ready":
         this.#ready?.(message);
         break;
       case "caption":
-        if (!turn) break;
-        if (message.who === "user") turn.heard = message.text;
-        else if (message.final) {
+        if (message.who === "user") {
+          if (owner) owner.heard = message.text;
+        } else if (turn && message.final) {
           turn.said.push(message.text);
           turn.saying = "";
-        } else turn.saying = message.text;
+        } else if (turn) turn.saying = message.text;
         break;
-      case "tool.call":
-        turn?.calls.push({ action: message.action, args: message.args, at_ms: 0, result_code: "" });
+      case "tool.call": {
+        const call: MadeCall = { action: message.action, args: message.args, at_ms: 0, result_code: "" };
+        this.#calls.set(message.call_id, call);
+        turn?.calls.push(call);
         turn?.callTimes.push(at);
         break;
+      }
       case "tool.result": {
-        const call = turn?.calls.find((c) => c.action === message.action && c.result_code === "");
+        const call = this.#calls.get(message.call_id);
         if (call) call.result_code = message.result.code;
         break;
       }
       case "usage":
-        turn?.usage.push(message.usage);
-        if (turn) turn.cost += message.cost_usd;
+        owner?.usage.push(message.usage);
+        if (owner) owner.cost_usd += message.cost_usd;
         break;
       case "turn.end":
         this.#finish(turn);
@@ -323,9 +351,11 @@ export class LabDriver {
         }
         break;
       case "closed":
-        this.#onClosed(message.reason);
+        this.#over(message.reason);
         break;
       case "interrupted":
+        // Without a sound yet, the model had nothing to stop.
+        if (turn && turn.interruptAt !== null && turn.firstAudioAt !== null) turn.stoppedAt ??= at;
         break;
     }
     this.#options.onEvent?.(message);
@@ -337,13 +367,13 @@ export class LabDriver {
     turn.finish?.();
   }
 
-  #onClosed(reason: string): void {
-    const turn = this.#turn;
-    if (turn && !turn.done && !this.#closed) {
-      turn.errors.push({ kind: "network", code: "closed", message: reason, fatal: true });
-    }
+  /** The session has ended. `reason` is given when nobody here asked for it. */
+  #over(reason?: string): void {
+    if (this.#closed) return;
     this.#closed = true;
-    this.#refuse?.(new Error(reason));
+    const turn = this.#turn;
+    if (reason !== undefined && turn && !turn.done) turn.errors.push({ kind: "network", code: "closed", message: reason, fatal: true });
+    this.#refuse?.(new Error(reason ?? "The connection was closed."));
     this.#finish(turn);
   }
 
@@ -365,14 +395,14 @@ export class LabDriver {
         reply_after_end_ms: since(turn.firstAudioAt, turn.endAt),
         tool_call_ms: since(firstCall, turn.lastSoundAt),
         tool_call_after_end_ms: since(firstCall, turn.endAt),
-        // Audio that arrived before the user spoke does not count against the model.
-        model_stop_ms: turn.interruptAt === null ? null : Math.max(0, Math.round((turn.lastAudioAt ?? 0) - turn.interruptAt)),
-        playback_stop_ms: since(turn.silentAt, turn.interruptAt),
+        model_stop_ms: since(turn.stoppedAt, turn.interruptAt),
+        // Only whoever plays the sound knows this.
+        playback_stop_ms: null,
       },
       user_seconds: turn.frames / INPUT_FORMAT.sampleRate,
-      assistant_seconds: turn.audioBytes / 2 / OUTPUT_FORMAT.sampleRate,
+      assistant_seconds: secondsOfAudio(turn.audioBytes),
       usage: turn.usage,
-      cost_usd: turn.cost,
+      cost_usd: turn.cost_usd,
       connect_ms: this.#reportConnect ? this.#connectMs : null,
       errors: turn.errors,
       verdict: null,
@@ -381,3 +411,5 @@ export class LabDriver {
     return record;
   }
 }
+
+const secondsOfAudio = (bytes: number): number => bytes / 2 / OUTPUT_FORMAT.sampleRate;

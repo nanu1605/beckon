@@ -1,0 +1,35 @@
+# The voice test on the owner's server (spec 6.2 and 12.12). Everything it creates carries the name
+# "beckon-voice-lab", in a network of its own, and this takes all of it away again:
+#
+#   docker compose down --volumes --rmi all
+name: beckon-voice-lab
+
+services:
+  lab:
+    build:
+      context: ..
+      dockerfile: voice-lab/Dockerfile
+    # 127.0.0.1 is the server itself. The PC gets here through an SSH tunnel, never over the internet.
+    ports:
+      - "127.0.0.1:8787:8787"
+    # The keys and settings. A model without its key is switched off, but nothing runs without a password.
+    env_file: .env
+    environment:
+      LAB_PASSWORD: ${LAB_PASSWORD:?type one into the file .env first}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    # Other things run on this server, so the lab may take one processor core and 512 MB at most.
+    cpus: 1
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+
+volumes:
+  data:

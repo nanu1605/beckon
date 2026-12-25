@@ -1,0 +1,543 @@
+/* The colours of spec 15.2. There is no red: a problem is amber, and always says so in words. */
+:root {
+  --ink: #0c1f1a;
+  --ivory: #f4f1e8;
+  --muted: #b9c6bc;
+  --accent: #2fe0a0;
+  --warning: #ffd166;
+  --line: rgb(244 241 232 / 0.18);
+  --fill: rgb(244 241 232 / 0.06);
+  color-scheme: dark;
+  accent-color: var(--accent);
+}
+[data-character="vesper"] {
+  --accent: #ffb48a;
+  accent-color: var(--accent);
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--ivory);
+  font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
+  margin: 0;
+  padding: 0;
+}
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+}
+ol,
+ul {
+  list-style: none;
+}
+a {
+  color: var(--accent);
+}
+small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.quiet {
+  color: var(--muted);
+}
+.problem {
+  color: var(--warning);
+}
+.good {
+  color: #2fe0a0;
+}
+:focus-visible {
+  outline: 3px solid var(--ivory);
+  outline-offset: 3px;
+}
+
+/* -- The page ------------------------------------------------------------------------------- */
+
+.page {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 32px 48px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 16px 0;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+[role="tab"] {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+[role="tab"][aria-selected="true"] {
+  background: var(--fill);
+  border-color: var(--line);
+  color: var(--ivory);
+  font-weight: 600;
+}
+.password {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  background: var(--ink);
+}
+.password form {
+  display: grid;
+  gap: 12px;
+  width: 340px;
+}
+.fault {
+  position: sticky;
+  bottom: 0;
+  padding: 16px;
+  background: var(--ink);
+  border-top: 1px solid var(--warning);
+}
+
+/* -- Controls ------------------------------------------------------------------------------- */
+
+button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--ivory);
+  font: inherit;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--ivory);
+}
+button.main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+button.large {
+  min-height: 72px;
+  padding: 12px 32px;
+  font-size: 20px;
+}
+button.small {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 14px;
+}
+button[aria-pressed="true"]:not(.main) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+button:disabled,
+input:disabled,
+select:disabled,
+label:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+label:has(input:disabled) input {
+  opacity: 1;
+}
+button.main:disabled {
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--ivory);
+}
+kbd {
+  margin-left: 12px;
+  padding: 2px 8px;
+  border: 1px solid currentcolor;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+}
+select,
+input:is([type="password"], [type="text"], [type="number"]) {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #16302a;
+  color: var(--ivory);
+  font: inherit;
+}
+input:is([type="checkbox"], [type="radio"]) {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+input[type="file"] {
+  color: var(--muted);
+  font: inherit;
+}
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+}
+.session-form {
+  display: grid;
+}
+.session-form > legend {
+  margin-bottom: 14px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field > span,
+.choice > legend {
+  color: var(--muted);
+}
+.choice label,
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.middle {
+  justify-content: center;
+}
+.panel {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.status {
+  min-height: 24px;
+}
+.status.problem {
+  padding-left: 12px;
+  border-left: 3px solid var(--warning);
+}
+.scores {
+  display: flex;
+  gap: 6px;
+}
+.score {
+  width: 44px;
+  padding: 0;
+}
+.score[aria-pressed="true"]:not(.main) {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+.meter,
+progress {
+  appearance: none;
+  width: 260px;
+  height: 12px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(244 241 232 / 0.14);
+  overflow: hidden;
+}
+progress::-webkit-progress-bar {
+  background: none;
+}
+.meter div,
+progress::-webkit-progress-value {
+  height: 100%;
+  background: var(--accent);
+}
+.meter .loud {
+  background: var(--warning);
+}
+
+/* -- Tables --------------------------------------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+caption {
+  padding-bottom: 8px;
+  text-align: left;
+  font-size: 20px;
+  font-weight: 600;
+}
+th,
+td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+thead th {
+  border: 0;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+td b,
+td span {
+  display: block;
+}
+.words {
+  min-width: 110px;
+  overflow-wrap: anywhere;
+}
+
+/* -- Talk and Test set ---------------------------------------------------------------------- */
+
+.talk-tab,
+.test-tab,
+.settings,
+.talked {
+  display: grid;
+  gap: 20px;
+}
+.session-form {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 32px;
+  align-items: start;
+}
+.session-form > .quiet {
+  align-self: end;
+  min-height: 48px;
+}
+.conversation {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+.conversation > [hidden] + .transcript {
+  grid-column: 1 / -1;
+}
+.live {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.talk {
+  width: 100%;
+  min-height: 120px;
+  border-radius: 24px;
+  font-size: 24px;
+  touch-action: none;
+  user-select: none;
+}
+[data-phase="user"] .talk {
+  border-color: var(--ivory);
+  background: var(--ivory);
+}
+.phase {
+  min-height: 54px;
+  font-size: 18px;
+}
+.mic {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 260px;
+}
+.transcript {
+  height: 340px;
+  padding: 16px 20px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.turns {
+  display: grid;
+  gap: 20px;
+}
+.turns li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  font-size: 18px;
+}
+.turns b {
+  display: inline-block;
+  min-width: 84px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.turns .them b {
+  color: var(--accent);
+}
+.turns .tool {
+  padding-left: 84px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.turns button {
+  margin-left: 84px;
+}
+.question {
+  min-width: 270px;
+}
+.pause {
+  border-color: var(--warning);
+}
+.ear {
+  display: grid;
+  gap: 20px;
+}
+.ear li {
+  display: grid;
+  gap: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.test-tab progress {
+  flex: 1;
+}
+
+/* -- Record --------------------------------------------------------------------------------- */
+
+.recorder,
+.record {
+  display: grid;
+  gap: 18px;
+}
+.record .stage {
+  display: grid;
+  align-content: center;
+  gap: 16px;
+  min-height: clamp(190px, 36vh, 340px);
+  text-align: center;
+}
+.progress {
+  margin-left: auto;
+}
+.language {
+  color: var(--accent);
+}
+.sentence {
+  font-size: clamp(40px, min(5vw, 9vh), 76px);
+  font-weight: 600;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.next {
+  font-size: 20px;
+}
+.record .status {
+  min-height: 48px;
+  text-align: center;
+  font-size: 18px;
+}
+.record .status.problem {
+  justify-self: center;
+  text-align: left;
+}
+[data-state="recording"] .sentence {
+  color: var(--accent);
+}
+.record .main {
+  min-width: 340px;
+}
+
+/* -- Voices and Results --------------------------------------------------------------------- */
+
+.voices-tab,
+.results-tab,
+.results-tab > div,
+.candidate {
+  display: grid;
+  gap: 16px;
+}
+.candidate {
+  margin-top: 24px;
+}
+/* The list is long, and this says which voice is speaking. */
+.voices-tab .status {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 12px;
+  background: var(--ink);
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+.voice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 16px;
+  align-items: center;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.voice .quiet {
+  font-size: 14px;
+}
+.results-tab > div {
+  gap: 32px;
+}
+summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+.clips {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.clips li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}

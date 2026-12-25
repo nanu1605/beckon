@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LabDriver, type Clip, type SocketLike } from "../src/client/driver.ts";
+import { LabDriver, type Clip, type DriverEvent, type SocketLike } from "../src/client/driver.ts";
 import type { ClientMessage, RelayMessage } from "../src/contract.ts";
 import { noUsage } from "../src/providers/emitter.ts";
 
@@ -127,18 +127,74 @@ test("when the model decides, silence is sent until it answers and no end is sen
   near(record.timings.reply_ms, 200 + 300 + 10, 45);
 });
 
-test("talking over the reply times how long audio keeps coming", async () => {
-  const { driver, socket } = await connect((what, s) => {
-    if (typeof what !== "object") return;
-    if (what.type === "speech.end") s.speak(500);
-    if (what.type === "interrupt") {
-      setTimeout(() => s.speak(20), 70);
-      setTimeout(() => (s.say({ type: "interrupted" }), s.say({ type: "turn.end" })), 90);
-    }
-  });
+/** Answers with half a second of sound, and confirms 90 ms after it was talked over. */
+const talkedOver = (what: ClientMessage | "audio", s: FakeSocket): void => {
+  if (typeof what !== "object") return;
+  if (what.type === "speech.end") s.speak(500);
+  if (what.type === "interrupt") setTimeout(() => (s.say({ type: "interrupted" }), s.say({ type: "turn.end" })), 90);
+};
+
+test("talking over the reply is timed until the model says that it has stopped", async () => {
+  const { driver, socket } = await connect(talkedOver);
   const record = await driver.speak({ ...speak, interrupt_after_ms: 100 });
-  near(record.timings.model_stop_ms, 70);
+  near(record.timings.model_stop_ms, 90);
   assert.deepEqual(socket.messages.at(-1), { type: "interrupt", heard_ms: 100 });
+});
+
+test("a reply that was complete before it could be talked over is not timed as one that stopped", async () => {
+  const { driver, socket } = await connect((what, s) => {
+    if (typeof what === "object" && what.type === "speech.end") (s.speak(500), s.say({ type: "turn.end" }));
+  });
+  const record = await driver.speak({ ...speak, interrupt_after_ms: 50 });
+  assert.equal(record.timings.model_stop_ms, null);
+  assert.ok(!socket.messages.some((m) => m.type === "interrupt"));
+
+  // Nor is one that was stopped before its first sound.
+  const early = await connect(talkedOver);
+  early.driver.startTurn("t");
+  early.driver.interrupt(0);
+  assert.equal((await early.driver.finishTurn()).timings.model_stop_ms, null);
+});
+
+test("what comes after the end of a turn still belongs to it, until the next one begins", async () => {
+  const { driver, socket } = await connect((what, s) => {
+    if (typeof what === "object" && what.type === "speech.end") s.say({ type: "turn.end" });
+  });
+  const late = (words: string, cost_usd: number): void => {
+    socket.say({ type: "caption", who: "user", text: words, final: true });
+    socket.say({ type: "usage", usage: noUsage("ears"), cost_usd });
+  };
+  const first = await driver.speak(speak);
+  late("Open Chrome.", 0.002);
+  assert.deepEqual([first.heard, first.usage.length, first.cost_usd], ["Open Chrome.", 1, 0.002]);
+  const second = await driver.speak(speak);
+  late("Close it.", 0.003);
+  assert.deepEqual([first.heard, first.cost_usd, second.heard, second.cost_usd], ["Open Chrome.", 0.002, "Close it.", 0.003]);
+});
+
+test("two calls of one action keep their own results, whichever comes first", async () => {
+  const { driver, socket } = await connect(() => {});
+  const call = (call_id: string): void => socket.say({ type: "tool.call", call_id, action: "app.open", args: { name: call_id } });
+  const result = (call_id: string, code: "done" | "not_found"): void =>
+    socket.say({ type: "tool.result", call_id, action: "app.open", took_ms: 1, result: { ok: code === "done", code, summary: "", data: {}, undo_id: null } });
+  driver.startTurn("t");
+  call("1");
+  call("2");
+  result("2", "done");
+  result("1", "not_found");
+  assert.deepEqual(driver.takeTurn().calls.map((c) => [c.args["name"], c.result_code]), [["1", "not_found"], ["2", "done"]]);
+});
+
+test("a long reply that was sent at once is waited for until it would have been heard", async () => {
+  const { driver } = await connect((what, s) => {
+    if (typeof what !== "object" || what.type !== "speech.end") return;
+    s.speak(300);
+    setTimeout(() => s.say({ type: "turn.end" }), 330);
+  });
+  // It says nothing for far longer than the limit, but the user is still listening.
+  const record = await driver.speak({ ...speak, timeout_ms: 80 });
+  assert.deepEqual(record.errors, []);
+  assert.equal(driver.playingMs, 0);
 });
 
 test("a lost connection, a refusal and a silent model are errors, not hangs", async () => {
@@ -146,7 +202,7 @@ test("a lost connection, a refusal and a silent model are errors, not hangs", as
     if (typeof what === "object" && what.type === "speech.end") s.close();
   });
   const record = await lost.driver.speak(speak);
-  assert.equal(record.errors[0]?.kind, "network");
+  assert.deepEqual(record.errors.map((e) => [e.kind, e.fatal]), [["network", true]]);
   assert.ok(lost.driver.closed);
 
   const silent = await connect(() => {});
@@ -162,4 +218,37 @@ test("a lost connection, a refusal and a silent model are errors, not hangs", as
     },
   });
   await assert.rejects(refusing.open(open), /The key was refused/);
+});
+
+test("a line that drops between two turns is reported, and closing it ourselves is not", async () => {
+  const events: string[] = [];
+  const sockets: FakeSocket[] = [];
+  const openSocket = (): FakeSocket => (sockets.push(new FakeSocket(() => {})), sockets.at(-1)!);
+  const onEvent = (event: DriverEvent): void => void (event.type === "closed" && events.push(event.reason));
+  const dropped = new LabDriver({ openSocket, onEvent });
+  await dropped.open(open);
+  sockets[0]!.close();
+  assert.deepEqual(events, ["The connection to the lab server was lost."]);
+
+  // The relay's own reason comes first, and is told once.
+  const ended = new LabDriver({ openSocket, onEvent });
+  await ended.open(open);
+  sockets[1]!.say({ type: "closed", reason: "Nobody has spoken." });
+  sockets[1]!.close();
+  assert.deepEqual(events.slice(1), ["Nobody has spoken."]);
+
+  const left = new LabDriver({ openSocket, onEvent });
+  await left.open(open);
+  const cut = left.speak(speak);
+  left.close();
+  const record = await cut;
+  assert.equal(events.length, 2);
+  assert.deepEqual(record.errors, []);
+  assert.equal(sockets[2]!.frames.length, 0, "nothing is sent after closing");
+
+  // Also while it is still connecting.
+  const early = new LabDriver({ openSocket, onEvent });
+  const opening = assert.rejects(early.open(open), /closed/);
+  early.close();
+  await opening;
 });

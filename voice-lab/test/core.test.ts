@@ -24,6 +24,8 @@ test("base64 and samples survive a round trip, also from an odd address", () => 
   const shifted = new Uint8Array(bytes.length + 1);
   shifted.set(bytes, 1);
   assert.deepEqual(toSamples(shifted.subarray(1)), toSamples(bytes));
+  // A socket hands over windows into a larger block of memory, and a Buffer copies less than an array does.
+  assert.deepEqual(toSamples(Buffer.from(shifted.buffer).subarray(1)), toSamples(bytes));
 });
 
 test("changing the sample rate keeps speech and removes what would fold back", () => {

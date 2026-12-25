@@ -1,0 +1,91 @@
+/**
+ * Who may talk to the relay. The page is opened as http://localhost through a tunnel, so every
+ * website open in the same browser can reach this address too. Each check here is about them.
+ */
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { HttpError } from "./http.ts";
+
+const COOKIE = "voice_lab";
+const LOGIN_LASTS_S = 7 * 24 * 60 * 60;
+const TRIES = 5;
+const WAIT_MS = 60_000;
+
+/** `localhost:8787` to `localhost`. Null for anything that is not a plain name. */
+const hostName = (value: string | undefined): string | null =>
+  /^([a-z0-9.-]+)(:\d{1,5})?$/i.exec(value?.trim() ?? "")?.[1]?.toLowerCase() ?? null;
+
+const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
+
+export class Guard {
+  readonly #password: Buffer;
+  readonly #hosts: Set<string>;
+  readonly #now: () => number;
+  /** The value of each login cookie, with the time it stops working. A restart forgets them all. */
+  readonly #logins = new Map<string, number>();
+  #failures = 0;
+  #lockedUntil = 0;
+
+  constructor(password: string, extraHosts: string, now: () => number) {
+    this.#password = digest(password);
+    this.#hosts = new Set(["localhost", "127.0.0.1", ...extraHosts.split(",").map(hostName).filter((name) => name !== null)]);
+    this.#now = now;
+  }
+
+  /** A website can point its own name at this computer and so pass as the same origin. Its name still shows here. */
+  hostAllowed(request: IncomingMessage): boolean {
+    const name = hostName(request.headers.host);
+    return name !== null && this.#hosts.has(name);
+  }
+
+  /**
+   * Browsers always say which website a WebSocket or a change comes from, and no page can prevent it.
+   * The batch runner is not a browser and does not say it, so a request without this is accepted.
+   */
+  originAllowed(request: IncomingMessage): boolean {
+    const { origin, host } = request.headers;
+    const site = request.headers["sec-fetch-site"];
+    if (origin === undefined) return site === undefined || site === "same-origin";
+    try {
+      return new URL(origin).host === host?.toLowerCase();
+    } catch {
+      return false; // Browsers send the word "null" for a page that hides where it is from.
+    }
+  }
+
+  loggedIn(request: IncomingMessage): boolean {
+    return this.#cookies(request).some((value) => (this.#logins.get(value) ?? 0) > this.#now());
+  }
+
+  /** Returns the cookie to set. */
+  login(password: unknown): string {
+    const now = this.#now();
+    if (now < this.#lockedUntil) {
+      const seconds = Math.ceil((this.#lockedUntil - now) / 1000);
+      throw new HttpError(429, "Too many wrong passwords. Wait a minute, then try again.", { "retry-after": String(seconds) });
+    }
+    if (typeof password !== "string" || !timingSafeEqual(digest(password), this.#password)) {
+      this.#failures++;
+      if (this.#failures >= TRIES) {
+        this.#failures = 0;
+        this.#lockedUntil = now + WAIT_MS;
+      }
+      throw new HttpError(401, "That is not the password. Check it and try again.");
+    }
+    this.#failures = 0;
+    const value = randomBytes(32).toString("base64url");
+    this.#logins.set(value, now + LOGIN_LASTS_S * 1000);
+    return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${LOGIN_LASTS_S}`;
+  }
+
+  /** Returns the cookie that clears the old one. */
+  logout(request: IncomingMessage): string {
+    for (const value of this.#cookies(request)) this.#logins.delete(value);
+    return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+  }
+
+  #cookies(request: IncomingMessage): string[] {
+    const all = (request.headers.cookie ?? "").split(";").map((part) => part.trim());
+    return all.filter((part) => part.startsWith(`${COOKIE}=`)).map((part) => part.slice(COOKIE.length + 1));
+  }
+}

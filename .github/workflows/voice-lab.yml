@@ -1,0 +1,55 @@
+# Checks the Phase 0 test tool on every change to it (spec 5.1). It has no keys and calls no paid
+# service: the tests use the stand-in voice.
+name: voice-lab
+
+on:
+  push:
+    branches: [main]
+    paths: ["voice-lab/**", "shared/**", ".github/workflows/voice-lab.yml"]
+  pull_request:
+    paths: ["voice-lab/**", "shared/**", ".github/workflows/voice-lab.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: voice-lab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # No package here needs to run a program of its own while it is installed, so none may.
+      - run: npm ci --ignore-scripts
+      - name: No package has a known hole
+        run: npm audit
+      - run: npm run typecheck
+      - run: npm run check:content
+      # The test of the page itself, test/page.e2e.ts, is left out: it needs Playwright and a browser,
+      # which would have to be downloaded each time. Run it on a machine that has them.
+      - run: npm test
+      - run: node scripts/build-web.ts
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo LAB_PASSWORD=only-for-this-run > voice-lab/.env
+      # Built and started exactly as on the server, and thrown away with the runner. Not pushed.
+      - name: Build the image and start it with the stand-in voice
+        run: docker compose --file voice-lab/compose.yaml up --build --wait --wait-timeout 90
+      - name: The page answers
+        run: curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8787/
+      - name: What the tool said
+        if: failure()
+        run: docker compose --file voice-lab/compose.yaml logs

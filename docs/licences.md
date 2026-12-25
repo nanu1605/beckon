@@ -1,0 +1,153 @@
+# Licences
+
+Every outside package, model and other work that Beckon uses, with its licence (spec 17.9). Nothing with a non-commercial licence may ship. Each line was read from the package itself on 25 December 2026.
+
+So far there is only the voice lab, the test tool of Phase 0. It runs on the owner's own server and is not given to customers. **Nothing below has a non-commercial licence.**
+
+## On the page
+
+| Name | Version | Licence | What it does |
+|---|---|---|---|
+| Silero VAD, `silero_vad_16k_op15.onnx` | 6.3 | MIT | Notices when somebody speaks. The spec asked to check this licence (8.3): commercial use is allowed |
+| `onnxruntime-web` | 1.31.1 | MIT | Runs that model in the browser |
+| `onnxruntime-common` | 1.31.1 | MIT | Part of `onnxruntime-web` |
+| `fflate` | 0.8.4 | MIT | Packs and unpacks the zip file with the recordings |
+
+The page shows the fonts of the PC. No font, icon or sound of anybody else is in it.
+
+The `.wasm` file of `onnxruntime-web` holds parts of other projects, all free for commercial use: Eigen (MPL-2.0), ONNX, Abseil and FlatBuffers (Apache-2.0), Protocol Buffers and RE2 (BSD-3-Clause), nlohmann/json, SafeInt and Microsoft GSL (MIT). The npm package does not carry their notices. ONNX Runtime's Python package of the same version does, in `ThirdPartyNotices.txt`. If this runtime ships in Phase 2, those notices belong in Settings > General (17.9).
+
+## In the server image
+
+### Packages of the tool
+
+43 packages, as `npm ci` and `npm prune --omit=dev` leave them.
+
+| Package | Version | Licence | Why it is there |
+|---|---|---|---|
+| `@google/genai` | 3.12.0 | Apache-2.0 | Gemini Live, candidate B |
+| `fflate` | 0.8.4 | MIT | The backup as one zip file |
+| `ws` | 8.23.4 | MIT | The connections to the page and to the models |
+| `yaml` | 2.9.1 | ISC | Reads the test commands |
+| `@protobufjs/aspromise` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/base64` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/codegen` | 2.0.5 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/eventemitter` | 1.1.1 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/fetch` | 1.1.1 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/float` | 1.0.2 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/path` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/pool` | 1.1.0 | BSD-3-Clause | Part of `@google/genai` |
+| `@protobufjs/utf8` | 1.1.2 | BSD-3-Clause | Part of `@google/genai` |
+| `@types/node` | 22.20.8 | MIT | Part of `@google/genai` |
+| `@types/retry` | 0.12.0 | MIT | Part of `@google/genai` |
+| `agent-base` | 7.1.4 | MIT | Part of `@google/genai` |
+| `base64-js` | 1.5.1 | MIT | Part of `@google/genai` |
+| `bignumber.js` | 9.3.1 | MIT | Part of `@google/genai` |
+| `buffer-equal-constant-time` | 1.0.1 | BSD-3-Clause | Part of `@google/genai` |
+| `data-uri-to-buffer` | 4.0.1 | MIT | Part of `@google/genai` |
+| `debug` | 4.4.3 | MIT | Part of `@google/genai` |
+| `ecdsa-sig-formatter` | 1.0.11 | Apache-2.0 | Part of `@google/genai` |
+| `extend` | 3.0.2 | MIT | Part of `@google/genai` |
+| `fetch-blob` | 3.2.0 | MIT | Part of `@google/genai` |
+| `formdata-polyfill` | 4.0.10 | MIT | Part of `@google/genai` |
+| `gaxios` | 7.3.1 | Apache-2.0 | Part of `@google/genai` |
+| `gcp-metadata` | 8.1.2 | Apache-2.0 | Part of `@google/genai` |
+| `google-auth-library` | 10.9.1 | Apache-2.0 | Part of `@google/genai` |
+| `google-logging-utils` | 1.1.3 | Apache-2.0 | Part of `@google/genai` |
+| `https-proxy-agent` | 7.0.6 | MIT | Part of `@google/genai` |
+| `json-bigint` | 1.0.0 | MIT | Part of `@google/genai` |
+| `jwa` | 2.0.2 | MIT | Part of `@google/genai` |
+| `jws` | 4.0.1 | MIT | Part of `@google/genai` |
+| `long` | 5.3.2 | Apache-2.0 | Part of `@google/genai` |
+| `ms` | 2.1.3 | MIT | Part of `@google/genai` |
+| `node-domexception` | 1.0.0 | MIT | Part of `@google/genai` |
+| `node-fetch` | 3.3.2 | MIT | Part of `@google/genai` |
+| `p-retry` | 4.6.2 | MIT | Part of `@google/genai` |
+| `protobufjs` | 7.6.6 | BSD-3-Clause | Part of `@google/genai` |
+| `retry` | 0.13.1 | MIT | Part of `@google/genai` |
+| `safe-buffer` | 5.2.1 | MIT | Part of `@google/genai` |
+| `undici-types` | 6.21.0 | MIT | Part of `@google/genai` |
+| `web-streams-polyfill` | 3.3.3 | MIT | Part of `@google/genai` |
+
+### Base image
+
+`node:26.15.1-slim`, as published on 19 December 2026.
+
+| Name | Version | Licence |
+|---|---|---|
+| Node.js | 26.15.1 | MIT. The parts it includes, such as OpenSSL (Apache-2.0), V8 (BSD-3-Clause) and ICU (Unicode), are listed in `/usr/local/LICENSE` in the image |
+| npm, not used by the tool | 11.21.3 | Artistic-2.0 |
+| Debian 13.8 "trixie" | see below | 80 system packages, each under its own free licence |
+
+The Debian packages, by the source they are built from. The licence is that of the main files; the full text of each is in `/usr/share/doc/PACKAGE/copyright` in the image. GPL programs like these may run on any server. If an image is ever handed to somebody else, their source code has to be offered with it.
+
+| Source | Version | Licence | Packages, where the names differ |
+|---|---|---|---|
+| acl | 2.3.2-2+b1 | LGPL-2+ (library), GPL-2+ (the rest) | libacl1 |
+| adduser | 3.152 | GPL-2+ |  |
+| apt | 3.0.4 | GPL-2+ | apt, libapt-pkg7.0 |
+| attr | 1:2.5.2-3 | LGPL-2+ (library), GPL-2+ (the rest) | libattr1 |
+| audit | 1:4.0.2-2+deb13u1 | LGPL-2.1 (library), GPL-2 (the rest) | libaudit-common, libaudit1 |
+| base-files | 13.8+deb13u8 | GPL-2+ |  |
+| base-passwd | 3.6.7 | GPL-2 |  |
+| bash | 5.2.37-2+b10 | GPL-3+ |  |
+| bzip2 | 1.0.8-6 | BSD style | libbz2-1.0 |
+| cdebconf | 0.280 | BSD-2-Clause | libdebconfclient0 |
+| coreutils | 9.7-3 | GPL-3+ |  |
+| dash | 0.5.12-12 | BSD-3-Clause |  |
+| db5.3 | 5.3.28+dfsg2-9 | Sleepycat and BSD-3-Clause | libdb5.3t64 |
+| debconf | 1.5.91 | BSD-2-Clause |  |
+| debian-archive-keyring | 2025.1 | GPL-2+; the keys themselves have no copyright |  |
+| debianutils | 5.23.2 | GPL-2+ |  |
+| diffutils | 1:3.10-4 | GPL-3+ |  |
+| dpkg | 1.22.22 | GPL-2+ |  |
+| findutils | 4.10.0-3 | GPL-3+; the manual GFDL-1.3+ |  |
+| gcc-14 | 14.2.0-19 | GPL-3+ with the GCC Runtime Library Exception | gcc-14-base, libatomic1, libgcc-s1, libstdc++6 |
+| glibc | 2.41-12+deb13u6 | LGPL-2.1+ | libc-bin, libc6 |
+| gmp | 2:6.3.0+dfsg-3 | GPL-2+ or LGPL-3+ | libgmp10 |
+| grep | 3.11-4 | GPL-3+ |  |
+| gzip | 1.13-1+deb13u1 | GPL-3+ |  |
+| hostname | 3.25 | GPL-2 |  |
+| init-system-helpers | 1.69~deb13u1 | BSD-3-Clause |  |
+| libbsd | 0.12.2-2 | BSD-3-Clause | libbsd0 |
+| libcap-ng | 0.8.5-4+b1 | LGPL-2.1+ | libcap-ng0 |
+| libcap2 | 1:2.75-10+deb13u1+b3 | BSD-3-Clause or GPL-2 |  |
+| libmd | 1.1.0-2+b1 | BSD-3-Clause | libmd0 |
+| libseccomp | 2.6.0-2 | LGPL-2.1 | libseccomp2 |
+| libselinux | 3.8.1-1 | Public domain | libselinux1 |
+| libsemanage | 3.8.1-1 | LGPL-2.1+ | libsemanage-common, libsemanage2 |
+| libsepol | 3.8.1-1 | LGPL-2.1+ | libsepol2 |
+| libxcrypt | 1:4.4.38-1 | LGPL-2.1+ | libcrypt1 |
+| libzstd | 1.5.7+dfsg-1+deb13u1 | BSD-3-Clause or GPL-2 | libzstd1 |
+| lz4 | 1.10.0-4 | BSD-2-Clause (library), GPL-2+ (the rest) | liblz4-1 |
+| mawk | 1.3.4.20250131-1 | GPL-2 |  |
+| ncurses | 6.5+20250216-2 | MIT/X11 | libtinfo6, ncurses-base, ncurses-bin |
+| nettle | 3.10.1-1 | LGPL-3+ or GPL-2+ | libhogweed6t64, libnettle8t64 |
+| openssl | 3.5.10-1~deb13u1 | Apache-2.0 | libssl3t64, openssl-provider-legacy |
+| pam | 1.7.0-5 | BSD-3-Clause or GPL | libpam-modules, libpam-modules-bin, libpam-runtime, libpam0g |
+| pcre2 | 10.46-1~deb13u3 | BSD-3-Clause, with an exception for binaries | libpcre2-8-0 |
+| perl | 5.40.1-6+deb13u1 | GPL-1+ or Artistic | perl-base |
+| rust-sequoia-sqv | 1.3.0-3+b2 | LGPL-2.0+ | sqv |
+| sed | 4.9-2+deb13u1 | GPL-3+ |  |
+| shadow | 1:4.17.5-0+deb13u1 | BSD-3-Clause | login.defs, passwd |
+| sqlite3 | 3.46.1-7+deb13u2 | Public domain | libsqlite3-0 |
+| systemd | 257.13-1~deb13u1 | LGPL-2.1+ | libsystemd0, libudev1 |
+| sysvinit | 3.14-4 | GPL-2+ | sysvinit-utils |
+| tar | 1.35+dfsg-3.1 | GPL-3+ |  |
+| tzdata | 2026f-0+deb13u1 | Public domain |  |
+| util-linux | 2.41.5-0+deb13u1 | GPL-2+ | bsdutils, libblkid1, liblastlog2-2, libmount1, libsmartcols1, libuuid1, login, mount, util-linux |
+| xxhash | 0.8.3-2 | BSD-2-Clause | libxxhash0 |
+| xz-utils | 5.8.1-1+deb13u2 | 0BSD | liblzma5 |
+| zlib | 1:1.3.dfsg+really1.3.1-1+deb13u1 | zlib | zlib1g |
+
+## Only for building and testing
+
+These are in neither the page nor the image.
+
+| Name | Version | Licence |
+|---|---|---|
+| `esbuild` | 0.28.2 | MIT |
+| `typescript` | 7.1.2 | Apache-2.0 |
+| `@types/ws` | 8.18.2 | MIT |
+| `actions/checkout` | 7.0.1 | MIT |
+| `actions/setup-node` | 7.2.0 | MIT |

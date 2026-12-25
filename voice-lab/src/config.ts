@@ -18,6 +18,6 @@ export function candidateStatus(candidate: Candidate, env: Env): CandidateStatus
 /** The value of a variable the candidate needs, or a message that says which one is missing. */
 export function need(env: Env, name: string): string {
   const value = env[name]?.trim();
-  if (!value) throw new Error(`${name} is not set on the relay.`);
+  if (!value) throw new Error(`${name} is not set on the server.`);
   return value;
 }
