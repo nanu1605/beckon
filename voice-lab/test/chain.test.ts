@@ -266,6 +266,8 @@ test("Hindi that was written down in Gujarati or Punjabi letters is put into its
     "ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.": "डाउनलोड्स फोल्डर ओपन करो.",
     "ਮੇਰਾ ATM PIN ਯਾਦ ਰੱਖ ਲਓ 4297।": "मेरा ATM PIN याद रख लओ 4297।",
     "ਮੈਂ ਪੰਜ ਵਜੇ ਜਾਵਾਂਗਾ": "मैं पंज वजे जावांगा",
+    // "Shaam", with the two signs that the model sends. An editor may turn them into one.
+    "\u0a38\u0a3c\u0a3e\u0a2e": "शाम",
     "शुक्रिया, that's all.": "शुक्रिया, that's all.",
   };
   const { voice, log } = await open(t, { hear: Object.keys(written).map((words) => heard(words)), think: Object.keys(written).map(() => answered(["Yes."])) });
@@ -389,17 +391,22 @@ test("the words are written down in the pause before the turn ends, and only onc
 });
 
 test("a pause in the middle of a sentence starts it again with everything, and what was begun is charged", async (t) => {
-  const { server, voice, log } = await open(t, { hear: [silent, heard("Chrome kholo aur volume kam karo")], think: [answered(["Ho gaya."])] });
+  const late: Answer = async (call) => {
+    await sleep(150);
+    heard("Chrome kholo")(call);
+  };
+  const { server, voice, log } = await open(t, { hear: [late, heard("Chrome kholo aur volume kam karo")], think: [answered(["Ho gaya."])] });
   speak(voice, 1000, 0);
   pause(voice);
   await server.arrived("hear", 1);
   speak(voice, 500, 16_000);
-  await until("the first is given up", () => !server.of("hear")[0]!.running);
   pause(voice);
   voice.commitUserTurn();
   await log.until("turn-end");
+  await allRequestsOver(server);
   const [first, second] = server.of("hear");
   assert.equal(server.of("hear").length, 2);
+  assert.equal(first!.dropped, false, "breaking it off would cost the next request its open connection");
   assert.equal(sent(second!).length - sent(first!).length, (500 + 200) * 16);
   assert.deepEqual(log.of("user-transcript"), [["Chrome kholo aur volume kam karo", true]]);
   const hearing = log.of("usage").map(([u]) => u).filter((u) => u.model === "microsoft/mai-transcribe-2.5");

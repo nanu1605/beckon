@@ -18,12 +18,12 @@ export const unmeasured = ({ model }: Hear, recording: Int16Array): ProviderUsag
 
 /**
  * Now and then Hindi is written down in the letters of Gujarati or Punjabi. The text model then answers in
- * that language, which no voice here can speak. All three scripts have their letters in the same order, so
- * each letter is swapped for the one at the same place. Two signs exist only in Punjabi: one doubles the
- * next letter and can go, the other is a nasal like the dot in Hindi.
+ * that language, which Beckon does not speak. All three scripts have their letters in the same order, so each
+ * letter is swapped for the one at the same place. Three signs of Punjabi need care: "sh" is an "s" with a dot
+ * below, one sign doubles the next letter and can go, and another is a nasal like the dot in Hindi.
  */
 const inDevanagari = (words: string): string =>
-  words.replace(/\u0a71/g, "").replace(/\u0a70/g, "\u0902")
+  words.replace(/\u0a38\u0a3c/g, "\u0936").replace(/\u0a71/g, "").replace(/\u0a70/g, "\u0902")
     .replace(/[\u0a00-\u0aff]/g, (letter) => String.fromCharCode(0x0900 + (letter.charCodeAt(0) & 0x7f)));
 
 /** Writes down a finished recording. The usage is null when OpenRouter gives no numbers. */

@@ -38,7 +38,12 @@ export async function prepareScripts(args: string[], io: Io, waits: number[] = W
     );
   }
 
-  const api = new OpenRouter(io.env);
+  let api: OpenRouter;
+  try {
+    api = new OpenRouter(io.env);
+  } catch (error) {
+    throw new Problem((error as ChainError).message);
+  }
   io.say(`${missing.length} lines to speak with ${speaker.model}. This takes a few minutes.`);
   let spoken = 0;
   let samples = 0;

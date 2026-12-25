@@ -4,15 +4,18 @@ This is the test that chooses Beckon's voice (Phase 0). It compares three voice 
 
 Nothing really happens on your PC. When a voice says "Chrome is open", the lab has only pretended.
 
-**Most of it is done.** All three models have been measured from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) speak for C, the backup chain. What is missing is how quick it is from India and how it feels to you. That is what this guide is for.
+**Most of it is done.** I have measured all three models from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) suggest C, the backup chain.
 
-This time the lab runs on your own server in Mumbai, so that the delays are real. You start it there in step 4. Nobody gets in without your password, and it is removed again at the end.
+**Two things are left, both in [step 7](#7-run-the-test):**
 
-**It takes** about half an hour to start it. After that, the short test needs ten minutes of your time, and the server works alone for half an hour. If you like, you can test for an hour more on your PC.
+1. **Listen to a small page** on your phone, for five minutes. You can do that at any time.
+2. **Paste one line on your server** in Mumbai. The lab then works alone for half an hour and shows how quick C is from there. For this you need steps 1, 3 and 4, once.
+
+Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Nobody gets into the lab without your password, and step 9 removes it again.
 
 **It costs** less than ₹100, out of the money that you have already paid in. The server costs nothing extra.
 
-**You need:** a Windows PC with a microphone, Chrome or Edge, and the login of your server.
+**You need** the login of your server. For the long test you also need a Windows PC with a microphone, and Chrome or Edge.
 
 **The steps**
 
@@ -30,7 +33,7 @@ If a step does not go as described, look at [If something goes wrong](#if-someth
 
 ## 1. Make two keys
 
-A **key** is a long password that lets the lab use an AI service. Whoever has it can spend your money. The lab on your server gets two keys of its own:
+A **key** is a long password that lets the lab use an AI service. Whoever has it can spend your money. The lab on your server gets two keys of its own. For the short test the first one, from OpenRouter, is enough:
 
 - Keep both in a password manager until step 4. OpenRouter shows a key only once.
 - Type them only into the file on your server in step 4. Never send a key in a chat or an e-mail, not even to me.
@@ -43,7 +46,7 @@ If you start from the beginning one day, [the accounts](#the-accounts) are descr
 
 ## 2. Save your recordings
 
-I send you the file `beckon-recordings-checked.zip` in the chat. Save it on your PC and keep it for step 7. It holds 117 of your 120 recordings. The other three have to be made again, and the lab asks for them in step 7.
+**Only for the long test.** I send you the file `beckon-recordings-checked.zip` in the chat. Save it on your PC and keep it for step 7. It holds 117 of your 120 recordings. The other three have to be made again, and the lab asks for them in step 7.
 
 ## 3. Look at the server
 
@@ -124,7 +127,7 @@ It now runs until you remove it, also after the server restarts. To change a key
 
 ## 5. Give the page an address
 
-The lab runs now, but nobody can reach it from outside, not even you. This gives its page a temporary address on the internet:
+**Only for the long test.** The lab runs now, but nobody can reach it from outside, not even you. This gives its page a temporary address on the internet:
 
 ```
 sudo docker compose up --wait --wait-timeout 90 address
@@ -151,35 +154,40 @@ sudo docker compose rm --stop --force address
 
 ## 6. Open the page
 
-Open the address from step 5 in Chrome or Edge on your PC. If the browser cannot find it, wait a minute and reload the page: a new address takes a moment to be known everywhere.
+**Only for the long test.** Open the address from step 5 in Chrome or Edge on your PC. If the browser cannot find it, wait a minute and reload the page: a new address takes a moment to be known everywhere.
 
 Paste the password from step 4 and press **Sign in**. Later, when the browser asks for the microphone, choose **Allow**.
 
 ## 7. Run the test
 
-I have already played your commands to C and let it talk for 30 minutes, from the data centre. Two short things are left that only you can do.
+I have already played your commands to C and let it talk for 30 minutes without a break, from the data centre. Two short things are left that only you can do.
 
-**Listen for five minutes.** I send you the address of a small page in the chat. It works on your phone. You hear real questions and answers with pauses about as long as they will be in India, and say what you think of them. Then press **Copy my answers** and paste them to me.
+**Listen for five minutes.** I send you the address of a small page in the chat. It works on your phone. You hear short exchanges: a computer voice asks, then comes the pause, then the real answer. The pauses are about as long as I expect them from India. Answer the five short questions, press **Copy my answers** and paste them to me.
 
-**Let the server measure the way from Mumbai.** Log in to the server and paste this line. It fetches the newest version, starts the lab again, lets a computer voice speak a conversation, and then talks to C for 20 minutes:
+**Let your server measure the delay from Mumbai.** For this you need steps 1, 3 and 4, once. Log in to the server and paste this line:
 
 ```
 cd ~/beckon/voice-lab && git pull && sudo docker compose up --build --wait --wait-timeout 90 && sudo docker compose exec lab sh -c 'node src/cli/main.ts prepare-scripts && node src/cli/main.ts cost --candidate C --session long'
 ```
 
-It takes about half an hour, and you need neither the page nor a microphone. Leave the window open and do something else. Do not talk to a model on the page meanwhile, because two conversations at once would have to wait for each other. It ends with a small table and a line that starts with `Saved as`. Copy the table and the line above it, and paste both to me. They hold only numbers.
+It fetches the newest version, starts the lab again, lets a computer voice speak a conversation, and then talks to C for 20 minutes. In all it takes about half an hour, and you need neither the page nor a microphone.
 
-If the window closes or the connection breaks, do not start it again. It goes on by itself on the server. After half an hour, this shows the numbers:
+- The server may ask for your password once more. Stay until you see `lines to speak` or `spoken already`. That can take a few minutes. If the window closes before that, paste the line again.
+- After that the work goes on by itself, even if the window closes. Only do not talk to a model on the page meanwhile, because two conversations at once would have to wait for each other.
+- At the end you see a line with `voice minutes`, a small table and a line that starts with `Saved as`. Copy all three and paste them to me. They hold only numbers.
+- If it ends in any other way, copy the last ten lines to me. Nothing is lost, and the same line can be pasted again.
+
+Was the window closed? Then this shows the times half an hour later. Copy the table and paste it to me. If it says `not measured`, wait ten minutes and try it once more:
 
 ```
 sudo docker compose -p beckon-voice-lab exec -T lab node src/cli/main.ts report | sed -n '/^## Times/,/^## Right/p'
 ```
 
-That is all I need. The rest of this step is for when you have an hour and want to try C yourself.
+That is all I need. It measures C only, between Mumbai and the AI services. The spec also asks for A and B, and for the way from your PC to the server. I would leave these out, because C is the suggestion. The long test shows them.
 
-### The long way: on your PC
+### The long test: on your PC
 
-The lab keeps everything, so you can stop at any time and carry on later.
+Plan about an hour. The lab keeps everything, so you can stop at any time and carry on later.
 
 **Bring in your recordings.** On the **Record** tab, open **Keep a copy, or bring recordings in** and choose `beckon-recordings-checked.zip`. The lab then shows the first sentence that is missing. Press **Switch on the microphone**, then the Space key, and read it aloud. The lab notices when you have finished and shows the next one. Press Space again before each sentence:
 
@@ -194,24 +202,14 @@ Then switch the fan or the music off again. With music on, C answers about half 
 
 **Compare how quick the others are.** Talk to **A** for about two minutes and to **B** for about two minutes. Keep three replies of each and give your ratings. If B says that its credit is used up, leave it out. Do not pay in more for it.
 
-**Play your commands to C.** On the **Test set** tab, choose C again at the top, because every tab has its own list. Then press **Run the test** twice:
+**Play your commands to C once more,** this time from your PC through Mumbai. On the **Test set** tab, choose C again at the top, because every tab has its own list. Then press **Run the test** twice:
 
 - recordings **Quiet room**, turn ends **Hands-free**. It takes about 15 minutes.
 - recordings **With noise**, turn ends **Hands-free**. It takes about 3 minutes.
 
 Keep the page in front, or the test pauses. After each run the lab shows the replies that only a person can judge, about 20 after the first one. Listen to them and press **Yes** or **No** before you start the next run, because the next run clears the list. What you left out is still on the **Results** tab, but only as text.
 
-**Let the lab work alone.** Last, the lab talks to C for 30 minutes without a break, to count lost connections. This runs on the server, and you do not have to listen. Start it there:
-
-```
-sudo docker compose -p beckon-voice-lab exec lab node src/cli/main.ts soak --candidate C
-```
-
-Leave the window open while it runs, and do not talk to a model on the page meanwhile. Two conversations at once would have to wait for each other. It ends with a line that starts with `Saved as`.
-
-If the window closes or the connection breaks, do not start the command again. It goes on by itself on the server. After half an hour its result is on the **Results** tab, under **Saved runs**.
-
-**Send me the numbers.** This prints them, also on the server:
+**Send me the numbers.** This prints them on the server:
 
 ```
 sudo docker compose -p beckon-voice-lab exec -T lab node src/cli/main.ts report | sed '/^## Plan limits/,$d'
@@ -221,13 +219,13 @@ Scroll up to the line that starts with `Made by the report command`, mark everyt
 
 ## 8. Save a backup
 
-On the **Results** tab, scroll to the end and click **Download everything the lab has stored**. You get one zip file whose name starts with `voice-lab`. It holds your recordings, all results, your ratings and the replies you kept.
+**Only for the long test.** On the **Results** tab, scroll to the end and click **Download everything the lab has stored**. You get one zip file whose name starts with `voice-lab`. It holds your recordings, all results, your ratings and the replies you kept.
 
 Save it in a private folder. It has your voice in it, so never put it on GitHub: the repository is public. Do this after every day of testing, not only at the end.
 
 ## 9. Remove everything
 
-Do this when the voice is chosen and the backup is safe on your PC. Log in to the server and go into the folder:
+Do this when the voice is chosen. After the long test, make the backup of step 8 first. Log in to the server and go into the folder:
 
 ```
 cd ~/beckon/voice-lab
