@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.ttf binary
+*.woff2 binary
+# The logo pack and the design references are kept exactly as delivered
+brand/** -text
+docs/design/** -text

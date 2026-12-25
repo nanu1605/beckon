@@ -1,0 +1,9 @@
+Beckon logo colours (Bars inside)
+
+  Ink green    #0C1F1A   letter on light backgrounds, app icon background
+  Ivory        #F4F1E8   letter on dark backgrounds, light app icon background
+  Jade         #2FE0A0   voice bars on dark backgrounds
+  Deep jade    #008F62   voice bars on light backgrounds
+
+Lettering: Outfit (SIL Open Font License), already turned into shapes, so no font is needed.
+Below 32 px, use the tray icon files. They are drawn for that size.

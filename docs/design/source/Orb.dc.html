@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beckon orb</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 100%; aspect-ratio: 1 / 1; background: {{ground}}; color: #F4F1E8">
+<div aria-hidden="true" style="position: absolute; inset: 0; border-radius: 50%; background: {{halo}}"></div>
+<svg viewBox="0 0 440 440" role="img" aria-label="{{label}}" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<sc-for list="{{ticks}}" as="t" hint-placeholder-count="1">
+<path d="{{t.d}}" stroke="{{accent}}" stroke-opacity="{{t.o}}" stroke-width="{{t.w}}" stroke-linecap="round" fill="none"></path>
+</sc-for>
+<sc-for list="{{arcs}}" as="a" hint-placeholder-count="1">
+<path d="{{a.d}}" stroke="{{accent}}" stroke-opacity="{{a.o}}" stroke-width="{{a.w}}" stroke-linecap="round" fill="none"></path>
+</sc-for>
+<path d="{{ringD}}" stroke="#F4F1E8" stroke-width="{{ringW}}" stroke-linecap="round" fill="none"></path>
+<sc-for list="{{bars}}" as="b" hint-placeholder-count="3">
+<rect x="{{b.x}}" y="{{b.y}}" width="{{b.w}}" height="{{b.h}}" rx="{{b.r}}" fill="{{accent}}"></rect>
+</sc-for>
+</svg>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#2FE0A0","options":["#2FE0A0","#FFB48A","#F4F1E8"]},"mode":{"editor":"enum","options":["idle","listen","work","speak"],"default":"idle"},"shape":{"editor":"enum","options":["tick","petal"],"default":"tick"},"detail":{"editor":"enum","options":["full","mini"],"default":"full"},"motion":{"editor":"enum","options":["on","off"],"default":"on"},"ground":{"editor":"color","default":"#0C1F1A"},"$preview":{"width":440,"height":440}}'>
+class Component extends DCLogic {
+componentDidMount() {
+this.t0 = Date.now();
+this.mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+this.sync = () => {
+const want = (this.props.motion ?? 'on') === 'on' && !(this.mq && this.mq.matches);
+if (want && !this.timer) this.timer = setInterval(() => this.setState({ t: (Date.now() - this.t0) / 1000 }), 50);
+if (!want && this.timer) { clearInterval(this.timer); this.timer = null; this.setState({ t: null }); }
+};
+if (this.mq && this.mq.addEventListener) this.mq.addEventListener('change', this.sync);
+this.sync();
+}
+componentDidUpdate() { if (this.sync) this.sync(); }
+componentWillUnmount() {
+if (this.timer) clearInterval(this.timer);
+if (this.mq && this.mq.removeEventListener) this.mq.removeEventListener('change', this.sync);
+}
+renderVals() {
+const raw = this.props.accent ?? '#2FE0A0';
+const accent = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : '#2FE0A0';
+const mode = this.props.mode ?? 'idle';
+const petal = (this.props.shape ?? 'tick') === 'petal';
+const mini = (this.props.detail ?? 'full') === 'mini';
+const st = this.state || {};
+const live = st.t != null;
+const t = live ? st.t : 1.3;
+const C = 220, TAU = Math.PI * 2;
+const p = (r, a) => (C + Math.cos(a) * r).toFixed(1) + ' ' + (C + Math.sin(a) * r).toFixed(1);
+const env = (x) => Math.max(0, Math.sin(x * 8.3)) * (0.55 + 0.45 * Math.sin(x * 2.1 + 1));
+let amp = mode === 'speak' ? env(t * 1.1 + 2) : mode === 'listen' ? env(t) * 0.95 : 0;
+if (!live && (mode === 'speak' || mode === 'listen')) amp = 0.8;
+const inward = mode === 'listen';
+const ticks = [];
+const N = mini ? 0 : petal ? 54 : 72;
+for (let i = 0; i < N; i++) {
+const m = i < N / 2 ? i : N - 1 - i;
+const lv = mode === 'idle' ? 0.1 + 0.08 * Math.sin(t * 0.9 + m * 0.35)
+: mode === 'work' ? 0.08
+: petal ? amp * (0.4 + 0.6 * (0.5 + 0.5 * Math.sin(m * 0.55 - t * 6)))
+: amp * (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(m * 0.9 + t * 11) * Math.sin(m * 0.37 - t * 7)));
+const a = (i / N) * TAU - Math.PI / 2, major = i % 6 === 0;
+const len = (major ? 10 : 6) + lv * (inward ? 16 : 26);
+const r1 = inward ? 200 : 176, r2 = inward ? r1 - len : r1 + len;
+let d;
+if (petal) {
+const tw = 0.14 * (inward ? -1 : 1), rm = r1 + (r2 - r1) * 0.7;
+d = 'M' + p(r1, a) + ' Q' + p(rm, a) + ' ' + p(r2, a + tw);
+} else d = 'M' + p(r1, a) + ' L' + p(r2, a);
+ticks.push({ d, o: Math.min(1, 0.32 + lv * 0.9 + (major ? 0.18 : 0)).toFixed(2), w: petal || major ? 3 : 2 });
+}
+const arc = (r, a0, len) => 'M' + p(r, a0) + ' A' + r + ' ' + r + ' 0 ' + (len > Math.PI ? 1 : 0) + ' 1 ' + p(r, a0 + len);
+const arcs = mode === 'work' && !mini ? [
+{ d: arc(148, t * 1.8, 1.6), o: 0.95, w: 4 },
+{ d: arc(148, t * 1.8 + 3.4, 0.7), o: 0.6, w: 4 },
+{ d: arc(161, 2 - t * 1.2, 2.4), o: 0.5, w: 2.5 }
+] : [];
+const breathe = mode === 'idle' ? 1 + 0.02 * Math.sin(t * 1.3) : mode === 'speak' ? 1 + amp * 0.04 : mode === 'listen' ? 0.98 + amp * 0.02 : 1;
+const R = (mini ? 150 : 120) * breathe, a0 = (247 / 360) * TAU;
+const ringD = 'M' + p(R, a0) + ' A' + R.toFixed(1) + ' ' + R.toFixed(1) + ' 0 1 1 ' + p(R, a0 + (316 / 360) * TAU);
+const k = mini ? 1.25 : 1;
+const base = mode === 'speak' ? [84, 150, 98] : mode === 'listen' ? [60, 110, 70] : [56, 104, 64];
+const bw = 26 * k, gap = 20 * k, x0 = C - (3 * bw + 2 * gap) / 2;
+const bars = base.map((h, i) => {
+let f = 1;
+if (mode === 'idle') f = 1 + 0.1 * Math.sin(t * 1.6 + i * 0.8);
+if (mode === 'speak') f = 0.4 + 0.6 * amp * (0.7 + 0.3 * Math.sin(t * 9 + i * 1.7));
+if (mode === 'listen') f = 0.75 + 0.35 * amp;
+if (mode === 'work') f = 0.45 + 0.55 * Math.max(0, Math.sin(t * 4 - i * 0.9));
+const hh = Math.max(bw, h * k * f);
+return { x: (x0 + i * (bw + gap)).toFixed(1), y: (C - hh / 2 + (i === 1 ? 6 : 0)).toFixed(1), w: bw.toFixed(1), h: hh.toFixed(1), r: (bw / 2).toFixed(1) };
+});
+const al = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+const halo = 'radial-gradient(closest-side, ' + accent + al(0.16 + amp * 0.12) + ' 0%, ' + accent + al(0.07) + ' 48%, ' + accent + '00 78%)';
+return { accent, ticks, arcs, ringD, ringW: mini ? 28 : 20, bars, halo, ground: this.props.ground ?? '#0C1F1A', label: 'Assistant orb, ' + mode };
+}
+}
+</script>
+</body>
+</html>

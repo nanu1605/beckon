@@ -1,0 +1,120 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-25T09:30:00Z"
+  },
+  "title": "Beckon app screens",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "PC main window, idle"
+    },
+    "PC-Working.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "PC main window, working"
+    },
+    "PC-QuickBar.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "PC quick bar and floating orb"
+    },
+    "PC-Welcome.dc.html": {
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "PC first run, choose a character"
+    },
+    "Phone-Talk.dc.html": {
+      "x": 0,
+      "y": 1320,
+      "w": 390,
+      "h": 844,
+      "title": "Phone, talk"
+    },
+    "Phone-MyPC.dc.html": {
+      "x": 470,
+      "y": 1320,
+      "w": 390,
+      "h": 844,
+      "title": "Phone, my PC"
+    },
+    "Phone-Activity.dc.html": {
+      "x": 940,
+      "y": 1320,
+      "w": 390,
+      "h": 844,
+      "title": "Phone, activity"
+    },
+    "Orb.dc.html": {
+      "x": 1760,
+      "y": 1320,
+      "w": 440,
+      "h": 440,
+      "title": "Orb"
+    },
+    "Desktop.dc.html": {
+      "x": 2280,
+      "y": 1320,
+      "w": 1440,
+      "h": 900,
+      "title": "Desktop backdrop"
+    },
+    "PC-TaskCard.dc.html": {
+      "x": 6080,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "PC small task card beside the orb"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "PC-Working.dc.html",
+    "PC-QuickBar.dc.html",
+    "PC-Welcome.dc.html",
+    "PC-TaskCard.dc.html",
+    "Phone-Talk.dc.html",
+    "Phone-MyPC.dc.html",
+    "Phone-Activity.dc.html",
+    "Orb.dc.html",
+    "Desktop.dc.html"
+  ],
+  "notes": {
+    "t-windows": {
+      "x": 0,
+      "y": -300,
+      "text": "Windows app",
+      "kind": "title1",
+      "maxW": 7520
+    },
+    "t-phone": {
+      "x": 0,
+      "y": 1020,
+      "text": "Phone app",
+      "kind": "title1",
+      "maxW": 1330
+    },
+    "t-parts": {
+      "x": 1760,
+      "y": 1020,
+      "text": "Building blocks",
+      "kind": "title1",
+      "maxW": 1960
+    }
+  },
+  "designSystems": []
+}

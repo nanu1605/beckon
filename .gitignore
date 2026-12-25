@@ -1,0 +1,28 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Voice recordings, reply clips and results stay out of the repository (spec 6.7)
+voice-lab/data/
+*.wav
+*.pcm
+*.opus
+
+# Build output and dependencies
+node_modules/
+dist/
+target/
+build/
+coverage/
+*.tsbuildinfo
+
+# Editors and systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
