@@ -23,7 +23,7 @@ Update this table when a gate is passed. Decisions go in `docs/decisions/`, one 
 5. Items marked `PROVISIONAL` are numbers the owner will confirm. Keep them in configuration, never in code.
 6. Items marked `OWNER` need something from the owner. Section 20 lists them. Ask early.
 7. Use the latest stable version of every tool and library, and record the versions in the repository.
-8. Never commit secrets. Keys live in environment variables or the CI secret store. No AI provider key ever ships inside an app.
+8. Never commit secrets. Keys live in environment variables or the CI secret store. No AI provider key ever ships inside an app. **This repository is public** (`docs/decisions/0001-public-repository.md`): also keep out voice recordings, raw results, and the address or login of any server.
 9. Do not add features, actions or screens that are not in the spec. Suggest them to the owner instead.
 10. Do not reuse old code, from "Baby" or any earlier prototype.
 11. The design references are in `docs/design/` and the logos in `brand/`. Section 15 explains how to use them. Never edit the files in `brand/`.
