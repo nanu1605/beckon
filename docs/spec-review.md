@@ -174,7 +174,7 @@ Rows marked **official** were read on the provider's own page on 25 December 202
 | DeepSeek V4.1 Flash, about ₹1 a task | **Official.** It exists, but on 25 December OpenRouter charges $0.13 and $0.59, not $0.05 and $0.48, and the price changes often. A task may cost two to three times the spec's figure. ([OpenRouter](https://openrouter.ai/deepseek/deepseek-v4.1-flash)) |
 | Gemini 3.8 Flash at $0.75 and $3.75 | **Official.** Right until 31 December 2026, then $1.50 and $7.50. ([Google](https://ai.google.dev/gemini-api/docs/pricing)) |
 | ₹86 to the dollar | About ₹93 on 24 December 2026. ([daily rate data](https://www.npmjs.com/package/@fawazahmed0/currency-api)) |
-| Razorpay fee 2% plus GST | Correct, but card subscriptions add 0.9%. ([Razorpay pricing](https://razorpay.com/pricing.md)) |
+| Razorpay fee 2% plus GST | **Official.** Correct, but card subscriptions add 0.9%. ([Razorpay pricing](https://razorpay.com/pricing.md)) |
 | Limits on automatic payments | **Official.** ₹15,000 a charge without the customer's approval. ([RBI](https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13374)) |
 | Ctrl + Alt + Space, Ctrl + Alt + M | Both are in use. ([Microsoft's list for Claude](https://github.com/microsoft/PowerToys/blob/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Anthropic.Claude.en-US.yml), [JetBrains keymap](https://github.com/JetBrains/intellij-community/blob/master/platform/platform-resources/src/keymaps/$default.xml)) |
 | Windows glass on every surface | It turns solid when a window is not active. ([Microsoft](https://github.com/MicrosoftDocs/windows-dev-docs/blob/docs/hub/apps/design/style/acrylic.md)) |
