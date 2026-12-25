@@ -513,7 +513,7 @@ test("reply clips and the backup hold everything that was kept", async () => {
 
 test("a whole command through the page's own driver, the relay and the stand-in", async () => {
   const at = await lab({
-    createProvider: (c, _env, command) => createMockProvider(c, { command, delays: { connect: 1, hear: 20, think: 20, piece: 2 } }),
+    createProvider: (c, _env, command) => createMockProvider(c, { get command() { return command(); }, delays: { connect: 1, hear: 20, think: 20, piece: 2 } }),
     actionDelayMs: () => 100 + Math.random() * 20,
   });
   const driver = new LabDriver({
@@ -534,6 +534,21 @@ test("a whole command through the page's own driver, the relay and the stand-in"
   const { tool_call_after_end_ms, reply_after_end_ms } = record.timings;
   assert.ok(tool_call_after_end_ms! >= 35 && reply_after_end_ms! >= tool_call_after_end_ms! + 200, JSON.stringify(record.timings));
   assert.ok(record.assistant_seconds > 1);
+});
+
+test("a later command in the same conversation gets its own prepared answers, from the first one on", async () => {
+  const { page: it, voice } = await talk(await lab());
+  const summaries: string[] = [];
+  for (const [turn, test_id] of [undefined, "open-budget", "open-budget"].entries()) {
+    it.send({ type: "speech.start", ...(test_id ? { test_id } : {}) });
+    it.send({ type: "speech.end" });
+    await it.until("the end of the speech", () => voice.told.length === turn + 1);
+    voice.fire("tool-call", { callId: String(turn), name: "files_find", arguments: { query: "budget" } });
+    await it.until("the result", () => it.of("tool.result").length === turn + 1);
+    summaries.push(it.of("tool.result")[turn]!.result.summary);
+    voice.fire("turn-end");
+  }
+  assert.deepEqual(summaries, ["Found 3 files.", "Found budget.xlsx.", "Found budget.xlsx."]);
 });
 
 test("a test happens at the moment of commands.yaml, live talk happens now", async () => {
@@ -627,6 +642,15 @@ test("tool calls get their prepared answers in order, and nothing is made up for
   assert.deepEqual(it.of("tool.call")[0], { type: "tool.call", call_id: "1", action: "files.find", args: { a: "1" } });
 });
 
+test("a model that never stops calling actions is stopped", async () => {
+  const { page: it, voice } = await talk(await lab());
+  for (let i = 1; i <= 21; i++) voice.fire("tool-call", { callId: String(i), name: "app_open", arguments: {} });
+  await it.until("the end", () => it.closed);
+  assert.equal(it.of("tool.call").length, 20);
+  assert.deepEqual(it.of("error").map((m) => [m.error.code, m.error.fatal]), [["too_many_steps", true]]);
+  assert.ok(voice.told.includes("close"));
+});
+
 test("a pretend action takes 100 to 300 ms", async () => {
   const at = await lab({ actionDelayMs: undefined as never });
   const { page: it, voice } = await talk(at);
@@ -688,7 +712,7 @@ test("after an interruption nothing of that reply is passed on, and the next one
 });
 
 test("the driver can still time how long the model took to stop", async () => {
-  const at = await lab({ createProvider: (c, _env, command) => createMockProvider(c, { command, delays: { connect: 1, hear: 1, think: 1, piece: 10, stop: 80 } }) });
+  const at = await lab({ createProvider: (c, _env, command) => createMockProvider(c, { get command() { return command(); }, delays: { connect: 1, hear: 1, think: 1, piece: 10, stop: 80 } }) });
   const driver = new LabDriver({
     openSocket: () => new WebSocket(`ws://127.0.0.1:${at.port}/lab`, { headers: { cookie: at.cookie } }) as unknown as SocketLike,
   });

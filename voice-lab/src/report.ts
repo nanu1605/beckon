@@ -46,11 +46,12 @@ export function buildReport(from: ReportInput): string {
     `Made by the report command on ${from.made_at.slice(0, 10)} from ${count(runs.length, "saved run")}. Run it again instead of changing it by hand.`,
     legend(candidates),
     "## Results against the targets (spec 6.5)",
-    results(from, candidates, runs, summaries),
+    results(from, candidates, summaries),
     notes(from, candidates, runs, summaries),
     "## Times with each setting",
     "To choose the faster way of ending a turn (spec 8.3), and to see what the way to the PC adds. "
-      + "Each cell is the median, the time that 95% stay within, and the number of turns.",
+      + "Each cell is the median, the time that 95% stay within, and the number of turns. "
+      + "A recorded sentence is always played whole, so this table cannot show how often a shorter wait would cut you off.",
     bySetting(from, candidates, runs),
     "## Right answers by language and by kind of command",
     table(["Commands", ...heads], kinds(from, candidates.map(of))),
@@ -73,7 +74,7 @@ export function buildReport(from: ReportInput): string {
 
 // -- Results -----------------------------------------------------------------------------------
 
-function results({ limits, commands, prices }: ReportInput, candidates: Candidate[], runs: RunFile[], summaries: CandidateSummary[]): string {
+function results({ limits }: ReportInput, candidates: Candidate[], summaries: CandidateSummary[]): string {
   const target = (name: string): number => input(limits.targets, name);
   const [median, p95] = [target("reply_median_ms"), target("reply_p95_ms")];
   const [command, stop] = [target("command_median_ms"), target("interruption_ms")];
@@ -92,11 +93,8 @@ function results({ limits, commands, prices }: ReportInput, candidates: Candidat
     const voice = s.voices.find((v) => v.character === character);
     return voice ? against(`${voice.voice}: ${mark(voice.score)}`, voice.score >= target("voice")) : null;
   };
-  const soak = (s: CandidateSummary): string | null => {
-    const own = runs.filter((r) => r.kind === "soak" && r.candidate === s.candidate);
-    const [only] = summarise(own, [], commands, prices);
-    if (!only) return null;
-    const { minutes, turns, dropped, errors } = only.stability;
+  const soak = ({ stability: { minutes, turns, dropped, errors } }: CandidateSummary): string | null => {
+    if (turns === 0) return null;
     const kinds = Object.entries(errors).map(([kind, n]) => `${kind} ${n}`).join(", ") || "none";
     return `${count(Math.round(minutes), "minute")}, ${count(turns, "turn")}, sessions lost: ${dropped}, errors: ${kinds}`;
   };
@@ -108,13 +106,17 @@ function results({ limits, commands, prices }: ReportInput, candidates: Candidat
     ["Reply, hands-free, from your last word: median / 95%", delayTarget, (s) => delay(s.reply.hands_free)],
     ["Reply, push-to-talk, from your last word: median / 95%", delayTarget, (s) => delay(s.reply.push_to_talk)],
     ["Reply, from the end of the turn: median / 95%", delayTarget, (s) => delay(s.reply.after_end)],
+    ["Reply when nothing had to be done, hands-free, from your last word: median", "none set", (s) => middle(s.reply.only_talk)],
     ["Simple command, hands-free, from your last word: median", seconds(command), (s) => middle(s.command.hands_free, command)],
     ["Simple command, push-to-talk, from your last word: median", seconds(command), (s) => middle(s.command.push_to_talk, command)],
     ["Simple command, from the end of the turn: median", seconds(command), (s) => middle(s.command.after_end, command)],
     ["Interruption, until the model stops: median", seconds(stop), (s) => middle(s.model_stop, stop)],
     ["Connecting to the model: median", "none set", (s) => middle(s.connect)],
-    ["Right action, top five", `${target("top_five_percent")}%`, (s) => right(s.correct.top_five, target("top_five_percent"))],
-    ["Right action, all commands", `${target("all_percent")}%`, (s) => right(s.correct.all, target("all_percent"))],
+    ["Right action, top five, hands-free", `${target("top_five_percent")}%`, (s) => right(s.correct.hands_free.top_five, target("top_five_percent"))],
+    ["Right action, top five, push-to-talk", `${target("top_five_percent")}%`, (s) => right(s.correct.push_to_talk.top_five, target("top_five_percent"))],
+    ["Right action, all commands, hands-free", `${target("all_percent")}%`, (s) => right(s.correct.hands_free.all, target("all_percent"))],
+    ["Right action, all commands, push-to-talk", `${target("all_percent")}%`, (s) => right(s.correct.push_to_talk.all, target("all_percent"))],
+    ["Right action, several commands in one conversation", `${target("all_percent")}%`, (s) => right(s.correct.together, target("all_percent"))],
     ["Right action, with background noise", "none set", (s) => right(s.correct.noise)],
     ["Chit-chat that called a tool", `at most ${target("false_percent")}%`, falseOnes],
     ["Hinglish, how well it understands", mark(target("hinglish")), (s) => rating(s.hinglish.understanding)],
@@ -138,6 +140,7 @@ function notes(from: ReportInput, candidates: Candidate[], runs: RunFile[], summ
   const lines = [
     "The spec does not say from which moment its times count (docs/spec-review.md, decision 1), so each one is shown from your last word "
       + "and from the moment the turn was ended.",
+    "A reply counts from the first sound of the voice, also after an action. That sound can be a short \"On it\".",
     "With fewer than 20 turns, the 95% time is simply the slowest one.",
   ];
   for (const c of candidates) {
@@ -164,6 +167,7 @@ function notes(from: ReportInput, candidates: Candidate[], runs: RunFile[], summ
 
 function bySetting({ commands, prices }: ReportInput, candidates: Candidate[], runs: RunFile[]): string {
   const both = (s: Stat): string => (s.median === null ? "-" : `${seconds(s.median)} / ${seconds(s.p95)} (${s.n})`);
+  const rightOf = (s: Share): string => (s.percent === null ? "-" : `${s.percent}% (${s.judged})`);
   const rows = candidates.flatMap((c) => {
     const groups = Map.groupBy(runs.filter((r) => r.candidate === c.id), (r) => JSON.stringify([r.mode, r.turns, r.silence_ms, r.measured_from]));
     return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => {
@@ -174,13 +178,14 @@ function bySetting({ commands, prices }: ReportInput, candidates: Candidate[], r
       return [
         c.letter, mode, turns === "client" ? "the app" : "the model", mode === "push-to-talk" ? "-" : `${silence_ms} ms`,
         measured_from === "pc" ? "your PC" : "the server",
+        rightOf((mode === "push-to-talk" ? s!.correct.push_to_talk : s!.correct.hands_free).all),
         both(reply), both(s!.reply.after_end), both(command), both(s!.command.after_end), both(s!.model_stop),
       ];
     });
   });
   if (rows.length === 0) return NOTHING;
   return table([
-    "", "Talk", "Ends the turn", "Silence wait", "Measured on", "Reply, last word", "Reply, end of turn", "Command, last word", "Command, end of turn",
+    "", "Talk", "Ends the turn", "Silence wait", "Measured on", "Right action", "Reply, last word", "Reply, end of turn", "Command, last word", "Command, end of turn",
     "Model stops",
   ], rows);
 }
@@ -193,7 +198,7 @@ const TOPICS: Record<Topic, string> = {
 };
 
 function kinds({ commands }: ReportInput, runsOfEach: RunFile[][]): string[][] {
-  const judged = runsOfEach.map((runs) => judgedTurns(runs, commands).filter((j) => j.run.recordings === "clean"));
+  const judged = runsOfEach.map((runs) => judgedTurns(runs, commands).filter((j) => j.run.recordings === "clean" && !j.run.together));
   const row = (name: string, fits: (j: (typeof judged)[number][number]) => boolean): string[] => [
     name, ...judged.map((turns) => {
       const { passed, judged: n, percent } = share(turns.filter(fits));
@@ -210,7 +215,7 @@ function kinds({ commands }: ReportInput, runsOfEach: RunFile[][]): string[][] {
 function wrong(candidate: Candidate, { commands }: ReportInput, runs: RunFile[]): string {
   const judged = judgedTurns(runs, commands);
   if (judged.length === 0) return "";
-  const ids = judged.filter((j) => !j.verdict.pass).map((j) => `${j.command.id}${j.run.recordings === "noise" ? " (noise)" : ""}`);
+  const ids = judged.filter((j) => !j.verdict.pass).map((j) => `${j.command.id}${j.run.recordings === "noise" ? " (noise)" : ""}${j.run.together ? " (in a longer talk)" : ""}`);
   return `Wrong with ${candidate.letter}: ${[...new Set(ids)].join(", ") || "none"}.`;
 }
 

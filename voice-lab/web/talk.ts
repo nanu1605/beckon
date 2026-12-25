@@ -15,6 +15,8 @@ import type { Shell, Tab } from "./shell.ts";
 
 /** Everything that lives as long as one conversation. */
 interface Conversation {
+  /** Of the saved run. */
+  id: string;
   talk: LiveTalk;
   mic: Microphone;
   player: Player;
@@ -48,6 +50,8 @@ export class TalkTab implements Tab {
   readonly #talked: HTMLElement;
   readonly #transcript: Transcript;
   readonly #rows = h("tbody");
+  /** Numbers were picked for the last talk and not saved. */
+  #unrated: () => boolean = () => false;
   /** The newest line of the table, which can still change. */
   #last: { record: TurnRecord; row: HTMLElement } | null = null;
 
@@ -89,6 +93,7 @@ export class TalkTab implements Tab {
   // -- Starting and ending ------------------------------------------------------------------------
 
   async #start(): Promise<void> {
+    if (this.#unrated() && !confirm("You picked numbers for the last talk and did not save them. Start a new talk without them?")) return;
     const choice = this.#form.read();
     this.#shell.busy(true);
     this.#form.disabled = this.#connect.disabled = true;
@@ -127,7 +132,8 @@ export class TalkTab implements Tab {
         onClosed: (reason) => void this.#finish(reason),
       });
       const ready = await talk.open(openMessage(choice, this.#shell.setup));
-      this.#now = { talk, mic, player, choice, model: ready.model, startedAt: new Date(), records: [] };
+      const startedAt = new Date();
+      this.#now = { id: runId(startedAt, "talk", choice.candidate.id), talk, mic, player, choice, model: ready.model, startedAt, records: [] };
       mic.onlost = (): void => void this.#finish("The microphone was unplugged or switched off.");
       this.#micName.textContent = mic.name;
       this.#status.say(`Connected to ${candidateName(choice.candidate)} in ${seconds(ready.connect_ms)}. The voice is ${choice.voice}.`);
@@ -168,10 +174,12 @@ export class TalkTab implements Tab {
       this.#say(reason, `${ended}Nothing was said, so nothing was saved.`);
       return;
     }
-    const { choice, startedAt, model, records } = now;
-    const about = { id: runId(startedAt, "talk", choice.candidate.id), kind: "talk", recordings: "live" } as const;
-    this.#askForRatings(choice);
-    await this.#save(runFile(about, startedAt, new Date(), choice, model, records), ended, reason);
+    this.#askForRatings(now.choice);
+    await this.#save(this.#file(now), ended, reason);
+  }
+
+  #file({ id, choice, startedAt, model, records }: Conversation): RunFile {
+    return runFile({ id, kind: "talk", recordings: "live" }, startedAt, new Date(), choice, model, records);
   }
 
   async #save(run: RunFile, ended: string, reason: string | undefined): Promise<void> {
@@ -208,6 +216,7 @@ export class TalkTab implements Tab {
     const rows = questions.map(({ question, text }) => ({
       question, text, buttons: new ScoreButtons(text, () => (save.disabled = rows.some((row) => row.buttons.score === null))),
     }));
+    this.#unrated = () => !this.#ratings.hidden && rows.some((row) => row.buttons.score !== null);
     const note = h("input", { type: "text", maxLength: 500 });
     const save = h("button", { type: "submit", className: "main", disabled: true }, "Save the ratings");
     const problem = new Status();
@@ -276,6 +285,8 @@ export class TalkTab implements Tab {
     const now = this.#now;
     if (!now) return;
     now.records.push(record);
+    // Saved as it grows, so that no more than the last turn can be lost.
+    void api.saveRun(this.#file(now)).catch(() => {});
     this.#last = { record, row: h("tr") };
     this.#drawLast();
     this.#rows.append(this.#last.row);

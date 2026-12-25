@@ -62,7 +62,7 @@ test("replies are timed without tool calls, commands by their first call, each w
       // The first turn after connecting counts like any other.
       turn({ timings: { reply_ms: 1400, reply_after_end_ms: 800 }, connect_ms: 300 }),
       turn({ timings: { reply_ms: 1600, reply_after_end_ms: 1000 } }),
-      // "On it" comes before the call and says nothing about the reply.
+      // The first sound counts here too, and the call has a time of its own.
       turn({ calls: [call], timings: { reply_ms: 900, reply_after_end_ms: 300, tool_call_ms: 1100, tool_call_after_end_ms: 500 } }),
       turn({ timings: { reply_ms: 9000, reply_after_end_ms: 8400 }, errors: [lost] }),
       // Typed, so there was no last sound.
@@ -70,9 +70,10 @@ test("replies are timed without tool calls, commands by their first call, each w
     ]),
     run([turn({ timings: { reply_ms: 700, reply_after_end_ms: 700, model_stop_ms: 120 }, connect_ms: 500 })], { mode: "push-to-talk", kind: "talk" }),
   );
-  assert.deepEqual(s.reply.hands_free, { n: 2, median: 1500, p95: 1600 });
+  assert.deepEqual(s.reply.hands_free, { n: 3, median: 1400, p95: 1600 });
   assert.deepEqual(s.reply.push_to_talk, { n: 1, median: 700, p95: 700 });
-  assert.deepEqual(s.reply.after_end, { n: 3, median: 800, p95: 1000 });
+  assert.deepEqual(s.reply.after_end, { n: 4, median: 750, p95: 1000 });
+  assert.deepEqual(s.reply.only_talk, { n: 2, median: 1500, p95: 1600 });
   assert.deepEqual(s.command.hands_free, { n: 1, median: 1100, p95: 1100 });
   assert.deepEqual(s.command.push_to_talk, { n: 0, median: null, p95: null });
   assert.deepEqual(s.command.after_end, { n: 1, median: 500, p95: 500 });
@@ -93,26 +94,44 @@ test("the newest run with the same settings counts for each command", () => {
   const again = run([turn({ verdict: right })]);
   // An interruption check judges nothing, so it does not stand in the way of older results.
   const interrupted = run([turn({ test_id: "volume" })]);
-  const s = summary(again, first, interrupted);
-  assert.deepEqual(s.correct.all, { passed: 2, judged: 3, percent: 66 });
-  assert.deepEqual(s.correct.top_five, { passed: 1, judged: 2, percent: 50 });
+  const s = summary(again, first, interrupted).correct;
+  assert.deepEqual(s.hands_free, { all: { passed: 2, judged: 3, percent: 66 }, top_five: { passed: 1, judged: 2, percent: 50 } });
 
-  // Another way of ending the turn is another test, and so is the noisy recording.
-  const other = run([turn({ verdict: wrong })], { turns: "provider" });
+  // A line that was cut off says nothing about the model.
+  const cut = run([turn({ verdict: wrong, errors: [lost] }), turn({ test_id: "joke", verdict: wrong, errors: [lost] })]);
+  assert.deepEqual(summary(first, again, cut).correct.hands_free.all, { passed: 2, judged: 3, percent: 66 });
+
+  // The other way of talking and the noisy recordings are tests of their own.
+  const pushed = run([turn({ verdict: wrong })], { mode: "push-to-talk" });
   const noise = run([turn({ verdict: wrong }), turn({ verdict: right, attempt: 2 })], { recordings: "noise" });
-  const all = summary(first, again, other, noise);
-  assert.deepEqual(all.correct.all, { passed: 2, judged: 4, percent: 50 });
-  assert.deepEqual(all.correct.noise, { passed: 1, judged: 2, percent: 50 });
+  const all = summary(first, again, pushed, noise).correct;
+  assert.deepEqual(all.hands_free.all, { passed: 2, judged: 3, percent: 66 });
+  assert.deepEqual(all.push_to_talk.all, { passed: 0, judged: 1, percent: 0 });
+  assert.deepEqual(all.noise, { passed: 1, judged: 2, percent: 50 });
   // Only recorded commands are the test set.
-  assert.equal(summary(run([turn({ verdict: right })], { kind: "soak" })).correct.all.percent, null);
-  assert.equal(summary(run([turn({ test_id: "gone", verdict: right })])).correct.all.judged, 0, "no longer in the test set");
+  assert.equal(summary(run([turn({ verdict: right })], { kind: "soak" })).correct.hands_free.all.percent, null);
+  assert.equal(summary(run([turn({ test_id: "gone", verdict: right })])).correct.hands_free.all.judged, 0, "no longer in the test set");
+});
+
+test("several commands in one conversation are a test of their own", () => {
+  const alone = run([turn({ verdict: right }), turn({ test_id: "volume", verdict: right })]);
+  const together = run([turn({ verdict: right }), turn({ test_id: "volume", verdict: wrong })], { together: 10 });
+  const s = summary(alone, together).correct;
+  assert.deepEqual([s.hands_free.all, s.together], [{ passed: 2, judged: 2, percent: 100 }, { passed: 1, judged: 2, percent: 50 }]);
+});
+
+test("only the newest silence wait and turn detection count for the right answers", () => {
+  const short = run([turn({ verdict: wrong }), turn({ test_id: "volume", verdict: wrong })], { silence_ms: 300 });
+  const usual = run([turn({ verdict: right }), turn({ test_id: "volume", verdict: right })]);
+  assert.deepEqual(summary(short, usual).correct.hands_free.all, { passed: 2, judged: 2, percent: 100 });
+  const model = run([turn({ verdict: wrong })], { turns: "provider" });
+  assert.deepEqual(summary(short, usual, model).correct.hands_free.all, { passed: 0, judged: 1, percent: 0 });
 });
 
 test("a share is rounded down, so that it never looks like a target it missed", () => {
   const turns = (passed: number, all: number): TurnRecord[] => Array.from({ length: all }, (_, i) => turn({ verdict: i < passed ? right : wrong }));
-  assert.equal(summary(run(turns(35, 37))).correct.all.percent, 94, "94.6%");
-  assert.equal(summary(run(turns(57, 60))).correct.all.percent, 95);
-  assert.equal(summary(run(turns(3, 3))).correct.all.percent, 100);
+  const percent = (passed: number, all: number): number | null => summary(run(turns(passed, all))).correct.hands_free.all.percent;
+  assert.deepEqual([percent(35, 37), percent(57, 60), percent(3, 3)], [94, 95, 100], "94.6% is not 95%");
 });
 
 test("false actions are counted among chit-chat only, and unjudged words are counted apart", () => {
@@ -165,15 +184,16 @@ test("a voice minute costs the whole session divided by the speech in both direc
   assert.equal(summary(cost([reported])).cost.chat, 1, "what the provider reports needs no price");
 });
 
-test("stability counts every error, and tells a lost session from one that never opened", () => {
+test("stability counts every error of the long run, and tells a lost session from one that never opened", () => {
   const limited: ProviderError = { kind: "rate_limit", code: "429", message: "Too many.", fatal: false };
   const refused: ProviderError = { kind: "rate_limit", code: "429", message: "Too many.", fatal: true };
   const s = summary(run([turn(), turn({ errors: [limited, limited] }), turn({ errors: [lost] }), turn({ errors: [refused], user_seconds: 0 })], { kind: "soak" }), run([turn()]));
-  assert.deepEqual(s.stability, { minutes: 2, turns: 5, dropped: 1, errors: { rate_limit: 3, network: 1 } });
+  assert.deepEqual(s.stability, { minutes: 1, turns: 4, dropped: 1, errors: { rate_limit: 3, network: 1 } });
 });
 
 test("every candidate has its own summary", () => {
-  const all = summarise([run([turn()]), run([turn(), turn()], { candidate: "gemini-live" })], [], commands, prices);
+  const soak = { kind: "soak" } as const;
+  const all = summarise([run([turn()], soak), run([turn(), turn()], { ...soak, candidate: "gemini-live" })], [], commands, prices);
   assert.deepEqual(all.map((s) => [s.candidate, s.stability.turns]), [["qwen-realtime", 1], ["gemini-live", 2]]);
   assert.deepEqual(summarise([], [], commands, prices), []);
 });

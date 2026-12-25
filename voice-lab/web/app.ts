@@ -73,7 +73,11 @@ function start(setup: SetupReply): void {
     ["Results", new ResultsTab(shell)],
   ] as [string, Tab][]).map(([name, tab], i) => {
     const id = name.toLowerCase().replace(" ", "-");
-    const button = h("button", { type: "button", role: "tab", id: `tab-${id}`, "aria-controls": id, onclick: () => choose(i) }, name);
+    const button = h("button", { type: "button", role: "tab", id: `tab-${id}`, "aria-controls": id, onclick: (event: MouseEvent) => {
+      choose(i);
+      // After a click with the mouse, Space and the arrow keys belong to the tab and no longer to its button.
+      if (event.detail > 0) button.blur();
+    } }, name);
     const panel = h("div", { role: "tabpanel", id, "aria-labelledby": `tab-${id}`, hidden: true }, tab.element);
     return { id, tab, button, panel };
   });

@@ -52,7 +52,7 @@ interface StandIn {
   stop: AbortController;
 }
 interface Settings {
-  answer?: (open: OpenMessage, turn: number) => Answer;
+  answer?: (open: OpenMessage, turn: number, test_id: string | undefined) => Answer;
   refuse?: (opened: number) => ProviderError | null;
   recorded?: string[];
   runs?: RunFile[];
@@ -132,6 +132,7 @@ async function standIn(t: TestContext, settings: Settings = {}): Promise<StandIn
       say({ type: "turn.end" });
     };
     let open: OpenMessage;
+    let asked: string | undefined;
     let n = 0;
     const usage = (cost_usd: number): RelayMessage => ({ type: "usage", usage: { ...noUsage("mock"), reported_cost_usd: cost_usd }, cost_usd });
     const reply = ({ calls = [], said = "", audioMs = 0, cost: money, lateCost, drop, endless }: Answer): void => {
@@ -164,8 +165,10 @@ async function standIn(t: TestContext, settings: Settings = {}): Promise<StandIn
           say({ type: "closed", reason: error.message });
           socket.close();
         } else say({ type: "ready", candidate: open.candidate, model: "x", voice: open.voice, connect_ms: 12 });
-      } else if (message.type === "speech.start") turns.push({ started: performance.now(), ended: 0 });
-      else if (message.type === "speech.end") setTimeout(() => reply(answer(open, ++n)), 5);
+      } else if (message.type === "speech.start") {
+        turns.push({ started: performance.now(), ended: 0 });
+        asked = message.test_id;
+      } else if (message.type === "speech.end") setTimeout(() => reply(answer(open, ++n, asked)), 5);
       else if (message.type === "interrupt") {
         setTimeout(() => {
           say({ type: "interrupted" });
@@ -227,8 +230,25 @@ describe("the command line", { concurrency: true }, () => {
     assert.match(text, /level was 13, expected 30/);
     assert.match(text, /open-the-report-en +your ear/);
     assert.match(text, /Right: 3 of 4\. Top five actions: 1 of 2\. Chit-chat that called a tool: 0 of 1\./);
-    assert.match(text, /\| First sound, from the last word +\| 1 /);
+    assert.match(text, /\| First sound, from the last word +\| 4 /);
+    assert.match(text, /\| First sound, when nothing had to be done +\| 1 /);
     assert.doesNotMatch(text, /PRIVATE WORDS|LATE WORDS|Certainly|Thirteen|Which one/, "nothing that was said is printed");
+  });
+
+  test("batch can play several commands in one conversation, and keeps those results apart", async (t) => {
+    const answers: Record<string, Answer> = {
+      "open-chrome-en": { calls: [{ action: "app.open", args: { name: "Chrome" } }], said: "Certainly.", audioMs: 20 },
+      "lock-pc-en": { said: "Your PC is locked.", audioMs: 20 },
+      "how-are-you-en": { said: "Very well.", audioMs: 20 },
+    };
+    const played: string[] = [];
+    const { io, runs, opened, printed } = await standIn(t, { answer: (_, _turn, test_id) => (played.push(test_id!), answers[test_id!]!) });
+    await batch([...ON_MOCK, "--only", [...Object.keys(answers), "install-driver-en"].join(","), "--together", "2", "--silence", "30"], io, 0);
+    assert.deepEqual([...played].sort(), Object.keys(answers).sort(), "a command that needs something before it is left out");
+    assert.deepEqual(opened.map((o) => o.test_id), [played[0], played[2]], "two conversations for three commands, each at the moment of the test");
+    assert.equal(runs[0]!.together, 2);
+    assert.match(printed(), /Right: 2 of 3\. Chit-chat/);
+    assert.equal(runs[0]!.records.find((r) => r.test_id === "lock-pc-en")!.verdict!.reasons[0], "It did not call system.lock.");
   });
 
   test("batch times how fast the model stops, and judges nothing then", async (t) => {
@@ -247,6 +267,7 @@ describe("the command line", { concurrency: true }, () => {
     await batch(ON_MOCK, spent.io, 0);
     assert.equal(spent.opened.length, 1);
     assert.match(spent.printed(), /every other command would fail/);
+    assert.match(spent.printed(), /not played[^]*--only open-chrome-en,open-chrome-hg,open-photoshop-missing-hi/, "the ones it never came to are named as well");
     assert.equal(spent.runs[0]!.records[0]!.verdict?.reasons[0], "An error ended the turn: The provider said no.");
 
     const down = await standIn(t, { refuse: () => broken("network") });
@@ -384,7 +405,7 @@ describe("the command line", { concurrency: true }, () => {
     const row = (name: string): string[] => text.split("\n").find((line) => line.startsWith(`| ${name}`))!.split("|").map((cell) => cell.trim()).slice(2, -1);
     assert.deepEqual(row("Reply, hands-free"), ["1.00 s / 1.80 s", "1.50 s (missed) / 1.50 s (met), 5 turns", "not measured", "1.50 s (missed) / 1.50 s (met), 2 turns"]);
     assert.deepEqual(row("Reply, from the end of the turn").slice(1, 2), ["0.90 s (met) / 0.90 s (met), 5 turns"]);
-    assert.deepEqual(row("Right action, all commands"), ["90%", "66%, 2 of 3 (missed)", "not measured", "100%, 1 of 1 (met)"]);
+    assert.deepEqual(row("Right action, all commands, hands-free"), ["90%", "66%, 2 of 3 (missed)", "not measured", "100%, 1 of 1 (met)"]);
     assert.deepEqual(row("Chit-chat that called a tool"), ["at most 2%", "0 of 1 (met)", "not measured", "not measured"]);
     assert.deepEqual(row("Best voice for Sterling"), ["4", "Andre: 4 (met)", "not measured", "not measured"]);
     // $0.001 for a tenth of a minute.

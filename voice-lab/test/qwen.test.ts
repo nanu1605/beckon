@@ -8,7 +8,7 @@ import { INPUT_FORMAT, OUTPUT_FORMAT } from "../src/contract.ts";
 import type { Candidate, ProviderUsage, ToolCall, VoiceSession, VoiceSessionEvents, VoiceSessionOptions } from "../src/contract.ts";
 import { costUsd } from "../src/cost.ts";
 import { createQwenProvider } from "../src/providers/qwen.ts";
-import { heard, KEY as OPENROUTER_KEY, startOpenRouter } from "./standins/openrouter-server.ts";
+import { KEY as OPENROUTER_KEY } from "./standins/openrouter-server.ts";
 import { KEY, MODEL, QwenServer } from "./standins/qwen-server.ts";
 
 const candidate = loadCandidates().find((c) => c.id === "qwen-direct")!;
@@ -258,7 +258,8 @@ test("a reply that begins only after its turn was given up is stopped, and the n
   session.cancelReply(0);
   await settle();
   t.mock.timers.tick(1_000);
-  assert.deepEqual(ear.course.slice(-2), ["interrupted", "turn-end"]);
+  assert.equal(ear.course.at(-1), "turn-end");
+  assert.deepEqual(ear.all("interrupted"), [], "a stop that nobody confirmed has no time");
 
   beginning.resolve();
   await server.until(() => server.asked.at(-1) === "response.cancel");
@@ -390,9 +391,10 @@ test("a stop that is never confirmed is taken for granted after a second", limit
   session.cancelReply(0);
   await settle();
   t.mock.timers.tick(999);
-  assert.deepEqual(ear.all("interrupted"), []);
+  assert.deepEqual(ear.all("turn-end"), []);
   t.mock.timers.tick(1);
-  assert.deepEqual(ear.course.slice(-3), ["usage", "interrupted", "turn-end"]);
+  assert.deepEqual(ear.course.slice(-2), ["usage", "turn-end"]);
+  assert.deepEqual(ear.all("interrupted"), [], "a stop that nobody confirmed has no time");
 
   // The cancellation that was never answered does not hide a real refusal later on.
   const id = server.replyId;
@@ -489,8 +491,8 @@ for (const endsBeforeSpeech of [false, true]) {
 test("a pause in the middle of a sentence does not end the turn", limit, async (t) => {
   const { server, session, ear } = await talk(t, { turnDetection: "provider", silenceMs: 600 });
   server.words.push("Open Chrome", "and play", "some music.");
-  // The first reply never begins. The second one does, but the user speaks again before a sound.
-  server.replies.push({ dropped: true }, { ms: 0, endless: true }, { say: "At once.", ms: 0 });
+  // The first reply never begins. The second one does, but the user speaks again before a word of it.
+  server.replies.push({ dropped: true }, { say: "", ms: 0, endless: true }, { say: "At once.", ms: 0 });
   for (let part = 1; part <= 3; part++) {
     speak(session, 400);
     speak(session, 600, false);
@@ -504,6 +506,20 @@ test("a pause in the middle of a sentence does not end the turn", limit, async (
   const [little, estimate] = ear.all("usage").map(([u]) => u);
   assert.equal(little!.input.text, 20, "the reply that never began was charged a little");
   assert.ok(estimate!.estimated && estimate!.input.text > 900, "and says nothing about how long the conversation is");
+});
+
+test("words of a reply are an answer too: a user who goes on speaking after them has a new turn", limit, async (t) => {
+  const { server, session, ear } = await talk(t, { turnDetection: "provider", silenceMs: 600 });
+  server.words.push("Open Chrome", "and play some music.");
+  server.replies.push({ say: "Certainly", ms: 0, endless: true }, { say: "At once.", ms: 0 });
+  speak(session, 400);
+  speak(session, 600, false);
+  await ear.until("assistant-transcript");
+  speak(session, 400);
+  speak(session, 600, false);
+  await ear.until("turn-end", 2);
+  assert.equal(ear.all("interrupted").length, 1, "the page has shown those words and waits for the end of the turn");
+  assert.deepEqual(ear.all("error"), []);
 });
 
 test("sound that Alibaba does not react to ends in an error, but a few stray frames do not", limit, async (t) => {
@@ -594,9 +610,8 @@ test("a turn that is too short is filled up with silence", limit, async (t) => {
   assert.deepEqual(server.turns, [3_200, 3_200]);
 });
 
-test("the reply can be asked for without waiting, to measure whether that works", limit, async (t) => {
-  const { server, session, ear } = await talk(t, {}, { reply_without_waiting: true });
-  server.allowsEarlyReply = true;
+test("through OpenRouter, the reply is asked for without waiting", limit, async (t) => {
+  const { server, session, ear } = await talkThrough(t);
   speak(session, 400);
   session.commitUserTurn();
   await server.until(() => server.asked.includes("response.create"));
@@ -637,7 +652,8 @@ test("a transcript that fails does not disturb the reply", limit, async (t) => {
   session.commitUserTurn();
   server.say("conversation.item.input_audio_transcription.failed", { item_id: "item_x", content_index: 0, error: { code: "InternalError", message: "Transcription unavailable" } });
   await ear.until("turn-end");
-  assert.deepEqual(ear.all("error").map(([e]) => [e.kind, e.code, e.fatal]), [["other", "InternalError", false]]);
+  assert.deepEqual(ear.all("error"), [], "it has nothing to do with the model");
+  assert.ok(ear.all("user-transcript").some(([words]) => words.includes("(could not be written down)")));
   assert.equal(ear.all("audio").length, 2);
 });
 
@@ -866,17 +882,16 @@ test("the stand-in notices messages that break the documentation", limit, async 
 
 const passedOn = loadCandidates().find((c) => c.id === "qwen-realtime")!;
 
-/** Candidate A as it is really used: OpenRouter passes the model on, and a second model writes down the words. */
+/** Candidate A as it is really used: OpenRouter passes the model on. */
 async function talkThrough(t: TestContext, options: Partial<VoiceSessionOptions> = {}): Promise<{ server: QwenServer; session: VoiceSession; ear: Ear }> {
-  const [server, router] = [await QwenServer.start("OpenRouter"), await startOpenRouter({ hear: [heard("Open Chrome."), heard("And Paint.")] })];
+  const server = await QwenServer.start("OpenRouter");
+  server.words.push("Open Chrome.", "And Paint.");
   const lab: Candidate = { ...passedOn, options: { ...passedOn.options, address: server.url } };
-  const session = await createQwenProvider(lab, { OPENROUTER_API_KEY: OPENROUTER_KEY, OPENROUTER_BASE_URL: router.url }).connect({ ...settings, ...options });
+  const session = await createQwenProvider(lab, { OPENROUTER_API_KEY: OPENROUTER_KEY }).connect({ ...settings, ...options });
   t.after(async () => {
     await session.close();
     server.close();
-    await router.close();
     server.check();
-    assert.deepEqual(router.problems, []);
   });
   return { server, session, ear: new Ear(session) };
 }
@@ -903,7 +918,7 @@ test("through OpenRouter, the settings have the names that it asks for", limit, 
   assert.deepEqual(input, { format: { type: "audio/pcm", rate: 16_000 }, turn_detection: { type: "server_vad", silence_duration_ms: 600 } });
 });
 
-test("through OpenRouter, a turn with a tool runs as it does at Alibaba, and the words are still written down", limit, async (t) => {
+test("through OpenRouter, a turn with a tool runs as it does at Alibaba", limit, async (t) => {
   const { server, session, ear } = await talkThrough(t);
   server.replies.push({ calls: [["app_open", '{"name":"Chrome"}']] }, { say: "Chrome is open.", ms: 300 });
   speak(session, 400);
@@ -915,7 +930,7 @@ test("through OpenRouter, a turn with a tool runs as it does at Alibaba, and the
   assert.ok(server.sent.includes("response.output_audio.delta") && !server.sent.includes("response.audio.delta"));
   assert.equal(ear.all("audio").reduce((sum, [bytes]) => sum + bytes.length, 0), 300 * 48);
   assert.deepEqual(ear.finals, ["Open Chrome.", "Chrome is open."]);
-  assert.deepEqual(ear.all("usage").map(([u]) => u.model).sort(), [passedOn.model, passedOn.model, "microsoft/mai-transcribe-2.5"].sort());
+  assert.deepEqual(ear.all("usage").map(([u]) => u.model), [passedOn.model, passedOn.model]);
   for (const [usage] of ear.all("usage")) assert.ok(costUsd(usage, loadPrices()) > 0);
   assert.equal(ear.all("turn-end").length, 1);
   assert.deepEqual(ear.all("error"), []);
@@ -953,6 +968,10 @@ test("OpenRouter's reasons for refusing a connection are given in plain words", 
     [429, body(429, "session_limit_reached"), "rate_limit", /are taken/],
     [429, body(429, "rate_limited"), "rate_limit", /held back|holding this account back/],
     [429, body(429), "rate_limit", /20 new voice conversations a minute/],
+    // Codes of its own that its page does not name. The status still tells what is wrong.
+    [401, body(401, "invalid_api_key"), "auth", /refused the key/],
+    [402, body(402, "insufficient_credits"), "quota", /balance is too low/],
+    [404, body(404, "model_not_found"), "refused", /does not offer this voice model/],
     [503, body(503, "provider_unavailable"), "other", /no free place/],
     [500, "<html>secret words</html>", "other", /OpenRouter's service had a fault of its own/],
     [418, "<html>secret words</html>", "other", /OpenRouter refused the connection \(HTTP 418\)/],
@@ -989,6 +1008,23 @@ test("OpenRouter's reasons for ending a session are given in plain words", limit
     assert.deepEqual([why.kind, why.fatal, ear.all("error").length], [kind, true, 1], reason);
     assert.match(why.message, words);
   }
+});
+
+test("in the middle of a conversation, a number for a code is understood, and an unreadable message ends only this conversation", limit, async (t) => {
+  const broke = await talkThrough(t);
+  broke.server.say("error", { error: { code: 402, message: "secret words" } });
+  await broke.ear.until("closed");
+  assert.deepEqual(broke.ear.all("error").map(([e]) => [e.kind, e.code, e.fatal]), [["quota", "402", true]]);
+  assert.match(broke.ear.all("error")[0]![0].message, /balance is too low/);
+
+  const odd = await talkThrough(t);
+  odd.server.replies.push({ say: "It was a dark and stormy night.", endless: true });
+  speak(odd.session, 400);
+  odd.session.commitUserTurn();
+  await odd.ear.until("audio");
+  odd.server.say("response.audio.delta", { response_id: odd.server.replyId, delta: 5 });
+  await odd.ear.until("closed");
+  assert.deepEqual(odd.ear.all("error").map(([e]) => [e.kind, e.code, e.fatal]), [["protocol", "unreadable", true]]);
 });
 
 test("a setting that OpenRouter leaves out changes nothing, and one that it turns down is the lab's own fault", limit, async (t) => {

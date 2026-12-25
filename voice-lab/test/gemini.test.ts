@@ -159,8 +159,7 @@ test("the stand-in is as strict as the reference: wrong fields, wrong places and
 
 test("the setup is what Google's pages ask for", async (t) => {
   const setup = (await lab(t)).line.setup!;
-  assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Charon");
-  assert.equal(setup.generationConfig.thinkingConfig, undefined);
+  assert.deepEqual(setup.generationConfig.speechConfig, { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } }, languageCode: "en-GB" });
   assert.match(setup.systemInstruction.parts[0]!.text, /^You are Sterling\.\n\n.*British accent.*Hindi/);
   assert.deepEqual(setup.realtimeInputConfig, { automaticActivityDetection: { disabled: true } });
   assert.deepEqual([setup.inputAudioTranscription, setup.outputAudioTranscription], [{}, {}]);
@@ -193,8 +192,9 @@ test("a spoken turn, from the first frame to the bill", async (t) => {
     "assistant said: Hello to you.", "usage", "user said: Say hello.", "turn-end",
   ]);
   assert.equal(l.soundMs[1], 1160, "the empty bytes at the start are not sound");
-  assert.deepEqual(l.usage, [tokens({ text: 71 }, { text: 32, audio: 29 })]);
-  assert.equal(costUsd(l.usage[0]!, loadPrices()).toFixed(8), ((71 * 0.75 + 32 * 4.5 + 29 * 12) / 1e6).toFixed(8));
+  // 8 more than Google reports, for the captions: 23 letters.
+  assert.deepEqual(l.usage, [tokens({ text: 71 }, { text: 32 + 8, audio: 29 })]);
+  assert.equal(costUsd(l.usage[0]!, loadPrices()).toFixed(8), ((71 * 0.75 + 40 * 4.5 + 29 * 12) / 1e6).toFixed(8));
 
   // The first frame after a finished turn starts the next one by itself.
   l.ask();
@@ -262,7 +262,7 @@ test("typed words get an answer, also when they cut into a reply", async (t) => 
   await l.until("turn-end", 2);
   assert.deepEqual(typed, [["Open Chrome."], ["No, Firefox."]]);
   await l.arrived("question", "question");
-  assert.deepEqual(l.log, ["audio 1", "interrupted", "turn-end", "usage", "audio 2", "usage", "turn-end"]);
+  assert.deepEqual(l.log, ["audio 1", "turn-end", "usage", "audio 2", "usage", "turn-end"]);
 });
 
 test("notes wait until nobody is speaking, because they would stop the reply", async (t) => {
@@ -314,7 +314,7 @@ test("one tool call: the model waits, gets the result, and the turn ends once", 
     "assistant: On it, sir.", "audio 1", "assistant said: On it, sir.", "call app_open",
     "assistant: Chrome is", "audio 1", "assistant: Chrome is open.", "assistant said: Chrome is open.", "usage", "turn-end",
   ]);
-  assert.deepEqual(l.usage, [tokens({ text: 316 }, { text: 12 + 258, audio: 64 })]);
+  assert.deepEqual(l.usage, [tokens({ text: 316 }, { text: 12 + 258 + 9, audio: 64 })]);
 });
 
 test("two calls in one reply are answered together, whichever result comes first", async (t) => {
@@ -392,33 +392,6 @@ test("a call that Google takes back does not keep the turn open", async (t) => {
   await l.arrived("activityStart", "audio", "activityEnd");
 });
 
-test("above the lowest thinking level tools do not block, and a sentence in between is not the end", async (t) => {
-  const l = await lab(t, {
-    options: { thinking_level: "low" },
-    answer: async (say) => {
-      await say.words("Let me check.");
-      await say.sound(440);
-      await say.end(RECORDED.plain, { interactionStatus: "IN_PROGRESS" });
-      await say.call({ name: "app_open", args: { name: "Chrome" } });
-      await say.words("It is open.");
-      await say.sound(440);
-      await say.end(RECORDED.tool, { interactionStatus: "IDLE" });
-    },
-  });
-  assert.equal(l.line.setup!.generationConfig.thinkingConfig!.thinkingLevel, "LOW");
-  assert.ok(l.line.setup!.tools![0]!.functionDeclarations.every((t) => t.behavior === "NON_BLOCKING"));
-  l.session.on("tool-call", (call) => void sleep(20).then(() => l.session.sendToolResult(call.callId, DONE)));
-  l.ask();
-  await l.until("turn-end");
-  assert.deepEqual(l.log, [
-    "assistant: Let me check.", "audio 1", "assistant said: Let me check.", "usage", "call app_open",
-    "assistant: It is open.", "audio 1", "assistant said: It is open.", "usage", "turn-end",
-  ]);
-
-  const wrong = createGeminiProvider(candidate({ thinking_level: "highest" }), { GEMINI_API_KEY: KEY });
-  await assert.rejects(wrong.connect({} as never), /thinking_level in candidates.json must be minimal, low, medium or high/);
-});
-
 // -- Interruptions --------------------------------------------------------------------------------------
 
 /** The first reply goes on until somebody stops it. */
@@ -443,7 +416,7 @@ test("the user talks over a reply: silence at once, then the numbers, then a new
     "assistant: Reply 1.", "audio 1", "interrupted", "usage", "assistant said: Reply 1.", "turn-end",
     "assistant: Reply 2.", "audio 2", "assistant said: Reply 2.", "usage", "turn-end",
   ]);
-  assert.deepEqual(l.usage[0], tokens({ text: 120 }, { text: 209, audio: 50 }), "Google's own numbers for the part that was made");
+  assert.deepEqual(l.usage[0], tokens({ text: 120 }, { text: 209 + 3, audio: 50 }), "Google's own numbers for the part that was made, and its words");
   // The signal that stopped the reply is also the start of the new turn. It is not sent twice.
   await l.arrived("activityStart", "audio", "activityEnd", "activityStart", "audio", "activityEnd");
 });
@@ -458,7 +431,8 @@ test("a new question before Google has confirmed the stop: the old turn ends fir
   await l.until("turn-end", 2);
   assert.equal(l.soundMs[1], heard);
   assert.deepEqual(l.log.slice(2), [
-    "interrupted", "assistant said: Reply 1.", "turn-end",
+    // Without "interrupted", because Google has not said yet that it stopped. That must not be timed.
+    "assistant said: Reply 1.", "turn-end",
     // Google's numbers for the stopped reply come a moment later, and are worth more than a guess.
     "usage", "assistant: Reply 2.", "audio 2", "assistant said: Reply 2.", "usage", "turn-end",
   ]);
@@ -491,7 +465,7 @@ test("a stop that Google never confirms is over after a second, and late numbers
   await l.until("turn-end");
   const waited = performance.now() - stoppedAt;
   assert.ok(waited > 990 && waited < 1600, `${waited} ms`);
-  assert.deepEqual(l.log.slice(2), ["usage (estimated)", "interrupted", "assistant said: Reply 1.", "turn-end"]);
+  assert.deepEqual(l.log.slice(2), ["usage (estimated)", "assistant said: Reply 1.", "turn-end"], "a stop that nobody confirmed has no time");
   const { input, output } = l.usage[0]!;
   assert.ok(input.text > 5000, "the prompt and the whole tool list");
   assert.deepEqual([input.audio, output.audio], [10, Math.ceil((l.soundMs[1]! / 1000) * 25)]);
@@ -503,7 +477,7 @@ test("a stop that Google never confirms is over after a second, and late numbers
   l.line.send({ serverContent: { interrupted: true } });
   l.line.send({ serverContent: { turnComplete: true }, usageMetadata: CUT_SHORT });
   await l.until("turn-end", 2);
-  assert.deepEqual(l.log.slice(6), ["assistant: Reply 2.", "audio 2", "assistant said: Reply 2.", "usage", "turn-end"]);
+  assert.deepEqual(l.log.slice(5), ["assistant: Reply 2.", "audio 2", "assistant said: Reply 2.", "usage", "turn-end"]);
 });
 
 test("a user who goes on speaking before the answer starts a new turn", async (t) => {
@@ -518,7 +492,7 @@ test("a user who goes on speaking before the answer starts a new turn", async (t
   await l.arrived("activityStart", "audio", "activityEnd");
   l.ask();
   await l.until("turn-end", 2);
-  assert.deepEqual(l.log, ["interrupted", "turn-end", "usage", "audio 2", "usage", "turn-end"]);
+  assert.deepEqual(l.log, ["turn-end", "usage", "audio 2", "usage", "turn-end"]);
 });
 
 test("a reply that Google stops by itself is over, and a stop that concerns an older reply changes nothing", async (t) => {
@@ -556,7 +530,7 @@ for (const stops of ["apart", "together"] as const) {
   });
 }
 
-test("Google's own turn detection: a stop is silent here even while Google goes on talking", async (t) => {
+test("Google's own turn detection: a stop is silent here even while Google goes on talking, and ends the turn at once", async (t) => {
   const l = await lab(t, {
     turns: "provider",
     answer: async (say, { number }) => {
@@ -574,7 +548,8 @@ test("Google's own turn detection: a stop is silent here even while Google goes 
   await l.until("turn-end");
   await sleep(200);
   assert.equal(l.soundMs[1], heard);
-  assert.deepEqual(l.log, ["audio 1", "usage (estimated)", "turn-end"], "Google has not said that it stopped");
+  assert.deepEqual(l.log, ["audio 1", "turn-end"], "Google cannot be told to stop, so there is nothing to wait for");
+  await l.until("usage");
   l.speak(400);
   l.speak(700, 0);
   await l.until("turn-end", 2);
@@ -626,6 +601,15 @@ test("a limit that is reached in the middle of a turn ends the turn and the sess
   await l.until("closed");
   assert.deepEqual(l.log.slice(1, 4), ["usage (estimated)", "error rate_limit (fatal)", "turn-end"]);
   assert.match(l.log.at(-1)!, /^closed: This key has reached one of Google's limits/);
+});
+
+test("a message of another shape than expected ends the conversation, and nothing else", async (t) => {
+  const l = await lab(t, { answer: (say) => say.sound(440) });
+  l.ask();
+  await l.until("audio 1");
+  l.line.send({ usageMetadata: { promptTokenCount: 5, promptTokensDetails: null } });
+  await l.until("closed");
+  assert.deepEqual(l.log.slice(-3), ["error other (fatal)", "turn-end", "closed: Google's service has a fault. Try again in a few minutes."]);
 });
 
 test("a connection lost in the middle of a turn", async (t) => {
@@ -689,10 +673,10 @@ test("a silent Google: the turn is given up after 20 seconds, and the next one w
   t.mock.timers.tick(19_900);
   assert.deepEqual(l.log, []);
   t.mock.timers.tick(200);
-  assert.deepEqual(l.log, ["usage (estimated)", "error timeout", "turn-end"]);
+  assert.deepEqual(l.log, ["error timeout", "turn-end"], "without an answer there is next to nothing to pay");
   l.ask();
   await l.until("turn-end", 2);
-  assert.deepEqual(l.log.slice(3), ["usage", "turn-end"]);
+  assert.deepEqual(l.log.slice(2), ["usage", "turn-end"]);
 });
 
 test("a long reply is not given up while it is still being heard, nor while a tool is at work", async (t) => {

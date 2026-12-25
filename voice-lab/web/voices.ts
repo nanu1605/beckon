@@ -37,7 +37,8 @@ export class VoicesTab implements Tab {
     } catch (error) {
       this.#status.warn((error as Error).message);
     }
-    fill(this.#list, ...this.#shell.setup.candidates.map((candidate) => this.#candidate(candidate)));
+    // Drawn once, so that a number that was picked but not saved is still there after a look at another tab.
+    if (this.#list.childElementCount === 0) fill(this.#list, ...this.#shell.setup.candidates.map((candidate) => this.#candidate(candidate)));
   }
 
   #candidate(candidate: CandidateStatus): HTMLElement {

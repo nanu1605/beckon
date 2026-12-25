@@ -13,6 +13,7 @@ import { Zip, ZipPassThrough } from "fflate";
 import { decodeWav, type Wav } from "../audio/pcm.ts";
 import { INPUT_FORMAT } from "../contract.ts";
 import type { Character, ClipInfo, Rating, RecordingInfo, RecordingLabel, RecordingSet, RunFile, RunInfo } from "../contract.ts";
+import { endingError } from "../score.ts";
 import { HttpError } from "./http.ts";
 
 /** Results and clips are named like this, so that no name can lead out of the folder. */
@@ -76,7 +77,7 @@ function runInfo({ records, ...run }: RunFile): RunInfo {
     ...run,
     turns_done: records.length,
     passed: records.filter((r) => r.verdict?.pass).length,
-    judged: records.filter((r) => r.verdict).length,
+    judged: records.filter((r) => r.verdict && !endingError(r)).length,
   };
 }
 

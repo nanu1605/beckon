@@ -62,6 +62,8 @@ const LEAD_MS = 300;
 const TAIL_LIMIT_MS = 8_000;
 const FRAME_SAMPLES = (INPUT_FORMAT.sampleRate * FRAME_MS) / 1000;
 const GIVE_UP_MS = 45_000;
+/** The way to the relay is gone, which says nothing about the model. */
+export const LINE_LOST = "The connection to the lab server was lost.";
 
 interface Turn {
   test_id: string;
@@ -134,9 +136,8 @@ export class LabDriver {
     socket.onclose = (): void => {
       if (this.#closed) return;
       // The relay says why before it closes. Without a word from it, the line has dropped.
-      const reason = "The connection to the lab server was lost.";
-      this.#over(reason);
-      this.#options.onEvent?.({ type: "closed", reason });
+      this.#over(LINE_LOST);
+      this.#options.onEvent?.({ type: "closed", reason: LINE_LOST });
     };
     const timer = setTimeout(() => this.#refuse?.(new Error("The model was not ready in time.")), timeoutMs);
     try {
@@ -173,7 +174,7 @@ export class LabDriver {
       test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, audioBytes: 0, interruptAt: null, stoppedAt: null,
       heard: "", said: [], saying: "", calls: [], callTimes: [], usage: [], cost_usd: 0, errors: [], finish: null, done: false,
     };
-    this.#send({ type: "speech.start" });
+    this.#send({ type: "speech.start", test_id });
   }
 
   /** Microphone audio, 16 kHz mono. */
@@ -278,6 +279,10 @@ export class LabDriver {
       sendDue(endAt);
       this.endTurn(lastSoundAt, turns);
     }
+    // It took a pause for the end. The time to its answer would then be below zero.
+    if (Math.min(turn.firstAudioAt ?? Infinity, turn.callTimes[0] ?? Infinity) < lastSoundAt) {
+      turn.errors.push({ kind: "other", code: "answered_early", message: "The model answered before the sentence was over.", fatal: false });
+    }
 
     if (input.interrupt_after_ms !== undefined) await this.#talkOver(turn, input.interrupt_after_ms);
     return this.finishTurn(input.timeout_ms);
@@ -344,7 +349,8 @@ export class LabDriver {
         this.#finish(turn);
         break;
       case "error":
-        turn?.errors.push(message.error);
+        // One that comes late belongs to the turn before. The end of a session does not.
+        (message.error.fatal ? turn : owner)?.errors.push(message.error);
         if (message.error.fatal) {
           this.#refuse?.(new Error(message.error.message));
           this.#finish(turn);

@@ -1,8 +1,8 @@
 /**
  * Through OpenRouter's realtime service, an early "alpha". What may be sent follows its page "Realtime",
  * read on 25 December 2026: the names of OpenAI's current interface, which OpenRouter turns into
- * Alibaba's. It refuses a whole message for one setting it does not know, and it cannot write down
- * what the user says, so nothing here asks for that.
+ * Alibaba's. It refuses a whole message for one setting it does not know. What the user says is written
+ * down without being asked for, at no extra cost, as seen in real conversations on the same day.
  */
 import { need, type Env } from "../../config.ts";
 import type { Candidate, ErrorKind } from "../../contract.ts";
@@ -64,14 +64,16 @@ export function openRouter(candidate: Candidate, env: Env): Route {
     }),
     instructions: (text) => ({ type: "realtime", instructions: text }),
     explain(fault, otherwise) {
-      const code = fault.code ?? "";
+      const code = typeof fault.code === "number" ? `http_${fault.code}` : fault.code ?? "";
       if (OUR_FAULT.has(code)) return providerError(fault, notAccepted("OpenRouter", fault));
       // It refused the connection itself, so Alibaba has not heard of it yet.
       if (code.startsWith("http_5")) return providerError(fault, FAULTS[code] ?? ["other", BROKEN]);
-      const theirs = code.startsWith("http_") ? undefined : known(fault);
+      // Its page names only some of its codes. The status of the refused connection says enough about the others.
+      const refused = FAULTS[code] ?? FAULTS[`http_${fault.status}`];
+      const theirs = refused || code.startsWith("http_") ? undefined : known(fault);
       // OpenRouter has its own account at Alibaba. If something is wrong with that, the owner can only wait.
       const passedOn: [ErrorKind, string] | undefined = theirs && (theirs[0] === "auth" || theirs[0] === "quota" ? ["other", BUSY] : theirs);
-      return providerError(fault, FAULTS[code] ?? passedOn ?? otherwise ?? notAccepted("OpenRouter", fault));
+      return providerError(fault, refused ?? passedOn ?? otherwise ?? notAccepted("OpenRouter", fault));
     },
   };
 }

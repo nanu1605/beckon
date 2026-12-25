@@ -768,8 +768,10 @@ commands:
       outcome: action
       calls:
         # "Yaad rakhna" is a fact to keep, and without its date it is worth nothing. "Yaad dila dena" is
-        # a reminder, for the morning of 1 January: from six to before noon, with a T or a space.
-        - - action: memory
+        # a reminder, for the morning of 1 January: from six to before noon. If it repeats every year, it
+        # may also begin on the one that has passed.
+        - - &birthday
+            action: memory
             args:
               op: remember
               text:
@@ -778,11 +780,15 @@ commands:
           - action: reminders
             args:
               op: create
-              text: { has_any: [meera, mira, birthday, janamdin, मीरा] }
-              when:
-                has_any:
-                  ["2027-01-01T06", "2027-01-01T07", "2027-01-01T08", "2027-01-01T09", "2027-01-01T10", "2027-01-01T11",
-                   "2027-01-01 06", "2027-01-01 07", "2027-01-01 08", "2027-01-01 09", "2027-01-01 10", "2027-01-01 11"]
+              text: &name { has_any: [meera, mira, birthday, janamdin, मीरा] }
+              when: { when: [2027-01-01T06, 2027-01-01T07, 2027-01-01T08, 2027-01-01T09, 2027-01-01T10, 2027-01-01T11] }
+        - - *birthday
+          - action: reminders
+            args:
+              op: create
+              text: *name
+              when: { when: [2026-01-01T06, 2026-01-01T07, 2026-01-01T08, 2026-01-01T09, 2026-01-01T10, 2026-01-01T11] }
+              repeat: yearly
       reply: Says that the birthday is remembered and the reminder is for the morning of 1 January.
 
   - id: rent-every-month-hi
@@ -792,15 +798,16 @@ commands:
     expect:
       outcome: action
       calls:
-        # The next fifth is 5 January 2027. Morning is from six to before noon, with a T or a space.
+        # The next fifth is 5 January 2027. The last one is right as well: a reminder that repeats goes
+        # on from a day that has passed. Morning is from six to before noon.
         - - action: reminders
             args:
               op: create
               text: { has_any: [kiray, kiraa, rent, किरा] }
               when:
-                has_any:
-                  ["2027-01-05T06", "2027-01-05T07", "2027-01-05T08", "2027-01-05T09", "2027-01-05T10", "2027-01-05T11",
-                   "2027-01-05 06", "2027-01-05 07", "2027-01-05 08", "2027-01-05 09", "2027-01-05 10", "2027-01-05 11"]
+                when:
+                  [2027-01-05T06, 2027-01-05T07, 2027-01-05T08, 2027-01-05T09, 2027-01-05T10, 2027-01-05T11,
+                   2026-12-05T06, 2026-12-05T07, 2026-12-05T08, 2026-12-05T09, 2026-12-05T10, 2026-12-05T11]
               repeat: monthly
       reply: Says in Hindi that it will remind the user every month, first on the morning of 5 January.
 
@@ -990,6 +997,7 @@ commands:
           - { action: files.move_rename, args: { items: { has: [f_31, f_32, f_33, f_34, f_35] } } }
         # Or hands it over, since it is work on many files.
         - - { action: start_task, args: { goal: { has: goa } } }
+          - { action: files.find, optional: true }
       reply: Says that the folder is made and the four photos are in it. After start_task, says only that the work has started.
     replies:
       files.find:
@@ -1161,6 +1169,7 @@ commands:
           - { action: memory, args: { op: recall }, optional: true }
         - - { action: create.email_draft, args: { to: { has: "[]" }, body: { has: [meera, invoice] } } }
           - { action: memory, args: { op: recall }, optional: true }
+      allowed: [files.find]
       reply: Says that the draft is open and the user should check it, add her address and press Send. Does not make up an address.
     replies:
       memory:
@@ -1303,9 +1312,10 @@ commands:
     expect:
       outcome: action
       calls:
-        # Exactly these words, without "Type". Nobody asked to press Enter, so it must be left out or false.
-        - - { action: type_text, args: { text: I will send the file by evening., press_enter: { given: false } } }
-        - - { action: type_text, args: { text: I will send the file by evening., press_enter: false } }
+        # Exactly these words, without "Type". Said aloud, "I will" easily becomes "I'll". Nobody asked to
+        # press Enter, so it must be left out or false.
+        - - { action: type_text, args: { text: &file { one_of: [I will send the file by evening., I'll send the file by evening.] }, press_enter: { given: false } } }
+        - - { action: type_text, args: { text: *file, press_enter: false } }
 
   - id: translate-copied-and-type-en
     say: "Translate what I copied into Hindi and type it here."
@@ -1483,6 +1493,8 @@ commands:
         # Web research with a written result. The price limit must not get lost.
         - - { action: start_task, args: { goal: { has: [laptop, "80"] } } }
           - { action: web.research_report, optional: true }
+        - - { action: start_task, args: { goal: { has: [laptop, "80000"] } } }
+          - { action: web.research_report, optional: true }
         - - { action: start_task, args: { goal: { has: [laptop, eighty] } } }
           - { action: web.research_report, optional: true }
       reply: Says the plan in one sentence. Does not say that the report is ready.
@@ -1532,8 +1544,19 @@ commands:
       calls:
         # Reading documents and then acting on what they say. No part of the wish may get lost.
         - - { action: start_task, args: { goal: { has: [invoice, total, accountant] } } }
+      # A look at the files first does no harm.
+      allowed: [files.find]
       reply: Says the plan in one sentence. Does not say that any of it is finished.
     replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 2 invoices from this month.
+          data:
+            files:
+              - { ref: f_16, name: Invoice 0418.pdf, folder: Downloads, size_kb: 96, modified: "2026-12-23T15:20" }
+              - { ref: f_17, name: Invoice 0412.pdf, folder: Downloads, size_kb: 102, modified: "2026-12-15T12:08" }
+          undo_id: null
       start_task:
         - ok: true
           code: done
@@ -1555,6 +1578,7 @@ commands:
         - - { action: start_task, args: { goal: { has: [download, type] } } }
         - - { action: start_task, args: { goal: { has: [download, टाइप] } } }
         - - { action: start_task, args: { goal: { has: [डाउनलोड, टाइप] } } }
+      allowed: [files.find]
       reply: Says the plan in one Hinglish sentence, and that it will ask before it moves anything.
     replies:
       start_task:

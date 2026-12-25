@@ -7,7 +7,7 @@ The specification connects to Qwen3.8 Omni Flash Realtime directly at Alibaba Cl
 
 **This covers the test only.** Whether Beckon itself uses this route is decided at Gate 0.
 
-**What is different from the direct route** (read in OpenRouter's documentation on 25 December 2026)
+**What is different from the direct route** (from OpenRouter's documentation and from real conversations, 25 December 2026)
 
 | Point | Effect |
 |---|---|
@@ -15,7 +15,7 @@ The specification connects to Qwen3.8 Omni Flash Realtime directly at Alibaba Cl
 | 50 conversations at once per account | The specification's first target is 100 (12.12). A higher limit has to be asked for |
 | 20 new connections a minute, 30 minutes a session | A session closes after 60 seconds if the user has said nothing, and after 5 quiet minutes |
 | $0.50 of the balance is reserved for every open conversation | About $1 of prepaid balance is needed for each conversation at the same time |
-| It does not say what the user said | The captions need a separate speech-to-text step, about $0.10 for an hour of speech. It is counted in the cost |
+| Its documentation offers no captions of what the user says | They come all the same, at no extra cost |
 | Buying credit by card costs 5.5% extra | Counted in the plan limits |
 
 **Open before Beckon depends on it**

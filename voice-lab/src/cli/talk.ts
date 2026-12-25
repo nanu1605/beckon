@@ -169,7 +169,7 @@ export const failedTurn = (test_id: string, error: ProviderError): TurnRecord =>
 });
 
 /** An empty result file. */
-export function newRun(choice: Choice, about: Pick<RunFile, "kind" | "script" | "recordings">, name: string = about.kind): RunFile {
+export function newRun(choice: Choice, about: Pick<RunFile, "kind" | "script" | "recordings" | "together">, name: string = about.kind): RunFile {
   const startedAt = new Date();
   const started_at = startedAt.toISOString();
   const { candidate, voice, character, turns, mode, silence_ms, from } = choice;

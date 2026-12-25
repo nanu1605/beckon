@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { loadCandidates, loadPrices } from "../config.ts";
 import { loadCommands } from "../content/load.ts";
-import { limitsTables, loadLimits, voiceCosts, type VoiceCost } from "../limits.ts";
+import { limitsTables, loadLimits, voiceCost, voiceCosts, type VoiceCost } from "../limits.ts";
 import { legend } from "../report.ts";
 import { summarise } from "../summary.ts";
 import { Lab, Problem, type Io } from "./lab.ts";
@@ -10,10 +10,12 @@ import { Lab, Problem, type Io } from "./lab.ts";
 export const LIMITS_USAGE = `limits: work out the plan limits from what a voice minute costs, and show the working.
 
   --cost <name=rupees>   use this cost of a voice minute instead of the measured ones, for example
-                         --cost qwen-realtime=0.85. Can be given more than once
+                         --cost qwen-realtime=0.85. Can be given more than once. OpenRouter's fee for
+                         buying credit is added, as it is to the measured costs
   --relay <address>      where the measured costs are. Without it: http://localhost:8787
 
-The other numbers are in limits.json and prices.json. Change them there and run this again.`;
+The other numbers are in limits.json and prices.json. After a change there, start the lab again with
+the command from step 4 of the guide, because it runs with a copy of these files. Then run this again.`;
 
 export async function limits(args: string[], io: Io): Promise<void> {
   const { values } = parseArgs({ args, options: { cost: { type: "string", multiple: true }, relay: { type: "string" } } });
@@ -26,7 +28,7 @@ export async function limits(args: string[], io: Io): Promise<void> {
       const candidate = candidates.find((c) => c.id === name || c.letter === name.toUpperCase());
       const inr = Number(rupees);
       if (!candidate || rupees === "" || !(inr >= 0)) throw new Problem("--cost needs a model and rupees, such as --cost qwen-realtime=0.85.");
-      return { who: candidate.letter, session: "given by hand", inr };
+      return voiceCost(file, candidate, "given by hand", inr);
     });
   } else {
     // Without the password this still shows what a voice minute may cost at most.

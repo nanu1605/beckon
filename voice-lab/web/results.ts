@@ -44,19 +44,25 @@ const reply = (stat: Stat): Cell | null => time(stat, goal.reply_median_ms.value
 const command = (stat: Stat): Cell | null => time(stat, goal.command_median_ms.value);
 const REPLY = `Half of them in ${short(goal.reply_median_ms.value)} or less, and 95 of 100 in ${short(goal.reply_p95_ms.value)} or less`;
 const COMMAND = `Half of them in ${short(goal.command_median_ms.value)} or less`;
+const TOP_FIVE = `${goal.top_five_percent.value}% or more`;
+const ALL = `${goal.all_percent.value}% or more`;
 const COMPARE = "No target, for comparison";
 const COST = "No target, for the plan limits";
 const MEASURES: Measure[] = [
   { name: "Reply, hands-free, from your last word", target: REPLY, read: (s) => reply(s.reply.hands_free) },
   { name: "Reply, push-to-talk, from your last word", target: REPLY, read: (s) => reply(s.reply.push_to_talk) },
   { name: "Reply, from the end of the turn", target: REPLY, read: (s) => reply(s.reply.after_end) },
+  { name: "Reply when nothing had to be done, hands-free", target: COMPARE, read: (s) => time(s.reply.only_talk, null) },
   { name: "Command understood, hands-free, from your last word", target: COMMAND, read: (s) => command(s.command.hands_free) },
   { name: "Command understood, push-to-talk, from your last word", target: COMMAND, read: (s) => command(s.command.push_to_talk) },
   { name: "Command understood, from the end of the turn", target: COMMAND, read: (s) => command(s.command.after_end) },
   { name: "The model stops when you speak over it", target: `Half of them in ${short(goal.interruption_ms.value)} or less`, read: (s) => time(s.model_stop, goal.interruption_ms.value) },
   { name: "Connecting to the model", target: COMPARE, read: (s) => time(s.connect, null) },
-  { name: "Right action, the five most used kinds", target: `${goal.top_five_percent.value}% or more`, read: (s) => share(s.correct.top_five, goal.top_five_percent.value) },
-  { name: "Right action, everything", target: `${goal.all_percent.value}% or more`, read: (s) => share(s.correct.all, goal.all_percent.value) },
+  { name: "Right action, the five most used kinds, hands-free", target: TOP_FIVE, read: (s) => share(s.correct.hands_free.top_five, goal.top_five_percent.value) },
+  { name: "Right action, the five most used kinds, push-to-talk", target: TOP_FIVE, read: (s) => share(s.correct.push_to_talk.top_five, goal.top_five_percent.value) },
+  { name: "Right action, everything, hands-free", target: ALL, read: (s) => share(s.correct.hands_free.all, goal.all_percent.value) },
+  { name: "Right action, everything, push-to-talk", target: ALL, read: (s) => share(s.correct.push_to_talk.all, goal.all_percent.value) },
+  { name: "Right action, several commands in one conversation", target: ALL, read: (s) => share(s.correct.together, goal.all_percent.value) },
   { name: "Right action, with noise", target: COMPARE, read: (s) => share(s.correct.noise, null) },
   {
     name: "Did something when you only talked", target: `${goal.false_percent.value}% or less`,
@@ -73,7 +79,7 @@ const MEASURES: Measure[] = [
   { name: "Cost, a five-minute chat", target: COST, read: (s) => cost(s.cost.chat) },
   { name: "Cost, a twenty-minute session", target: COST, read: (s) => cost(s.cost.long) },
   {
-    name: "Broken connections and errors", target: COMPARE,
+    name: "Broken connections and errors in the 30-minute run", target: COMPARE,
     read: ({ stability: { turns, minutes, dropped, errors } }) => {
       const kinds = Object.entries(errors).map(([kind, n]) => `${kind.replaceAll("_", " ")} ${n}`);
       return turns === 0 ? null : {

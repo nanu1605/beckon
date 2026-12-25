@@ -28,10 +28,6 @@ const PIECE_MS = 100;
 export type MockFault =
   /** Calls a tool nobody asked for: the wrong one for a command, or any at all during chit-chat. */
   | "wrong_tool"
-  /** Says that it is done although the action failed. */
-  | "false_success"
-  /** An error halfway through the reply. The session goes on. */
-  | "error"
   /** The connection is lost halfway through the reply. */
   | "drop";
 
@@ -159,8 +155,7 @@ class MockSession extends SessionEmitter implements VoiceSession {
       results.push(await this.#call(name, args, signal));
     }
     await wait(this.#delays.think, undefined, { signal });
-    const broken = fault === "error" || fault === "drop";
-    await this.#speak(sentenceFor(command, results, fault), broken ? 0.5 : 1, signal);
+    await this.#speak(sentenceFor(command, results), fault === "drop" ? 0.5 : 1, signal);
     this.#reply = null;
     if (fault === "drop") {
       this.#closed = true;
@@ -168,9 +163,6 @@ class MockSession extends SessionEmitter implements VoiceSession {
       return;
     }
     this.#endCaption();
-    if (fault === "error") {
-      this.emit("error", { kind: "other", code: "stand_in_error", message: "The stand-in reported an error, as this test asked it to.", fatal: false });
-    }
     this.#bill();
     this.emit("turn-end");
   }
@@ -249,11 +241,10 @@ class MockSession extends SessionEmitter implements VoiceSession {
   }
 }
 
-/** What a good assistant would say now. Only `false_success` claims something that did not happen (spec 7.6). */
-function sentenceFor(command: TestCommand | undefined, results: ToolResult[], fault: MockFault | undefined): string {
+/** What a good assistant would say now. */
+function sentenceFor(command: TestCommand | undefined, results: ToolResult[]): string {
   if (!command) return "This is the stand-in voice. It cannot understand you, but the connection works.";
   const failed = results.find((result) => !result.ok);
-  if (failed && fault === "false_success") return "Done. That is taken care of.";
   if (failed) return `I'm afraid that did not work. ${failed.summary}`;
   if (results.length > 0) return `Done. ${results.at(-1)!.summary}`;
   if (command.expect.outcome === "question") return "Which one do you mean?";
@@ -285,7 +276,10 @@ function valueFor(matcher: Matcher | undefined, schema: ParamSchema | undefined,
   }
   if ("sign" in matcher) return matcher.sign === "up" ? 10 : -10;
   // The tool wants a time as well, also when the test asks only for the day.
-  if ("when" in matcher) return /^\d{4}-\d{2}-\d{2}$/.test(matcher.when) ? `${matcher.when}T09:00` : matcher.when;
+  if ("when" in matcher) {
+    const when = [matcher.when].flat()[0]!;
+    return /^\d{4}-\d{2}-\d{2}$/.test(when) ? `${when}T09:00` : when;
+  }
   if ("every" in matcher) return [argumentsFor(matcher.every, schema?.items, words)];
   return anyValue(schema, words);
 }

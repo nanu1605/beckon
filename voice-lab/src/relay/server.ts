@@ -109,7 +109,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
     // Only the stand-in is told which command is coming. A real model has to hear it.
     createProvider:
       options.createProvider ??
-      ((candidate, keys, command) => (candidate.id === "mock" ? createMockProvider(candidate, { command }) : createProvider(candidate, keys))),
+      ((candidate, keys, command) => (candidate.id === "mock" ? createMockProvider(candidate, { get command() { return command(); } }) : createProvider(candidate, keys))),
     actionDelayMs: options.actionDelayMs ?? ((): number => 100 + Math.random() * 200),
     now,
     log,

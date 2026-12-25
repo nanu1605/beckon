@@ -2,6 +2,7 @@ import type { CommandSet, TestCommand } from "./content/types.ts";
 import { TOP_FIVE } from "./content/types.ts";
 import type { Character, PriceTable, ProviderUsage, Rating, RunFile, TurnRecord, Verdict } from "./contract.ts";
 import { costUsd, inrPerVoiceMinute } from "./cost.ts";
+import { endingError } from "./score.ts";
 
 /** `median` and `p95` are null when nothing was measured. */
 export interface Stat {
@@ -16,16 +17,28 @@ export interface Share {
   percent: number | null;
 }
 
+/** Quiet recordings only. */
+export interface Correct {
+  top_five: Share;
+  all: Share;
+}
+
 /** Every measure of spec 6.5 for one candidate. Times are in milliseconds. */
 export interface CandidateSummary {
   candidate: string;
-  /** First assistant audio, over turns without a tool call. */
-  reply: { hands_free: Stat; push_to_talk: Stat; after_end: Stat };
+  /** First assistant audio, over all turns. `only_talk`: hands-free turns in which nothing had to be done. */
+  reply: { hands_free: Stat; push_to_talk: Stat; after_end: Stat; only_talk: Stat };
   /** First tool call. */
   command: { hands_free: Stat; push_to_talk: Stat; after_end: Stat };
   model_stop: Stat;
   connect: Stat;
-  correct: { top_five: Share; all: Share; noise: Share };
+  correct: {
+    hands_free: Correct;
+    push_to_talk: Correct;
+    /** Several commands in one conversation, where some models say that they did something and did not. */
+    together: Share;
+    noise: Share;
+  };
   /** Chit-chat that wrongly called a tool. */
   false_actions: { count: number; of: number };
   /** Average of the owner's ratings, 1 to 5. */
@@ -53,7 +66,7 @@ export function summarise(runs: RunFile[], ratings: Rating[], commands: CommandS
         chat: sessionCost(own, "chat", prices),
         long: sessionCost(own, "long", prices),
       },
-      stability: stability(own),
+      stability: stability(own.filter((r) => r.kind === "soak")),
     };
   });
 }
@@ -85,20 +98,21 @@ function times(runs: RunFile[]): Pick<CandidateSummary, "reply" | "command" | "m
     .filter((r) => r.measured_from === from)
     .flatMap((r) => r.records.map((turn) => ({ mode: r.mode, turn })))
     .filter(({ turn }) => turn.errors.length === 0 && turn.user_seconds > 0);
-  const measure = (name: keyof TurnRecord["timings"], withCall: boolean, mode?: RunFile["mode"]): Stat =>
-    stat(turns.filter((t) => t.turn.calls.length > 0 === withCall && (!mode || t.mode === mode)).map((t) => t.turn.timings[name]));
+  const measure = (name: keyof TurnRecord["timings"], mode?: RunFile["mode"], among = turns): Stat =>
+    stat(among.filter((t) => !mode || t.mode === mode).map((t) => t.turn.timings[name]));
   return {
-    // From the user's last sound. With a tool call the first audio may be only "On it", so those
-    // turns are timed by their call instead. `after_end` starts when the turn was ended.
+    // From the user's last sound. `after_end` starts when the turn was ended.
     reply: {
-      hands_free: measure("reply_ms", false, "hands-free"),
-      push_to_talk: measure("reply_ms", false, "push-to-talk"),
-      after_end: measure("reply_after_end_ms", false),
+      hands_free: measure("reply_ms", "hands-free"),
+      push_to_talk: measure("reply_ms", "push-to-talk"),
+      after_end: measure("reply_after_end_ms"),
+      only_talk: measure("reply_ms", "hands-free", turns.filter((t) => t.turn.calls.length === 0)),
     },
+    // Null in turns without a call, which then do not count.
     command: {
-      hands_free: measure("tool_call_ms", true, "hands-free"),
-      push_to_talk: measure("tool_call_ms", true, "push-to-talk"),
-      after_end: measure("tool_call_after_end_ms", true),
+      hands_free: measure("tool_call_ms", "hands-free"),
+      push_to_talk: measure("tool_call_ms", "push-to-talk"),
+      after_end: measure("tool_call_after_end_ms"),
     },
     // From the user talking over the reply until the model had stopped.
     model_stop: stat(turns.map((t) => t.turn.timings.model_stop_ms)),
@@ -119,41 +133,52 @@ export interface JudgedTurn {
 }
 
 /**
- * The turns that count for correctness: recorded commands that have been judged. When a command was
- * run more than once with the same settings, only the newest of those runs counts for it, with all
- * its attempts. So a command can be run again after a lost connection or a correction.
+ * The turns that count for correctness: recorded commands that have been judged.
+ *
+ * In each way of talking, only the newest silence wait and turn detection count: a wait that was tried
+ * once and cut the user off must not pull down the one that is used. When a command was run more than
+ * once with the same settings, only the newest of those runs counts for it, with all its attempts. So a
+ * command can be run again after a correction. A turn that an error ended is passed over: it says
+ * nothing about what the model understood, and `stability` counts it.
  *
  * A mark the owner has given by ear is stored in the run in place of the automatic one, so the
  * stored verdicts are used as they are and nothing is judged again here.
  */
 export function judgedTurns(runs: RunFile[], commands: CommandSet): JudgedTurn[] {
   const byId = new Map(commands.commands.map((c) => [c.id, c]));
-  const newestFirst = runs.filter((r) => r.kind === "commands").sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
-  const counts = new Map<string, RunFile>();
-  const judged: JudgedTurn[] = [];
+  const newestFirst = runs.filter((r) => r.kind === "commands" && r.records.some((t) => t.verdict))
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
+  const newest = new Map<string, RunFile>();
+  const turns = new Map<string, JudgedTurn[]>();
   for (const run of newestFirst) {
-    const settings = [run.candidate, run.model, run.voice, run.character, run.turns, run.mode, run.silence_ms, run.recordings];
-    for (const { test_id, verdict } of run.records) {
+    const way = JSON.stringify([run.candidate, run.mode, run.recordings, run.together]);
+    const now = newest.get(way) ?? run;
+    newest.set(way, now);
+    if (now.turns !== run.turns || now.silence_ms !== run.silence_ms) continue;
+    for (const [test_id, records] of Map.groupBy(run.records.filter((r) => r.verdict && !endingError(r)), (r) => r.test_id)) {
       const command = byId.get(test_id);
-      if (!command || !verdict) continue;
-      const key = JSON.stringify([...settings, test_id]);
-      if (!counts.has(key)) counts.set(key, run);
-      if (counts.get(key) === run) judged.push({ run, command, verdict });
+      const key = JSON.stringify([way, run.model, run.voice, run.character, test_id]);
+      if (command && !turns.has(key)) turns.set(key, records.map((r) => ({ run, command, verdict: r.verdict! })));
     }
   }
-  return judged;
+  return [...turns.values()].flat();
 }
 
 function correctness(runs: RunFile[], commands: CommandSet): Pick<CandidateSummary, "correct" | "false_actions" | "waiting_for_ear"> {
   const judged = judgedTurns(runs, commands);
-  const clean = judged.filter((j) => j.run.recordings === "clean");
+  const alone = judged.filter((j) => !j.run.together);
+  const quiet = (mode: RunFile["mode"]): Correct => {
+    const turns = alone.filter((j) => j.run.recordings === "clean" && j.run.mode === mode);
+    return { top_five: share(turns.filter((j) => TOP_FIVE.includes(j.command.topic))), all: share(turns) };
+  };
   // A wrong action is wrong with or without noise, so both sets of recordings count here.
   const talk = judged.filter((j) => j.command.expect.outcome === "no_action");
   return {
     correct: {
-      top_five: share(clean.filter((j) => TOP_FIVE.includes(j.command.topic))),
-      all: share(clean),
-      noise: share(judged.filter((j) => j.run.recordings === "noise")),
+      hands_free: quiet("hands-free"),
+      push_to_talk: quiet("push-to-talk"),
+      together: share(judged.filter((j) => j.run.together && j.run.recordings === "clean")),
+      noise: share(alone.filter((j) => j.run.recordings === "noise")),
     },
     false_actions: { count: talk.filter((j) => j.verdict.false_action).length, of: talk.length },
     waiting_for_ear: judged.filter((j) => j.verdict.needs_ear).length,
@@ -224,8 +249,9 @@ function sessionCost(runs: RunFile[], script: string, prices: PriceTable): numbe
 const brokeOff = (turn: TurnRecord): boolean => turn.errors.some((e) => e.fatal);
 
 /**
- * Over every kind of run: minutes from start to end, turns, sessions that ended by themselves, and
- * errors by kind (`rate_limit` among them). A session that never opened is an error, not a drop.
+ * Over the soak runs (spec 6.5), because only they write down every session that was refused or lost:
+ * minutes from start to end, turns, sessions that ended by themselves, and errors by kind (`rate_limit`
+ * among them). A session that never opened is an error, not a drop.
  */
 function stability(runs: RunFile[]): CandidateSummary["stability"] {
   const turns = runs.flatMap((r) => r.records);

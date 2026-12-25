@@ -75,7 +75,10 @@ const SESSION = object({
     }),
   })),
 });
-/** The names of OpenAI's current interface. The page asks for these, and turns down any transcription. */
+/**
+ * The names of OpenAI's current interface. The page asks for these, and turns down a request to write
+ * down what the user says. In real conversations it was written down all the same.
+ */
 const OPENROUTER_SESSION = object({
   type: is("realtime"),
   "instructions?": text,
@@ -186,8 +189,8 @@ export class QwenServer {
   silent = false;
   /** Stops a cancelled reply without a word. One reseller of the model reports this. */
   stopsUnconfirmed = false;
-  /** Accepts a request for a reply before it has confirmed the end of the turn. */
-  allowsEarlyReply = false;
+  /** Accepts a request for a reply before it has confirmed the end of the turn. OpenRouter was seen to. */
+  readonly allowsEarlyReply: boolean;
   /** Refuses the next request, because an older reply is still running, and ends that one after it. */
   busy = false;
   /** An interrupted reply ends before the server says that it heard speech. Seen in an official test. */
@@ -219,6 +222,7 @@ export class QwenServer {
 
   private constructor(as: keyof typeof SERVICES) {
     this.#as = as;
+    this.allowsEarlyReply = as === "OpenRouter";
     const { path, key, model } = SERVICES[as];
     this.#http = createServer();
     this.#http.on("upgrade", (request, socket, head) => {
@@ -422,7 +426,6 @@ export class QwenServer {
   }
 
   async #transcribe(id: string): Promise<void> {
-    if (this.#as === "OpenRouter") return;
     const transcript = this.words.shift() ?? "Hello.";
     const about = { item_id: id, content_index: 0, language: "en", emotion: "neutral" };
     await this.transcriptsAfter;

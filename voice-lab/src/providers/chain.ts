@@ -88,8 +88,6 @@ const SPOKEN =
  * OpenRouter holds back credit for the whole allowance of every request, so it stays low.
  */
 const MAX_TOKENS = 1500;
-/** A model that never stops calling tools would never stop costing money. */
-const MAX_REPLIES = 8;
 const BYTES_PER_MS = (OUTPUT_FORMAT.sampleRate * 2) / 1000;
 const GEMINI_TOKENS_PER_SECOND = 25;
 /** Both on the low side, so that an estimated cost is too high rather than too low. */
@@ -252,14 +250,9 @@ class ChainSession extends SessionEmitter implements VoiceSession {
       const words = typed ?? (await this.#hear(turn));
       signal.throwIfAborted();
       this.#messages.push({ role: "user", content: words });
-      for (let replies = 1; await this.#think(turn); replies++) {
-        if (replies === MAX_REPLIES) throw new ChainError("other", "too_many_steps", "The text model kept calling actions and was stopped. Ask again in smaller steps.");
-      }
+      while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
       signal.throwIfAborted();
-      if (turn.sentences.length === 0 && !turn.replies.some((r) => r.tool_calls)) {
-        throw new ChainError("protocol", "empty_reply", "The text model sent an empty answer. Try again.");
-      }
       this.#end(turn, "done");
     } catch (error) {
       if (!turn.over) this.#end(turn, explain(error, signal));
@@ -526,14 +519,17 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     } catch (error) {
       // What was said before this sentence is still heard to its end.
       await last;
-      turn.stop.abort(explain(error, signal));
+      const reason = explain(error, signal);
+      // This sentence may have been free. What it stops along with itself is charged.
+      reason.unbilled = false;
+      turn.stop.abort(reason);
     } finally {
       received.resolve();
     }
   }
 
   #hand(turn: Turn, sentence: Sentence, sound: Uint8Array): void {
-    if (turn.over) return;
+    if (turn.over || turn.stop.signal.aborted) return;
     turn.firstSoundAt ??= performance.now();
     sentence.ms += sound.length / BYTES_PER_MS;
     this.emit("audio", sound);

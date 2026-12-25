@@ -217,24 +217,11 @@ test("fault: a wrong tool, also when the user is only chatting", async () => {
   }
 });
 
-test("fault: it claims success after a failure; without the fault it tells the truth", async () => {
-  for (const [fault, words] of [["false_success", /^Done/], [undefined, /did not work\. No file has that name/]] as const) {
-    const heard = await connect({ command: openBudget, ...(fault ? { fault } : {}) }, "client", () => lost);
-    heard.session.commitUserTurn();
-    await heard.next("turn-end");
-    assert.match(said(heard), words);
-  }
-});
-
-test("fault: an error in mid-turn ends the turn, and the session goes on", async () => {
-  const heard = await connect({ command: chat, fault: "error" });
-  for (let turn = 1; turn <= 2; turn++) {
-    heard.session.commitUserTurn();
-    await heard.next("turn-end");
-    assert.equal(heard.of("error").length, turn);
-  }
-  assert.equal(heard.of("error")[0]![0].fatal, false);
-  assert.ok(heard.names().indexOf("audio") < heard.names().indexOf("error"), "some of the reply came first");
+test("it tells the truth about an action that failed", async () => {
+  const heard = await connect({ command: openBudget }, "client", () => lost);
+  heard.session.commitUserTurn();
+  await heard.next("turn-end");
+  assert.match(said(heard), /did not work\. No file has that name/);
 });
 
 test("fault: a dropped connection ends in mid-turn", async () => {

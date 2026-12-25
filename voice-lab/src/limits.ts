@@ -215,15 +215,17 @@ export interface VoiceCost {
 
 export const SESSIONS = { commands: "ten short commands", chat: "5-minute chat", long: "20-minute session" } as const;
 
-/** The measured costs of each candidate, with the credit fee where the voice is bought through OpenRouter. */
+/** With the fee for buying credit, where the voice is bought through OpenRouter. */
+export function voiceCost(file: LimitsFile, candidate: Candidate, session: string, inr: number | null): VoiceCost {
+  const fee = inr !== null && candidate.needs.includes("OPENROUTER_API_KEY");
+  return { who: candidate.letter, session, inr: fee ? withCreditFee(file, inr) : inr };
+}
+
+/** The measured costs of each candidate. */
 export function voiceCosts(file: LimitsFile, candidates: Candidate[], summaries: CandidateSummary[]): VoiceCost[] {
   return candidates.flatMap((candidate) => {
     const cost = summaries.find((s) => s.candidate === candidate.id)?.cost;
-    const throughOpenRouter = candidate.needs.includes("OPENROUTER_API_KEY");
-    return (["commands", "chat", "long"] as const).map((session) => {
-      const inr = cost?.[session] ?? null;
-      return { who: candidate.letter, session: SESSIONS[session], inr: inr !== null && throughOpenRouter ? withCreditFee(file, inr) : inr };
-    });
+    return (["commands", "chat", "long"] as const).map((session) => voiceCost(file, candidate, SESSIONS[session], cost?.[session] ?? null));
   });
 }
 
@@ -339,7 +341,8 @@ function breakEven(file: LimitsFile, prices: PriceTable, caps: number[]): string
   }).filter((row) => row.left > 0);
   if (rows.length === 0) return "Nothing is left for voice, even without any complex tasks.";
   return table(["Typed messages a day", "Complex tasks a day", "Left for voice", ...steps.map((minutes) => `${minutes} minutes a day`)],
-    rows.map(({ cap, tasks, left }) => [String(cap), String(tasks), inr(left), ...steps.map((minutes) => inr(left / (minutes * DAYS)))]));
+    // Rounded down, so that the cost shown here really is allowed.
+    rows.map(({ cap, tasks, left }) => [String(cap), String(tasks), inr(left), ...steps.map((minutes) => inr(Math.floor((100 * left) / (minutes * DAYS)) / 100))]));
 }
 
 const CANNOT = "cannot meet the rule";

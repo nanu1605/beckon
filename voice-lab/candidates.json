@@ -13,16 +13,16 @@
         { "id": "Zane", "suits": "sterling", "note": "magnetic and charming" },
         { "id": "Raymond", "suits": "sterling", "note": "clear voice" },
         { "id": "Mione", "suits": "vesper", "note": "mature British woman" },
-        { "id": "Katerina", "suits": "vesper", "note": "mature, commanding, resonant" },
         { "id": "Maia", "suits": "vesper", "note": "thoughtful and gentle" },
-        { "id": "Serena", "suits": "vesper", "note": "gentle young woman" },
+        { "id": "Mia", "suits": "vesper", "note": "gentle" },
+        { "id": "Marina", "suits": "vesper", "note": "no description given" },
         { "id": "Tina", "suits": "vesper", "note": "warm; the provider's default" }
       ],
       "default_voice": { "sterling": "Andre", "vesper": "Mione" },
       "options": {
         "route": "openrouter",
         "address": "wss://openrouter.ai/api/alpha/realtime",
-        "hear": { "model": "microsoft/mai-transcribe-2.5" }
+        "reply_without_waiting": true
       }
     },
     {
@@ -32,16 +32,20 @@
       "model": "gemini-live-1",
       "needs": ["GEMINI_API_KEY"],
       "voices": [
+        { "id": "en-gb-tutor-8", "suits": "sterling", "note": "British man of 49, relaxed" },
+        { "id": "en-gb-training-1", "suits": "sterling", "note": "British man of 55, confident and clear" },
+        { "id": "en-gb-tutor-9", "suits": "sterling", "note": "British man of 46, crisp" },
+        { "id": "en-gb-concierge-1", "suits": "sterling", "note": "British man of 37, deep and unhurried" },
         { "id": "Charon", "suits": "sterling", "note": "informative" },
-        { "id": "Iapetus", "suits": "sterling", "note": "clear" },
         { "id": "Schedar", "suits": "sterling", "note": "even" },
-        { "id": "Algieba", "suits": "sterling", "note": "smooth" },
+        { "id": "en-gb-csagent-4", "suits": "vesper", "note": "British woman of 35, warm, slightly dry humour" },
+        { "id": "en-gb-tutor-12", "suits": "vesper", "note": "British woman of 32, deep and unhurried" },
+        { "id": "en-gb-advisor-4", "suits": "vesper", "note": "British woman of 30, resonant and soothing" },
+        { "id": "en-gb-concierge-2", "suits": "vesper", "note": "British woman of 31, direct and helpful" },
         { "id": "Sulafat", "suits": "vesper", "note": "warm" },
-        { "id": "Vindemiatrix", "suits": "vesper", "note": "gentle" },
-        { "id": "Achernar", "suits": "vesper", "note": "soft" },
-        { "id": "Despina", "suits": "vesper", "note": "smooth" }
+        { "id": "Vindemiatrix", "suits": "vesper", "note": "gentle" }
       ],
-      "default_voice": { "sterling": "Charon", "vesper": "Sulafat" },
+      "default_voice": { "sterling": "en-gb-tutor-8", "vesper": "en-gb-csagent-4" },
       "options": {}
     },
     {
@@ -97,9 +101,9 @@
         { "id": "Zane", "suits": "sterling", "note": "magnetic and charming" },
         { "id": "Raymond", "suits": "sterling", "note": "clear voice" },
         { "id": "Mione", "suits": "vesper", "note": "mature British woman" },
-        { "id": "Katerina", "suits": "vesper", "note": "mature, commanding, resonant" },
         { "id": "Maia", "suits": "vesper", "note": "thoughtful and gentle" },
-        { "id": "Serena", "suits": "vesper", "note": "gentle young woman" },
+        { "id": "Mia", "suits": "vesper", "note": "gentle" },
+        { "id": "Marina", "suits": "vesper", "note": "no description given" },
         { "id": "Tina", "suits": "vesper", "note": "warm; the provider's default" }
       ],
       "default_voice": { "sterling": "Andre", "vesper": "Mione" },

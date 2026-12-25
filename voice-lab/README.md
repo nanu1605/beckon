@@ -71,7 +71,7 @@ You read about 100 short sentences aloud, and 20 of them a second time with nois
 1. I send you the file `recorder.html` in the chat. Save it on your PC, for example on the desktop, and open it with a double click. It has to open in Chrome or Edge.
 2. Press **Switch on the microphone**. When the browser asks, choose **Allow**.
 3. Press the Space key and read the sentence on the screen, the way you would say it to a person. The recorder notices when you have finished, keeps it and shows the next one. Press Space again and go on. If something was wrong, it says what to do.
-4. After the last sentence, press **Start round 2**. Switch on a fan or play music, as loud as you normally have it, and read the 20 sentences again.
+4. After the last sentence, press **Start round 2**. Switch on a fan, or play music without singing, as loud as you normally have it, and read the 20 sentences again.
 5. Press **Download my recordings**. The Downloads folder now has a file whose name starts with `beckon-recordings`. Keep it for step 7.
 
 To carry on later, open the same file in the same browser. Your recordings stay on your PC until you bring them to the lab yourself.
@@ -190,15 +190,17 @@ Plan about two hours for each of the three models. For half of that time the lab
 
 1. On the **Talk** tab, talk for about five minutes, in English, in Hindi and in both at once. Speak over the assistant a few times. Press **Keep this reply** under the three best ones. Then press **End the talk** and give your ratings.
 2. On the **Voices** tab, listen to every voice and rate it.
-3. On the **Test set** tab, press **Run the test** three times:
+3. On the **Test set** tab, choose the voice model again at the top, because every tab has its own list. Then press **Run the test** three times:
    - recordings **Quiet room**, turn ends **Hands-free**
    - recordings **Quiet room**, turn ends **Push-to-talk**
    - recordings **With noise**, turn ends **Hands-free**
 
    The first two take about 15 minutes each. Keep the page in front, or the test pauses. Afterwards the lab shows the replies that only a person can judge.
+
+   For A and B, play **Quiet room**, **Hands-free** once more with **The voice model** under **Who decides that you have finished**. It shows whether the model itself notices sooner that you have finished. C cannot do this.
 4. Still on that tab, press **Run the interruption check** once.
 
-**Let the lab work alone.** The last two measurements run on the server. Log in to it as in step 3 and go into the folder:
+**Let the lab work alone.** The last measurements run on the server. Log in to it as in step 3 and go into the folder:
 
 ```
 cd ~/beckon/voice-lab
@@ -216,13 +218,21 @@ Now measure what a voice minute costs. This takes about half an hour, and you do
 sudo docker compose exec lab node src/cli/main.ts cost --candidate A
 ```
 
-Then let the lab talk to the model for 30 minutes without a break, to count lost connections. Change the letter in the same way:
+Then let the lab play your commands once more, ten in each conversation. Some models do the first thing they are asked and only say that they did the next ones. This takes about a quarter of an hour. Change the letter in the same way:
+
+```
+sudo docker compose exec lab node src/cli/main.ts batch --candidate A --together 10
+```
+
+Last, let the lab talk to the model for 30 minutes without a break, to count lost connections:
 
 ```
 sudo docker compose exec lab node src/cli/main.ts soak --candidate A
 ```
 
 Leave the window open while they run. Each one ends with a line that starts with `Saved as`.
+
+If the window closes or the connection breaks, do not start the command again. It goes on by itself on the server. After half an hour its result is on the **Results** tab, under **Saved runs**.
 
 **Look at the results.** The **Results** tab compares all models with the targets. When everything is measured, print the numbers for the report, and paste them to me in the chat. They hold nothing that was said:
 
@@ -251,6 +261,12 @@ sudo docker compose down --volumes --rmi all
 ```
 
 Every line ends with `Removed`. Your recordings and results are now gone from the server.
+
+Remove the older versions that updates may have left behind:
+
+```
+sudo docker image prune --force --filter label=com.docker.compose.project=beckon-voice-lab
+```
 
 Clear what Docker kept from building it:
 
@@ -288,6 +304,7 @@ Docker itself stays on the server. Beckon needs it again later.
 | The start does not end with `Healthy` | Ask the lab what is wrong, with the command below this table. |
 | `cannot listen to port: 8787` | A tunnel is already open in another window. Close that window and try again. If that does not help, restart your PC. |
 | The browser cannot open the page | The tunnel is closed. Repeat step 5, then reload the page. |
+| The page is open and says that the lab server does not answer | The tunnel is closed. Repeat step 5. Do not reload the page: press **Continue** or **Save it again**. |
 | A model cannot be chosen, and something is "not set on the server" | Its key is missing. Put it into the file as in step 4 and start the lab again. |
 | A message says that credit or a limit is used up | Stop, and tell me before you pay in more. What was measured so far is saved. Qwen needs about $1 in the OpenRouter account just to start. |
 

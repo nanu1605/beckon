@@ -415,7 +415,6 @@ test("a refusal in mid-turn ends that turn with its kind, quotes nothing, and th
     ["blocked half-way", { think: [answered(["Well,"], { reason: "content_filter" })] }, "refused", "content_filter", false],
     ["a voice that fails", { think: [answered(["Hello there."])], speak: { "Hello there.": refused(503, words, { error_type: "provider_overloaded" }) } }, "other", "provider_overloaded", false],
     ["a voice that sends no sound", { think: [answered(["Hello there."])], speak: { "Hello there.": spoken({ sound: new Int16Array(0) }) } }, "protocol", "no_sound", false],
-    ["an empty answer", { think: [answered([])] }, "protocol", "empty_reply", false],
   ];
   for (const [what, script, kind, code, fatal] of cases) {
     await t.test(what, async (t) => {
@@ -608,14 +607,12 @@ test("a turn without words asks for nothing more", async (t) => {
   assert.deepEqual(server.calls.map((c) => c.path), ["key", "hear"]);
 });
 
-test("a model that never stops calling tools is stopped", async (t) => {
-  const again = (i: number): Answer => answered([toolCalls({ id: `call_${i}`, name: "pc_status", args: {} })]);
-  const { server, voice, log } = await open(t, { think: Array.from({ length: 8 }, (_, i) => again(i)) });
-  voice.on("tool-call", (call: ToolCall) => voice.sendToolResult(call.callId, done));
-  voice.sendText("How is the PC?");
+test("a sentence that is refused stops the turn, but the answer that was still being written is charged", async (t) => {
+  const { voice, log } = await open(t, { think: [answered(["Hello there. And", forever])], speak: { "Hello there.": refused(429, "busy") } });
+  voice.sendText("Hello");
   await log.until("turn-end");
-  assert.equal(server.of("think").length, 8);
-  assert.equal(log.of("error")[0]![0].code, "too_many_steps");
+  assert.deepEqual(log.of("usage").map(([u]) => [u.model, u.estimated]), [["deepseek/deepseek-v4.1-flash", true]]);
+  assert.equal(log.of("audio").length, 0);
 });
 
 // -- Closing ------------------------------------------------------------------------------------

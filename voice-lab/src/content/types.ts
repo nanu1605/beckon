@@ -76,8 +76,8 @@ export type Matcher =
   | { sign: "up" | "down" }
   /** The argument is given (`true`) or left out (`false`). */
   | { given: boolean }
-  /** A local date and time (`2026-12-25T16:00`) that starts with or contains this text. */
-  | { when: string }
+  /** A local date and time (`2026-12-25T16:00`) that starts with or contains this text, or one of these. */
+  | { when: string | string[] }
   /** The argument is a list, and every item matches. */
   | { every: Record<string, Matcher> };
 

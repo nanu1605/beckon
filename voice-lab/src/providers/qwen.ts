@@ -12,7 +12,6 @@ import type {
   Candidate, ProviderError, ProviderHealth, ProviderUsage, ToolCall, ToolResult, VoiceProvider, VoiceSession,
   VoiceSessionEvents, VoiceSessionOptions,
 } from "../contract.ts";
-import { captioned } from "./captions.ts";
 import { SessionEmitter } from "./emitter.ts";
 import { alibaba } from "./qwen/alibaba.ts";
 import { openRouter } from "./qwen/openrouter.ts";
@@ -90,15 +89,15 @@ function dial(route: Route, onEvent: (event: ServerEvent) => void, onEnd: (why: 
     perMessageDeflate: false,
   });
   socket.on("message", (data) => {
-    let event: ServerEvent;
+    // A message of another shape than expected must end this conversation, and not the whole relay.
     try {
-      event = JSON.parse(String(data)) as ServerEvent;
+      const event = JSON.parse(String(data)) as ServerEvent;
       // The same messages have a newer name in OpenAI's current interface, which OpenRouter speaks.
       event.type = event.type.replace(/^response\.output_audio(?=[._])/, "response.audio");
+      onEvent(event);
     } catch {
-      return onEnd(route.explain({ code: "not_json" }, ["protocol", `${host} sent something the lab cannot read. Start again.`]));
+      onEnd(route.explain({ code: "unreadable" }, ["protocol", `${host} sent something the lab cannot read. Start again.`]));
     }
-    onEvent(event);
   });
   // The reason for a refused connection is in the body of the reply, which only this event shows.
   socket.on("unexpected-response", (_request, response) => {
@@ -118,7 +117,7 @@ function dial(route: Route, onEvent: (event: ServerEvent) => void, onEnd: (why: 
       }
       const code = [fault.metadata?.realtime_error_code, fault.code].find((c) => typeof c === "string") ?? `http_${status}`;
       onEnd(route.explain(
-        { code, message: `${status} ${fault.message ?? ""}` },
+        { status, code, message: `${status} ${fault.message ?? ""}` },
         ["other", `${host} refused the connection (HTTP ${status}). Try again in a few minutes.`],
       ));
     });
@@ -377,8 +376,8 @@ class QwenSession extends SessionEmitter implements VoiceSession {
   }
 
   #askForReply(): void {
-    // The documentation waits until the end of the turn is confirmed. The option leaves that out, to
-    // measure whether it is needed.
+    // Alibaba's documentation waits until the end of the turn is confirmed. Through OpenRouter that is
+    // not needed, and leaving it out saves a round trip.
     const early = this.#candidate.options["reply_without_waiting"] === true;
     if (this.#reply || (this.#unconfirmed.length > 0 && !early)) return this.#enter("queued");
     this.#send("response.create");
@@ -428,7 +427,8 @@ class QwenSession extends SessionEmitter implements VoiceSession {
     this.#send("response.cancel");
   }
 
-  #endTurn(): void {
+  /** `confirmed`: when the user spoke over the reply, the model has said that it stopped. */
+  #endTurn(confirmed = true): void {
     const stopped = this.#phase === "stopping";
     const [next, skipped] = [this.#next, this.#skipped];
     this.#next = null;
@@ -442,7 +442,7 @@ class QwenSession extends SessionEmitter implements VoiceSession {
     this.#enter(this.#heardBytes > 0 ? "listening" : "idle");
     // Before anybody is told, because they may answer by starting a turn as well.
     if (next) this.#begin(next);
-    if (stopped) this.emit("interrupted");
+    if (stopped && confirmed) this.emit("interrupted");
     for (let ended = 0; ended <= skipped; ended++) this.emit("turn-end");
   }
 
@@ -479,7 +479,7 @@ class QwenSession extends SessionEmitter implements VoiceSession {
       this.#unconfirmed = [];
       this.emit("error", noAnswer(this.#route));
     }
-    this.#endTurn();
+    this.#endTurn(false);
   }
 
   /** Stops waiting for the end of a reply. */
@@ -532,10 +532,8 @@ class QwenSession extends SessionEmitter implements VoiceSession {
         this.#transcript(event.item_id, event.transcript ?? "", true);
         break;
       case "conversation.item.input_audio_transcription.failed":
-        this.emit("error", {
-          ...this.#route.explain(event.error ?? {}), kind: "other", fatal: false,
-          message: "Alibaba could not write down what was said. The reply is not affected.",
-        });
+        // Not an error: the reply is not affected.
+        this.#transcript(event.item_id, "(could not be written down)", true);
         break;
       case "response.created":
         this.#created(event.response?.id ?? "");
@@ -610,7 +608,10 @@ class QwenSession extends SessionEmitter implements VoiceSession {
       case "response.audio_transcript.delta":
         reply.saying += event.delta ?? "";
         if (reply.saying) reply.begun = true;
-        if (reply.wanted && event.delta) this.emit("assistant-transcript", reply.saying, false);
+        if (reply.wanted && event.delta) {
+          this.#answered = true;
+          this.emit("assistant-transcript", reply.saying, false);
+        }
         break;
       case "response.audio_transcript.done": {
         const said = event.transcript ?? reply.saying;
@@ -740,8 +741,8 @@ class QwenSession extends SessionEmitter implements VoiceSession {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * `candidate.options` holds the `address`, the `transcription_model` and, only to measure whether it
- * is faster, `reply_without_waiting`. DASHSCOPE_REALTIME_URL replaces the whole address, for tests.
+ * `candidate.options` holds the `route`, the `address`, `reply_without_waiting` where the service allows
+ * it, and Alibaba's `transcription_model`. DASHSCOPE_REALTIME_URL replaces Alibaba's address, for tests.
  */
 export function createQwenProvider(candidate: Candidate, env: Env): VoiceProvider {
   const route = (candidate.options["route"] === "openrouter" ? openRouter : alibaba)(candidate, env);
@@ -749,10 +750,9 @@ export function createQwenProvider(candidate: Candidate, env: Env): VoiceProvide
     id: candidate.id,
 
     async connect(options: VoiceSessionOptions): Promise<VoiceSession> {
-      // Checked first, because without its key nothing could be written down either.
       const session = new QwenSession(candidate, options, route);
       await session.open();
-      return candidate.options["hear"] ? captioned(session, options, candidate, env) : session;
+      return session;
     },
 
     /** Connecting costs nothing, and proves the address, the key and the model. */

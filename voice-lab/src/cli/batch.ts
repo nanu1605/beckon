@@ -15,6 +15,9 @@ export const BATCH_USAGE = `batch: play the recorded commands through one voice 
 ${TALK_USAGE}
   --set <name>         which recordings: clean, or noise. Without it: clean
   --only <ids>         only these commands, with commas between them. Without it: all that are recorded
+  --together <n>       this many commands in one conversation, because some models get careless in a longer
+                       talk. The order is mixed and the same for every model, and commands that need
+                       something to have happened before are left out. Without it: a new one for each command
   --interrupt <ms>     talk over each reply after this many milliseconds, to time how fast the model
                        stops. Nothing is judged then. Without --only, the chit-chat is used`;
 
@@ -27,10 +30,12 @@ const endedByError = (record: TurnRecord): boolean => endingError(record) !== un
 export async function batch(args: string[], io: Io, pauseMs: number = PAUSE_MS): Promise<void> {
   const { values } = parseArgs({
     args,
-    options: { ...TALK_OPTIONS, set: { type: "string", default: "clean" }, only: { type: "string" }, interrupt: { type: "string" } },
+    options: { ...TALK_OPTIONS, set: { type: "string", default: "clean" }, only: { type: "string" }, interrupt: { type: "string" }, together: { type: "string" } },
   });
   const set = oneOf("--set", values.set, ["clean", "noise"]);
   const talkOver = values.interrupt === undefined ? undefined : wholeNumber("--interrupt", values.interrupt, 0, 10_000);
+  const together = values.together === undefined ? 1 : wholeNumber("--together", values.together, 2, 50);
+  if (talkOver !== undefined && values.turns === "provider") throw new Problem("--interrupt tells the model to stop, so leave out --turns provider.");
   const lab = await Lab.login(io, values.relay);
   const setup = await lab.get<SetupReply>("setup");
   const choice = readChoice(values, setup);
@@ -38,12 +43,15 @@ export async function batch(args: string[], io: Io, pauseMs: number = PAUSE_MS):
   // A recording is finished when it says where its speech is.
   const recorded = new Map((await lab.get<RecordingInfo[]>("recordings")).filter((r) => r.set === set && r.label).map((r) => [r.id, r]));
   const wanted = chosen(setup, values.only, set, talkOver !== undefined);
-  const commands = wanted.filter((c) => recorded.has(c.id));
+  const ready = wanted.filter((c) => recorded.has(c.id));
+  const commands = together === 1 ? ready : mixed(ready.filter((c) => !c.before));
   const missing = wanted.filter((c) => !recorded.has(c.id)).map((c) => c.id);
-  if (commands.length === 0) throw new Problem("None of these commands has been recorded yet. Record them on the test page, on the Record tab, then run this again.");
+  if (ready.length === 0) throw new Problem("None of these commands has been recorded yet. Record them on the test page, on the Record tab, then run this again.");
   if (missing.length > 0) io.say(`${missing.length} are not recorded yet and are left out${missing.length <= 10 ? `: ${missing.join(", ")}` : ""}.`);
 
-  const run = newRun(choice, { kind: "commands", recordings: set }, talkOver === undefined ? "commands" : "interruptions");
+  const run = newRun(choice, { kind: "commands", recordings: set, ...(together > 1 ? { together } : {}) }, talkOver === undefined ? "commands" : "interruptions");
+  /** The conversation under way, and how many commands it has had. */
+  const now: { talk: Talk | null; had: number } = { talk: null, had: 0 };
   const width = Math.max(...commands.map((c) => c.id.length));
   io.say(`${commands.length} commands for ${choice.candidate.name}, voice ${choice.voice}. Press Ctrl+C to stop after the current one.`);
   try {
@@ -67,30 +75,38 @@ export async function batch(args: string[], io: Io, pauseMs: number = PAUSE_MS):
       }
     }
   } finally {
+    now.talk?.close();
     if (run.records.length > 0) {
       summary();
       await lab.keepRun(run);
     }
   }
-  const failed = run.records.filter(endedByError).map((r) => r.test_id);
-  if (failed.length > 0) {
-    io.say(`Some ended with an error. The newest run counts, so run them again with the same options and --only ${failed.join(",")}`);
+  const done = new Set(run.records.filter((r) => !endedByError(r)).map((r) => r.test_id));
+  const left = commands.filter((c) => !done.has(c.id)).map((c) => c.id);
+  if (left.length > 0) {
+    io.say(`${left.length} ended with an error or were not played. The newest run counts, so play them with the same options and --only ${left.join(",")}`);
   }
 
-  /** Each command has a session of its own, because it has its own prepared answers. */
   async function play(command: TestCommand, info: RecordingInfo): Promise<TurnRecord> {
     const clip = await lab.clip(info);
-    let talk: Talk | undefined;
+    if (now.talk && (now.talk.lost || now.had === together)) {
+      now.talk.close();
+      now.talk = null;
+    }
     try {
-      talk = await Talk.open(lab, choice, command.id);
-      return await talk.say(clip, command.id, talkOver);
+      if (!now.talk) {
+        // The command also tells the model at which moment the test happens.
+        now.talk = await Talk.open(lab, choice, command.id);
+        now.had = 0;
+      }
+      now.had++;
+      return await now.talk.say(clip, command.id, talkOver);
     } catch (error) {
       if (error instanceof NotOpened) return failedTurn(command.id, error.error);
       throw error;
     } finally {
-      // The session stays open for the pause, because its captions and their cost can come late.
+      // The conversation stays open for the pause, because captions and costs can come late.
       await sleep(pauseMs, undefined, { signal: io.signal }).catch(() => {});
-      talk?.close();
     }
   }
 
@@ -99,17 +115,31 @@ export async function batch(args: string[], io: Io, pauseMs: number = PAUSE_MS):
     const times = (name: string, { n, median, p95 }: Stat): string[] => [name, String(n), seconds(median), seconds(p95)];
     io.say(`\n${table(["Time", "Turns", "Median", "95%"], [
       times("First sound, from the last word", choice.mode === "push-to-talk" ? s.reply.push_to_talk : s.reply.hands_free),
+      ...(choice.mode === "hands-free" ? [times("First sound, when nothing had to be done", s.reply.only_talk)] : []),
       times("First sound, from the end of the turn", s.reply.after_end),
       times("First tool call, from the last word", choice.mode === "push-to-talk" ? s.command.push_to_talk : s.command.hands_free),
       times("First tool call, from the end of the turn", s.command.after_end),
       times("Until the model stopped", s.model_stop),
     ])}\n\nThis run has cost ${money(run, setup)}.`);
     if (talkOver !== undefined) return;
-    const { passed, judged } = set === "noise" ? s.correct.noise : s.correct.all;
-    const topFive = set === "noise" ? "" : ` Top five actions: ${s.correct.top_five.passed} of ${s.correct.top_five.judged}.`;
+    const quiet = choice.mode === "push-to-talk" ? s.correct.push_to_talk : s.correct.hands_free;
+    const { passed, judged } = together > 1 ? s.correct.together : set === "noise" ? s.correct.noise : quiet.all;
+    const topFive = together > 1 || set === "noise" ? "" : ` Top five actions: ${quiet.top_five.passed} of ${quiet.top_five.judged}.`;
     io.say(`Right: ${passed} of ${judged}.${topFive} Chit-chat that called a tool: ${s.false_actions.count} of ${s.false_actions.of}.`);
     if (s.waiting_for_ear > 0) io.say(`${s.waiting_for_ear} of the right ones still need a person to read or hear whether the words were right.`);
   }
+}
+
+/** Mixed, so that no kind of command follows itself, and always in the same way, so that every model has the same talks. */
+function mixed(commands: TestCommand[]): TestCommand[] {
+  const all = [...commands];
+  let random = 1;
+  for (let i = all.length - 1; i > 0; i--) {
+    random = (random * 48_271) % 2_147_483_647;
+    const other = random % (i + 1);
+    [all[i], all[other]] = [all[other]!, all[i]!];
+  }
+  return all;
 }
 
 function chosen(setup: SetupReply, only: string | undefined, set: "clean" | "noise", talkOver: boolean): TestCommand[] {

@@ -13,7 +13,8 @@ import { buildInstructions } from "../prompt.ts";
 import { toolDefinitions } from "../tools.ts";
 import { PretendActions } from "./actions.ts";
 
-export type ProviderFactory = (candidate: Candidate, env: Env, command: TestCommand | undefined) => VoiceProvider;
+/** `command`: the test command that is being played now. Only the stand-in looks at it. */
+export type ProviderFactory = (candidate: Candidate, env: Env, command: () => TestCommand | undefined) => VoiceProvider;
 
 /** What every session shares. */
 export interface LabContext {
@@ -36,6 +37,8 @@ const CONNECT_WITHIN_MS = 15_000;
 /** A forgotten tab must not go on spending money. */
 const IDLE_LIMIT_MS = 5 * MINUTE;
 const SESSION_LIMIT_MS = 45 * MINUTE;
+/** A model that never stops calling actions would never stop costing money. */
+const MOST_CALLS = 20;
 /** About a minute of speech: far more than a model needs to connect. */
 const EARLY_LIMIT_BYTES = 2_000_000;
 const TEXT_LIMIT = 4_000;
@@ -52,6 +55,7 @@ interface Turn {
   /** The user talked over the reply, and the model said that it has stopped. */
   cutAt: number | null;
   stoppedAt: number | null;
+  called: number;
   calls: string[];
   errors: string[];
   costUsd: number;
@@ -74,6 +78,8 @@ export class LabSession {
   #startedAt: number;
   #lastTurnAt = 0;
   #opened: { message: OpenMessage; candidate: Candidate } | null = null;
+  #command: TestCommand | undefined;
+  #actions: PretendActions;
   #voice: VoiceSession | null = null;
   #connectMs: number | null = null;
   readonly #early: { data: Buffer; binary: boolean }[] = [];
@@ -87,6 +93,7 @@ export class LabSession {
   constructor(socket: WebSocket, context: LabContext) {
     this.#socket = socket;
     this.#context = context;
+    this.#actions = new PretendActions(context.catalogue, context.commands, undefined);
     this.#startedAt = context.now();
     this.#watch = setInterval(() => this.#checkLimits(), 250);
     socket.on("message", (data, binary) => this.#receive(data as Buffer, binary));
@@ -158,6 +165,7 @@ export class LabSession {
     switch (message?.type) {
       case "speech.start":
         this.#lastTurnAt = this.#context.now();
+        this.#play(this.#find(message.test_id) ?? this.#command);
         this.#beginTurn();
         break;
       case "speech.end":
@@ -198,7 +206,7 @@ export class LabSession {
   async #open(message: OpenMessage): Promise<void> {
     const { candidates, catalogue, commands, env, createProvider, now } = this.#context;
     const candidate = candidates.find((c) => c.id === message.candidate);
-    const command = commands.commands.find((c) => c.id === message.test_id);
+    const command = this.#find(message.test_id);
     if (!candidate) return this.#refuse("unknown_candidate", "The lab server does not know this model. Load the page again.");
     const { missing } = candidateStatus(candidate, env);
     if (missing.length > 0) {
@@ -221,10 +229,11 @@ export class LabSession {
 
     // Only now, because the log repeats these and may hold nothing but known names.
     this.#opened = { message, candidate };
+    this.#play(command);
     this.#startedAt = now();
     const startedAt = performance.now();
     try {
-      const voice = await createProvider(candidate, env, command).connect({
+      const voice = await createProvider(candidate, env, () => this.#command).connect({
         instructions: instructionsFor(message, commands, command, new Date(now())),
         voice: message.voice,
         tools: toolDefinitions(catalogue),
@@ -238,12 +247,22 @@ export class LabSession {
       this.#voice = voice;
       this.#connectMs = Math.round(performance.now() - startedAt);
       this.#lastTurnAt = now();
-      this.#listen(voice, new PretendActions(catalogue, commands, command));
+      this.#listen(voice);
       this.#send({ type: "ready", candidate: candidate.id, model: candidate.model, voice: message.voice, connect_ms: this.#connectMs });
       for (const { data, binary } of this.#early.splice(0)) this.#receive(data, binary);
     } catch (error) {
       this.#fail(asProviderError(error));
     }
+  }
+
+  #find(test_id: string | undefined): TestCommand | undefined {
+    return this.#context.commands.commands.find((c) => c.id === test_id);
+  }
+
+  /** From here on the pretend PC gives this command's prepared answers, from the first one on. */
+  #play(command: TestCommand | undefined): void {
+    this.#command = command;
+    this.#actions = new PretendActions(this.#context.catalogue, this.#context.commands, command);
   }
 
   /** Adapters talk over a network that can be gone at any moment. A fault there ends this session, not the relay. */
@@ -258,7 +277,7 @@ export class LabSession {
 
   // -- From the model -------------------------------------------------------------------------
 
-  #listen(voice: VoiceSession, actions: PretendActions): void {
+  #listen(voice: VoiceSession): void {
     const on = <E extends keyof VoiceSessionEvents>(event: E, run: (...args: VoiceSessionEvents[E]) => void): void =>
       voice.on(event, (...args) => {
         if (!this.#ended) run(...args);
@@ -275,7 +294,7 @@ export class LabSession {
     });
     on("user-transcript", (text, final) => this.#send({ type: "caption", who: "user", text, final }));
     on("assistant-transcript", (text, final) => this.#send({ type: "caption", who: "assistant", text, final }));
-    on("tool-call", (call) => this.#runAction(call, actions));
+    on("tool-call", (call) => this.#runAction(call));
     on("usage", (usage) => this.#countUsage(usage));
     on("interrupted", () => {
       const turn = this.#turns[0];
@@ -292,15 +311,19 @@ export class LabSession {
     on("closed", (reason) => this.end("model_left", this.#withoutKeys(reason)));
   }
 
-  #runAction(call: ToolCall, actions: PretendActions): void {
+  #runAction(call: ToolCall): void {
     const startedAt = performance.now();
     const turn = this.#turns[0] ?? this.#beginTurn();
     turn.callAt ??= startedAt;
-    const id = actions.idFor(call.name);
+    if (++turn.called > MOST_CALLS) {
+      const message = `The model called ${MOST_CALLS} actions for one request and went on, so it was stopped. Ask again in smaller steps.`;
+      return this.#fail({ kind: "other", code: "too_many_steps", message, fatal: true });
+    }
+    const id = this.#actions.idFor(call.name);
     const action = id ?? call.name;
     this.#send({ type: "tool.call", call_id: call.callId, action, args: call.arguments });
     // Chosen now and not after the wait, because two calls at once must get their answers in order.
-    const result = actions.answer(call);
+    const result = this.#actions.answer(call);
     const timer = setTimeout(() => {
       this.#actionsUnderWay.delete(timer);
       turn.calls.push(`${id ?? "unknown"}:${result.code}`);
@@ -334,7 +357,7 @@ export class LabSession {
     for (const old of this.#turns.filter((t) => !beingAnswered(t))) this.#finishTurn(old);
     const turn: Turn = {
       n: ++this.#turnCount, userBytes: 0, replyBytes: 0, askedAt: null, callAt: null, audioAt: null, cutAt: null, stoppedAt: null,
-      calls: [], errors: [], costUsd: 0,
+      called: 0, calls: [], errors: [], costUsd: 0,
     };
     this.#turns.push(turn);
     return turn;

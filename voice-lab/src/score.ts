@@ -119,10 +119,20 @@ const isGiven = (value: unknown): boolean => value !== undefined && value !== nu
 
 /**
  * Text without what a listener cannot hear: case, outer spaces and full stops. A point between two
- * digits belongs to a number. Spaces inside stay, so "VS Code" and "vscode" are different.
+ * digits belongs to a number, and two of them stand between two dates. Spaces inside stay, so "VS Code"
+ * and "vscode" are different.
  */
 const plain = (value: unknown): string =>
-  (typeof value === "string" ? value : JSON.stringify(value)).toLowerCase().replace(/(?<!\d)\.|\.(?!\d)/g, "").trim();
+  (typeof value === "string" ? value : JSON.stringify(value)).toLowerCase().replaceAll("..", " ").replace(/(?<!\d)\.|\.(?!\d)/g, "").trim();
+/** Whether the text holds this part. A number in it must be the whole number: 800 is not in 8000. */
+function holds(value: unknown, part: string): boolean {
+  const [text, wanted] = [plain(value), plain(part)];
+  const digits = (a = "", b = ""): boolean => /\d/.test(a) && /\d/.test(b);
+  for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + 1)) {
+    if (!digits(text[at - 1], wanted[0]) && !digits(wanted.at(-1), text[at + wanted.length])) return true;
+  }
+  return false;
+}
 /** Models write a date and time with a T or with a space between them. */
 const moment = (value: unknown): string => plain(value).replace(/(?<=\d) (?=\d)/g, "t");
 
@@ -131,12 +141,12 @@ function matches(matcher: Matcher, value: unknown): boolean {
   if (typeof matcher !== "object") return value === matcher;
   if ("given" in matcher) return isGiven(value) === matcher.given;
   if (!isGiven(value)) return false;
-  if ("has" in matcher) return [matcher.has].flat().every((part) => plain(value).includes(plain(part)));
-  if ("has_any" in matcher) return matcher.has_any.some((part) => plain(value).includes(plain(part)));
+  if ("has" in matcher) return [matcher.has].flat().every((part) => holds(value, part));
+  if ("has_any" in matcher) return matcher.has_any.some((part) => holds(value, part));
   if ("one_of" in matcher) return matcher.one_of.some((one) => matches(one, value));
   if ("between" in matcher) return typeof value === "number" && value >= matcher.between[0] && value <= matcher.between[1];
   if ("sign" in matcher) return typeof value === "number" && (matcher.sign === "up" ? value > 0 : value < 0);
-  if ("when" in matcher) return moment(value).includes(moment(matcher.when));
+  if ("when" in matcher) return [matcher.when].flat().some((one) => moment(value).includes(moment(one)));
   // "every" with a list that has items is compared item by item in `differences`.
   return false;
 }
@@ -156,6 +166,6 @@ function wanted(matcher: Matcher): string {
   if ("one_of" in matcher) return either(matcher.one_of);
   if ("between" in matcher) return `a number from ${matcher.between[0]} to ${matcher.between[1]}`;
   if ("sign" in matcher) return `a number ${matcher.sign === "up" ? "above" : "below"} zero`;
-  if ("when" in matcher) return `a time with ${show(matcher.when)}`;
+  if ("when" in matcher) return `a time with ${either([matcher.when].flat())}`;
   return "a list with items";
 }

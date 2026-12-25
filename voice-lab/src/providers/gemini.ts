@@ -11,7 +11,7 @@
  *     which counts the whole conversation twice because the model read it twice.
  */
 import {
-  Behavior, GoogleGenAI, InteractionStatus, Live, MediaModality, Modality, ThinkingLevel, TurnCompleteReason,
+  Behavior, GoogleGenAI, Live, MediaModality, Modality, TurnCompleteReason,
   type FunctionCall, type LiveConnectConfig, type LiveServerContent, type LiveServerMessage, type ModalityTokenCount,
   type Schema, type Session, type UsageMetadata,
 } from "@google/genai";
@@ -41,16 +41,9 @@ const THINKING_TOKENS = 250;
  */
 const ACCENT = "ACCENT: Speak English with a British accent, as heard in London, and Hindi as a native speaker of Hindi would.";
 
-const LEVELS: Record<string, ThinkingLevel> = {
-  minimal: ThinkingLevel.MINIMAL, low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH,
-};
-
-/**
- * `candidate.options` may hold `thinking_level` (minimal, low, medium or high; Google's default is
- * minimal) and `address`, which tests use to put a stand-in in Google's place.
- */
+/** `candidate.options` may hold an `address`, which tests use to put a stand-in in Google's place. */
 export function createGeminiProvider(candidate: Candidate, env: Env): VoiceProvider {
-  const { thinking_level, address } = candidate.options as { thinking_level?: string; address?: string };
+  const { address } = candidate.options as { address?: string };
   const newClient = (): Client => new Client({
     apiKey: need(env, "GEMINI_API_KEY"),
     // Said outright, so that a stray variable on the server cannot switch to another Google service.
@@ -62,11 +55,6 @@ export function createGeminiProvider(candidate: Candidate, env: Env): VoiceProvi
     id: candidate.id,
 
     async connect(options: VoiceSessionOptions): Promise<VoiceSession> {
-      const level = thinking_level ? LEVELS[String(thinking_level).toLowerCase()] : undefined;
-      if (thinking_level && !level) throw new Error("thinking_level in candidates.json must be minimal, low, medium or high.");
-      // Above the lowest level Google only takes tools that do not hold up the conversation.
-      const blocking = !level || level === ThinkingLevel.MINIMAL;
-
       const client = newClient();
       let session: GeminiSession | undefined;
       const failed = Promise.withResolvers<never>();
@@ -77,9 +65,16 @@ export function createGeminiProvider(candidate: Candidate, env: Env): VoiceProvi
           failed.promise,
           client.live.connect({
             model: candidate.model,
-            config: setup(options, level, blocking),
+            config: setup(options),
             callbacks: {
-              onmessage: (message) => session?.receive(message),
+              // A message of another shape than expected must end this conversation, and not the whole relay.
+              onmessage: (message) => {
+                try {
+                  session?.receive(message);
+                } catch {
+                  session?.lost(1011, "");
+                }
+              },
               onerror: (event) => fail(explainFault(event.error)),
               onclose: (event) => {
                 fail(explain(event.code, event.reason));
@@ -88,7 +83,7 @@ export function createGeminiProvider(candidate: Candidate, env: Env): VoiceProvi
             },
           }),
         ]);
-        session = new GeminiSession(live, client.socket!, candidate.model, options, blocking);
+        session = new GeminiSession(live, client.socket!, candidate.model, options);
         return session;
       } catch (error) {
         client.socket?.terminate();
@@ -131,12 +126,12 @@ class Client extends GoogleGenAI {
   });
 }
 
-function setup(options: VoiceSessionOptions, level: ThinkingLevel | undefined, blocking: boolean): LiveConnectConfig {
+function setup(options: VoiceSessionOptions): LiveConnectConfig {
   const functionDeclarations = options.tools.map(({ name, description, parameters }) => ({
     name,
     description,
-    // A blocking tool holds the model back until the result is in, so that it cannot speak of success before (spec 7.6).
-    behavior: blocking ? Behavior.BLOCKING : Behavior.NON_BLOCKING,
+    // It holds the model back until the result is in, so that it cannot speak of success before (spec 7.6).
+    behavior: Behavior.BLOCKING,
     // Google wants the field left out when there is nothing in it. The package turns `object` into `OBJECT`.
     ...(Object.keys(parameters.properties ?? {}).length > 0 ? { parameters: parameters as unknown as Schema } : {}),
   }));
@@ -145,9 +140,9 @@ function setup(options: VoiceSessionOptions, level: ThinkingLevel | undefined, b
     options.turnDetection === "client" ? { disabled: true } : options.silenceMs === undefined ? null : { silenceDurationMs: options.silenceMs };
   return {
     responseModalities: [Modality.AUDIO],
-    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice } } },
+    // Without a language, the voices that can speak in any accent speak American English.
+    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice } }, languageCode: "en-GB" },
     systemInstruction: { parts: [{ text: `${options.instructions}\n\n${ACCENT}` }] },
-    ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
     ...(functionDeclarations.length > 0 ? { tools: [{ functionDeclarations }] } : {}),
     ...(detection ? { realtimeInputConfig: { automaticActivityDetection: detection } } : {}),
     inputAudioTranscription: {},
@@ -166,8 +161,9 @@ interface Turn {
   /** What the user said. The second part is a guess that Google still replaces. */
   heard: string;
   hearing: string;
-  /** What the assistant has said since its last finished sentence. */
+  /** What the assistant has said since its last finished sentence, and how many letters before that. */
   saying: string;
+  said: number;
   audioBytes: number;
   /** What it cost: not known yet, reported by Google, or estimated because Google's numbers did not come. */
   bill: "open" | "reported" | "estimated";
@@ -193,7 +189,6 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
   readonly #output: AudioFormat;
   /** The app says when the user has finished, not Google. */
   readonly #manual: boolean;
-  readonly #blocking: boolean;
   /** About four characters to a token. The model reads all of it again every time it is asked. */
   readonly #promptTokens: number;
 
@@ -213,7 +208,7 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
   #leaving = false;
   #closed = false;
 
-  constructor(live: Session, socket: WebSocket, model: string, options: VoiceSessionOptions, blocking: boolean) {
+  constructor(live: Session, socket: WebSocket, model: string, options: VoiceSessionOptions) {
     super();
     this.#live = live;
     this.#socket = socket;
@@ -221,7 +216,6 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
     this.#input = options.inputFormat;
     this.#output = options.outputFormat;
     this.#manual = options.turnDetection === "client";
-    this.#blocking = blocking;
     this.#promptTokens = Math.ceil((options.instructions.length + JSON.stringify(options.tools).length) / 4);
   }
 
@@ -361,8 +355,7 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
       this.#answerCalls();
     }
     if (message.usageMetadata) this.#onUsage(message.usageMetadata);
-    // Above the lowest thinking level the model can finish a sentence and go on working.
-    if (content.turnComplete && content.interactionStatus !== InteractionStatus.IN_PROGRESS) this.#onTurnComplete(content.turnCompleteReason);
+    if (content.turnComplete) this.#onTurnComplete(content.turnCompleteReason);
     if (message.goAway) {
       this.#leaving = true;
       if (!this.#turn && this.#givenUp?.turn?.ended !== false) this.#leave(HOUR_IS_UP);
@@ -410,7 +403,9 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
     const turn = this.#givenUp ? this.#givenUp.turn : this.#turn;
     if (turn?.bill === "estimated") return;
     if (turn) turn.bill = "reported";
-    this.emit("usage", toUsage(this.#model, usage));
+    const all = toUsage(this.#model, usage);
+    if (turn) all.output.text += captionTokens(turn);
+    this.emit("usage", all);
   }
 
   #onInterrupted(): void {
@@ -458,18 +453,18 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
     this.#givenUp = { turn: this.#turn, confirmed, until: soon() };
     this.#turn = null;
     this.#playedUntil = 0;
-    // Google withdraws blocking calls when the user interrupts, and still wants the results of others.
-    if (this.#blocking) this.#calls.clear();
+    // Google withdraws the calls itself when the user interrupts.
+    this.#calls.clear();
     clearTimeout(this.#silenceTimer);
-    this.#stopTimer = setTimeout(() => this.#settle(), STOP_MS);
+    // With its own turn detection Google cannot be told to stop. It will hear the user, and there is nothing to wait for.
+    if (this.#manual || confirmed) this.#stopTimer = setTimeout(() => this.#settle(), STOP_MS);
+    else this.#endStopped();
     if (confirmed) this.emit("interrupted");
   }
 
   /** At the latest when the next question goes out, because turns end in the order in which they began. */
   #endStopped(givenUp = this.#givenUp): void {
     if (!givenUp?.turn || givenUp.turn.ended) return;
-    // With its own turn detection Google was never told to stop, so its silence says nothing about how fast it is.
-    if (!givenUp.confirmed && this.#manual) this.emit("interrupted");
     this.#end(givenUp.turn);
   }
 
@@ -512,6 +507,7 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
   #endSentence(turn: Turn): void {
     const text = turn.saying.trim();
     turn.saying = "";
+    turn.said += text.length;
     if (text) this.emit("assistant-transcript", text, true);
   }
 
@@ -526,16 +522,17 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
 
   /**
    * For a reply that ended without Google's numbers. High rather than low where it has to guess:
-   * nothing counts as cached, though most of a long conversation would be.
+   * nothing counts as cached, though most of a long conversation would be. Without a reply, Google
+   * charges only what it has heard, which is next to nothing.
    */
   #estimate(turn: Turn): void {
-    if (turn.asks === 0 || turn.bill !== "open") return;
+    if (!turn.answered || turn.bill !== "open") return;
     turn.bill = "estimated";
     const before = seconds(this.#sentBytes, this.#input) + seconds(this.#receivedBytes - turn.audioBytes, this.#output);
     const usage = noUsage(this.#model);
     usage.input.text = this.#promptTokens * turn.asks;
     usage.input.audio = Math.ceil(before * TOKENS_PER_SECOND) * turn.asks;
-    usage.output.text = THINKING_TOKENS;
+    usage.output.text = THINKING_TOKENS + captionTokens(turn);
     usage.output.audio = Math.ceil(seconds(turn.audioBytes, this.#output) * TOKENS_PER_SECOND);
     this.emit("usage", { ...usage, estimated: true });
   }
@@ -551,7 +548,13 @@ class GeminiSession extends SessionEmitter implements VoiceSession {
   }
 }
 
-const newTurn = (): Turn => ({ asks: 0, answered: false, heard: "", hearing: "", saying: "", audioBytes: 0, bill: "open", ended: false });
+const newTurn = (): Turn => ({ asks: 0, answered: false, heard: "", hearing: "", saying: "", said: 0, audioBytes: 0, bill: "open", ended: false });
+/**
+ * Google charges the captions of both sides as text that it has written, on top of the sound, and does not
+ * mention them in its numbers (its page on best practices for the Live API). Three letters to a token:
+ * English has about four, Hindi letters two.
+ */
+const captionTokens = (turn: Turn): number => Math.ceil((turn.heard.length + turn.said + turn.saying.length) / 3);
 const seconds = (bytes: number, format: AudioFormat): number => bytes / 2 / format.sampleRate;
 const soon = (): number => performance.now() + STOP_MS;
 
@@ -594,7 +597,7 @@ const NOT_READY: ProviderError = {
 };
 const NO_ANSWER: ProviderError = {
   kind: "timeout", code: "no_answer", fatal: false,
-  message: `Google sent nothing for ${SILENCE_MS / 1000} seconds, so this turn was given up. It also stays silent when it hears no speech. Check the microphone and try again.`,
+  message: `Google sent nothing for ${SILENCE_MS / 1000} seconds, so this turn was given up. Try again. If you were speaking yourself, check the microphone: Google also stays silent when it hears no speech.`,
 };
 
 const NOT_A_FAULT = new Set([TurnCompleteReason.TURN_COMPLETE_REASON_UNSPECIFIED, TurnCompleteReason.NEED_MORE_INPUT]);

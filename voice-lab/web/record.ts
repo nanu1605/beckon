@@ -16,7 +16,7 @@ type State = "off" | "ready" | "recording" | "checking" | "problem" | "finished"
 const LANGUAGES: Record<Lang, string> = { en: "English", hi: "Hindi", hg: "Hinglish" };
 const ROUNDS: Record<RecordingSet, { name: string; hint: string }> = {
   clean: { name: "Round 1: quiet room", hint: "Sit where you normally sit, with the laptop's own microphone. Say each sentence once, the way you would say it to a person." },
-  noise: { name: "Round 2: with noise", hint: "Switch on a fan or play music, as loud as you normally have it. Then say these sentences once more." },
+  noise: { name: "Round 2: with noise", hint: "Switch on a fan, or play music without singing, as loud as you normally have it. Then say these sentences once more." },
 };
 
 const SILENCE_MS = 1_200;
@@ -56,6 +56,7 @@ export class RecordScreen {
   readonly #language = h("p", { className: "language" });
   readonly #sentence = h("p", { className: "sentence", "aria-live": "polite" });
   readonly #next = h("p", { className: "next quiet" });
+  readonly #stage = h("div", { className: "stage" }, this.#language, this.#sentence, this.#next);
   /** Has the focus whenever possible, so that Space always records. */
   readonly #main = h("button", { type: "button", className: "main large", onclick: () => void this.#press() });
   readonly #meter = new LevelMeter();
@@ -64,7 +65,7 @@ export class RecordScreen {
   readonly #skip = h("button", { type: "button", onclick: () => this.#move(1) }, "Skip (→)");
   readonly #play = h("button", { type: "button", onclick: () => void this.#listen() }, "Hear it (P)");
   readonly #keep = h("button", { type: "button", onclick: () => void this.#keepAnyway() }, "Keep it anyway (K)");
-  readonly #autoStop = h("input", { type: "checkbox", id: "auto-stop", checked: true });
+  readonly #autoStop = h("input", { type: "checkbox", id: "auto-stop", checked: true, onchange: () => this.#main.focus({ preventScroll: true }) });
   readonly #download = h("button", { type: "button", onclick: () => void this.#export() }, "Download my recordings");
   readonly #file = h("input", { type: "file", id: "import-file", accept: ".zip,application/zip", onchange: () => void this.#import() });
 
@@ -77,12 +78,12 @@ export class RecordScreen {
         h("div", { className: "row", role: "group", "aria-label": "Round" }, this.#rounds.clean, this.#rounds.noise),
         h("div", { className: "row progress" }, this.#progress, this.#count)),
       this.#hint,
-      h("div", { className: "stage" }, this.#language, this.#sentence, this.#next),
+      this.#stage,
       this.#status.element,
       h("div", { className: "row middle" }, this.#main, h("div", { className: "mic" }, this.#meter.element, this.#micName)),
       h("div", { className: "row" }, this.#back, this.#skip, this.#play, this.#keep,
         h("label", { htmlFor: "auto-stop", className: "check" }, this.#autoStop, "Stop by itself when I have finished")),
-      h("details", { className: "files" }, h("summary", {}, "Keep a copy, or bring recordings in"),
+      h("details", { className: "files", ontoggle: () => this.#main.focus({ preventScroll: true }) }, h("summary", {}, "Keep a copy, or bring recordings in"),
         h("div", { className: "row" }, this.#download, h("label", { htmlFor: "import-file" }, "Bring in a zip from the recorder:"), this.#file)),
     );
     document.addEventListener("keydown", (event) => this.#onKey(event));
@@ -137,7 +138,13 @@ export class RecordScreen {
     if (by < 0) this.#goTo(this.#justSaved ?? Math.max(0, this.#at - 1));
     // After the last sentence come those that were skipped.
     else this.#goTo(this.#at + 1 < last ? this.#at + 1 : (this.#nextMissing(-1) ?? last));
+    this.#focus();
+  }
+
+  /** On a small screen the way to the button must not push the sentence out of sight. */
+  #focus(): void {
     this.#main.focus();
+    this.#stage.scrollIntoView({ block: "nearest" });
   }
 
   #setState(state: State): void {
@@ -153,7 +160,7 @@ export class RecordScreen {
     else if (this.#state === "recording") await this.#stop();
     else if (this.#state === "finished") this.#afterRound();
     else if (this.#state !== "checking") this.#start();
-    this.#main.focus();
+    this.#focus();
   }
 
   async #switchOn(): Promise<void> {
@@ -248,7 +255,7 @@ export class RecordScreen {
     const { samples, take } = this.#rejected;
     this.#setState("checking");
     await this.#save(samples, take);
-    this.#main.focus();
+    this.#focus();
   }
 
   async #listen(): Promise<void> {
@@ -262,7 +269,7 @@ export class RecordScreen {
     } catch (error) {
       this.#status.warn(`This recording could not be played. ${(error as Error).message}`);
     }
-    this.#main.focus();
+    this.#focus();
   }
 
   // -- Rounds and files -------------------------------------------------------------------------
@@ -276,7 +283,7 @@ export class RecordScreen {
     this.#set = set;
     this.#status.say("");
     this.#goTo(this.#nextMissing(-1) ?? this.#list.length);
-    this.#main.focus();
+    this.#focus();
   }
 
   /** The main button of a finished round. */
@@ -294,6 +301,7 @@ export class RecordScreen {
     } catch (error) {
       this.#status.warn(`The zip could not be made. ${(error as Error).message}`);
     }
+    this.#main.focus({ preventScroll: true });
   }
 
   async #import(): Promise<void> {

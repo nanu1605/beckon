@@ -117,7 +117,10 @@ export interface VoiceSessionEvents {
    */
   usage: [usage: ProviderUsage];
   error: [error: ProviderError];
-  /** Added for the voice test: the model has stopped the reply that was cancelled. `turn-end` follows. */
+  /**
+   * Added for the voice test: the model has said that it stopped the reply that was cancelled. `turn-end`
+   * follows. It comes alone when the model says nothing.
+   */
   interrupted: [];
   /** Added for the voice test: the provider ended the session. */
   closed: [reason: string];
@@ -211,13 +214,13 @@ export interface OpenMessage {
   silence_ms: number;
   /** How the assistant addresses the user. Empty for none. */
   address: string;
-  /** With a test id, the pretend actions give that command's prepared answers. */
+  /** With the id of a command, the pretend actions give its prepared answers. */
   test_id?: string;
 }
 export type ClientMessage =
   | OpenMessage
-  /** The user has started a turn. Audio frames follow. */
-  | { type: "speech.start" }
+  /** The user has started a turn. Audio frames follow. With the id of a command, its prepared answers count from here on. */
+  | { type: "speech.start"; test_id?: string }
   /** The user has finished. Only with `client` turn detection. */
   | { type: "speech.end" }
   /** The user talked over the assistant. The page has already stopped its own playback. */
@@ -258,8 +261,8 @@ export interface TurnTimings {
   tool_call_ms: number | null;
   tool_call_after_end_ms: number | null;
   /**
-   * The model is told that the user talks over it, to its word that it has stopped. Null when it had
-   * nothing to stop: no sound had come yet, or the whole reply was here already.
+   * The model is told that the user talks over it, to its word that it has stopped. Null when it did
+   * not say so, or had nothing to stop: no sound had come yet, or the whole reply was here already.
    */
   model_stop_ms: number | null;
   /** The user's first sound over the assistant, to silence from the speakers. Live talk only. */
@@ -320,6 +323,8 @@ export interface RunFile {
   /** `hands-free` waits for silence; `push-to-talk` ends the turn at the last sound. */
   mode: "hands-free" | "push-to-talk";
   silence_ms: number;
+  /** How many commands of the test set shared one conversation. Left out when each had its own. */
+  together?: number;
   recordings: RecordingSet | "synthetic" | "live";
   /** Where the clock was: on the owner's PC, on the server, or an automatic test. */
   measured_from: "pc" | "server" | "test";

@@ -1,7 +1,7 @@
 /** The Test set tab: plays the recorded sentences into a model one by one and judges what comes back. */
-import { LabDriver, type Clip } from "../src/client/driver.ts";
+import { LabDriver, LINE_LOST, type Clip } from "../src/client/driver.ts";
 import { TOP_FIVE, type TestCommand, type Topic } from "../src/content/types.ts";
-import type { RecordingInfo, RecordingSet } from "../src/contract.ts";
+import type { RecordingInfo, RecordingSet, RunFile } from "../src/contract.ts";
 import { toInr } from "../src/cost.ts";
 import { runId } from "../src/run-id.ts";
 import { endingError, scoreTurn } from "../src/score.ts";
@@ -11,7 +11,7 @@ import { callText, errorText, fill, h, plural, rupees, seconds, Status } from ".
 import { earList, waiting, type Reply } from "./ear.ts";
 import { loadClip, NoSpeech } from "./recordings.ts";
 import { runFile } from "./runs.ts";
-import { field, openMessage, options, SessionForm, type SessionChoice } from "./session-form.ts";
+import { candidateName, field, openMessage, options, SessionForm, type SessionChoice } from "./session-form.ts";
 import type { Shell, Tab } from "./shell.ts";
 
 const TOPICS: Record<Topic, string> = {
@@ -89,10 +89,11 @@ export class TestSetTab implements Tab {
     this.#form = new SessionForm(shell.setup, { handsFree: "Hands-free: after a silence", hold: "Push-to-talk: at the last sound" }, () => this.#draw());
     options(this.#which, [
       { value: "all", label: "All of them" },
-      { value: "failed", label: "Only those that failed last time" },
+      { value: "failed", label: "Only those that an error cut off" },
       ...Object.entries(TOPICS).map(([value, label]) => ({ value, label: `${label}${TOP_FIVE.includes(value as Topic) ? " (top five)" : ""}` })),
     ]);
     this.#settings = h("div", { className: "settings" }, this.#form.element,
+      h("p", { className: "quiet" }, "A recorded sentence is always played whole. So a shorter silence looks faster here, but this test cannot show how often it would cut you off."),
       h("div", { className: "session-form" }, field("Recordings", this.#set), field("Sentences", this.#which), this.#chosen),
       h("div", { className: "row" }, this.#start, this.#check));
     this.element = h("div", { className: "test-tab" }, this.#settings, this.#live, this.#status.element, this.#pause, this.#ear, this.#results);
@@ -130,10 +131,10 @@ export class TestSetTab implements Tab {
     this.element.dataset["character"] = this.#form.read().character;
     this.#chosen.textContent =
       ready.length === 0 ? "Nothing is recorded for this choice yet. Record the sentences first, on the Record tab."
-      : this.#which.value === "failed" ? "The sentences that this model got wrong with these recordings the last time they were played."
+      : this.#which.value === "failed" ? "The sentences whose last try with this model ended with an error. Wrong answers are not among them: playing only those again would make the model look better than it is."
       : `${ready.length} of ${plural(all.length, "sentence")} will be played.${ready.length < all.length ? " The others are not recorded yet." : ""}`;
     this.#start.disabled = ready.length === 0;
-    this.#check.disabled = this.#choose("all", set).length === 0;
+    this.#check.disabled = this.#choose("all", "clean").length === 0;
   }
 
   // -- Runs -----------------------------------------------------------------------------------------
@@ -143,25 +144,28 @@ export class TestSetTab implements Tab {
     const set = this.#set.value as RecordingSet;
     let commands = this.#choose(this.#which.value, set);
     if (this.#which.value === "failed") {
-      this.#status.say("Looking up what failed last time.");
+      this.#status.say("Looking up what was cut off.");
       try {
-        const failed = await failedLastTime(choice.candidate.id, set);
+        const failed = await cutOff(choice.candidate.id, set);
         commands = commands.filter((c) => failed.has(c.id));
       } catch (error) {
         return this.#status.warn((error as Error).message);
       }
-      if (commands.length === 0) return this.#status.say("Nothing failed last time with this model and these recordings.");
+      if (commands.length === 0) return this.#status.say("Nothing was cut off by an error with this model and these recordings.");
     }
     await this.#run(commands, choice, set, false);
   }
 
-  /** Talk gets the longest answers, so those commands are talked over first. */
+  /**
+   * Talk gets the longest answers, so those commands are talked over first. Always from the quiet room:
+   * among the noisy recordings there is no talk, and a short answer is over before anybody can cut in.
+   */
   async #runCheck(): Promise<void> {
-    const set = this.#set.value as RecordingSet;
-    const all = this.#choose("all", set);
+    const all = this.#choose("all", "clean");
     const talk = all.filter((c) => c.expect.outcome === "no_action");
     const commands = [...talk, ...all.filter((c) => !talk.includes(c))].slice(0, INTERRUPTED);
-    await this.#run(commands, this.#form.read(), set, true);
+    // A model that listens for the end by itself also stops by itself, and has to hear a voice for that.
+    await this.#run(commands, { ...this.#form.read(), turns: "client" }, "clean", true);
   }
 
   async #run(commands: TestCommand[], choice: SessionChoice, set: RecordingSet, interrupt: boolean): Promise<void> {
@@ -185,7 +189,7 @@ export class TestSetTab implements Tab {
           if (document.hidden && !this.#paused) this.#pauseNow(IN_BACKGROUND);
           await this.#paused?.promise;
           this.#cancelled = this.#stopped;
-          this.#status.say(`Sentence ${i + 1} of ${commands.length}: “${command.say}”${run.results.length > 0 && !interrupt ? ` So far: ${this.#score(run)}.` : ""}`);
+          this.#status.say(`${candidateName(choice.candidate)}. Sentence ${i + 1} of ${commands.length}: “${command.say}”${run.results.length > 0 && !interrupt ? ` So far: ${this.#score(run)}.` : ""}`);
           if (!this.#stopped) result = await this.#play(command, run);
         }
         if (!result) break;
@@ -194,6 +198,9 @@ export class TestSetTab implements Tab {
           continue;
         }
         run.results.push(result);
+        run.endedAt = new Date();
+        // Saved as it grows. What has been paid for must not depend on this page staying open.
+        void api.saveRun(this.#file(run)).catch(() => {});
         this.#rows.prepend(this.#row(result, run.interrupt));
         const last = run.results.slice(-TOO_MANY).map((r) => endingError(r.record));
         if (last.length === TOO_MANY && last.every((error) => error !== undefined)) {
@@ -220,6 +227,7 @@ export class TestSetTab implements Tab {
       this.#pauseNow(`${(error as Error).message} Press Continue to try again.`);
       return null;
     }
+    if (this.#cancelled) return null;
     for (const wait of [...TRY_AGAIN_AFTER_MS, null]) {
       const sound: Uint8Array[] = [];
       let hopeless = false;
@@ -239,6 +247,8 @@ export class TestSetTab implements Tab {
           ...(interrupt ? { interrupt_after_ms: INTERRUPT_AFTER_MS } : {}),
         });
         if (this.#cancelled) return null;
+        // The way to the lab server says nothing about the model, so the sentence is played again.
+        if (record.errors.some((e) => e.message === LINE_LOST)) throw new Error(LINE_LOST);
         if (!interrupt) record.verdict = scoreTurn(command, record);
         await this.#rest(BETWEEN_MS);
         return { command, record, sound };
@@ -273,7 +283,6 @@ export class TestSetTab implements Tab {
     const go = h("button", { type: "button", className: "main", onclick: () => {
       this.#goOn();
       this.#keepAwake();
-      this.#stop.focus();
     } }, "Continue");
     fill(this.#pause, h("h2", {}, "Paused"), h("p", { id: "why-paused" }, why), h("div", { className: "row" }, go));
     this.#pause.hidden = false;
@@ -307,15 +316,16 @@ export class TestSetTab implements Tab {
       this.#goOn();
       void this.#awake?.release();
     }
+    // No button gets the focus: one press of Space would end a test that costs money, or start one.
     this.#draw();
-    (running ? this.#stop : this.#start).focus();
   }
 
   /** Whoever still has to judge a reply must not read that it was right. */
   #score({ results }: Run): string {
-    const wrong = results.filter((r) => r.record.verdict?.pass === false).length;
+    const cut = results.filter((r) => endingError(r.record) !== undefined).length;
+    const wrong = results.filter((r) => r.record.verdict?.pass === false).length - cut;
     const unjudged = waiting(results);
-    return `${results.length - wrong - unjudged} right, ${wrong} wrong${unjudged > 0 ? `, and ${unjudged} for you to judge` : ""}`;
+    return `${results.length - cut - wrong - unjudged} right, ${wrong} wrong${cut > 0 ? `, ${cut} cut off by an error` : ""}${unjudged > 0 ? `, and ${unjudged} for you to judge` : ""}`;
   }
 
   // -- After a run ----------------------------------------------------------------------------------
@@ -341,11 +351,13 @@ export class TestSetTab implements Tab {
   }
 
   /** The server replaces a run that has the same id, so a mark given later is saved the same way. */
+  #file({ id, choice, set, startedAt, endedAt, model, results }: Run): RunFile {
+    return runFile({ id, kind: "commands", recordings: set }, startedAt, endedAt, choice, model, results.map((r) => r.record));
+  }
+
   async #save(run: Run): Promise<void> {
-    const { id, choice, set, startedAt, endedAt, model, results } = run;
-    const file = runFile({ id, kind: "commands", recordings: set }, startedAt, endedAt, choice, model, results.map((r) => r.record));
     try {
-      await api.saveRun(file);
+      await api.saveRun(this.#file(run));
       this.#shell.unsaved(false);
       this.#status.element.append(" Saved.");
     } catch (error) {
@@ -374,19 +386,19 @@ export class TestSetTab implements Tab {
       h("td", { className: "words" }, record.said || "–"),
       h("td", {}, seconds(timings.reply_ms)),
       h("td", {}, seconds(timings.tool_call_ms)),
-      interrupted && h("td", {}, timings.model_stop_ms === null ? "Nothing left to stop" : `${timings.model_stop_ms} ms`),
+      interrupted && h("td", {}, timings.model_stop_ms === null ? "–" : `${timings.model_stop_ms} ms`),
       h("td", {}, cost));
   }
 }
 
-/** The newest verdict on each command counts, whichever run it came from. */
-async function failedLastTime(candidate: string, set: RecordingSet): Promise<Set<string>> {
+/** The commands whose newest try ended with an error, whichever run it was in. */
+async function cutOff(candidate: string, set: RecordingSet): Promise<Set<string>> {
   const newest = new Map<string, boolean>();
   for (const { id, kind, candidate: of, recordings } of await api.runs()) {
     if (kind !== "commands" || of !== candidate || recordings !== set) continue;
-    for (const { test_id, verdict } of (await api.run(id)).records) {
-      if (verdict && !newest.has(test_id)) newest.set(test_id, verdict.pass);
+    for (const record of (await api.run(id)).records) {
+      if (record.verdict && !newest.has(record.test_id)) newest.set(record.test_id, endingError(record) !== undefined);
     }
   }
-  return new Set([...newest].filter(([, pass]) => !pass).map(([id]) => id));
+  return new Set([...newest].filter(([, cut]) => cut).map(([id]) => id));
 }

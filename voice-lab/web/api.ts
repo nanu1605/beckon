@@ -14,7 +14,7 @@ async function call(method: string, path: string, body?: BodyInit, type?: string
     try {
       reply = await fetch(`/api/${path}`, { method, ...(body === undefined ? {} : { body }), ...(type ? { headers: { "content-type": type } } : {}) });
     } catch {
-      throw new Error("The lab server does not answer. Check that it is running and that the connection to it is open, then try again.");
+      throw new Error("The lab server does not answer. Look whether the window with the tunnel is still open (step 5 of the guide), then try again.");
     }
     if (reply.ok) return reply;
     if (reply.status !== 401 || path === "login") throw new Error(await reason(reply));

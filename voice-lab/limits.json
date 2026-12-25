@@ -1,5 +1,5 @@
 {
-  "about": "What goes into the plan limits of spec 6.6 and the targets of spec 6.5. Prices per token are in prices.json. Change a number, then run the limits again.",
+  "about": "What goes into the plan limits of spec 6.6 and the targets of spec 6.5. Prices per token are in prices.json. After a change, start the lab again with the command from step 4 of the guide, because it runs with a copy of this file. Then run the limits again.",
   "inputs": {
     "standard_year": {
       "value": 5489,

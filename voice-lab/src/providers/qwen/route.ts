@@ -2,8 +2,11 @@ import type { ErrorKind, ProviderError, VoiceSessionOptions } from "../../contra
 
 /** What a server says went wrong. Any field can be missing or null. */
 export interface Fault {
+  /** The status of a refused connection. */
+  status?: string;
   type?: string;
-  code?: string;
+  /** OpenRouter gives some of its own as the number of an HTTP status. */
+  code?: string | number;
   message?: string;
   param?: string;
   /** The id of our own message that was refused. */
@@ -35,7 +38,7 @@ export interface Route {
 /** Without a valid key or credit, every later turn would fail as well. */
 export const providerError = (fault: Fault, [kind, message]: [ErrorKind, string]): ProviderError => ({
   kind,
-  code: [fault.code, fault.type].find((c) => typeof c === "string" && /^[\w.-]{1,60}$/.test(c)) ?? "unknown",
+  code: [fault.code, fault.type].filter((c) => c != null).map(String).find((c) => /^[\w.-]{1,60}$/.test(c)) ?? "unknown",
   message,
   fatal: kind === "auth" || kind === "quota",
 });

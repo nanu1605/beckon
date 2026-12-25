@@ -77,7 +77,7 @@ before(async () => {
     content: { commands: { ...real, commands: COMMANDS } },
     actionDelayMs: () => 30,
     createProvider: (candidate, _env, asked) => {
-      const provider = createMockProvider(candidate, { command: asked ?? talk, ...(fault ? { fault } : {}), delays: { connect: 20, hear: 40, think } });
+      const provider = createMockProvider(candidate, { command: asked() ?? talk, ...(fault ? { fault } : {}), delays: { connect: 20, hear: 40, think } });
       fault = undefined;
       return {
         ...provider,
@@ -354,9 +354,19 @@ test("without the speech model the page says so and offers hold-to-talk", async 
   });
 });
 
-test("the test set: record, run, judge by ear, repeat what failed, talk over, pause, and the results", async () => {
+test("the test set: record, run, judge by ear, repeat what was cut off, talk over, pause, and the results", async () => {
   talk = SHORT;
   await open([{ silence: 900 }, { speech: 700 }, { silence: 1400 }], true, async (page) => {
+    /** How many of the next conversations lose their line to the lab in the middle of the first sentence. */
+    let breaks = 0;
+    await page.routeWebSocket(/\/lab$/, (line: Page) => {
+      const lab = line.connectToServer();
+      line.onMessage((data: unknown) => {
+        if (typeof data === "string" || breaks === 0) return lab.send(data);
+        breaks--;
+        void line.close().then(() => lab.close());
+      });
+    });
     await signIn(page);
 
     // -- Record --
@@ -413,7 +423,9 @@ test("the test set: record, run, judge by ear, repeat what failed, talk over, pa
     const rows = screen.locator("tbody tr");
     fault = "wrong_tool";
     await button(screen, "Run the test").click();
-    await status.getByText("Sentence 3 of 7").waitFor();
+    await status.getByText(/^-?.*Stand-in.*\. Sentence 3 of 7/).waitFor();
+    assert.ok((await newestRun(page)).records.length >= 1, "what was paid for is on the server before the run has ended");
+    await page.keyboard.press("Space");
     await shot(page, "11-test-running");
     await status.getByText(/Finished\. 4 right, 1 wrong, and 1 for you to judge, below\. Left out.*“Chrome par jao\.”.*Saved\./).waitFor();
     await screen.getByText("Admits that Chrome is still open.").waitFor();
@@ -427,12 +439,23 @@ test("the test set: record, run, judge by ear, repeat what failed, talk over, pa
     await status.getByText(/Every reply is judged\. Saved\./).waitFor();
     assert.deepEqual((await judged())[2], ["test-close", false, false]);
 
-    // -- Only what failed last time, stopped half way through --
-    await screen.getByRole("combobox", { name: "Sentences" }).selectOption("failed");
+    // -- Only what an error cut off. Two wrong answers are not among it, a lost line in a run that is stopped is --
+    const sentences = screen.getByRole("combobox", { name: "Sentences" });
+    await sentences.selectOption("failed");
     await button(screen, "Run the test").click();
-    await status.getByText("Sentence 2 of 2").waitFor();
+    await status.getByText(/Nothing was cut off by an error/).waitFor();
+    await sentences.selectOption("all");
+    fault = "drop";
+    await button(screen, "Run the test").click();
+    await status.getByText("Sentence 2 of 7").waitFor();
     await button(screen, "Stop").click();
-    await status.getByText(/Stopped\. 1 right, 0 wrong\. Saved\./).waitFor();
+    await status.getByText(/Stopped\. 0 right, 0 wrong, 1 cut off by an error\. Saved\./).waitFor();
+    // The line to the lab itself breaks once. That says nothing about the model, so the sentence is played again.
+    breaks = 1;
+    await sentences.selectOption("failed");
+    await button(screen, "Run the test").click();
+    await status.getByText(/The connection to the lab server was lost\. Trying again in 3 seconds\./).waitFor();
+    await status.getByText(/Finished\. 1 right, 0 wrong\. Saved\./).waitFor();
 
     // -- The interruption check, which goes into the background and comes back --
     await screen.getByRole("combobox", { name: "Sentences" }).selectOption("all");
@@ -467,7 +490,7 @@ test("the test set: record, run, judge by ear, repeat what failed, talk over, pa
     // -- Results --
     screen = await choose(page, "Results");
     const line = (name: string): Page => screen.getByRole("row", { name });
-    await line("Right action, everything").getByText("5 of 6").waitFor();
+    await line("Right action, everything, hands-free").getByText("5 of 6").waitFor();
     await line("Best voice for Sterling").getByText("Meets the target").waitFor();
     await line("Cost, a five-minute chat").getByText("Not measured yet").waitFor();
     await shot(page, "15-results");

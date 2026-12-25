@@ -58,6 +58,7 @@ test("every way of comparing an argument", () => {
     [{ given: false }, [undefined, null, ""], ["x", 0, false]],
     [{ when: "2026-12-25T16:00" }, ["2026-12-25T16:00", "2026-12-25T16:00:00+05:30", "2026-12-25 16:00"], ["2026-12-25T04:00", undefined]],
     [{ when: "2027-01-01" }, ["2027-01-01T08:00"], ["2027-01-02T08:00"]],
+    [{ when: ["2027-01-01T08", "2027-01-01T09"] }, ["2027-01-01 09:30"], ["2027-01-01T10:00"]],
     [{ every: { action: { has: "lock" } } }, [[{ action: "system_lock" }]], [[], undefined, "lock", [null], [{ action: "system_lock" }, { action: "app_open" }]]],
   ];
   for (const [matcher, fits, fails] of cases) {

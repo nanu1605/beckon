@@ -126,8 +126,8 @@ test("when nothing is left for voice, no voice model can help, and the table say
   const rows = most.split("\n").filter((line) => /^\| \d/.test(line)).map((line) => line.split("|").map((cell) => cell.trim()).slice(1, -1));
   assert.deepEqual(rows, [
     ["20", "2", "₹289.00", "₹0.48", "₹0.64", "₹0.80", "₹0.96"],
-    ["20", "1", "₹322.00", "₹0.54", "₹0.72", "₹0.89", "₹1.07"],
-    ["20", "0", "₹355.00", "₹0.59", "₹0.79", "₹0.99", "₹1.18"],
+    ["20", "1", "₹322.00", "₹0.53", "₹0.71", "₹0.89", "₹1.07"],
+    ["20", "0", "₹355.00", "₹0.59", "₹0.78", "₹0.98", "₹1.18"],
   ]);
 });
 

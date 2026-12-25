@@ -2,6 +2,7 @@
 # "beckon-voice-lab", in a network of its own, and this takes all of it away again:
 #
 #   docker compose down --volumes --rmi all
+#   docker image prune --filter label=com.docker.compose.project=beckon-voice-lab
 name: beckon-voice-lab
 
 services:
