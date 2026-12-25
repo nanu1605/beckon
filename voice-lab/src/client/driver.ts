@@ -75,12 +75,12 @@ interface Turn {
   endAt: number | null;
   /** The first piece of the reply has arrived. */
   firstAudioAt: number | null;
-  /** Its first moment that can be heard is played. */
-  firstSoundAt: number | null;
-  /** Looks for that moment. */
-  voiceStart: VoiceStart;
-  /** The pieces that have arrived without it: which sample each begins with, and when that is played. */
-  quiet: { from: number; at: number }[];
+  /** When its first moment that can be heard is played. */
+  reply: FirstMoment;
+  /** The same for the answer itself, when ready-made words come first. */
+  answer: FirstMoment | null;
+  /** The next piece of sound is such words. */
+  readyMade: boolean;
   /** When everything that has arrived will have been played. */
   playedAt: number;
   audioBytes: number;
@@ -96,6 +96,27 @@ interface Turn {
   errors: ProviderError[];
   finish: (() => void) | null;
   done: boolean;
+}
+
+/** Looks for the first moment of a voice that can be heard. */
+class FirstMoment {
+  at: number | null = null;
+  readonly #start = new VoiceStart(OUTPUT_FORMAT.sampleRate);
+  /** The pieces that have arrived without it: which sample each begins with, and when that is played. */
+  readonly #quiet: { from: number; at: number }[] = [];
+  #samples = 0;
+
+  /** `at` is when the piece begins to play. */
+  hear(bytes: Uint8Array, at: number): void {
+    if (this.at !== null) return;
+    this.#quiet.push({ from: this.#samples, at });
+    this.#samples += bytes.byteLength / 2;
+    const start = this.#start.hear(toSamples(bytes));
+    if (start === null) return;
+    // The voice can begin just before the end of an earlier piece.
+    const piece = this.#quiet.findLast((p) => p.from <= start)!;
+    this.at = piece.at + secondsOfAudio((start - piece.from) * 2) * 1000;
+  }
 }
 
 export class LabDriver {
@@ -181,8 +202,8 @@ export class LabDriver {
   startTurn(test_id: string, attempt = 1): void {
     this.#last = null;
     this.#turn = {
-      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, firstSoundAt: null,
-      voiceStart: new VoiceStart(OUTPUT_FORMAT.sampleRate), quiet: [], playedAt: 0, audioBytes: 0, interruptAt: null, stoppedAt: null,
+      test_id, attempt, frames: 0, lastSoundAt: null, endAt: null, firstAudioAt: null, reply: new FirstMoment(), answer: null, readyMade: false,
+      playedAt: 0, audioBytes: 0, interruptAt: null, stoppedAt: null,
       heard: "", said: [], saying: "", calls: [], callTimes: [], usage: [], cost_usd: 0, errors: [], finish: null, done: false,
     };
     this.#send({ type: "speech.start", test_id });
@@ -321,8 +342,15 @@ export class LabDriver {
       this.#quietAt += secondsOfAudio(bytes.byteLength) * 1000;
       if (turn) {
         turn.firstAudioAt ??= at;
-        this.#listen(turn, bytes, at);
-        turn.audioBytes += bytes.byteLength;
+        const from = Math.max(turn.playedAt, at);
+        turn.playedAt = from + secondsOfAudio(bytes.byteLength) * 1000;
+        turn.reply.hear(bytes, from);
+        if (!turn.readyMade) {
+          turn.answer?.hear(bytes, from);
+          // Ready-made words cost nothing, so they must not make a voice minute look cheaper.
+          turn.audioBytes += bytes.byteLength;
+        }
+        turn.readyMade = false;
       }
       this.#options.onEvent?.({ type: "audio", bytes });
       return;
@@ -340,6 +368,12 @@ export class LabDriver {
           turn.said.push(message.text);
           turn.saying = "";
         } else if (turn) turn.saying = message.text;
+        break;
+      case "first.words":
+        if (turn) {
+          turn.answer = new FirstMoment();
+          turn.readyMade = true;
+        }
         break;
       case "tool.call": {
         const call: MadeCall = { action: message.action, args: message.args, at_ms: 0, result_code: "" };
@@ -379,19 +413,6 @@ export class LabDriver {
     this.#options.onEvent?.(message);
   }
 
-  /** Looks for the first moment of the reply that can be heard. */
-  #listen(turn: Turn, bytes: Uint8Array, at: number): void {
-    if (turn.firstSoundAt !== null) return;
-    const from = Math.max(turn.playedAt, at);
-    turn.playedAt = from + secondsOfAudio(bytes.byteLength) * 1000;
-    turn.quiet.push({ from: turn.audioBytes / 2, at: from });
-    const start = turn.voiceStart.hear(toSamples(bytes));
-    if (start === null) return;
-    // The voice can begin just before the end of an earlier piece.
-    const piece = turn.quiet.findLast((p) => p.from <= start)!;
-    turn.firstSoundAt = piece.at + secondsOfAudio((start - piece.from) * 2) * 1000;
-  }
-
   #finish(turn: Turn | null): void {
     if (!turn) return;
     turn.done = true;
@@ -422,8 +443,9 @@ export class LabDriver {
       calls: turn.calls,
       timings: {
         silence_wait_ms: since(turn.endAt, turn.lastSoundAt),
-        reply_ms: since(turn.firstSoundAt, turn.lastSoundAt),
-        reply_after_end_ms: since(turn.firstSoundAt, turn.endAt),
+        reply_ms: since(turn.reply.at, turn.lastSoundAt),
+        reply_after_end_ms: since(turn.reply.at, turn.endAt),
+        ...(turn.answer ? { answer_ms: since(turn.answer.at, turn.lastSoundAt) } : {}),
         tool_call_ms: since(firstCall, turn.lastSoundAt),
         tool_call_after_end_ms: since(firstCall, turn.endAt),
         model_stop_ms: since(turn.stoppedAt, turn.interruptAt),

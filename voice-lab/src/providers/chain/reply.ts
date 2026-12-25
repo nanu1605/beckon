@@ -27,9 +27,11 @@ export interface ChatUsage {
 
 export type Part =
   | { type: "text"; text: string }
-  /** No more text will come: the model has turned to its tools, or it has finished. */
-  | { type: "text-end" }
-  /** The model has finished properly. Only now is a tool call safe to run. `thinking` is to go back with it. */
+  /** No more text will come: the model has turned to its tools (`calls`), or it has finished. */
+  | { type: "text-end"; calls: boolean }
+  /** This call is complete, because the model has begun the next one. */
+  | { type: "call"; call: Call }
+  /** The model has finished properly. Only now is the last tool call safe to run. `calls` are all of them. `thinking` is to go back with them. */
   | { type: "end"; calls: Call[]; thinking: Thinking[] | null }
   | { type: "usage"; usage: ChatUsage };
 
@@ -65,6 +67,7 @@ export async function* dataLines(body: AsyncIterable<Uint8Array>): AsyncGenerato
 /** `alive` is told about every sign of life, with the number of letters the model wrote. */
 export async function* readReply(body: AsyncIterable<Uint8Array>, model: string, alive: (letters: number) => void): AsyncGenerator<Part> {
   const calls: Growing[] = [];
+  let given = 0;
   let thinking: Thinking[] | null = null;
   let finished = false;
   let complete = false;
@@ -82,14 +85,18 @@ export async function* readReply(body: AsyncIterable<Uint8Array>, model: string,
     if (content) yield { type: "text", text: content };
     if (thoughts) thinking = join(thinking ?? [], thoughts);
     if (pieces?.length) {
-      if (calls.length === 0) yield { type: "text-end" };
+      if (calls.length === 0) yield { type: "text-end", calls: true };
       for (const piece of pieces) add(calls, piece);
+      // In order. Pieces of several calls can arrive mixed, so one counts as complete only when its JSON is.
+      for (; given < calls.length - 1 && isJson(calls[given]!.arguments); given++) {
+        yield { type: "call", call: plain(calls[given]!) };
+      }
     }
     // The reason comes twice: the second time on the chunk that brings the usage.
     if (choice?.finish_reason && !finished) {
       finished = true;
-      yield { type: "text-end" };
-      yield end(choice.finish_reason, calls, thinking, model);
+      yield { type: "text-end", calls: calls.length > 0 };
+      yield end(choice.finish_reason, calls, thinking, model, given);
     }
     if (chunk.usage) {
       complete = true;
@@ -97,28 +104,34 @@ export async function* readReply(body: AsyncIterable<Uint8Array>, model: string,
     }
   }
   if (finished) return;
-  if (!complete) throw new ChainError("network", "cut_off", "The text model's answer broke off, so no action from it was run. Try again.");
+  if (!complete) throw new ChainError("network", "cut_off", broken("broke off", given, "Try again."));
   // Some hosts finish without giving a reason.
-  yield { type: "text-end" };
-  yield end("stop", calls, thinking, model);
+  yield { type: "text-end", calls: calls.length > 0 };
+  yield end("stop", calls, thinking, model, given);
 }
 
+/** An action goes out as soon as the model has begun the next one, so some can have been run by then. */
+const broken = (how: string, given: number, advice: string): string =>
+  `The text model's answer ${how}, so ${given > 0 ? "its last action was not run. Check what was done before that, then ask again." : `no action from it was run. ${advice}`}`;
+
 /** The calls decide, not the reason: some models say "stop" although they called a tool. */
-function end(reason: string, calls: Growing[], thinking: Thinking[] | null, model: string): Part {
+function end(reason: string, calls: Growing[], thinking: Thinking[] | null, model: string, given: number): Part {
   if (reason === "error") throw refusal(502, null, model);
   if (reason === "content_filter") {
     throw new ChainError("refused", reason, `The model's host blocked the answer (${model}). Try other words.`);
   }
   if (calls.length > 0 && reason !== "stop" && reason !== "tool_calls") {
-    throw new ChainError("other", reason, "The text model's answer was cut off at its length limit, so no action from it was run. Ask for less at once.");
+    throw new ChainError("other", reason, broken("was cut off at its length limit", given, "Ask for less at once."));
   }
   return {
     type: "end",
-    calls: calls.map(({ index: _, ...call }) => call),
+    calls: calls.map(plain),
     // Google and Anthropic refuse a thought in plain text that has lost its signature.
     thinking: thinking && thinking.filter((t) => t.type !== "reasoning.text" || t.signature || !/gemini|claude/.test(t.format ?? "")),
   };
 }
+
+const plain = ({ index: _, ...call }: Growing): Call => call;
 
 /** The pieces of several calls can arrive mixed, and hosts differ in how they mark them. */
 function add(calls: Growing[], piece: Piece): void {

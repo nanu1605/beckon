@@ -26,8 +26,11 @@ export interface Correct {
 /** Every measure of spec 6.5 for one candidate. Times are in milliseconds. */
 export interface CandidateSummary {
   candidate: string;
-  /** The first moment of the reply that can be heard, over all turns. `only_talk`: hands-free turns in which nothing had to be done. */
-  reply: { hands_free: Stat; push_to_talk: Stat; after_end: Stat; only_talk: Stat };
+  /**
+   * The first moment of the reply that can be heard, over all turns. `only_talk`: hands-free turns in which nothing had to be done.
+   * `answer`: where the answer itself begins after ready-made first words. Null for a model without them.
+   */
+  reply: { hands_free: Stat; push_to_talk: Stat; after_end: Stat; only_talk: Stat; answer: { hands_free: Stat; push_to_talk: Stat } | null };
   /** First tool call. */
   command: { hands_free: Stat; push_to_talk: Stat; after_end: Stat };
   model_stop: Stat;
@@ -91,15 +94,23 @@ export function stat(values: (number | null)[]): Stat {
  *
  * The targets are for the owner's PC. A run measured on the server misses the way to the PC and
  * back, so it is used only while there is none from the PC, and never mixed with one.
+ *
+ * Ready-made first words change what is heard first. Once a model has them, its older runs without
+ * them are not used any more: a middle of both would be true for neither.
  */
 function times(runs: RunFile[]): Pick<CandidateSummary, "reply" | "command" | "model_stop" | "connect"> {
   const from = clockOf(runs);
-  const turns = runs
-    .filter((r) => r.measured_from === from)
+  const placed = runs.filter((r) => r.measured_from === from);
+  const since = Math.min(...placed.filter((r) => r.records.some((t) => t.timings.answer_ms !== undefined)).map((r) => Date.parse(r.started_at)));
+  const turns = placed
+    .filter((r) => since === Infinity || Date.parse(r.started_at) >= since)
     .flatMap((r) => r.records.map((turn) => ({ mode: r.mode, turn })))
     .filter(({ turn }) => turn.errors.length === 0 && turn.user_seconds > 0);
   const measure = (name: keyof TurnRecord["timings"], mode?: RunFile["mode"], among = turns): Stat =>
-    stat(among.filter((t) => !mode || t.mode === mode).map((t) => t.turn.timings[name]));
+    stat(among.filter((t) => !mode || t.mode === mode).map((t) => t.turn.timings[name] ?? null));
+  // A turn without first words begins with the answer.
+  const answer = (mode: RunFile["mode"]): Stat =>
+    stat(turns.filter((t) => t.mode === mode).map(({ turn: { timings } }) => (timings.answer_ms === undefined ? timings.reply_ms : timings.answer_ms)));
   return {
     // From the user's last sound. `after_end` starts when the turn was ended.
     reply: {
@@ -107,6 +118,7 @@ function times(runs: RunFile[]): Pick<CandidateSummary, "reply" | "command" | "m
       push_to_talk: measure("reply_ms", "push-to-talk"),
       after_end: measure("reply_after_end_ms"),
       only_talk: measure("reply_ms", "hands-free", turns.filter((t) => t.turn.calls.length === 0)),
+      answer: since === Infinity ? null : { hands_free: answer("hands-free"), push_to_talk: answer("push-to-talk") },
     },
     // Null in turns without a call, which then do not count.
     command: {

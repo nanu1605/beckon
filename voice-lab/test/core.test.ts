@@ -79,6 +79,14 @@ test("the prompt is filled in completely", () => {
   }
 });
 
+test("where the app says the first words, the model is not asked for an acknowledgement as well, and nothing else changes", () => {
+  const [asked, spared] = [buildPrompt(input), buildPrompt({ ...input, acknowledged: true })].map(({ instructions }) => instructions.split("\n"));
+  assert.deepEqual(asked!.filter((line) => !spared!.includes(line)), [
+    "  For anything that will take more than a moment, say a very short acknowledgement first, such as", '  "On it, sir."',
+  ]);
+  assert.deepEqual(spared!.filter((line) => !asked!.includes(line)), []);
+});
+
 test("nothing that changes from one conversation to the next stands in the rules or in the character", () => {
   const now = buildPrompt(input);
   const later = buildPrompt({

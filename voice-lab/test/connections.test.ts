@@ -15,7 +15,10 @@ const PAUSE_MS = 4600;
 test("the backup chain opens its connections before the first turn, and they last until the next one", async (t) => {
   const reply = answered(["Certainly, sir. Chrome is open. Shall I open your mail as well?"]);
   const server = await startOpenRouter({ think: [reply, reply, reply], hear: [silent, heard("Open Chrome, please.")] });
-  const provider = createChainProvider(loadCandidates().find((c) => c.id === "backup-chain")!, { OPENROUTER_API_KEY: KEY, OPENROUTER_BASE_URL: server.url });
+  // The first words would be spoken at the same time, over connections of their own.
+  const candidate = loadCandidates().find((c) => c.id === "backup-chain")!;
+  const { first_words: _, ...options } = candidate.options;
+  const provider = createChainProvider({ ...candidate, options }, { OPENROUTER_API_KEY: KEY, OPENROUTER_BASE_URL: server.url });
   const voice = await provider.connect({
     instructions: "You are Sterling.", voice: "gemini:Charon", tools: toolDefinitions(loadCatalogue()),
     inputFormat: INPUT_FORMAT, outputFormat: OUTPUT_FORMAT, turnDetection: "client",

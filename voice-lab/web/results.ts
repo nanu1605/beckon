@@ -41,6 +41,8 @@ const bestVoice = (character: Character) => ({ voices }: CandidateSummary): Cell
 };
 
 const reply = (stat: Stat): Cell | null => time(stat, goal.reply_median_ms.value, goal.reply_p95_ms.value);
+const answer = ({ reply }: CandidateSummary, mode: "hands_free" | "push_to_talk"): Cell | null =>
+  reply.answer ? time(reply.answer[mode], null) : { value: "Has no first words", good: null };
 const command = (stat: Stat): Cell | null => time(stat, goal.command_median_ms.value);
 const REPLY = `Half of them in ${short(goal.reply_median_ms.value)} or less, and 95 of 100 in ${short(goal.reply_p95_ms.value)} or less`;
 const COMMAND = `Half of them in ${short(goal.command_median_ms.value)} or less`;
@@ -52,6 +54,8 @@ const MEASURES: Measure[] = [
   { name: "Reply, hands-free, from your last word", target: REPLY, read: (s) => reply(s.reply.hands_free) },
   { name: "Reply, push-to-talk, from your last word", target: REPLY, read: (s) => reply(s.reply.push_to_talk) },
   { name: "Reply, from the end of the turn", target: REPLY, read: (s) => reply(s.reply.after_end) },
+  { name: "The answer itself, after ready-made first words, hands-free", target: COMPARE, read: (s) => answer(s, "hands_free") },
+  { name: "The answer itself, after ready-made first words, push-to-talk", target: COMPARE, read: (s) => answer(s, "push_to_talk") },
   { name: "Reply when nothing had to be done, hands-free", target: COMPARE, read: (s) => time(s.reply.only_talk, null) },
   { name: "Command understood, hands-free, from your last word", target: COMMAND, read: (s) => command(s.command.hands_free) },
   { name: "Command understood, push-to-talk, from your last word", target: COMMAND, read: (s) => command(s.command.push_to_talk) },

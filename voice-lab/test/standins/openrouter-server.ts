@@ -170,7 +170,8 @@ const SPEAK: Record<string, Rule> = {
   "heygen/heygen-voice-1-turbo": speakWith(
     oneOf(..."nadine tabitha bram gareth noelle meredith sabrina lucian weston vincent soren elowen jocelyn marielle corinne kieran hugh ewan jonah iona cecily simon felicity rory".split(" ")),
     { stream_format: oneOf("audio") },
-    object({ data_collection: oneOf("deny") }, HOSTS),
+    // Told the language, it cannot take one for another. Seen on 25 December 2026: Hindi was refused as "not supported".
+    object({ data_collection: oneOf("deny"), options: object({ heygen: object({ language: oneOf("en", "hi") }) }) }, HOSTS),
   ),
 };
 const speak: Rule = (value, at) => SPEAK[(value as { model: string }).model]?.(value, at) ?? [`${at}.model is not a voice model`];

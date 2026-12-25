@@ -74,6 +74,13 @@ test("replies are timed without tool calls, commands by their first call, each w
   assert.deepEqual(s.reply.push_to_talk, { n: 1, median: 700, p95: 700 });
   assert.deepEqual(s.reply.after_end, { n: 4, median: 750, p95: 1000 });
   assert.deepEqual(s.reply.only_talk, { n: 2, median: 1500, p95: 1600 });
+  assert.equal(s.reply.answer, null);
+  // With ready-made first words, the answer itself is timed apart. A turn without them counts as it is, and one without an answer not at all.
+  const ready = summary(run([turn({ timings: { reply_ms: 900, answer_ms: 2000 } }), turn({ timings: { reply_ms: 2600 } }), turn({ timings: { reply_ms: 1000, answer_ms: null } })]));
+  assert.deepEqual([ready.reply.hands_free.median, ready.reply.answer], [1000, { hands_free: { n: 2, median: 2300, p95: 2600 }, push_to_talk: { n: 0, median: null, p95: null } }]);
+  // Older runs without them are left out, because a middle of both would be true for neither.
+  const [before, after] = [run([turn({ timings: { reply_ms: 3000 } })]), run([turn({ timings: { reply_ms: 900, answer_ms: 2000 } })])];
+  assert.deepEqual(summary(after, before).reply.hands_free, { n: 1, median: 900, p95: 900 });
   assert.deepEqual(s.command.hands_free, { n: 1, median: 1100, p95: 1100 });
   assert.deepEqual(s.command.push_to_talk, { n: 0, median: null, p95: null });
   assert.deepEqual(s.command.after_end, { n: 1, median: 500, p95: 500 });

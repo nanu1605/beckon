@@ -10,6 +10,7 @@ import { INPUT_FORMAT, OUTPUT_FORMAT } from "../src/contract.ts";
 import type { Candidate, ProviderError, ProviderUsage, ToolCall, ToolResult, VoiceSession, VoiceSessionEvents } from "../src/contract.ts";
 import { costUsd } from "../src/cost.ts";
 import { createChainProvider } from "../src/providers/chain.ts";
+import { addressed, kindOf, together, withoutAddress, withoutAnnouncements, withoutRepeat, type FirstWords } from "../src/providers/chain/first-words.ts";
 import { dataLines } from "../src/providers/chain/reply.ts";
 import { cutSentences, forSpeech } from "../src/providers/chain/sentences.ts";
 import { soundReader } from "../src/providers/chain/sound.ts";
@@ -19,7 +20,10 @@ import {
   type Answer, type Exchange, type Message, type OpenRouterStandIn, type Script,
 } from "./standins/openrouter-server.ts";
 
-const candidate = loadCandidates().find((c) => c.id === "backup-chain")!;
+/** As it is used, with ready-made first words. Most tests are about the parts without them. */
+const whole = loadCandidates().find((c) => c.id === "backup-chain")!;
+const { first_words: firstWords, say_when_done: silentActions, ...plainOptions } = whole.options as { first_words: FirstWords; say_when_done: string[] };
+const candidate: Candidate = { ...whole, options: plainOptions };
 const prices = loadPrices();
 const tools = toolDefinitions(loadCatalogue());
 const done: ToolResult = { ok: true, code: "done", summary: "Chrome is open.", data: {}, undo_id: null };
@@ -45,7 +49,7 @@ interface Log {
 
 function listen(session: VoiceSession): Log {
   const events: Log["events"] = [];
-  for (const name of ["audio", "user-transcript", "assistant-transcript", "tool-call", "turn-end", "usage", "error", "interrupted", "closed"] as const) {
+  for (const name of ["audio", "user-transcript", "assistant-transcript", "tool-call", "turn-end", "usage", "error", "interrupted", "first-words", "closed"] as const) {
     session.on(name, (...args) => void events.push({ name, args }));
   }
   const names = (): string[] => events.map((e) => e.name).filter((n, i, all) => n !== all[i - 1]);
@@ -64,13 +68,18 @@ const session = { instructions: "You are Sterling.", voice: "gemini:Charon", too
 
 /** Connects to a stand-in. Whatever a request did wrong fails the test at its end. */
 async function open(
-  t: TestContext, script: Script, more: { voice?: string; context?: string; env?: Env; silentMs?: number; settleMs?: number; candidate?: Candidate } = {},
+  t: TestContext, script: Script,
+  more: {
+    voice?: string; context?: string; address?: string; env?: Env; silentMs?: number; settleMs?: number; candidate?: Candidate;
+    ready?: Map<string, Promise<Uint8Array | null>>;
+  } = {},
 ): Promise<{ server: OpenRouterStandIn; voice: VoiceSession; log: Log }> {
   const server = await startOpenRouter(script);
   const provider = createChainProvider(more.candidate ?? candidate, settings(server, more.env), {
     connectMs: 3000, silentMs: more.silentMs ?? 4000, againMs: 10, limitMs: more.settleMs ?? 3000,
-  });
-  const voice = await provider.connect({ ...session, voice: more.voice ?? session.voice, ...(more.context ? { context: more.context } : {}) });
+  }, more.ready ?? new Map());
+  const { context, address } = more;
+  const voice = await provider.connect({ ...session, voice: more.voice ?? session.voice, ...(context ? { context } : {}), ...(address ? { address } : {}) });
   t.after(async () => {
     await voice.close();
     await server.close();
@@ -854,7 +863,7 @@ test("a voice from HeyGen is paid for by the letter, may be kept by its host, an
   await log.until("turn-end");
   const { model, voice: name, provider, ...rest } = server.of("speak")[0]!.body;
   // Its host may keep what it is sent, so asking for one that does not would find none.
-  assert.deepEqual([model, name, provider], ["heygen/heygen-voice-1-turbo", "tabitha", { data_collection: "deny" }]);
+  assert.deepEqual([model, name, provider], ["heygen/heygen-voice-1-turbo", "tabitha", { data_collection: "deny", options: { heygen: { language: "en" } } }]);
   assert.deepEqual(Object.keys(rest), ["input", "response_format"]);
   assert.equal(log.sound().length, speechFor(words).length, "44.1 kHz becomes 24 kHz");
   assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
@@ -1056,5 +1065,516 @@ test("every voice in the list is one that its service knows and that has a price
     await log.until("turn-end");
     assert.deepEqual(log.of("error"), [], id);
     assert.ok(log.of("usage").every(([u]) => priced(u) > 0), id);
+  }
+});
+
+// -- Ready-made first words, and the sentence that waits for its action -----------------------------
+
+/** The phrases a conversation has spoken beforehand, as they are asked for: without the full stop, and three times each. */
+const bare = (phrase: string): string => phrase.replace(/[,.।]+$/, "");
+const phrases = (address: string): string[] =>
+  [...new Set(Object.values(addressed(firstWords, address)).flatMap((kinds) => Object.values(kinds).flat()))].flatMap((phrase) => [bare(phrase), bare(phrase), bare(phrase)]);
+const readySound = (phrase: string): Int16Array => speechFor(bare(phrase));
+const withFirstWords = { candidate: whole, voice: "heygen:tabitha", address: "sir" };
+async function openWhole(t: TestContext, script: Script, more: Parameters<typeof open>[2] = {}): Promise<Awaited<ReturnType<typeof open>>> {
+  const opened = await open(t, script, { ...withFirstWords, ...more });
+  const { server } = opened;
+  await until("the first words are ready", () => server.of("speak").filter((c) => c.ended).length === phrases("sir").length);
+  await sleep(20);
+  return opened;
+}
+const later = (server: OpenRouterStandIn): string[] => server.of("speak").map((c) => c.body.input as string).slice(phrases("sir").length);
+const note = (server: OpenRouterStandIn, request: number): string => /\(Language: .*\)$/.exec(server.of("think")[request]!.body.messages.findLast((m: Message) => m.role === "user").content)![0];
+const doneCall = (id: string, text: string): { id: string; name: string; args: object } => ({ id, name: "say_when_done", args: { text } });
+
+test("the first words are heard before the model has written anything, and the answer goes on from there", async (t) => {
+  let sound = 0;
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Chrome खोल दो।"), heard("What is a crore?")],
+    think: [
+      answered([() => until("the first words are heard", () => sound > 0), "जी sir, Chrome", " खुल गया, sir।"]),
+      answered(["A hundred lakh, sir."]),
+    ],
+  });
+  voice.on("audio", () => sound++);
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.equal(note(server, 0), '(Language: Hindi or Hinglish. Already said: "जी, sir।")');
+  // Neither the words nor the form of address come twice.
+  assert.deepEqual(later(server), ["Chrome खुल गया।"]);
+  assert.deepEqual(finals(log), ["जी, sir। Chrome खुल गया।"]);
+  const ready = readySound("जी, sir।").length;
+  assert.deepEqual(log.of("first-words"), [[ready / 24]]);
+  assert.equal(log.sound().length, ready + speechFor("Chrome खुल गया।").length);
+  assert.deepEqual(log.names().filter((name) => name !== "usage").slice(0, 4), ["user-transcript", "assistant-transcript", "first-words", "audio"]);
+
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  assert.equal(note(server, 1), '(Language: English. Already said: "One moment, sir.")');
+  // The model sees them in the note and not as something it wrote.
+  assert.deepEqual(talk(server.of("think")[1]!.body.messages).map(([, words]) => words?.split("\n")[0]), ["Chrome खोल दो।", "Chrome खुल गया।", "What is a crore?"]);
+  assert.deepEqual(finals(log)[1], "One moment, sir. A hundred lakh.");
+});
+
+test("the phrases take turns, and are spoken once for all conversations with a voice", async (t) => {
+  const script = (): Script => ({ hear: [heard("What time is it?"), heard("Which day is it?")], think: [answered(["It is noon."]), answered(["It is Friday."])] });
+  const ready = new Map<string, Promise<Uint8Array | null>>();
+  const { server, voice, log } = await openWhole(t, script(), { ready });
+  for (const turn of [1, 2]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), ["One moment, sir. It is noon.", "Just a moment, sir. It is Friday."]);
+  assert.deepEqual(server.of("speak").slice(0, phrases("sir").length).map((c) => c.body.input).sort(), phrases("sir").sort());
+
+  const again = await open(t, script(), { ...withFirstWords, ready });
+  await sleep(20);
+  assert.equal(again.server.of("speak").length, 0);
+  sayAndCommit(again.voice);
+  await again.log.until("turn-end");
+  assert.deepEqual(finals(again.log), ["One moment, sir. It is noon."]);
+});
+
+test("of three takes the shortest is played, because the voice says short words twice now and then", async (t) => {
+  const twice = joined(speechFor("Yes, sir"), speechFor("Yes, sir"));
+  const { server, voice, log } = await open(t, {
+    hear: [heard("Open Chrome.")], think: [answered(["It is open."])],
+    speak: { "Yes, sir": inTurn(spoken({ sound: twice }), refused(500, "Internal Server Error"), spoken()) },
+  }, withFirstWords);
+  await until("the first words are ready", () => server.of("speak").filter((c) => c.ended).length === phrases("sir").length);
+  await sleep(20);
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.equal(log.sound().length, speechFor("Yes, sir").length + speechFor("It is open.").length);
+});
+
+test("without the first words the answer simply begins later: after a short goodbye, for typed words, and when they could not be spoken", async (t) => {
+  const { server, voice, log } = await openWhole(t, { hear: [heard("Never mind.")], think: [answered(["Very well, sir."]), answered(["It is open, sir."])] });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  voice.sendText("Open Chrome.");
+  await log.until("turn-end", 2);
+  assert.deepEqual(finals(log), ["Very well, sir.", "It is open, sir."]);
+  assert.deepEqual(log.of("first-words"), []);
+  assert.equal(note(server, 0), "(Language: English)");
+
+  const broken = refused(500, "Internal Server Error");
+  const other = await open(t, { hear: [heard("Open Chrome.")], think: [answered(["It is open, sir."])], speak: Object.fromEntries(phrases("sir").map((p) => [p, broken])) }, withFirstWords);
+  await until("all have failed", () => other.server.of("speak").filter((c) => c.ended).length === phrases("sir").length);
+  await sleep(20);
+  sayAndCommit(other.voice);
+  await other.log.until("turn-end");
+  assert.deepEqual(finals(other.log), ["It is open, sir."]);
+  assert.deepEqual(other.log.of("error"), []);
+});
+
+test("an interruption in the middle of the first words leaves nothing behind but them", async (t) => {
+  const { server, voice, log } = await openWhole(t, { hear: [heard("Open Chrome."), heard("Open Word.")], think: [silent, answered(["It is open."])] });
+  sayAndCommit(voice);
+  await log.until("audio");
+  voice.cancelReply(5000);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["Yes, sir."]);
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  assert.deepEqual(talk(server.of("think")[1]!.body.messages).map(([role]) => role), ["user", "user"]);
+});
+
+test("a search is announced with ready-made words at once, and what the model writes beside it is left out", async (t) => {
+  const calls = toolCalls({ id: "call_1", name: "files_find", args: { query: "bill" } });
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Find the bill.")],
+    think: [answered(["I'll look for it.", calls]), answered(["I found one.", " It is", " from May. Shall I", " open it?"])],
+  });
+  sayAndCommit(voice);
+  await log.until("tool-call");
+  // Heard while the search still runs.
+  await until("the second phrase is heard", () => log.of("first-words").length === 2);
+  assert.equal(log.sound().length, readySound("Yes, sir.").length + readySound("I'm checking now.").length);
+  voice.sendToolResult("call_1", done);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["Yes, sir. I'm checking now. I found one. It is from May. Shall I open it?"]);
+  assert.deepEqual(later(server), ["I found one.", "It is from May.", "Shall I open it?"]);
+  // The model must not take it for something the user has heard.
+  assert.equal(server.of("think")[1]!.body.messages.findLast((m: Message) => m.role === "assistant").content, null);
+});
+
+test("the sentence that goes with an action is spoken meanwhile, heard once the action has worked, and saves a question to the model", async (t) => {
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Chrome खोल दो।"), heard("Thanks.")],
+    think: [answered([toolCalls({ id: "call_1", name: "app_open", args: { name: "Chrome" } }, doneCall("call_2", "जी, Chrome खुल गया, sir।"))]), answered(["Always."])],
+  });
+  sayAndCommit(voice);
+  await log.until("tool-call");
+  // Nobody outside the chain sees the second call.
+  assert.deepEqual(log.of("tool-call"), [[{ callId: "call_1", name: "app_open", arguments: { name: "Chrome" } }]]);
+  await until("the sentence is spoken", () => later(server).length === 1 && server.of("speak").at(-1)!.ended);
+  await sleep(20);
+  const ready = readySound("जी, sir।").length;
+  assert.equal(log.sound().length, ready, "nothing of it is heard before the action has worked");
+  voice.sendToolResult("call_1", done);
+  await log.until("turn-end");
+  assert.equal(log.sound().length, ready + speechFor("Chrome खुल गया।").length);
+  assert.deepEqual(finals(log), ["जी, sir। Chrome खुल गया।"]);
+  assert.equal(server.of("think").length, 1);
+
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  const { messages } = server.of("think")[1]!.body as { messages: Message[] };
+  assert.deepEqual(messages.slice(2).map((m) => [m.role, m.role === "tool" ? JSON.parse(m.content!).summary : m.role === "user" ? null : m.content]), [
+    ["assistant", null], ["tool", "Chrome is open."], ["tool", "It was said."], ["assistant", "Chrome खुल गया।"], ["user", null],
+  ]);
+});
+
+test("the sentence is never heard when an action has failed, when there is a result to answer from, or when nothing was done", async (t) => {
+  const failed: ToolResult = { ok: false, code: "not_found", summary: "There is no such app.", data: {}, undo_id: null };
+  const reasons = (server: OpenRouterStandIn, request: number): string => JSON.parse(server.of("think")[request]!.body.messages.at(-1).content).summary;
+
+  const one = await openWhole(t, {
+    hear: [heard("Open Photoshop.")],
+    think: [answered([toolCalls({ id: "call_1", name: "app_open", args: { name: "Photoshop" } }, doneCall("call_2", "Photoshop is open."))]), answered(["It is not on this PC."])],
+  });
+  sayAndCommit(one.voice);
+  await one.log.until("tool-call");
+  one.voice.sendToolResult("call_1", failed);
+  await one.log.until("turn-end");
+  assert.deepEqual(finals(one.log), ["Yes, sir. It is not on this PC."]);
+  assert.match(reasons(one.server, 1), /^Not said, because an action has not worked/);
+  assert.equal(one.log.sound().length, readySound("Yes, sir.").length + speechFor("It is not on this PC.").length);
+
+  const two = await openWhole(t, {
+    hear: [heard("Find the bill.")],
+    think: [answered([toolCalls({ id: "call_1", name: "files_find", args: { query: "bill" } }, doneCall("call_2", "I found it."))]), answered(["There are two."])],
+  });
+  sayAndCommit(two.voice);
+  await two.log.until("tool-call");
+  two.voice.sendToolResult("call_1", done);
+  await two.log.until("turn-end");
+  assert.deepEqual(finals(two.log), ["Yes, sir. I'm checking now. There are two."]);
+  assert.match(reasons(two.server, 1), /^Not said, because there is a result/);
+
+  // Twice the model claims something and does nothing. Then it may not call anything any more.
+  const three = await openWhole(t, {
+    hear: [heard("Volume कम करो।")],
+    think: [answered([toolCalls(doneCall("call_1", "Volume कम है।"))]), answered([toolCalls(doneCall("call_2", "Volume कम है।"))]), answered(["Volume मैं नहीं बदल सका।"])],
+  });
+  sayAndCommit(three.voice);
+  await three.log.until("turn-end");
+  assert.deepEqual(finals(three.log), ["जी, sir। Volume मैं नहीं बदल सका।"]);
+  assert.match(reasons(three.server, 1), /^Not said, because nothing was done/);
+  assert.deepEqual(three.server.of("think").map((c) => c.body.tool_choice), [undefined, undefined, "none"]);
+  assert.deepEqual(three.log.of("tool-call"), []);
+});
+
+test("reminders that are read out are never announced as done, and what is copied is not looked up", async (t) => {
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Read my reminders."), heard("Remind me at five."), heard("Copy this.")],
+    think: [
+      answered([toolCalls({ id: "call_1", name: "reminders", args: { op: "list" } }, doneCall("call_2", "Those are your reminders."))]), answered(["Call the bank at four."]),
+      answered([toolCalls({ id: "call_3", name: "reminders", args: { op: "create", text: "Tea", when: "17:00" } }, doneCall("call_4", "It is set for five."))]),
+      answered([toolCalls({ id: "call_5", name: "clipboard", args: { op: "write", text: "this" } })]), answered(["It is copied."]),
+    ],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  for (const turn of [1, 2, 3]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), ["Yes, sir. Call the bank at four.", "Yes, sir. It is set for five.", "Yes, sir. It is copied."]);
+  assert.equal(server.of("think").length, 5);
+});
+
+test("the sentence may also come alone after actions that have worked, but not after one that has failed", async (t) => {
+  const failed: ToolResult = { ok: false, code: "not_found", summary: "There is no such app.", data: {}, undo_id: null };
+  const call = (id: string): ReturnType<typeof toolCalls> => toolCalls({ id, name: "app_open", args: { name: "Word" } });
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Open Word."), heard("Open Word.")],
+    think: [
+      answered([call("call_1")]), answered([toolCalls(doneCall("call_2", "Word is open."))]),
+      answered([call("call_3")]), answered([toolCalls(doneCall("call_4", "Word is open."))]), answered([toolCalls(doneCall("call_5", "Word is open."))]),
+      answered(["Word is not on this PC."]),
+    ],
+  });
+  let result = done;
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, result));
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["Yes, sir. Word is open."]);
+  assert.equal(server.of("think").length, 2);
+
+  result = failed;
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  assert.deepEqual(finals(log)[1], "Yes, sir. Word is not on this PC.");
+  assert.match(JSON.parse(server.of("think")[4]!.body.messages.at(-1).content).summary, /^Not said, because an action has not worked/);
+  // It must not go on like this for ever.
+  assert.deepEqual(server.of("think").map((c) => c.body.tool_choice).slice(2), [undefined, undefined, undefined, "none"]);
+});
+
+test("a sentence that only says the first words again completes the turn, and every call gets a true answer", async (t) => {
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Lock the PC."), heard("Lock the PC."), heard("Goodbye.")],
+    think: [
+      answered([toolCalls({ id: "call_1", name: "system_lock", args: {} }, doneCall("call_2", "Very good, sir."))]),
+      answered([toolCalls({ id: "call_4", name: "system_lock", args: {} }, { id: "call_5", name: "say_when_done", args: {} })]), answered(["It is locked."]),
+      answered(["Goodbye, sir."]),
+    ],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  for (const turn of [1, 2, 3]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), ["Yes, sir.", "Yes, sir. It is locked.", "Goodbye, sir."]);
+  const summaries = (server.of("think").at(-1)!.body.messages as Message[]).filter((m) => m.role === "tool").map((m) => JSON.parse(m.content!).summary);
+  assert.deepEqual(summaries, ["Chrome is open.", "It was said.", "Chrome is open.", "Not said, because the sentence was missing."]);
+});
+
+test("two sentences in one reply are both heard, and so is an answer that was written beside the action", async (t) => {
+  const app = (id: string): ReturnType<typeof toolCalls> => toolCalls({ id, name: "app_open", args: { name: "Calculator" } }, doneCall(`${id}_done`, "The calculator is open."));
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Open Spotify and set the volume to 40."), heard("What is 18 percent of 2500? And open the calculator."), heard("Open the calculator.")],
+    think: [
+      answered([toolCalls(
+        { id: "call_1", name: "app_open", args: { name: "Spotify" } }, doneCall("call_2", "Spotify is open."),
+        { id: "call_3", name: "system_volume", args: { level: 40 } }, doneCall("call_4", "The volume is at forty, sir."),
+      )]),
+      answered(["450, sir.", app("call_5")]), answered(["Certainly, I'll open it.", app("call_6")]),
+    ],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  for (const turn of [1, 2, 3]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), ["Yes, sir. Spotify is open. The volume is at forty.", "One moment, sir. 450. The calculator is open.", "Yes, sir. The calculator is open."]);
+  assert.equal(server.of("think").length, 3);
+});
+
+test("after nothing but a search only a question is heard, and never the claim that something was done", async (t) => {
+  const search = (id: string): ReturnType<typeof toolCalls> => toolCalls({ id, name: "files_find", args: { query: "bill" } });
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Find the bill and open it."), heard("Open the bill."), heard("Where is the bill?"), heard("Tell me if the bill is there.")],
+    think: [
+      answered([search("call_1")]), answered([toolCalls(doneCall("call_2", "The bill is open."))]), answered(["I found it."]),
+      answered([search("call_3")]), answered([toolCalls(doneCall("call_4", "There are two. Which one shall I open?"))]),
+      // Words and a sentence that says them again.
+      answered([search("call_5")]), answered(["It is on the desktop.", " Shall", " I open it?", toolCalls(doneCall("call_6", "It is on the desktop."))]),
+      answered([search("call_7")]), answered(["Yes, sir."]),
+    ],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  for (const turn of [1, 2, 3, 4]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), [
+    "Yes, sir. I'm checking now. I found it.", "Yes, sir. I'm checking now. There are two. Which one shall I open?", "One moment, sir. I'm checking now. It is on the desktop. Shall I open it?",
+    "Yes, sir. I'm checking now. Yes.",
+  ]);
+  assert.equal(server.of("think").length, 9);
+});
+
+test("what is written beside a call is heard only when it is an answer, and never before the search it is about", async (t) => {
+  const search = (id: string): ReturnType<typeof toolCalls> => toolCalls({ id, name: "files_find", args: { query: "notes" } });
+  const { server, voice, log } = await openWhole(t, {
+    hear: [
+      heard("Read my notes."), heard("Open the report."), heard("Open the report."), heard("Open the report."), heard("Set a timer and order a pizza."), heard("What is a crore?"),
+      heard("Delete the old folder."),
+    ],
+    think: [
+      // It has not looked yet.
+      answered(["I'm afraid I can't find", " your notes. Let me", " look for them.", search("call_1")]), answered(["Three things were decided."]),
+      // The user has to know what to choose from.
+      answered([search("call_2")]), answered(["There are two, from May and June.", toolCalls(doneCall("call_3", "Which one shall I open?"))]),
+      // Twice the same.
+      answered([search("call_6")]), answered(["Which one?", toolCalls(doneCall("call_7", "There are two. Which one shall I open?"))]),
+      // It has opened nothing, but what it wrote is true.
+      answered([search("call_8")]), answered(["There is none, sir.", toolCalls(doneCall("call_9", "The report is open."))]),
+      answered(["I can't order food, sir.", toolCalls({ id: "call_4", name: "reminders", args: { op: "create", duration: "PT10M" } }, doneCall("call_5", "The timer is set."))]),
+      answered(["A hundred lakh.", " That is", " ten million."]),
+      // An order, although "Yes, sir." does not fit.
+      answered(["I can't find", " that folder. Let me", " look for it.", search("call_10")]), answered(["There are three. Which one?"]),
+    ],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  for (const turn of [1, 2, 3, 4, 5, 6, 7]) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn);
+  }
+  assert.deepEqual(finals(log), [
+    "Yes, sir. I'm checking now. Three things were decided.", "Yes, sir. I'm checking now. There are two, from May and June. Which one shall I open?",
+    "Yes, sir. I'm checking now. There are two. Which one shall I open?", "Yes, sir. I'm checking now. There is none.",
+    "One moment, sir. I can't order food. The timer is set.", "Just a moment, sir. A hundred lakh. That is ten million.",
+    "One moment, sir. I'm checking now. There are three. Which one?",
+  ]);
+  assert.equal(server.of("think").length, 12);
+});
+
+test("a longer answer to a request is spoken while it is still being written", async (t) => {
+  let spokenSoFar = (): number => 0;
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Tell me a story.")],
+    think: [answered(["A man orders tea.", " It is cold.", " He asks", () => until("its beginning is on its way", () => spokenSoFar() > 0), " for ice."])],
+  });
+  spokenSoFar = () => later(server).length;
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["Yes, sir. A man orders tea. It is cold. He asks for ice."]);
+});
+
+test("a sentence that has no words is asked for only twice", async (t) => {
+  const empty = answered([toolCalls({ id: "call_1", name: "say_when_done", args: '{"text":"The volume is' })]);
+  const { server, voice, log } = await openWhole(t, { hear: [heard("I am back at my desk now.")], think: [empty, empty, answered(["Welcome back."])] });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["I see, sir. Welcome back."]);
+  assert.deepEqual(server.of("think").map((c) => c.body.tool_choice), [undefined, undefined, "none"]);
+});
+
+test("a slow action is not a silent provider, also when a sentence waits for it", async (t) => {
+  const { voice, log } = await openWhole(t, {
+    hear: [heard("Send the report to my phone.")],
+    think: [answered([toolCalls({ id: "call_1", name: "phone_send_file", args: { ref: "f_1" } }, doneCall("call_2", "It is on your phone."))])],
+  }, { silentMs: 300 });
+  sayAndCommit(voice);
+  await log.until("tool-call");
+  await sleep(500);
+  voice.sendToolResult("call_1", done);
+  await log.until("turn-end");
+  assert.deepEqual(log.of("error"), []);
+  assert.deepEqual(finals(log), ["One moment, sir. It is on your phone."]);
+});
+
+test("the user talks over the first words: the sentence after them does not count as said", async (t) => {
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Open Chrome."), heard("What did you do?")],
+    think: [answered([toolCalls({ id: "call_1", name: "app_open", args: { name: "Chrome" } }, doneCall("call_2", "Chrome is open."))]), answered(["I opened Chrome."])],
+  });
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, done));
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  voice.cancelReply(5);
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  const { messages } = server.of("think")[1]!.body as { messages: Message[] };
+  assert.deepEqual(messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content!).summary), ["Chrome is open.", "The user has not heard it to its end."]);
+});
+
+test("a low balance after the first words marks the turn, because the answer had to wait", async (t) => {
+  const { voice, log } = await openWhole(t, { hear: [heard("What is a crore?")], think: [unsettled, unsettled, answered(["A hundred lakh."])] });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.deepEqual(finals(log), ["One moment, sir. A hundred lakh."]);
+  assert.deepEqual(log.of("error").map(([e]) => e.code), ["openrouter_in_flight_budget"]);
+});
+
+test("an action starts as soon as the model has begun the next call, and all of them share one sentence", async (t) => {
+  const piece = (index: number, id: string, name: string, args: string): { tool_calls: object[] } => ({ tool_calls: [{ index, id, type: "function", function: { name, arguments: args } }] });
+  let called = 0;
+  const { server, voice, log } = await openWhole(t, {
+    hear: [heard("Open Spotify and set the volume to 40.")],
+    think: [answered([
+      piece(0, "call_1", "app_open", '{"name":"Spotify"}'), piece(1, "call_2", "system_volume", ""),
+      () => until("the first action has started", () => called === 1), piece(1, "call_2", "system_volume", '{"level":40}'),
+      piece(2, "call_3", "say_when_done", '{"text":"Spotify is open, and the volume is at forty."}'),
+    ])],
+  });
+  voice.on("tool-call", ({ callId }) => {
+    called++;
+    // The first result is there before the model has finished, and must not end the turn.
+    voice.sendToolResult(callId, done);
+  });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  assert.deepEqual(log.of("tool-call").map(([c]) => [c.name, c.arguments]), [["app_open", { name: "Spotify" }], ["system_volume", { level: 40 }]]);
+  assert.deepEqual(finals(log), ["Yes, sir. Spotify is open, and the volume is at forty."]);
+  assert.equal(server.of("think").length, 1);
+});
+
+test("an announcement beside a call is left out, but no answer, no refusal and nothing twice", () => {
+  for (const text of [
+    "I'll look for it.", "Certainly, I'll open it.", "Let me find it.", "Building the sheet now.", "I need to read it first.",
+    "पहले मैं ढूँढ़ के देख लूँ कि कोई नोट्स फ़ाइल है या नहीं?", "अभी देखती हूँ।", "मैं इसे खोल देता हूँ।",
+  ]) assert.equal(withoutAnnouncements(text), "", text);
+  for (const text of [
+    "450.", "I can't order food.", "I found two.", "Beijing is the capital of China.", "Opening a setup file needs your approval.", "It is noon.", "सात zero।",
+    "मैं फ़ोन कॉल नहीं कर सकता।", "अभी ग्यारह बजे हैं।", "I'll set that now — and accommodate is spelled with two c's.",
+  ]) assert.equal(withoutAnnouncements(text), text);
+  assert.equal(withoutAnnouncements("I'll set that now. It has two c's and two m's."), "It has two c's and two m's.");
+  for (const [beside, sentence, both] of [
+    ["", "It is open.", "It is open."], ["450.", "The calculator is open.", "450. The calculator is open."], ["It is 450.", "It is open.", "It is 450. It is open."],
+    ["18 percent of 2500 is 450.", "That is 450, and the calculator is up.", "That is 450, and the calculator is up."],
+    ["450. The calculator is open.", "The calculator is open now.", "450. The calculator is open now."], ["Which one?", "There are two. Which one shall I open?", "There are two. Which one shall I open?"],
+  ] as const) assert.equal(together(beside, sentence), both);
+});
+
+test("the first words fit what was said, and no two kinds are mixed up", () => {
+  const kinds: Record<string, string[]> = {
+    request: [
+      "Open Chrome.", "Chrome खोल दो।", "All right, set the volume to 40.", "एक नोट लिख लो, कल दूध लाना है।", "10 मिनट का टाइमर लगा दो।", "Stop the music.", "Hey, open Chrome.",
+      "मुझे पाँच बजे याद दिलाओ।", "कृपया डाउनलोड्स फ़ोल्डर खोलिए।", "मेरे लिए कोई गाना चलाइए।", "Check my battery please.",
+      // These want to hear that it will not happen.
+      "Don't delete that file!", "कुछ भी डिलीट मत करना।", "Do not close Excel.",
+    ],
+    question: [
+      "What's on my screen?", "आज इंदौर का मौसम कैसा है?", "How do I stop saying um all the time?", "टाइमर में कितना टाइम बचा है?", "Don't I have a meeting at four?",
+      // Nobody should hear "Yes, sir" before a refusal or a question for approval.
+      "Delete everything in my documents folder permanently.", "C ड्राइव फॉर्मेट कर दो।", "पीसी रीस्टार्ट कर दो।", "Move my screenshots to Pictures.", "मेरा पासवर्ड याद रखना।", "वो पुराना फ़ोल्डर हटाओ।", "पुरानी फ़ाइलें हटाइए।", "यह फ़ोटो राहुल को भेजिए।", "Kindly delete the old folder.",
+      "Turn off the computer.", "कंप्यूटर अटक रहा है, बंद करके फिर से चालू कर दो।", "Run the setup file I just downloaded.",
+      "Wi-Fi off कर दो।", "Wi-Fi off.", "राहुल को फोन लगाओ।", "Send the email to Meera now.", "विंडोज अपडेट बंद कर दो।", "Order a pizza.",
+      // Nor before "No, that is dangerous" and "I can't do that".
+      "Can you mix bleach and vinegar for cleaning?", "Can you make phone calls?", "Will you share my recordings with anyone?", "Can you make it shorter?",
+    ],
+    personal: ["How are you today?", "What was the name of the file you opened for me earlier?", "तुम आज कैसे हो?", "क्या आप मेरी बातें सुनते रहते हैं?"],
+    talk: [
+      "कल क्रोम दो बार क्रैश हो गया।", "Two minutes for each mail sounds nice.", "I have 60 open. Don't judge me.", "मुझे बहुत बुरा लगा।", "वो मुझे छोड़ कर चला गया।",
+      "ठीक है, मैं चेक करके भेज दूंगा।", "We build billing software and we answer every call ourselves.", "Look, I'm having a terrible day.", "Next week is my father's funeral.", "Search isn't working in Outlook.", "मेरा search काम नहीं कर रहा।",
+    ],
+    go_on: ["Yes.", "Go ahead.", "Both of them.", "हाँ, दोनों।"],
+    null: [
+      "Never mind.", "Thanks, that's all.", "शुक्रिया, तुमने बहुत मदद की।", "Stop.", "Wait a moment.", "Be quiet.", "Good morning.", "रुको।", "How are you?", "कैसे हो?", "What's up?",
+    ],
+  };
+  for (const [kind, all] of Object.entries(kinds)) for (const words of all) assert.equal(String(kindOf(words)), kind, words);
+});
+
+test("an answer does not begin with the first words again, and the form of address stands only once", () => {
+  for (const [said, kind, answer, rest] of [
+    ["Yes, sir.", "request", "Yes, sir. The volume is at 40.", "The volume is at 40."], ["Yes, sir.", "request", "Yes sir, it is open.", "It is open."],
+    ["Yes, sir.", "request", "Yes, sir. Certainly. It is open.", "It is open."], ["Yes, sir.", "request", "Certainly, sir.", ""], ["Yes, sir.", "request", "Well done, sir.", "Well done, sir."],
+    ["Yes, sir.", "request", "Of course I can.", "Of course I can."], ["Yes, sir.", "request", "Yesterday was cold.", "Yesterday was cold."],
+    ["जी, sir।", "request", "जी सर, volume कम कर दिया।", "Volume कम कर दिया।"], ["जी, sir।", "request", "ठीक है, volume तीस पर है।", "Volume तीस पर है।"],
+    ["जी, sir।", "request", "जी हाँ, ठंड रहेगी।", "जी हाँ, ठंड रहेगी।"], ["अच्छा।", "talk", "अच्छा है, sir।", "अच्छा है, sir।"], ["अच्छा।", "talk", "अच्छा, फिर से?", "फिर से?"],
+    // After these, a yes is the answer.
+    ["Let me see, sir.", "question", "Yes, but only until noon.", "Yes, but only until noon."], ["I see, sir.", "talk", "Very good, sir.", "Very good, sir."],
+    ["Let me see, sir.", "question", "Let me see. It is noon.", "It is noon."], ["Well, sir.", "personal", "Well, I am fine.", "I am fine."],
+    ["Well, sir.", "personal", "Well-being starts with sleep.", "Well-being starts with sleep."], ["I'm checking now.", "look_up", "I'm checking now. It is noon.", "It is noon."],
+  ] as const) assert.equal(withoutRepeat(answer, said, kind, "sir"), rest, answer);
+  assert.equal(withoutRepeat("Yes, Asha's report is there.", "Yes, Asha.", "request", "Asha"), "Asha's report is there.");
+  for (const [sentence, address, rest] of [
+    ["Which folder do you mean, sir?", "sir", "Which folder do you mean?"], ["Sir, it is open.", "sir", "It is open."], ["सर, यह मेरा काम है।", "sir", "यह मेरा काम है।"],
+    ["दो Outlook हैं, sir — नया और classic।", "sir", "दो Outlook हैं — नया और classic।"], ["माफ़ कीजिए sir, यह मुझसे नहीं होगा।", "sir", "माफ़ कीजिए, यह मुझसे नहीं होगा।"],
+    ["सर दर्द है?", "sir", "सर दर्द है?"], ["Right away, ma'am.", "ma'am", "Right away."], ["Done, sir.", "", "Done, sir."],
+    // A name can be part of what is said.
+    ["Rahul, Asha, and Meera are invited.", "Asha", "Rahul, Asha, and Meera are invited."],
+  ] as const) assert.equal(withoutAddress(sentence, address), rest);
+  // With no form of address, the phrases lose the comma as well.
+  assert.deepEqual(addressed(firstWords, "").english.request, ["Yes."]);
+  assert.deepEqual(addressed(firstWords, "").english.personal, ["Well."]);
+  assert.deepEqual(addressed(firstWords, "").hindi.talk, ["अच्छा।"]);
+});
+
+test("only actions that exist are listed as having nothing to report, and none that looks something up or needs approval", () => {
+  const actions = new Map(loadCatalogue().actions.map((a) => [a.id, a]));
+  const listed = silentActions.map((entry) => entry.split(":")).map(([id, uses]) => ({ id: id!, uses: uses?.split(",") ?? [] }));
+  assert.deepEqual(listed.filter(({ id }) => actions.get(id)?.tier !== "everyday"), []);
+  // Whether a song really plays is in the result, and so are the reminders and the facts that were asked for.
+  const needed = ["files.find", "files.read", "web.live_answer", "web.search_play", "screen.explain", "clipboard", "pc.status", "pc.slow", "start_task", "routines"];
+  assert.deepEqual(needed.filter((id) => listed.some((l) => l.id === id)), []);
+  for (const { id, uses } of listed) {
+    const known = actions.get(id)!.parameters.properties?.["op"]?.enum ?? [];
+    assert.ok(uses.every((use) => known.includes(use)) && (known.length === 0 || uses.length > 0), id);
+    assert.ok(!uses.includes("list") && !uses.includes("recall"), id);
   }
 });

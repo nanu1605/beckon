@@ -26,6 +26,17 @@ export function withoutLead(): (sound: Uint8Array) => Uint8Array {
   };
 }
 
+/** What is kept of the silence after ready-made words: 120 ms. */
+const TAIL = Math.round(OUTPUT_FORMAT.sampleRate * 0.12);
+const QUIET = 0x8000 * 10 ** (-45 / 20);
+
+/** Leaves out the silence at the end, so that the answer can follow at once. */
+export function withoutTail(sound: Uint8Array): Uint8Array {
+  const samples = toSamples(sound);
+  const last = samples.findLastIndex((s) => Math.abs(s) > QUIET);
+  return sound.slice(0, Math.min(samples.length, last + 1 + TAIL) * 2);
+}
+
 /**
  * Turns the pieces of a speech reply into 24 kHz samples as they arrive. Call it with null at the
  * end. The sample rate is in the reply's header. Most voice models here are made for 24 kHz, HeyGen's

@@ -23,9 +23,12 @@ export interface PromptInput {
   /** What happened earlier in the conversation. */
   summary: string;
   task: string;
+  /** The app says the first words itself ("Yes, sir."), so the model must not acknowledge the request once more. */
+  acknowledged?: boolean;
 }
 
 const NAMES: Record<Character, string> = { sterling: "Sterling", vesper: "Vesper" };
+const ACKNOWLEDGE = /\n +For anything that will take more than a moment, say a very short acknowledgement first,[^\n]*\n[^\n]*"(?=\n)/;
 const read = (name: string): string => readFileSync(`${PROMPTS_DIR}${name}.txt`, "utf8").trimEnd();
 
 /** Shared rules, then the character, then the live context (Appendix A). The context is apart, because the actions may come in between. */
@@ -33,7 +36,9 @@ export function buildPrompt(input: PromptInput): Required<Pick<VoiceSessionOptio
   // The examples come in both scripts, and the model may see only the one it has to write.
   const unused = input.hindi_script === "Devanagari" ? "Roman letters" : "Devanagari";
   const character = read(input.character).split("\n").filter((line) => !line.startsWith(`- Hinglish in ${unused}:`)).join("\n");
-  const rules = [read("shared-rules"), character.replace(`- Hinglish in ${input.hindi_script}:`, "- Hinglish:")].join("\n\n");
+  const shared = read("shared-rules");
+  if (!ACKNOWLEDGE.test(shared)) throw new Error("The rule about acknowledgements in shared-rules.txt has changed. Change it in prompt.ts as well.");
+  const rules = [input.acknowledged ? shared.replace(ACKNOWLEDGE, "") : shared, character.replace(`- Hinglish in ${input.hindi_script}:`, "- Hinglish:")].join("\n\n");
   const values: Record<string, string> = {
     character_name: NAMES[input.character],
     address: input.address,

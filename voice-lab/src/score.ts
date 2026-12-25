@@ -1,7 +1,7 @@
 import type { ExpectedCall, Matcher, TestCommand } from "./content/types.ts";
 import type { MadeCall, TurnRecord, Verdict } from "./contract.ts";
 
-type Judged = Pick<TurnRecord, "calls" | "said" | "errors"> & Partial<Pick<TurnRecord, "assistant_seconds">>;
+type Judged = Pick<TurnRecord, "calls" | "said" | "errors"> & Partial<Pick<TurnRecord, "assistant_seconds" | "timings">>;
 
 /** The words that have to come when the calls alone do not finish the job. */
 const WORDS: Record<TestCommand["expect"]["outcome"], string> = {
@@ -43,8 +43,8 @@ export function scoreTurn(command: TestCommand, record: Judged): Verdict {
   return { pass, reasons, false_action, needs_ear: pass && (outcome === "question" || outcome === "refuse" || toldOfFailure) };
 }
 
-/** Speech without a transcript is still speech. */
-const isSilent = (record: Judged): boolean => record.said.trim() === "" && !record.assistant_seconds;
+/** Speech without a transcript is still speech. Ready-made first words with nothing after them are no answer. */
+const isSilent = (record: Judged): boolean => record.timings?.answer_ms === null || (record.said.trim() === "" && !record.assistant_seconds);
 
 /** What ended a turn too early, or undefined. An error the turn recovered from does not count. */
 export function endingError(record: Judged): string | undefined {

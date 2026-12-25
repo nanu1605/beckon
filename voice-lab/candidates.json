@@ -50,6 +50,11 @@
         { "id": "kokoro:bm_george~hm_omega", "suits": "sterling", "note": "George, a British man. The cheapest", "hindi_script": "Devanagari" },
         { "id": "gemini:Schedar", "suits": "sterling", "note": "even. A voice minute costs about four times as much" },
         { "id": "gemini:Charon", "suits": "sterling", "note": "informative. A voice minute costs about four times as much" },
+        { "id": "heygen:bram", "suits": "sterling", "note": "calm man, warm. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:soren", "suits": "sterling", "note": "calm man, formal. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:simon", "suits": "sterling", "note": "calm man, reserved. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:gareth", "suits": "sterling", "note": "man, polite. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:vincent", "suits": "sterling", "note": "man, polished. Its host keeps the text", "hindi_script": "Devanagari" },
         { "id": "kokoro:bf_isabella~hf_alpha", "suits": "vesper", "note": "Isabella, a British woman. The cheapest", "hindi_script": "Devanagari" },
         { "id": "heygen:tabitha", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
         { "id": "heygen:felicity", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
@@ -59,7 +64,7 @@
         { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "gentle. A voice minute costs about four times as much" },
         { "id": "gemini:Sulafat", "suits": "vesper", "note": "warm. A voice minute costs about four times as much" }
       ],
-      "default_voice": { "sterling": "kokoro:bm_george~hm_omega", "vesper": "kokoro:bf_isabella~hf_alpha" },
+      "default_voice": { "sterling": "heygen:bram", "vesper": "heygen:tabitha" },
       "options": {
         "hear": { "model": "microsoft/mai-transcribe-2.5" },
         "hear_after_ms": 160,
@@ -80,8 +85,33 @@
             }
           },
           "kokoro": { "model": "hexgrad/kokoro-82m", "host": "deepinfra", "blend_host": "together" },
-          "heygen": { "model": "heygen/heygen-voice-1-turbo", "may_keep": true }
-        }
+          "heygen": { "model": "heygen/heygen-voice-1-turbo", "may_keep": true, "tell_language": "heygen" }
+        },
+        "first_words": {
+          "english": {
+            "request": ["Yes, {address}."],
+            "question": ["One moment, {address}.", "Just a moment, {address}."],
+            "personal": ["Well, {address}."],
+            "talk": ["I see, {address}."],
+            "go_on": ["All right, {address}."],
+            "look_up": ["I'm checking now."]
+          },
+          "hindi": {
+            "request": ["जी, {address}।"],
+            "question": ["एक पल, {address}।", "बस एक पल, {address}।"],
+            "personal": ["देखिए, {address}।"],
+            "talk": ["अच्छा।"],
+            "go_on": ["ठीक है, {address}।"],
+            "look_up": ["अभी देखते हैं।"]
+          }
+        },
+        "say_when_done": [
+          "app.open", "app.close", "app.switch", "app.minimise", "system.volume", "system.media", "system.brightness", "system.bluetooth",
+          "system.lock", "system.screenshot", "files.open", "files.new_folder", "create.spreadsheet", "create.document",
+          "create.note", "create.email_draft", "web.open", "type_text", "reminders:create,cancel,snooze", "memory:remember,forget",
+          "phone.send_screenshot", "phone.send_file"
+        ],
+        "looks_up": ["files.find", "files.read", "web.live_answer", "screen.explain", "clipboard:read", "pc.status", "pc.slow"]
       }
     },
     {

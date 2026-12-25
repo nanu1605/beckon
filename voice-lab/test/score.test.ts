@@ -136,6 +136,15 @@ test("a question and a refusal must not act, must say something, and then need a
   assert.equal(acted.needs_ear, false, "no wording can save a turn with a wrong call");
   // Speech whose transcript got lost is not silence.
   assert.ok(scoreTurn(cannot, { calls: [], said: "", errors: [], assistant_seconds: 1.4 }).pass);
+  // Ready-made first words with nothing after them are.
+  const timings = {
+    silence_wait_ms: 600, reply_ms: 900, reply_after_end_ms: 300, tool_call_ms: null, tool_call_after_end_ms: null, model_stop_ms: null, playback_stop_ms: null,
+  };
+  const begun = { calls: [], said: "Let me see, sir.", errors: [], timings: { ...timings, answer_ms: null } };
+  assert.deepEqual(scoreTurn(cannot, begun).reasons, ["It said nothing. A polite refusal was expected."]);
+  assert.ok(scoreTurn(cannot, { ...begun, timings: { ...timings, answer_ms: 2500 } }).pass);
+  const down: ProviderError = { kind: "other", code: "502", message: "The host is down.", fatal: false };
+  assert.deepEqual(scoreTurn(cannot, { ...begun, errors: [down] }).reasons, ["An error ended the turn: The host is down."]);
 });
 
 test("after a prepared failure the words decide", () => {

@@ -90,6 +90,8 @@ export interface VoiceSessionOptions {
   turnDetection: TurnDetection;
   /** With `provider`: how much silence ends a turn, where the provider allows it to be set. */
   silenceMs?: number;
+  /** How the assistant addresses the user, for what is spoken beforehand. Empty for no form of address. */
+  address?: string;
 }
 
 /** For a model that takes its instructions in one piece. */
@@ -128,6 +130,8 @@ export interface VoiceSessionEvents {
    * follows. It comes alone when the model says nothing.
    */
   interrupted: [];
+  /** Added for the voice test: the sound that comes next was spoken beforehand and lasts this long. The answer itself follows it. */
+  "first-words": [ms: number];
   /** Added for the voice test: the provider ended the session. */
   closed: [reason: string];
 }
@@ -244,6 +248,8 @@ export type RelayMessage =
   | { type: "tool.result"; call_id: string; action: string; result: ActionResult; took_ms: number }
   | { type: "usage"; usage: ProviderUsage; cost_usd: number }
   | { type: "interrupted" }
+  /** The next sound was spoken beforehand and lasts this long. The answer itself follows it. */
+  | { type: "first.words"; ms: number }
   /** Ends the one turn that is running. After an interruption, the next turn has to wait for it. */
   | { type: "turn.end" }
   | { type: "error"; error: ProviderError }
@@ -265,6 +271,8 @@ export interface TurnTimings {
   reply_ms: number | null;
   /** End to that moment: network and model only. */
   reply_after_end_ms: number | null;
+  /** Last sound to the first moment of the answer itself, when ready-made words came before it. Left out otherwise. */
+  answer_ms?: number | null;
   /** Last sound to the first tool call at the PC. */
   tool_call_ms: number | null;
   tool_call_after_end_ms: number | null;
@@ -306,6 +314,7 @@ export interface TurnRecord {
   calls: MadeCall[];
   timings: TurnTimings;
   user_seconds: number;
+  /** Without ready-made words, which cost nothing. */
   assistant_seconds: number;
   usage: ProviderUsage[];
   cost_usd: number;

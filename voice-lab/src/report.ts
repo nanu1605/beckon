@@ -83,6 +83,11 @@ function results({ limits }: ReportInput, candidates: Candidate[], summaries: Ca
     s.median === null ? null : `${timed(s.median, median)} / ${timed(s.p95!, p95)}, ${count(s.n, "turn")}`;
   const middle = (s: Stat, limit?: number): string | null =>
     s.median === null ? null : `${limit === undefined ? seconds(s.median) : timed(s.median, limit)}, ${count(s.n, "turn")}`;
+  const answer = ({ reply }: CandidateSummary, mode: "hands_free" | "push_to_talk"): string | null => {
+    if (!reply.answer) return "has no first words";
+    const s = reply.answer[mode];
+    return s.median === null ? null : `${seconds(s.median)} / ${seconds(s.p95)}, ${count(s.n, "turn")}`;
+  };
   const right = (s: Share, limit?: number): string | null => {
     if (s.percent === null) return null;
     const text = `${s.percent}%, ${s.passed} of ${s.judged}`;
@@ -106,6 +111,8 @@ function results({ limits }: ReportInput, candidates: Candidate[], summaries: Ca
     ["Reply, hands-free, from your last word: median / 95%", delayTarget, (s) => delay(s.reply.hands_free)],
     ["Reply, push-to-talk, from your last word: median / 95%", delayTarget, (s) => delay(s.reply.push_to_talk)],
     ["Reply, from the end of the turn: median / 95%", delayTarget, (s) => delay(s.reply.after_end)],
+    ["The answer itself, after ready-made first words, hands-free, from your last word: median / 95%", "none set", (s) => answer(s, "hands_free")],
+    ["The answer itself, after ready-made first words, push-to-talk, from your last word: median / 95%", "none set", (s) => answer(s, "push_to_talk")],
     ["Reply when nothing had to be done, hands-free, from your last word: median", "none set", (s) => middle(s.reply.only_talk)],
     ["Simple command, hands-free, from your last word: median", seconds(command), (s) => middle(s.command.hands_free, command)],
     ["Simple command, push-to-talk, from your last word: median", seconds(command), (s) => middle(s.command.push_to_talk, command)],
@@ -173,20 +180,20 @@ function bySetting({ commands, prices }: ReportInput, candidates: Candidate[], r
     return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => {
       const { mode, turns, silence_ms, measured_from } = group[0]!;
       const [s] = summarise(group, [], commands, prices);
-      const reply = mode === "push-to-talk" ? s!.reply.push_to_talk : s!.reply.hands_free;
-      const command = mode === "push-to-talk" ? s!.command.push_to_talk : s!.command.hands_free;
+      const way = mode === "push-to-talk" ? "push_to_talk" : "hands_free";
+      const [reply, command] = [s!.reply[way], s!.command[way]];
       return [
         c.letter, mode, turns === "client" ? "the app" : "the model", mode === "push-to-talk" ? "-" : `${silence_ms} ms`,
         measured_from === "pc" ? "your PC" : "the server",
-        rightOf((mode === "push-to-talk" ? s!.correct.push_to_talk : s!.correct.hands_free).all),
-        both(reply), both(s!.reply.after_end), both(command), both(s!.command.after_end), both(s!.model_stop),
+        rightOf(s!.correct[way].all),
+        both(reply), s!.reply.answer ? both(s!.reply.answer[way]) : "-", both(s!.reply.after_end), both(command), both(s!.command.after_end), both(s!.model_stop),
       ];
     });
   });
   if (rows.length === 0) return NOTHING;
   return table([
-    "", "Talk", "Ends the turn", "Silence wait", "Measured on", "Right action", "Reply, last word", "Reply, end of turn", "Command, last word", "Command, end of turn",
-    "Model stops",
+    "", "Talk", "Ends the turn", "Silence wait", "Measured on", "Right action", "Reply, last word", "The answer after first words", "Reply, end of turn",
+    "Command, last word", "Command, end of turn", "Model stops",
   ], rows);
 }
 

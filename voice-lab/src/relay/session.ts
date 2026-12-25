@@ -240,12 +240,13 @@ export class LabSession {
     const startedAt = performance.now();
     try {
       const voice = await createProvider(candidate, env, () => this.#command).connect({
-        ...promptFor(message, chosen, commands, command, new Date(now())),
+        ...promptFor(message, chosen, commands, command, new Date(now()), candidate.options["first_words"] !== undefined),
         voice: message.voice,
         tools: toolDefinitions(catalogue),
         inputFormat: INPUT_FORMAT,
         outputFormat: OUTPUT_FORMAT,
         turnDetection: message.turns,
+        address: message.address.trim(),
         ...(message.turns === "provider" ? { silenceMs: message.silence_ms } : {}),
       });
       // The page may have left, or lost patience, in the meantime.
@@ -300,6 +301,7 @@ export class LabSession {
     });
     on("user-transcript", (text, final) => this.#send({ type: "caption", who: "user", text, final }));
     on("assistant-transcript", (text, final) => this.#send({ type: "caption", who: "assistant", text, final }));
+    on("first-words", (ms) => this.#send({ type: "first.words", ms }));
     on("tool-call", (call) => this.#runAction(call));
     on("usage", (usage) => this.#countUsage(usage));
     on("interrupted", () => {
@@ -458,7 +460,9 @@ function asProviderError(error: unknown): ProviderError {
  * The full prompt a user would get, with an invented user and PC. A test happens at the fixed moment
  * of `commands.yaml`, so that "today" and "at four" have one right answer. Live talk happens now.
  */
-function promptFor(open: OpenMessage, voice: VoiceChoice, commands: CommandSet, command: TestCommand | undefined, now: Date): ReturnType<typeof buildPrompt> {
+function promptFor(
+  open: OpenMessage, voice: VoiceChoice, commands: CommandSet, command: TestCommand | undefined, now: Date, acknowledged: boolean,
+): ReturnType<typeof buildPrompt> {
   const { time_zone, city } = commands.now;
   const [date = "", time = ""] = now.toLocaleString("sv-SE", { timeZone: time_zone, dateStyle: "short", timeStyle: "short" }).split(" ");
   const live = { date, time, weekday: now.toLocaleDateString("en-GB", { timeZone: time_zone, weekday: "long" }) };
@@ -481,5 +485,6 @@ function promptFor(open: OpenMessage, voice: VoiceChoice, commands: CommandSet, 
     memory: [],
     summary: command?.before ?? "",
     task: "",
+    acknowledged,
   });
 }

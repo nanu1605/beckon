@@ -207,6 +207,7 @@ export function timesTable({ reply, command, model_stop }: CandidateSummary, mod
   const row = (name: string, { n, median, p95 }: Stat): string[] => [name, String(n), seconds(median), seconds(p95)];
   return table(["Time", "Turns", "Median", "95%"], [
     row("First sound, from the last word", reply[way]),
+    ...(reply.answer ? [row("The answer itself, after ready-made first words", reply.answer[way])] : []),
     ...(way === "hands_free" ? [row("First sound, when nothing had to be done", reply.only_talk)] : []),
     row("First sound, from the end of the turn", reply.after_end),
     row("First tool call, from the last word", command[way]),

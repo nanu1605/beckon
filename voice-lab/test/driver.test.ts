@@ -125,6 +125,22 @@ test("silence at the start of a reply is no reply yet", async (t) => {
   assert.deepEqual([never.timings.reply_ms, never.timings.reply_after_end_ms], [null, null]);
 });
 
+test("after ready-made first words, the answer itself has a time of its own", async (t) => {
+  runClock(t);
+  const answerAt = async (ms: number, ready: boolean) => (await connect((what, s) => {
+    if (typeof what !== "object" || what.type !== "speech.end") return;
+    if (ready) setTimeout(() => (s.say({ type: "first.words", ms: 100 }), s.speak(100)), 50);
+    setTimeout(() => s.speak(100, 20), ms);
+    setTimeout(() => s.say({ type: "turn.end" }), 450);
+  })).driver.speak(speak);
+  const { timings } = await answerAt(400, true);
+  near(timings.reply_ms, 200 + 50);
+  near(timings.answer_ms!, 200 + 400 + 20);
+  // It is there before they are over, so it follows them at once.
+  near((await answerAt(80, true)).timings.answer_ms!, 200 + 50 + 100 + 20);
+  assert.ok(!("answer_ms" in (await answerAt(80, false)).timings));
+});
+
 test("push-to-talk ends the turn at the last sound", async (t) => {
   runClock(t);
   const { driver, socket } = await connect((what, s) => {
