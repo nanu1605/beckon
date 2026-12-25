@@ -4,16 +4,15 @@ This is the test that chooses Beckon's voice (Phase 0). It compares three voice 
 
 Nothing really happens on your PC. When a voice says "Chrome is open", the lab has only pretended.
 
-**Most of it is done.** I have measured all three models from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) suggest C, the backup chain.
+**Nearly all of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out, and what you decide, is in the [report for Gate 0](../docs/phase-reports/phase-0.md).
 
-**Two things are left, both in [step 7](#7-run-the-test):**
+**One thing is left: listen to a small page** on your phone, for about five minutes. It shows C with new voices and a quicker start. I send you its address in the chat.
 
-1. **Listen to a small page** on your phone, for five minutes. You can do that at any time.
-2. **Paste one line on your server** in Mumbai. The lab then works alone for half an hour and shows how quick C is from there. For this you need steps 1, 3 and 4, once.
+On your server nothing is left to do until the voice is chosen. Then [step 9](#9-remove-everything) removes the lab. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more.
 
-Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Nobody gets into the lab without your password, and step 9 removes it again.
+Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Your server still has the first C, so give it the newest version first, with `git pull` and the last command of [step 4](#4-start-the-lab). Nobody gets into the lab without your password.
 
-**It costs** less than ₹100, out of the money that you have already paid in. The server costs nothing extra.
+**It costs** nothing more to listen, less than ₹10 to paste the line, and less than ₹100 to do the long test. Everything comes out of the money that you have already paid in. The server costs nothing extra.
 
 **You need** the login of your server. For the long test you also need a Windows PC with a microphone, and Chrome or Edge.
 
@@ -160,30 +159,28 @@ Paste the password from step 4 and press **Sign in**. Later, when the browser as
 
 ## 7. Run the test
 
-I have already played your commands to C and let it talk for 30 minutes without a break, from the data centre. Two short things are left that only you can do.
+Your server has run its part, and the numbers are in the report. Whatever follows is up to you.
 
-**Listen for five minutes.** I send you the address of a small page in the chat. It works on your phone. You hear short exchanges: a computer voice asks, then comes the pause, then the real answer. The pauses are about as long as I expect them from India. Answer the five short questions, press **Copy my answers** and paste them to me.
-
-**Let your server measure the delay from Mumbai.** For this you need steps 1, 3 and 4, once. Log in to the server and paste this line:
+**Measure C from Mumbai once more.** C now says its first word much sooner than when your server measured it. This shows how soon. Log in to the server and paste this line:
 
 ```
 cd ~/beckon/voice-lab && git pull && sudo docker compose up --build --wait --wait-timeout 90 && sudo docker compose exec lab sh -c 'node src/cli/main.ts prepare-scripts && node src/cli/main.ts cost --candidate C --session long'
 ```
 
-It fetches the newest version, starts the lab again, lets a computer voice speak a conversation, and then talks to C for 20 minutes. In all it takes about half an hour, and you need neither the page nor a microphone.
+It fetches the newest version, starts the lab again and talks to C for 20 minutes. You need neither the page nor a microphone.
 
 - The server may ask for your password once more. Stay until you see `lines to speak` or `spoken already`. That can take a few minutes. If the window closes before that, paste the line again.
 - After that the work goes on by itself, even if the window closes. Only do not talk to a model on the page meanwhile, because two conversations at once would have to wait for each other.
 - At the end you see a line with `voice minutes`, a small table and a line that starts with `Saved as`. Copy all three and paste them to me. They hold only numbers.
 - If it ends in any other way, copy the last ten lines to me. Nothing is lost, and the same line can be pasted again.
 
-Was the window closed? Then this shows the times half an hour later. Copy the table and paste it to me. If it says `not measured`, wait ten minutes and try it once more:
+Was the window closed? Then this shows the times half an hour later. If it says `not measured`, wait ten minutes and try it once more:
 
 ```
 sudo docker compose -p beckon-voice-lab exec -T lab node src/cli/main.ts report | sed -n '/^## Times/,/^## Right/p'
 ```
 
-That is all I need. It measures C only, between Mumbai and the AI services. The spec also asks for A and B, and for the way from your PC to the server. I would leave these out, because C is the suggestion. The long test shows them.
+It counts only what was measured since C has its ready-made first words.
 
 ### The long test: on your PC
 

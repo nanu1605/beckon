@@ -25,7 +25,7 @@ These run at other companies and are not part of Beckon. The spec asks whether t
 |---|---|---|
 | George and Isabella, with the Hindi of Omega and Alpha | Kokoro-82M, at DeepInfra and Together | **Yes.** The maker's own package `kokoro-js` 1.2.1 holds all four voices under the licence Apache-2.0 |
 | Schedar, Charon, Vindemiatrix and Sulafat | Google, Gemini 3.8 Flash-Lite TTS | **Yes, but not for people under 18** ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). See decision 18 in `spec-review.md` |
-| Tabitha, Felicity, Iona, Elowen and Cecily | HeyGen Voice Turbo | **Not known yet.** HeyGen's terms have to be read before one of these is chosen |
+| Tabitha, Felicity, Iona, Elowen, Cecily, Bram, Soren, Simon, Gareth and Vincent | HeyGen Voice Turbo | **Not known yet.** From here, HeyGen's pages cannot be opened. By what a web search shows, its paid plans allow commercial use. Its terms, and what OpenRouter has agreed with it, have to be read before a choice is final |
 
 ## In the server image
 
