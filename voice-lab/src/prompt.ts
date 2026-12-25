@@ -30,7 +30,10 @@ const read = (name: string): string => readFileSync(`${PROMPTS_DIR}${name}.txt`,
 
 /** Shared rules, then the character, then the live context (Appendix A). */
 export function buildInstructions(input: PromptInput): string {
-  let text = [read("shared-rules"), read(input.character), read("live-context")].join("\n\n");
+  // The examples come in both scripts, and the model may see only the one it has to write.
+  const unused = input.hindi_script === "Devanagari" ? "Roman letters" : "Devanagari";
+  const character = read(input.character).split("\n").filter((line) => !line.startsWith(`- Hinglish in ${unused}:`)).join("\n");
+  let text = [read("shared-rules"), character.replace(`- Hinglish in ${input.hindi_script}:`, "- Hinglish:"), read("live-context")].join("\n\n");
   if (input.address === "") {
     // Keep the rule that names the setting, and drop the word from the example lines.
     text = text.replaceAll('"{address}"', '""').replaceAll(", {address}", "").replaceAll(" {address}", "");

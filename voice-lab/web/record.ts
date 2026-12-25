@@ -374,7 +374,8 @@ export class RecordScreen {
     if (sentence) {
       this.#language.textContent = `${LANGUAGES[sentence.lang]}, sentence ${this.#at + 1}${this.#isDone(sentence) ? ", recorded" : ""}`;
       this.#sentence.textContent = sentence.say;
-      const next = list[this.#at + 1];
+      const after = this.#nextMissing(this.#at);
+      const next = after === null || after === this.#at ? undefined : list[after];
       this.#next.textContent = next ? `Next: ${next.say}` : "This is the last one.";
     } else {
       this.#language.textContent = "Finished";

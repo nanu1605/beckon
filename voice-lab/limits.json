@@ -143,7 +143,7 @@
       "written_tokens": 8500,
       "search_usd": 0,
       "how": "assumed",
-      "source": "The spec's ₹1 a task (9.1, 22), turned back into tokens at the prices it used ($0.05, $0.48 and ₹86): about 150,000 read and 8,500 written. 90,000 are taken to be the same text sent again at each step, which every host of this model sells at a lower price. Without that it is about ₹2.40. Gate 4 measures it."
+      "source": "The spec's ₹1 a task (9.1, 22), turned back into tokens at the prices it used ($0.05, $0.48 and ₹86): about 150,000 read and 8,500 written. 90,000 are taken to be the same text sent again at each step, which every host of this model sells at a lower price. Without that it is about ₹2.00. Gate 4 measures it."
     },
     "hard": {
       "what": "A hard task",

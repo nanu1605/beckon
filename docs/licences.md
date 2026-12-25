@@ -2,7 +2,7 @@
 
 Every outside package, model and other work that Beckon uses, with its licence (spec 17.9). Nothing with a non-commercial licence may ship. Each line was read from the package itself on 25 December 2026.
 
-So far there is only the voice lab, the test tool of Phase 0. It runs on the owner's own server and is not given to customers. **Nothing below has a non-commercial licence.**
+So far there is only the voice lab, the test tool of Phase 0. It runs on the owner's own server and is not given to customers. **No package below has a non-commercial licence.**
 
 ## On the page
 
@@ -16,6 +16,16 @@ So far there is only the voice lab, the test tool of Phase 0. It runs on the own
 The page shows the fonts of the PC. No font, icon or sound of anybody else is in it.
 
 The `.wasm` file of `onnxruntime-web` holds parts of other projects, all free for commercial use: Eigen (MPL-2.0), ONNX, Abseil and FlatBuffers (Apache-2.0), Protocol Buffers and RE2 (BSD-3-Clause), nlohmann/json, SafeInt and Microsoft GSL (MIT). The npm package does not carry their notices. ONNX Runtime's Python package of the same version does, in `ThirdPartyNotices.txt`. If this runtime ships in Phase 2, those notices belong in Settings > General (17.9).
+
+## The voices of the backup chain
+
+These run at other companies and are not part of Beckon. The spec asks whether their terms allow commercial use (6.5).
+
+| Voices | From | May a paid product use them? |
+|---|---|---|
+| George and Isabella, with the Hindi of Omega and Alpha | Kokoro-82M, at DeepInfra and Together | **Yes.** The maker's own package `kokoro-js` 1.2.1 holds all four voices under the licence Apache-2.0 |
+| Schedar, Charon, Vindemiatrix and Sulafat | Google, Gemini 3.8 Flash-Lite TTS | **Yes, but not for people under 18** ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). See decision 18 in `spec-review.md` |
+| Tabitha, Felicity, Iona, Elowen and Cecily | HeyGen Voice Turbo | **Not known yet.** HeyGen's terms have to be read before one of these is chosen |
 
 ## In the server image
 

@@ -8,11 +8,10 @@ import { candidateName, CHARACTERS, openMessage, voicesFor, whatIsMissing } from
 import type { Shell, Tab } from "./shell.ts";
 
 /** What the assistant says most: that something is done, with a name and a number in it. */
-const SENTENCES = [
-  "Good evening, Chrome is open and your meeting starts in ten minutes.",
-  "Theek hai, volume tees par kar diya, aur aapki meeting das minute mein shuru hogi.",
-];
-const REQUEST = `This is a test of your voice. Say these two sentences exactly as they are written, and nothing else: "${SENTENCES.join('" "')}"`;
+const ENGLISH = "Good evening, Chrome is open and your meeting starts in ten minutes.";
+const HINGLISH = "Theek hai, volume tees par kar diya, aur aapki meeting das minute mein shuru hogi.";
+/** For voices that read Hindi only in its own script. In a talk, they never get it in another one. */
+const IN_DEVANAGARI = "ठीक है, volume तीस पर कर दिया, और आपकी meeting दस मिनट में शुरू होगी।";
 
 export class VoicesTab implements Tab {
   readonly element: HTMLElement;
@@ -26,7 +25,7 @@ export class VoicesTab implements Tab {
     this.#shell = shell;
     this.element = h("div", { className: "voices-tab" },
       h("p", {}, "Each voice says one sentence in English and one in Hinglish. Listen for a calm, clear voice that suits the character. 1 is poor, 5 is excellent."),
-      ...SENTENCES.map((sentence) => h("p", { className: "quiet" }, `“${sentence}”`)),
+      ...[ENGLISH, HINGLISH].map((sentence) => h("p", { className: "quiet" }, `“${sentence}”`)),
       this.#status.element,
       this.#list);
   }
@@ -106,12 +105,17 @@ export class VoicesTab implements Tab {
       driver = new LabDriver({ openSocket, onEvent: (event) => void (event.type === "audio" && speaker.play(event.bytes)) });
       await driver.open(openMessage({ candidate, character, voice: voice.id, silence_ms: this.#shell.setup.defaults.silence_ms, turns: "client" }, this.#shell.setup));
       this.#status.say(`${about} is speaking.`);
-      driver.sendText("voice", REQUEST);
-      const { errors, assistant_seconds } = await driver.finishTurn();
-      await player.end();
-      if (assistant_seconds === 0) this.#status.warn(`${about} said nothing. ${errorText(errors)} Try again in a moment.`);
-      else this.#status.say(`That was ${about}. Rate it, or hear the next one.`);
-      return assistant_seconds > 0;
+      // One by one, as in a talk: the backup chain reads a whole answer in the language of the question.
+      for (const sentence of [ENGLISH, voice.hindi_script ? IN_DEVANAGARI : HINGLISH]) {
+        driver.sendText("voice", `This is a test of your voice. Say this sentence exactly as it is written, and nothing else: "${sentence}"`);
+        const { errors, assistant_seconds } = await driver.finishTurn();
+        await player.end();
+        if (assistant_seconds > 0) continue;
+        this.#status.warn(`${about} said nothing. ${errorText(errors)} Try again in a moment.`);
+        return false;
+      }
+      this.#status.say(`That was ${about}. Rate it, or hear the next one.`);
+      return true;
     } catch (error) {
       this.#status.warn((error as Error).message);
       return false;

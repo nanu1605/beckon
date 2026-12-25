@@ -112,6 +112,8 @@ test("a spoken turn: the first sentence is spoken while the model still writes t
   assert.match(think!.body.messages[0].content, /^You are Sterling\.[^]*read[^]*aloud/);
   assert.deepEqual(talk(think!.body.messages), [["user", "Chrome khol do."]]);
   assert.equal(think!.body.tools.length, tools.length);
+  // Always the same host first, because it remembers the instructions from one conversation to the next.
+  assert.deepEqual(think!.body.provider, { data_collection: "deny", zdr: true, order: ["inference-net", "deepinfra", "coreweave"], allow_fallbacks: false });
 
   assert.deepEqual(log.sound(), joined(speechFor("Certainly, sir."), speechFor("Chrome is open.")));
   assert.deepEqual(log.of("assistant-transcript"), [
@@ -523,7 +525,7 @@ test("a low balance only holds a turn up, and the turn is marked, because its de
   sayAndCommit(voice);
   await log.until("turn-end");
   assert.deepEqual(log.of("error").map(([e]) => [e.kind, e.code, e.fatal]), [["rate_limit", "openrouter_in_flight_budget", false]]);
-  assert.match(log.of("error")[0]![0].message, /Its delay does not count\. Add credit/);
+  assert.match(log.of("error")[0]![0].message, /Its delay does not count\.$/);
   assert.deepEqual(log.sound(), speechFor("Good morning, sir."));
   assert.deepEqual([server.of("hear").length, server.of("think").length, server.of("speak").length], [2, 3, 2]);
   assert.equal(log.of("usage").length, 3, "a request that is made again costs money once");
@@ -793,24 +795,20 @@ test("the voice id chooses the speech model, its style and how it is paid for", 
   const [sulafat] = await spokenBy("gemini:Sulafat", 24_000);
   assert.match(String(sulafat.instructions), /woman/);
   // Kokoro takes no directions, is paid for by the letter, and may not say its sample rate.
-  const [george, usage] = await spokenBy("kokoro:bm_george+hm_omega", null);
+  const [george, usage] = await spokenBy("kokoro:bm_george~hm_omega", null);
   assert.deepEqual([george.model, george.voice, "instructions" in george], ["hexgrad/kokoro-82m", "bm_george", false]);
   assert.deepEqual([usage.characters, usage.output.audio, usage.estimated], [15, 0, true]);
   assert.ok(priced(usage) > 0);
-  // Its host may keep what it is sent, so asking for one that does not would find none.
-  const [eric, spent] = await spokenBy("qwen:Eric_v3.1", 24_000);
-  assert.deepEqual([eric.voice, eric.provider], ["Eric_v3.1", { data_collection: "deny" }]);
-  assert.deepEqual([spent.output.audio, spent.characters], [Math.ceil((speechFor("Chrome is open.").length / 24_000) * 12.5), undefined]);
-  assert.ok(priced(spent) > 0);
 });
 
 test("a voice from HeyGen is paid for by the letter, may be kept by its host, and reads Hindi in its own script", async (t) => {
   const words = "Chrome is open.";
-  const { server, voice, log } = await open(t, { think: [answered([words])], speak: { [words]: spoken({ rate: 44_100, sound: speechFor(words, 44_100) }) } }, { voice: "heygen:nadine" });
+  const { server, voice, log } = await open(t, { think: [answered([words])], speak: { [words]: spoken({ rate: 44_100, sound: speechFor(words, 44_100) }) } }, { voice: "heygen:tabitha" });
   voice.sendText("Open Chrome.");
   await log.until("turn-end");
   const { model, voice: name, provider, ...rest } = server.of("speak")[0]!.body;
-  assert.deepEqual([model, name, provider], ["heygen/heygen-voice-1-turbo", "nadine", { data_collection: "deny" }]);
+  // Its host may keep what it is sent, so asking for one that does not would find none.
+  assert.deepEqual([model, name, provider], ["heygen/heygen-voice-1-turbo", "tabitha", { data_collection: "deny" }]);
   assert.deepEqual(Object.keys(rest), ["input", "response_format"]);
   assert.equal(log.sound().length, speechFor(words).length, "44.1 kHz becomes 24 kHz");
   assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
@@ -838,18 +836,19 @@ test("one Kokoro voice for both languages: a second one, too faint to hear, lend
   ]);
 });
 
-test("a pair of voices: the Hindi one speaks the whole answer to Hindi, and from the first Hindi sentence on", async (t) => {
+test("the rules of Hindi hold for the whole answer to Hindi, and otherwise from the first Hindi sentence on", async (t) => {
   const { server, voice, log } = await open(t, {
     hear: [heard("क्रोम खोल दो"), heard("How is the weather?")],
     think: [answered(["Certainly, sir. Chrome खोल दिया है।"]), answered(["Very well. कल ठंड रहेगी। Take a coat."])],
-  }, { voice: "kokoro:bm_george+hm_omega" });
+  }, { voice: "kokoro:bm_george~hm_omega" });
   sayAndCommit(voice);
   await log.until("turn-end");
   sayAndCommit(voice);
   await log.until("turn-end", 2);
+  const inHindi = "hm_omega(1)+bm_george(9)";
   assert.deepEqual(server.of("speak").map((c) => [c.body.input, c.body.voice]), [
-    ["Certainly, sir.", "hm_omega"], ["Chrome खोल दिया है।", "hm_omega"],
-    ["Very well.", "bm_george"], ["कल ठंड रहेगी।", "hm_omega"], ["Take a coat.", "hm_omega"],
+    ["Certainly, sir.", inHindi], ["Chrome खोल दिया है।", inHindi],
+    ["Very well.", "bm_george"], ["कल ठंड रहेगी।", inHindi], ["Take a coat.", inHindi],
   ]);
   assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
 });

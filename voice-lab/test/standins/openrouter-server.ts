@@ -152,6 +152,8 @@ function checkOrder(messages: Message[]): string[] {
 const GEMINI_VOICES =
   "Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba Despina Erinome Algenib " +
   "Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat";
+/** The British and the Hindi ones of its 54 voices. */
+const KOKORO = "(bf_(alice|emma|isabella|lily)|bm_(daniel|fable|george|lewis)|hf_(alpha|beta)|hm_(omega|psi))";
 const sentence = rule("one plain sentence to read aloud", (v) => typeof v === "string" && /[\p{L}\p{N}]/u.test(v) && !/[*`|#\n]|\]\(/.test(v));
 const speakWith = (voice: Rule, allowed: Record<string, Rule>, provider = object(PRIVATE, HOSTS)): Rule =>
   object({ model: text, input: sentence, voice, response_format: oneOf("pcm"), provider }, allowed);
@@ -160,19 +162,14 @@ const SPEAK: Record<string, Rule> = {
   // Lists no `instructions` and no events. Only one host blends voices: "hf_alpha(1)+bf_emma(9)".
   "hexgrad/kokoro-82m": (value, at) =>
     speakWith(
-      like((value as { provider?: { only?: string[] } }).provider?.only?.[0] === "together" ? /^[abefhijpz][fm]_[a-z]+(\(\d+\)\+[abefhijpz][fm]_[a-z]+\(\d+\))?$/ : /^[abefhijpz][fm]_[a-z]+$/),
+      like(new RegExp((value as { provider?: { only?: string[] } }).provider?.only?.[0] === "together" ? `^${KOKORO}(\\(\\d+\\)\\+${KOKORO}\\(\\d+\\))?$` : `^${KOKORO}$`)),
       { stream_format: oneOf("audio") },
     )(value, at),
-  // Takes no directions but tags inside the text. Its only host does not promise to keep nothing.
+  // Takes no directions but tags inside the text. Its only host does not promise to keep nothing, and a
+  // request that asks for that is refused.
   "heygen/heygen-voice-1-turbo": speakWith(
     oneOf(..."nadine tabitha bram gareth noelle meredith sabrina lucian weston vincent soren elowen jocelyn marielle corinne kieran hugh ewan jonah iona cecily simon felicity rory".split(" ")),
     { stream_format: oneOf("audio") },
-    object({ data_collection: oneOf("deny") }, HOSTS),
-  ),
-  // Its only host does not promise to keep nothing. A request that asks for it is refused.
-  "qwen/qwen-audio-3.1-tts-flash": speakWith(
-    like(/^([A-Za-z]+_v3\.1|qwen-audio-3\.1-tts-flash-[a-z_]+)$/),
-    { instructions: text, stream_format: oneOf("audio") },
     object({ data_collection: oneOf("deny") }, HOSTS),
   ),
 };

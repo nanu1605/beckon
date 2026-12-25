@@ -30,9 +30,15 @@ interface Options {
   /** Begins to write down after a pause this long, in case the user has finished. */
   hear_after_ms: number;
   hear_choices: Hear[];
-  think: { model: string; reasoning_effort?: string };
+  think: Think;
   /** By the part of a voice id before the colon. */
   speak: Record<string, Engine>;
+}
+interface Think {
+  model: string;
+  reasoning_effort?: string;
+  /** Asked in this order, and no others. They differ in price more than in speed. */
+  hosts?: string[];
 }
 interface Engine {
   model: string;
@@ -44,8 +50,6 @@ interface Engine {
   tokens_per_second?: number;
   /** No host of this model promises to keep nothing. */
   may_keep?: boolean;
-  /** Reads Hindi better in its own script. */
-  devanagari?: boolean;
   instructions?: Partial<Record<Character, string>>;
 }
 /** How a sentence is asked for. */
@@ -58,7 +62,7 @@ interface Way {
 interface Setup {
   hear: Hear;
   hearAfterMs: number;
-  think: Options["think"];
+  think: Think;
   speak: {
     model: string;
     english: Way;
@@ -128,7 +132,7 @@ interface Turn {
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal " +
   "punctuation and nothing else: no markdown, lists, symbols or emoji.";
-/** Many voices read Hindi in Roman letters as if it were English. */
+/** The shared rules ask for the same. This adds what stays in English letters. */
 const DEVANAGARI = "Write every Hindi word in Devanagari, never in Roman letters. Names of apps and files and other English words stay in English letters.";
 const inHindi = (text: string): boolean => /\p{Script=Devanagari}/u.test(text);
 /**
@@ -187,26 +191,25 @@ function readSetup(candidate: Candidate, env: Env, voiceId: string): Setup {
 
   const [engine = "", voices = ""] = voiceId.split(":");
   const speak = options.speak[engine];
-  // `emma`, `emma+alpha` for a second voice that speaks the Hindi, or `emma~alpha` for one voice that
-  // speaks Hindi by the rules of the other.
-  const [, voice, join, other = ""] = /^([^+~]+)(?:([+~])([^+~]+))?$/.exec(voices) ?? [];
+  // `george~omega` is George, who speaks Hindi by the rules of Omega.
+  const [voice, other] = voices.split("~");
   if (!speak || !voice) throw new ChainError("other", "voice", "The backup chain does not have this voice. Choose one from its list.");
-  const suits = candidate.voices.find((v) => v.id === voiceId)?.suits;
+  const { suits, hindi_script } = candidate.voices.find((v) => v.id === voiceId) ?? {};
   const style = suits && suits !== "either" ? speak.instructions?.[suits] : undefined;
   const provider = {
     ...(speak.may_keep ? { data_collection: PRIVATE.data_collection } : PRIVATE),
     ...(speak.host ? { only: [speak.host] } : {}),
   };
   const english: Way = { voice, provider, price: speak.model };
-  let hindi = english;
-  if (join === "+") hindi = { ...english, voice: other };
   // In a blend, the first voice decides the language. A tenth of it is not heard.
-  if (join === "~") hindi = { voice: `${other}(1)+${voice}(9)`, provider: { ...PRIVATE, only: [speak.blend_host] }, price: `${speak.model}@${speak.blend_host}` };
+  const hindi: Way = other
+    ? { voice: `${other}(1)+${voice}(9)`, provider: { ...PRIVATE, only: [speak.blend_host] }, price: `${speak.model}@${speak.blend_host}` }
+    : english;
   return {
     hear,
     hearAfterMs: options.hear_after_ms,
     think: options.think,
-    speak: { model: speak.model, english, hindi, devanagari: speak.devanagari ?? hindi !== english, style, tokensPerSecond: speak.tokens_per_second },
+    speak: { model: speak.model, english, hindi, devanagari: hindi_script === "Devanagari", style, tokensPerSecond: speak.tokens_per_second },
   };
 }
 
@@ -215,7 +218,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   readonly #setup: Setup;
   readonly #silentMs: number;
   readonly #tools: object[];
-  /** Keeps the conversation at one host, whose memory of the long prompt makes the next reply faster and cheaper. */
+  /** Tells OpenRouter which requests are one conversation. Which host gets them is settled by the order of `hosts`. */
   readonly #id = randomUUID();
   readonly #system: { role: "system"; content: string };
   readonly #callIds = new Set<string>();
@@ -385,7 +388,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   #held(turn: Turn): void {
     if (turn.held || turn.over || turn.firstSoundAt !== null) return;
     turn.held = true;
-    const message = "The OpenRouter balance is so low that this turn had to wait until earlier requests were paid for. Its delay does not count. Add credit to avoid this.";
+    const message = "The OpenRouter balance is so low that this turn had to wait until earlier requests were paid for. Its delay does not count.";
     this.emit("error", { kind: "rate_limit", code: UNSETTLED, message, fatal: false });
   }
 
@@ -468,7 +471,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   /** One answer of the text model. True when it called tools and all their results are in. */
   async #think(turn: Turn): Promise<boolean> {
     const { signal } = turn.stop;
-    const { model, reasoning_effort: effort } = this.#setup.think;
+    const { model, reasoning_effort: effort, hosts } = this.#setup.think;
     const request = {
       model,
       messages: this.#messages,
@@ -478,7 +481,8 @@ class ChainSession extends SessionEmitter implements VoiceSession {
       ...(effort ? { reasoning: { effort } } : {}),
       session_id: this.#id,
       // Not `require_parameters`: hardly any host lists `max_completion_tokens`, so it could leave none.
-      provider: { ...PRIVATE, sort: "latency" },
+      // The same host still has the beginning of the conversation in memory: quicker, and a fifth of the cost.
+      provider: { ...PRIVATE, ...(hosts ? { order: hosts, allow_fallbacks: false } : { sort: "latency" }) },
     };
     const sent = JSON.stringify(request).length;
     let written = 0;

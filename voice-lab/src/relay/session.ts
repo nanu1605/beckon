@@ -6,7 +6,7 @@ import type { Catalogue, CommandSet, TestCommand } from "../content/types.ts";
 import { INPUT_FORMAT, OUTPUT_FORMAT } from "../contract.ts";
 import type {
   AudioFormat, Candidate, ClientMessage, ErrorKind, OpenMessage, PriceTable, ProviderError, ProviderUsage, RelayMessage,
-  ToolCall, VoiceProvider, VoiceSession, VoiceSessionEvents,
+  ToolCall, VoiceChoice, VoiceProvider, VoiceSession, VoiceSessionEvents,
 } from "../contract.ts";
 import { costUsd } from "../cost.ts";
 import { buildInstructions } from "../prompt.ts";
@@ -213,7 +213,8 @@ export class LabSession {
       const needed = missing.join(" and ");
       return this.#refuse("missing_key", `${candidate.name} needs ${needed}. Set it on the server, then start the lab again.`, "auth");
     }
-    if (!candidate.voices.some((v) => v.id === message.voice)) {
+    const chosen = candidate.voices.find((v) => v.id === message.voice);
+    if (!chosen) {
       return this.#refuse("unknown_voice", `${candidate.name} has no voice with this name. Choose one from the list.`);
     }
     if (message.test_id !== undefined && !command) {
@@ -234,7 +235,7 @@ export class LabSession {
     const startedAt = performance.now();
     try {
       const voice = await createProvider(candidate, env, () => this.#command).connect({
-        instructions: instructionsFor(message, commands, command, new Date(now())),
+        instructions: instructionsFor(message, chosen, commands, command, new Date(now())),
         voice: message.voice,
         tools: toolDefinitions(catalogue),
         inputFormat: INPUT_FORMAT,
@@ -452,7 +453,7 @@ function asProviderError(error: unknown): ProviderError {
  * The full prompt a user would get, with an invented user and PC. A test happens at the fixed moment
  * of `commands.yaml`, so that "today" and "at four" have one right answer. Live talk happens now.
  */
-function instructionsFor(open: OpenMessage, commands: CommandSet, command: TestCommand | undefined, now: Date): string {
+function instructionsFor(open: OpenMessage, voice: VoiceChoice, commands: CommandSet, command: TestCommand | undefined, now: Date): string {
   const { time_zone, city } = commands.now;
   const [date = "", time = ""] = now.toLocaleString("sv-SE", { timeZone: time_zone, dateStyle: "short", timeStyle: "short" }).split(" ");
   const live = { date, time, weekday: now.toLocaleDateString("en-GB", { timeZone: time_zone, weekday: "long" }) };
@@ -462,7 +463,7 @@ function instructionsFor(open: OpenMessage, commands: CommandSet, command: TestC
     address: open.address.trim(),
     user_name: "Kiran",
     humour: "Light",
-    hindi_script: "Roman letters",
+    hindi_script: voice.hindi_script ?? "Roman letters",
     date: `${moment.weekday}, ${moment.date}`,
     time: moment.time,
     time_zone,

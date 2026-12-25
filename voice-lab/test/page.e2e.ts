@@ -390,6 +390,9 @@ test("the test set: record, run, judge by ear, repeat what was cut off, talk ove
     await page.keyboard.press("ArrowLeft");
     assert.equal(await sentence.innerText(), "Chrome khol do.");
     await screen.getByText("2 of 8 recorded").waitFor();
+    // The next sentence is the next one without a recording.
+    await page.keyboard.press("ArrowLeft");
+    await screen.getByText("Next: Chrome band kar do.").waitFor();
     await button(screen, /Round 2/).click();
     await record(page);
     await screen.getByText("Everything is recorded.").waitFor();

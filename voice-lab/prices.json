@@ -37,12 +37,12 @@
       "note": "Paid tier. Text output includes thinking. Repeated input is discounted automatically by 95%."
     },
     "deepseek/deepseek-v4.1-flash": {
-      "input_text": 0.13,
-      "cached_text": 0.002,
-      "output_text": 0.59,
-      "source": "https://openrouter.ai/api/v1/models",
+      "input_text": 0.103,
+      "cached_text": 0.008,
+      "output_text": 0.6,
+      "source": "https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints",
       "checked": "2026-12-25",
-      "note": "Changes often: $0.05 and $0.48 on 20 December 2026. The cost OpenRouter reports for each reply is used instead of this whenever it is there."
+      "note": "At InferenceNet, the host the backup chain asks first. OpenRouter lists 30 offers from 18 hosts, from $0.03 to $0.58, and the prices change often. The cost OpenRouter reports for each reply is used instead of this whenever it is there."
     },
     "google/gemini-3.8-flash": {
       "input_text": 1.5,
@@ -76,12 +76,6 @@
       "source": "https://ai.google.dev/gemini-api/docs/pricing",
       "checked": "2026-12-25",
       "note": "The price from 1 January 2027, twice the introductory $0.50 and $6.00. 25 audio tokens a second."
-    },
-    "qwen/qwen-audio-3.1-tts-flash": {
-      "input_text": 0.23,
-      "output_audio": 1.87,
-      "source": "https://openrouter.ai/api/v1/models?output_modalities=speech",
-      "checked": "2026-12-25"
     },
     "hexgrad/kokoro-82m": {
       "per_million_characters": 0.99,

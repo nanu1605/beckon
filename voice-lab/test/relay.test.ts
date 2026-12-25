@@ -50,7 +50,8 @@ const commands: CommandSet = {
   ],
 };
 const candidate = (id: string, needs: string[] = []): Candidate => ({
-  id, letter: "A", name: `The ${id} voice`, model: id, needs, voices: [{ id: "tone-low", suits: "either", note: "" }],
+  id, letter: "A", name: `The ${id} voice`, model: id, needs,
+  voices: [{ id: "tone-low", suits: "either", note: "" }, { id: "tone-own-script", suits: "either", note: "", hindi_script: "Devanagari" }],
   default_voice: { sterling: "tone-low", vesper: "tone-low" }, options: {},
 });
 const candidates = [candidate("mock"), candidate("cloud", ["CLOUD_KEY"])];
@@ -568,6 +569,13 @@ test("a test happens at the moment of commands.yaml, live talk happens now", asy
   assert.deepEqual(rest.tools.map((t) => t.name), ["app_open", "files_find", "files_open"]);
   assert.deepEqual([rest.voice, rest.turnDetection, rest.silenceMs, rest.inputFormat.sampleRate, rest.outputFormat.sampleRate], ["tone-low", "provider", 450, 16_000, 24_000]);
   assert.equal(inTest.options.silenceMs, undefined);
+});
+
+test("a voice that reads Hindi only in its own script gets instructions that ask for it", async () => {
+  const at = await lab();
+  const { voice } = await talk(at, { voice: "tone-own-script" });
+  assert.match(voice.options.instructions, /use Devanagari\./);
+  assert.doesNotMatch(voice.options.instructions, /Roman letters/);
 });
 
 test("audio, captions and turns pass through in both directions", async () => {

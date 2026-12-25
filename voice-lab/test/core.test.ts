@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeWav, encodeWav, fromBase64, levelDb, resample, toBase64, toBytes, toSamples } from "../src/audio/pcm.ts";
 import { findSpeech, VoiceStart } from "../src/audio/speech.ts";
+import { loadCandidates } from "../src/config.ts";
 import { costUsd, inrPerVoiceMinute } from "../src/cost.ts";
 import type { PriceTable } from "../src/contract.ts";
 import { buildInstructions, type PromptInput } from "../src/prompt.ts";
@@ -75,6 +76,29 @@ test("the prompt is filled in completely", () => {
     assert.doesNotMatch(text, /\{[a-z_]+\}/);
     assert.match(text, /On it, sir\./);
     assert.match(text, character === "sterling" ? /CHARACTER: STERLING/ : /CHARACTER: VESPER/);
+  }
+});
+
+test("the prompt shows Hindi in one script only, the one that the model has to write", () => {
+  for (const character of ["sterling", "vesper"] as const) {
+    const roman = buildInstructions({ ...input, character });
+    assert.match(roman, /use Roman letters\./);
+    assert.doesNotMatch(roman, /\p{Script=Devanagari}|Devanagari/u);
+    assert.match(roman, /^- Hinglish: "[^"]*Chrome kh/m);
+    const own = buildInstructions({ ...input, character, hindi_script: "Devanagari" });
+    assert.match(own, /use Devanagari\./);
+    assert.doesNotMatch(own, /Roman|khol diya|khul gaya|aasman|tees par/);
+    assert.match(own, /^- Hinglish: "[^"]*Chrome ख/m);
+    assert.equal(own.split("\n").length, roman.split("\n").length);
+  }
+});
+
+test("the usual voice of each character is in the model's list and suits the character", () => {
+  for (const { id, voices, default_voice } of loadCandidates()) {
+    for (const character of ["sterling", "vesper"] as const) {
+      const usual = voices.find((v) => v.id === default_voice[character]);
+      assert.ok(usual && [character, "either"].includes(usual.suits), `${id}: ${character} has "${default_voice[character]}"`);
+    }
   }
 });
 

@@ -34,16 +34,8 @@
       "voices": [
         { "id": "en-gb-tutor-8", "suits": "sterling", "note": "British man of 49, relaxed" },
         { "id": "en-gb-training-1", "suits": "sterling", "note": "British man of 55, confident and clear" },
-        { "id": "en-gb-tutor-9", "suits": "sterling", "note": "British man of 46, crisp" },
-        { "id": "en-gb-concierge-1", "suits": "sterling", "note": "British man of 37, deep and unhurried" },
-        { "id": "Charon", "suits": "sterling", "note": "informative" },
-        { "id": "Schedar", "suits": "sterling", "note": "even" },
         { "id": "en-gb-csagent-4", "suits": "vesper", "note": "British woman of 35, warm, slightly dry humour" },
-        { "id": "en-gb-tutor-12", "suits": "vesper", "note": "British woman of 32, deep and unhurried" },
-        { "id": "en-gb-advisor-4", "suits": "vesper", "note": "British woman of 30, resonant and soothing" },
-        { "id": "en-gb-concierge-2", "suits": "vesper", "note": "British woman of 31, direct and helpful" },
-        { "id": "Sulafat", "suits": "vesper", "note": "warm" },
-        { "id": "Vindemiatrix", "suits": "vesper", "note": "gentle" }
+        { "id": "en-gb-advisor-4", "suits": "vesper", "note": "British woman of 30, resonant and soothing" }
       ],
       "default_voice": { "sterling": "en-gb-tutor-8", "vesper": "en-gb-csagent-4" },
       "options": {}
@@ -55,31 +47,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "needs": ["OPENROUTER_API_KEY"],
       "voices": [
-        { "id": "gemini:Charon", "suits": "sterling", "note": "one voice for English and Hindi" },
-        { "id": "gemini:Iapetus", "suits": "sterling", "note": "one voice for English and Hindi, clear" },
-        { "id": "gemini:Schedar", "suits": "sterling", "note": "one voice for English and Hindi, even" },
-        { "id": "kokoro:bm_george+hm_omega", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
-        { "id": "kokoro:bm_daniel+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
-        { "id": "kokoro:bm_fable+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
-        { "id": "kokoro:bm_george~hm_omega", "suits": "sterling", "note": "British man, one voice for English and Hindi" },
-        { "id": "kokoro:bm_daniel~hm_psi", "suits": "sterling", "note": "British man, one voice for English and Hindi" },
-        { "id": "qwen:Eric_v3.1", "suits": "sterling", "note": "British man, one voice for both, English accent in Hindi" },
-        { "id": "gemini:Sulafat", "suits": "vesper", "note": "one voice for English and Hindi, warm" },
-        { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "one voice for English and Hindi, gentle" },
-        { "id": "kokoro:bf_emma+hf_alpha", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
-        { "id": "kokoro:bf_isabella+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
-        { "id": "kokoro:bf_alice+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
-        { "id": "kokoro:bf_alice~hf_alpha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "kokoro:bf_isabella~hf_alpha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:nadine", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:iona", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:elowen", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:felicity", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:tabitha", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "heygen:cecily", "suits": "vesper", "note": "British woman, one voice for English and Hindi" },
-        { "id": "qwen:Emily_v3.1", "suits": "vesper", "note": "British woman, one voice for both" }
+        { "id": "kokoro:bm_george~hm_omega", "suits": "sterling", "note": "George, a British man. The cheapest", "hindi_script": "Devanagari" },
+        { "id": "gemini:Schedar", "suits": "sterling", "note": "even. A voice minute costs about four times as much" },
+        { "id": "gemini:Charon", "suits": "sterling", "note": "informative. A voice minute costs about four times as much" },
+        { "id": "kokoro:bf_isabella~hf_alpha", "suits": "vesper", "note": "Isabella, a British woman. The cheapest", "hindi_script": "Devanagari" },
+        { "id": "heygen:tabitha", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:felicity", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:iona", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:elowen", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "heygen:cecily", "suits": "vesper", "note": "British woman. Its host keeps the text", "hindi_script": "Devanagari" },
+        { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "gentle. A voice minute costs about four times as much" },
+        { "id": "gemini:Sulafat", "suits": "vesper", "note": "warm. A voice minute costs about four times as much" }
       ],
-      "default_voice": { "sterling": "gemini:Charon", "vesper": "gemini:Sulafat" },
+      "default_voice": { "sterling": "kokoro:bm_george~hm_omega", "vesper": "kokoro:bf_isabella~hf_alpha" },
       "options": {
         "hear": { "model": "microsoft/mai-transcribe-2.5" },
         "hear_after_ms": 160,
@@ -89,7 +69,7 @@
           { "model": "openai/whisper-large-v3-turbo", "only": ["groq"] },
           { "model": "elevenlabs/scribe-v3" }
         ],
-        "think": { "model": "deepseek/deepseek-v4.1-flash", "reasoning_effort": "none" },
+        "think": { "model": "deepseek/deepseek-v4.1-flash", "hosts": ["inference-net", "deepinfra", "coreweave"], "reasoning_effort": "none" },
         "speak": {
           "gemini": {
             "model": "google/gemini-3.8-flash-lite-tts",
@@ -100,8 +80,7 @@
             }
           },
           "kokoro": { "model": "hexgrad/kokoro-82m", "host": "deepinfra", "blend_host": "together" },
-          "heygen": { "model": "heygen/heygen-voice-1-turbo", "may_keep": true, "devanagari": true },
-          "qwen": { "model": "qwen/qwen-audio-3.1-tts-flash", "tokens_per_second": 12.5, "may_keep": true }
+          "heygen": { "model": "heygen/heygen-voice-1-turbo", "may_keep": true }
         }
       }
     },

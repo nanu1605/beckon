@@ -156,6 +156,8 @@ export interface VoiceChoice {
   suits: Character | "either";
   /** What the provider says about it, in a few words. */
   note: string;
+  /** For a voice that reads Hindi only in its own script. Without it, the model writes Roman letters (spec 7.3). */
+  hindi_script?: "Devanagari";
 }
 
 /** `candidates.json`: what is being tested (spec 6.3). */
