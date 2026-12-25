@@ -58,16 +58,21 @@
         { "id": "gemini:Charon", "suits": "sterling", "note": "one voice for English and Hindi" },
         { "id": "gemini:Iapetus", "suits": "sterling", "note": "one voice for English and Hindi, clear" },
         { "id": "gemini:Schedar", "suits": "sterling", "note": "one voice for English and Hindi, even" },
-        { "id": "kokoro:bm_george", "suits": "sterling", "note": "British man, cannot speak Hindi" },
-        { "id": "kokoro:hm_omega", "suits": "sterling", "note": "Hindi man, cannot speak English well" },
+        { "id": "kokoro:bm_george+hm_omega", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
+        { "id": "kokoro:bm_daniel+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
+        { "id": "kokoro:bm_fable+hm_psi", "suits": "sterling", "note": "British man for English, another man for Hindi and Hinglish" },
+        { "id": "qwen:Eric_v3.1", "suits": "sterling", "note": "British man, one voice for both, English accent in Hindi" },
         { "id": "gemini:Sulafat", "suits": "vesper", "note": "one voice for English and Hindi, warm" },
         { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "one voice for English and Hindi, gentle" },
-        { "id": "kokoro:bf_emma", "suits": "vesper", "note": "British woman, cannot speak Hindi" },
-        { "id": "kokoro:hf_alpha", "suits": "vesper", "note": "Hindi woman, cannot speak English well" }
+        { "id": "kokoro:bf_emma+hf_alpha", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
+        { "id": "kokoro:bf_isabella+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
+        { "id": "kokoro:bf_alice+hf_beta", "suits": "vesper", "note": "British woman for English, another woman for Hindi and Hinglish" },
+        { "id": "qwen:Emily_v3.1", "suits": "vesper", "note": "British woman, one voice for both" }
       ],
       "default_voice": { "sterling": "gemini:Charon", "vesper": "gemini:Sulafat" },
       "options": {
         "hear": { "model": "microsoft/mai-transcribe-2.5" },
+        "hear_after_ms": 160,
         "hear_choices": [
           { "model": "microsoft/mai-transcribe-2.5" },
           { "model": "openai/whisper-large-v3-turbo", "only": ["groq"], "language": "hi" },
@@ -78,12 +83,14 @@
         "speak": {
           "gemini": {
             "model": "google/gemini-3.8-flash-lite-tts",
+            "tokens_per_second": 25,
             "instructions": {
               "sterling": "Speak as a calm, precise British butler: unhurried, dry and quietly amused, in a British English accent as heard in London. Read Hindi words naturally.",
               "vesper": "Speak as a poised, quick British woman: warm and a little wry, in a British English accent as heard in London. Read Hindi words naturally."
             }
           },
-          "kokoro": { "model": "hexgrad/kokoro-82m" }
+          "kokoro": { "model": "hexgrad/kokoro-82m" },
+          "qwen": { "model": "qwen/qwen-audio-3.1-tts-flash", "tokens_per_second": 12.5, "may_keep": true }
         }
       }
     },

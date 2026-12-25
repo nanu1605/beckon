@@ -153,12 +153,18 @@ const GEMINI_VOICES =
   "Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba Despina Erinome Algenib " +
   "Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat";
 const sentence = rule("one plain sentence to read aloud", (v) => typeof v === "string" && /[\p{L}\p{N}]/u.test(v) && !/[*`|#\n]|\]\(/.test(v));
-const speakWith = (voice: Rule, allowed: Record<string, Rule>): Rule =>
-  object({ model: text, input: sentence, voice, response_format: oneOf("pcm"), provider: object(PRIVATE, HOSTS) }, allowed);
+const speakWith = (voice: Rule, allowed: Record<string, Rule>, provider = object(PRIVATE, HOSTS)): Rule =>
+  object({ model: text, input: sentence, voice, response_format: oneOf("pcm"), provider }, allowed);
 const SPEAK: Record<string, Rule> = {
   "google/gemini-3.8-flash-lite-tts": speakWith(oneOf(...GEMINI_VOICES.split(" ")), { instructions: text, stream_format: oneOf("audio", "sse") }),
   // Lists no `instructions` and no events.
   "hexgrad/kokoro-82m": speakWith(like(/^[abefhijpz][fm]_[a-z]+$/), { stream_format: oneOf("audio") }),
+  // Its only host does not promise to keep nothing. A request that asks for it is refused.
+  "qwen/qwen-audio-3.1-tts-flash": speakWith(
+    like(/^([A-Za-z]+_v3\.1|qwen-audio-3\.1-tts-flash-[a-z_]+)$/),
+    { instructions: text, stream_format: oneOf("audio") },
+    object({ data_collection: oneOf("deny") }, HOSTS),
+  ),
 };
 const speak: Rule = (value, at) => SPEAK[(value as { model: string }).model]?.(value, at) ?? [`${at}.model is not a voice model`];
 

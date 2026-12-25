@@ -77,6 +77,12 @@
       "checked": "2026-12-25",
       "note": "The price from 1 January 2027, twice the introductory $0.50 and $6.00. 25 audio tokens a second."
     },
+    "qwen/qwen-audio-3.1-tts-flash": {
+      "input_text": 0.23,
+      "output_audio": 1.87,
+      "source": "https://openrouter.ai/api/v1/models?output_modalities=speech",
+      "checked": "2026-12-25"
+    },
     "hexgrad/kokoro-82m": {
       "per_million_characters": 0.99,
       "source": "https://openrouter.ai/api/v1/models?output_modalities=speech",

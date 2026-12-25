@@ -12,11 +12,12 @@
 import { randomUUID } from "node:crypto";
 import { toSamples } from "../audio/pcm.ts";
 import type { Env } from "../config.ts";
-import { OUTPUT_FORMAT } from "../contract.ts";
+import { INPUT_FORMAT, OUTPUT_FORMAT } from "../contract.ts";
 import type {
   Candidate, Character, ProviderUsage, ToolCall, ToolResult, VoiceProvider, VoiceSession, VoiceSessionEvents, VoiceSessionOptions,
 } from "../contract.ts";
 import { secondsOf, unmeasured, writeDown, type Hear } from "./chain/hear.ts";
+import { PauseFinder } from "./chain/pause.ts";
 import { ChainError, explain, OpenRouter, PATIENCE, PRIVATE, refusal, UNSETTLED, type Patience } from "./chain/openrouter.ts";
 import { readReply, type Call, type ChatUsage, type Thinking } from "./chain/reply.ts";
 import { cutSentences, forSpeech, hasWords } from "./chain/sentences.ts";
@@ -26,15 +27,29 @@ import { noUsage, SessionEmitter } from "./emitter.ts";
 /** `options` of this candidate in candidates.json. */
 interface Options {
   hear: Hear;
+  /** Begins to write down after a pause this long, in case the user has finished. */
+  hear_after_ms: number;
   hear_choices: Hear[];
   think: { model: string; reasoning_effort?: string };
-  /** By the part of a voice id before the colon. */
-  speak: Record<string, { model: string; instructions?: Partial<Record<Character, string>> }>;
+  /**
+   * By the part of a voice id before the colon. Without `tokens_per_second` a model is paid by the
+   * letter. `may_keep` is for a model that no host offers with a promise to keep nothing.
+   */
+  speak: Record<string, { model: string; tokens_per_second?: number; may_keep?: boolean; instructions?: Partial<Record<Character, string>> }>;
 }
 interface Setup {
   hear: Hear;
+  hearAfterMs: number;
   think: Options["think"];
-  speak: { model: string; voice: string; style: string | undefined; pricedByTokens: boolean };
+  speak: {
+    model: string;
+    voice: string;
+    /** For a model whose voices speak one language each: the voice for Hindi. */
+    hindiVoice: string | undefined;
+    style: string | undefined;
+    tokensPerSecond: number | undefined;
+    provider: object;
+  };
 }
 
 interface Reply {
@@ -44,6 +59,16 @@ interface Reply {
   reasoning_details?: Thinking[];
 }
 type Message = { role: "system" | "user"; content: string } | Reply | { role: "tool"; tool_call_id: string; content: string };
+
+/** A recording that is being written down before the end of the turn is known. */
+interface Early {
+  recording: Int16Array;
+  stop: AbortController;
+  written: ReturnType<typeof writeDown>;
+  /** A low balance has made it wait. */
+  held: boolean;
+  turn: Turn | null;
+}
 
 /** One sentence on its way to the user. */
 interface Sentence {
@@ -64,6 +89,9 @@ interface Turn {
   stop: AbortController;
   /** The recording, until it has been written down. */
   audio: Uint8Array[];
+  early: Early | null;
+  /** The user spoke Hindi, or the answer is in Hindi. */
+  hindi: boolean;
   replies: Reply[];
   sentences: Sentence[];
   /** Requests that are running and have not been counted yet: what each is thought to cost. */
@@ -83,13 +111,15 @@ interface Turn {
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal " +
   "punctuation and nothing else: no markdown, lists, symbols or emoji.";
+/** A voice that is made for Hindi reads Hindi in Roman letters as if it were English. */
+const DEVANAGARI = "Write every Hindi word in Devanagari, never in Roman letters. Names of apps and files and other English words stay in English letters.";
+const inHindi = (text: string): boolean => /\p{Script=Devanagari}/u.test(text);
 /**
  * Room for two short documents in the tool calls of one reply; a spoken reply needs about 60.
  * OpenRouter holds back credit for the whole allowance of every request, so it stays low.
  */
 const MAX_TOKENS = 1500;
 const BYTES_PER_MS = (OUTPUT_FORMAT.sampleRate * 2) / 1000;
-const GEMINI_TOKENS_PER_SECOND = 25;
 /** Both on the low side, so that an estimated cost is too high rather than too low. */
 const LETTERS_PER_SECOND = 13;
 const LETTERS_PER_TOKEN = 3;
@@ -137,12 +167,14 @@ function readSetup(candidate: Candidate, env: Env, voiceId: string): Setup {
   const hear = pick ? options.hear_choices[Number(pick) - 1] : options.hear;
   if (!hear) throw new ChainError("other", "lab_hear", `LAB_HEAR on the server must be a number from 1 to ${options.hear_choices.length}, or be left out.`);
 
-  const [engine = "", voice = ""] = voiceId.split(":");
+  const [engine = "", voices = ""] = voiceId.split(":");
+  const [voice, hindiVoice] = voices.split("+");
   const speak = options.speak[engine];
   if (!speak || !voice) throw new ChainError("other", "voice", "The backup chain does not have this voice. Choose one from its list.");
   const suits = candidate.voices.find((v) => v.id === voiceId)?.suits;
   const style = suits && suits !== "either" ? speak.instructions?.[suits] : undefined;
-  return { hear, think: options.think, speak: { model: speak.model, voice, style, pricedByTokens: engine === "gemini" } };
+  const provider = speak.may_keep ? { data_collection: PRIVATE.data_collection } : PRIVATE;
+  return { hear, hearAfterMs: options.hear_after_ms, think: options.think, speak: { model: speak.model, voice, hindiVoice, style, tokensPerSecond: speak.tokens_per_second, provider } };
 }
 
 class ChainSession extends SessionEmitter implements VoiceSession {
@@ -157,6 +189,10 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   #messages: Message[];
   /** What has been said since the last turn was committed. */
   #audio: Uint8Array[] = [];
+  #pauses: PauseFinder;
+  #early: Early | null = null;
+  /** What was begun in a pause for nothing. It is charged with the next turn. */
+  #wasted: ProviderUsage[] = [];
   /** The last turn, also when it is over: its sound can still be playing. */
   #turn: Turn | null = null;
   #closed = false;
@@ -171,21 +207,28 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     this.#setup = setup;
     this.#silentMs = silentMs;
     this.#tools = options.tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } }));
-    this.#system = { role: "system", content: `${options.instructions}\n\n${SPOKEN}` };
+    this.#system = { role: "system", content: `${options.instructions}\n\n${SPOKEN}${setup.speak.hindiVoice ? ` ${DEVANAGARI}` : ""}` };
     this.#messages = [this.#system];
+    this.#pauses = this.#newPauses();
   }
 
   sendAudio(frame: Uint8Array): void {
-    if (!this.#closed) this.#audio.push(new Uint8Array(frame));
+    if (this.#closed) return;
+    const copy = new Uint8Array(frame);
+    this.#audio.push(copy);
+    const found = this.#pauses.hear(toSamples(copy));
+    if (found === "speech") this.#dropEarly();
+    else if (found === "pause") this.#beginEarly();
   }
 
   commitUserTurn(): void {
     // An end that is sent twice belongs to the reply that is running.
     if (this.#closed || (this.#audio.length === 0 && this.#turn?.over === false)) return;
     this.#stopRunning();
-    const audio = this.#audio;
-    this.#audio = [];
-    this.#start(audio);
+    const [audio, early] = [this.#audio, this.#early];
+    [this.#audio, this.#early] = [[], null];
+    this.#pauses = this.#newPauses();
+    this.#start(audio, early);
   }
 
   sendText(text: string): void {
@@ -216,6 +259,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#dropEarly();
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.over) this.#end(turn, "interrupted", 0);
@@ -234,9 +278,9 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     if (turn?.over === false) this.#end(turn, "interrupted", turn.firstSoundAt === null ? 0 : performance.now() - turn.firstSoundAt);
   }
 
-  #start(input: Uint8Array[] | string): void {
+  #start(input: Uint8Array[] | string, early: Early | null = null): void {
     const turn: Turn = {
-      over: false, stop: new AbortController(), audio: typeof input === "string" ? [] : input, replies: [], sentences: [],
+      over: false, stop: new AbortController(), audio: typeof input === "string" ? [] : input, early, hindi: false, replies: [], sentences: [],
       open: new Set(), waiting: new Set(), results: Promise.resolve(), goOn: () => {}, firstSoundAt: null, held: false,
       done: Promise.resolve(),
     };
@@ -249,6 +293,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     try {
       const words = typed ?? (await this.#hear(turn));
       signal.throwIfAborted();
+      turn.hindi = inHindi(words);
       this.#messages.push({ role: "user", content: words });
       while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
@@ -267,7 +312,10 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     for (const estimate of turn.open) this.emit("usage", estimate());
     turn.open.clear();
     // The user went on speaking before the first part was written down. Both parts are one request.
-    if (why === "interrupted") this.#audio = [...turn.audio, ...this.#audio];
+    if (why === "interrupted" && turn.audio.length > 0) {
+      this.#audio = [...turn.audio, ...this.#audio];
+      this.#dropEarly();
+    }
     this.#keepHeard(turn, heardMs);
     // Empty when nothing of what was written has been heard.
     if (turn.sentences.length > 0) this.emit("assistant-transcript", turn.replies.map((r) => r.content ?? "").join(" ").trim(), true);
@@ -326,18 +374,55 @@ class ChainSession extends SessionEmitter implements VoiceSession {
 
   // -- Hear -----------------------------------------------------------------------------------
 
+  #newPauses(): PauseFinder {
+    return new PauseFinder(this.#setup.hearAfterMs, INPUT_FORMAT.sampleRate);
+  }
+
+  /** The app waits longer than this pause before it ends the turn. The words can be ready by then. */
+  #beginEarly(): void {
+    const recording = toSamples(Buffer.concat(this.#audio));
+    const stop = new AbortController();
+    const written = writeDown(this.#api, this.#setup.hear, recording, stop.signal, () => {
+      early.held = true;
+      if (early.turn) this.#held(early.turn);
+    });
+    const early: Early = { recording, stop, written, held: false, turn: null };
+    // Nobody may be waiting for it when it fails.
+    written.catch(() => {});
+    this.#early = early;
+  }
+
+  /** The user went on speaking, so there is more to write down than was sent. */
+  #dropEarly(): void {
+    if (!this.#early) return;
+    this.#early.stop.abort();
+    this.#wasted.push(unmeasured(this.#setup.hear, this.#early.recording));
+    this.#early = null;
+  }
+
   async #hear(turn: Turn): Promise<string> {
+    for (const usage of this.#wasted.splice(0)) this.emit("usage", usage);
     const recording = toSamples(Buffer.concat(turn.audio));
     const { hear } = this.#setup;
-    let words = "";
-    // Less than a tenth of a second is a key that was only tapped.
-    if (secondsOf(recording) >= 0.1) {
-      await this.#billed(turn, () => unmeasured(hear, recording), async () => {
-        const written = await writeDown(this.#api, hear, recording, turn.stop.signal, () => this.#held(turn));
-        ({ words } = written);
+    let written: Awaited<Early["written"]> | null = null;
+    const write = (audio: Int16Array, request: () => Early["written"]): Promise<void> =>
+      this.#billed(turn, () => unmeasured(hear, audio), async () => {
+        written = await request();
         return written.usage;
       });
+    const { early } = turn;
+    if (early) {
+      early.turn = turn;
+      if (early.held) this.#held(turn);
+      turn.stop.signal.addEventListener("abort", () => early.stop.abort(), { once: true });
+      // If it failed, the turn is as it would have been without it.
+      await write(early.recording, () => early.written).catch(() => turn.stop.signal.throwIfAborted());
     }
+    // Less than a tenth of a second is a key that was only tapped.
+    if (!written && secondsOf(recording) >= 0.1) {
+      await write(recording, () => writeDown(this.#api, hear, recording, turn.stop.signal, () => this.#held(turn)));
+    }
+    const words = (written as Awaited<Early["written"]> | null)?.words ?? "";
     turn.audio = [];
     if (!hasWords(words)) throw new ChainError("other", "nothing_heard", "No words were heard in that turn. Speak a little longer, or closer to the microphone.");
     this.emit("user-transcript", words, true);
@@ -455,17 +540,20 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     const last = before?.out;
     const received = Promise.withResolvers<void>();
     sentence.received = received.promise;
-    const { model, voice, style, pricedByTokens } = this.#setup.speak;
+    const { model, hindiVoice, style, tokensPerSecond, provider } = this.#setup.speak;
+    // The voice stays the same to the end of the turn: a change in the middle would sound like a second person.
+    turn.hindi ||= inHindi(sentence.text);
+    const voice = (turn.hindi && hindiVoice) || this.#setup.speak.voice;
     let bytes = 0;
     // OpenRouter reports no cost for speech, so it is worked out from the text and the sound.
     const estimate = (): ProviderUsage => {
-      if (!pricedByTokens) return { ...noUsage(model), characters: sentence.text.length, estimated: true };
+      if (!tokensPerSecond) return { ...noUsage(model), characters: sentence.text.length, estimated: true };
       const received = bytes / BYTES_PER_MS / 1000;
       const seconds = sentence.complete ? received : Math.max(received, sentence.text.length / LETTERS_PER_SECOND);
       return {
         ...noUsage(model),
         input: { ...noUsage(model).input, text: Math.ceil((sentence.text.length + (style?.length ?? 0)) / LETTERS_PER_TOKEN) },
-        output: { text: 0, audio: Math.ceil(seconds * GEMINI_TOKENS_PER_SECOND) },
+        output: { text: 0, audio: Math.ceil(seconds * tokensPerSecond) },
         estimated: true,
       };
     };
@@ -479,7 +567,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
           voice,
           ...(style ? { instructions: style } : {}),
           response_format: "pcm",
-          provider: PRIVATE,
+          provider,
         }, {
           // A later sentence can wait while the one before it is heard.
           held: before ? () => (this.#oneByOne = true) : () => this.#held(turn),

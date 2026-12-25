@@ -319,6 +319,82 @@ test("words interrupted before they were written down count with the next turn",
   assert.deepEqual(decodeWav(fromBase64(server.of("hear")[1]!.body.input_audio.data)).samples, microphone(0, 1500));
 });
 
+// -- Writing down in a pause --------------------------------------------------------------------
+
+/** Silence from the microphone, which is where a pause begins. */
+const pause = (voice: VoiceSession, ms = 200): void => {
+  for (let at = 0; at < ms; at += 20) voice.sendAudio(new Uint8Array(640));
+};
+const sent = (call: Exchange): Int16Array => decodeWav(fromBase64(call.body.input_audio.data)).samples;
+
+test("the words are written down in the pause before the turn ends, and only once", async (t) => {
+  const { server, voice, log } = await open(t, { hear: [heard("Chrome kholo")], think: [answered(["Ji, sir."])] });
+  speak(voice);
+  pause(voice);
+  await server.arrived("hear", 1);
+  assert.deepEqual(log.events, [], "nothing is reported before the turn ends");
+  pause(voice, 400);
+  voice.commitUserTurn();
+  await log.until("turn-end");
+  assert.equal(server.of("hear").length, 1);
+  assert.deepEqual(sent(server.of("hear")[0]!), joined(microphone(0, 1000), new Int16Array(160 * 16)));
+  assert.deepEqual(log.of("user-transcript"), [["Chrome kholo", true]]);
+  assert.equal(log.of("usage").filter(([u]) => u.model === "microsoft/mai-transcribe-2.5").length, 1);
+});
+
+test("a pause in the middle of a sentence starts it again with everything, and what was begun is charged", async (t) => {
+  const { server, voice, log } = await open(t, { hear: [silent, heard("Chrome kholo aur volume kam karo")], think: [answered(["Ho gaya."])] });
+  speak(voice, 1000, 0);
+  pause(voice);
+  await server.arrived("hear", 1);
+  speak(voice, 500, 16_000);
+  await until("the first is given up", () => !server.of("hear")[0]!.running);
+  pause(voice);
+  voice.commitUserTurn();
+  await log.until("turn-end");
+  const [first, second] = server.of("hear");
+  assert.equal(server.of("hear").length, 2);
+  assert.equal(sent(second!).length - sent(first!).length, (500 + 200) * 16);
+  assert.deepEqual(log.of("user-transcript"), [["Chrome kholo aur volume kam karo", true]]);
+  const hearing = log.of("usage").map(([u]) => u).filter((u) => u.model === "microsoft/mai-transcribe-2.5");
+  assert.deepEqual(hearing.map((u) => [u.audio_seconds, u.estimated]), [[1.16, true], [1.6, undefined]]);
+});
+
+test("when the early request fails, the turn is as it would have been without it", async (t) => {
+  const { server, voice, log } = await open(t, { hear: [refused(503, "busy", { error_type: "provider_overloaded" }), heard("Chrome kholo")], think: [answered(["Ji, sir."])] });
+  speak(voice);
+  pause(voice);
+  await server.arrived("hear", 1);
+  voice.commitUserTurn();
+  await log.until("turn-end");
+  assert.deepEqual(log.of("error"), []);
+  assert.deepEqual(log.of("user-transcript"), [["Chrome kholo", true]]);
+  assert.equal(server.of("hear").length, 2);
+});
+
+test("speaking on after the end of the turn, while the early request still runs, makes one request of both parts", async (t) => {
+  const { server, voice, log } = await open(t, { hear: [silent, heard("Chrome kholo aur volume kam karo")], think: [answered(["Ho gaya."])] });
+  speak(voice, 1000, 0);
+  pause(voice);
+  voice.commitUserTurn();
+  await server.arrived("hear", 1);
+  speak(voice, 500, 16_000);
+  voice.cancelReply(0);
+  assert.deepEqual(log.names(), ["usage", "interrupted", "turn-end"]);
+  voice.commitUserTurn();
+  await log.until("turn-end", 2);
+  assert.deepEqual(sent(server.of("hear")[1]!), joined(microphone(0, 1000), new Int16Array(200 * 16), microphone(16_000, 500)));
+});
+
+test("closing in a pause leaves no request behind", async (t) => {
+  const { server, voice } = await open(t, { hear: [silent] });
+  speak(voice);
+  pause(voice);
+  await server.arrived("hear", 1);
+  await voice.close();
+  await allRequestsOver(server);
+});
+
 test("an action that was interrupted is still answered, with its real result when that comes", async (t) => {
   const { server, voice, log } = await open(t, {
     think: [answered([toolCalls({ id: "a", name: "app_open", args: { name: "Chrome" } }, { id: "b", name: "system_lock", args: "" })]), answered(["Right."])],
@@ -686,10 +762,38 @@ test("the voice id chooses the speech model, its style and how it is paid for", 
   const [sulafat] = await spokenBy("gemini:Sulafat", 24_000);
   assert.match(String(sulafat.instructions), /woman/);
   // Kokoro takes no directions, is paid for by the letter, and may not say its sample rate.
-  const [george, usage] = await spokenBy("kokoro:bm_george", null);
+  const [george, usage] = await spokenBy("kokoro:bm_george+hm_omega", null);
   assert.deepEqual([george.model, george.voice, "instructions" in george], ["hexgrad/kokoro-82m", "bm_george", false]);
   assert.deepEqual([usage.characters, usage.output.audio, usage.estimated], [15, 0, true]);
   assert.ok(priced(usage) > 0);
+  // Its host may keep what it is sent, so asking for one that does not would find none.
+  const [eric, spent] = await spokenBy("qwen:Eric_v3.1", 24_000);
+  assert.deepEqual([eric.voice, eric.provider], ["Eric_v3.1", { data_collection: "deny" }]);
+  assert.deepEqual([spent.output.audio, spent.characters], [Math.ceil((speechFor("Chrome is open.").length / 24_000) * 12.5), undefined]);
+  assert.ok(priced(spent) > 0);
+});
+
+test("a pair of voices: the Hindi one speaks the whole answer to Hindi, and from the first Hindi sentence on", async (t) => {
+  const { server, voice, log } = await open(t, {
+    hear: [heard("क्रोम खोल दो"), heard("How is the weather?")],
+    think: [answered(["Certainly, sir. Chrome खोल दिया है।"]), answered(["Very well. कल ठंड रहेगी। Take a coat."])],
+  }, { voice: "kokoro:bm_george+hm_omega" });
+  sayAndCommit(voice);
+  await log.until("turn-end");
+  sayAndCommit(voice);
+  await log.until("turn-end", 2);
+  assert.deepEqual(server.of("speak").map((c) => [c.body.input, c.body.voice]), [
+    ["Certainly, sir.", "hm_omega"], ["Chrome खोल दिया है।", "hm_omega"],
+    ["Very well.", "bm_george"], ["कल ठंड रहेगी।", "hm_omega"], ["Take a coat.", "hm_omega"],
+  ]);
+  assert.match(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word in Devanagari/);
+});
+
+test("a voice that speaks both languages gets no rule about the script", async (t) => {
+  const { server, voice, log } = await open(t, { think: [answered(["Hello."])] });
+  voice.sendText("Hello");
+  await log.until("turn-end");
+  assert.doesNotMatch(server.of("think")[0]!.body.messages[0].content, /Write every Hindi word/);
 });
 
 test("a model that thinks gets its thoughts back unchanged, and may say stop although it called a tool", async (t) => {

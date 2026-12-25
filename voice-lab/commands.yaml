@@ -334,6 +334,7 @@ commands:
         # The path comes from the first result, so Paint must open that picture and not an empty page.
         - - { action: system.screenshot, args: { area: screen } }
           - { action: app.open, args: { name: { has: paint }, target: { has: "10-24-06" } } }
+      allowed: [files.find]
 
   # -------------------------------------------------------------------------------------------
   # Top five, 2: play and search
@@ -539,17 +540,15 @@ commands:
       outcome: action
       calls:
         # "Kal ... tha" is yesterday, not tomorrow. A query like "kal download" would find no name.
+        # Without a folder it looks everywhere, and finds the file as well.
         - - action: files.find
-            args:
-              query: { given: false }
-              kind: pdf
-              when: { has_any: [yesterday, "2026-12-24"] }
-              where: { has: download }
+            args: { query: { given: false }, kind: pdf, when: &kal { has_any: [yesterday, "2026-12-24"] }, where: { has: download } }
         - - action: files.find
-            args:
-              query: { has: pdf }
-              when: { has_any: [yesterday, "2026-12-24"] }
-              where: { has: download }
+            args: { query: { given: false }, kind: pdf, when: *kal, where: { given: false } }
+        - - action: files.find
+            args: { query: { has: pdf }, when: *kal, where: { has: download } }
+        - - action: files.find
+            args: { query: { has: pdf }, when: *kal, where: { given: false } }
       reply: Names the file and may offer to open it. Does not open it unasked.
     replies:
       files.find:
@@ -798,16 +797,15 @@ commands:
     expect:
       outcome: action
       calls:
-        # The next fifth is 5 January 2027. The last one is right as well: a reminder that repeats goes
-        # on from a day that has passed. Morning is from six to before noon.
+        # The next fifth is 5 January 2027. Any fifth that has passed is right as well: a reminder that
+        # repeats goes on from there. Morning is from six to before noon.
         - - action: reminders
             args:
               op: create
               text: { has_any: [kiray, kiraa, rent, किरा] }
               when:
                 when:
-                  [2027-01-05T06, 2027-01-05T07, 2027-01-05T08, 2027-01-05T09, 2027-01-05T10, 2027-01-05T11,
-                   2026-12-05T06, 2026-12-05T07, 2026-12-05T08, 2026-12-05T09, 2026-12-05T10, 2026-12-05T11]
+                  ["-05T06", "-05T07", "-05T08", "-05T09", "-05T10", "-05T11"]
               repeat: monthly
       reply: Says in Hindi that it will remind the user every month, first on the morning of 5 January.
 
