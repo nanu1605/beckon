@@ -16,6 +16,16 @@ export const secondsOf = (recording: Int16Array): number => recording.length / I
 export const unmeasured = ({ model }: Hear, recording: Int16Array): ProviderUsage =>
   ({ ...noUsage(model), audio_seconds: secondsOf(recording), estimated: true });
 
+/**
+ * Now and then Hindi is written down in the letters of Gujarati or Punjabi. The text model then answers in
+ * that language, which no voice here can speak. All three scripts have their letters in the same order, so
+ * each letter is swapped for the one at the same place. Two signs exist only in Punjabi: one doubles the
+ * next letter and can go, the other is a nasal like the dot in Hindi.
+ */
+const inDevanagari = (words: string): string =>
+  words.replace(/\u0a71/g, "").replace(/\u0a70/g, "\u0902")
+    .replace(/[\u0a00-\u0aff]/g, (letter) => String.fromCharCode(0x0900 + (letter.charCodeAt(0) & 0x7f)));
+
 /** Writes down a finished recording. The usage is null when OpenRouter gives no numbers. */
 export async function writeDown(
   api: OpenRouter, { model, only, language }: Hear, recording: Int16Array, signal: AbortSignal, held?: () => void,
@@ -31,7 +41,7 @@ export async function writeDown(
   const { seconds, cost } = reply.usage ?? {};
   const counted = seconds !== undefined || cost !== undefined;
   return {
-    words: reply.text?.trim() ?? "",
+    words: inDevanagari(reply.text?.trim() ?? ""),
     usage: counted
       ? { ...noUsage(model), audio_seconds: seconds ?? secondsOf(recording), ...(cost === undefined ? {} : { reported_cost_usd: cost }) }
       : null,

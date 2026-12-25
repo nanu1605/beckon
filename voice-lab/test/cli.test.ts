@@ -312,6 +312,8 @@ describe("the command line", { concurrency: true }, () => {
     // Ten turns of 120 ms and 60 ms are 1.8 seconds of speech for $0.015.
     const rupees = (0.015 * loadPrices().usd_inr.rate) / (1.8 / 60);
     assert.match(printed(), new RegExp(`so ₹${rupees.toFixed(2)} a voice minute`));
+    assert.match(printed(), /\| First sound, from the last word +\| 10 /, "and how quick it was");
+    assert.doesNotMatch(printed(), /Until the model stopped/, "nobody talked over it");
   });
 
   test("a scripted session stops when its time is up", async (t) => {

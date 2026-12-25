@@ -3,12 +3,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { RecordingInfo, SetupReply, TurnRecord } from "../contract.ts";
 import type { TestCommand } from "../content/types.ts";
-import { table } from "../limits.ts";
-import { seconds } from "../report.ts";
 import { endingError, scoreTurn } from "../score.ts";
-import { summarise, type Stat } from "../summary.ts";
+import { summarise } from "../summary.ts";
 import { Lab, Problem, type Io } from "./lab.ts";
-import { addTurn, failedTurn, isHopeless, money, newRun, NotOpened, oneOf, readChoice, Talk, TALK_OPTIONS, TALK_USAGE, turnLine, wholeNumber } from "./talk.ts";
+import { addTurn, failedTurn, isHopeless, money, newRun, NotOpened, oneOf, readChoice, Talk, TALK_OPTIONS, TALK_USAGE, timesTable, turnLine, wholeNumber } from "./talk.ts";
 
 export const BATCH_USAGE = `batch: play the recorded commands through one voice model, judge the answers and save the result.
 
@@ -112,15 +110,7 @@ export async function batch(args: string[], io: Io, pauseMs: number = PAUSE_MS):
 
   function summary(): void {
     const s = summarise([run], [], setup.commands, setup.prices)[0]!;
-    const times = (name: string, { n, median, p95 }: Stat): string[] => [name, String(n), seconds(median), seconds(p95)];
-    io.say(`\n${table(["Time", "Turns", "Median", "95%"], [
-      times("First sound, from the last word", choice.mode === "push-to-talk" ? s.reply.push_to_talk : s.reply.hands_free),
-      ...(choice.mode === "hands-free" ? [times("First sound, when nothing had to be done", s.reply.only_talk)] : []),
-      times("First sound, from the end of the turn", s.reply.after_end),
-      times("First tool call, from the last word", choice.mode === "push-to-talk" ? s.command.push_to_talk : s.command.hands_free),
-      times("First tool call, from the end of the turn", s.command.after_end),
-      times("Until the model stopped", s.model_stop),
-    ])}\n\nThis run has cost ${money(run, setup)}.`);
+    io.say(`\n${timesTable(s, choice.mode)}\n\nThis run has cost ${money(run, setup)}.`);
     if (talkOver !== undefined) return;
     const quiet = choice.mode === "push-to-talk" ? s.correct.push_to_talk : s.correct.hands_free;
     const { passed, judged } = together > 1 ? s.correct.together : set === "noise" ? s.correct.noise : quiet.all;

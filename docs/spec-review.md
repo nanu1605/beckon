@@ -57,6 +57,10 @@ It has 10 voice minutes a day, but no number for complex tasks and no cost cap.
 The spec switches to the backup chain when the main voice fails. After the first measurements the backup chain is the suggestion for the main voice itself. It goes through OpenRouter, and so do typed chat and the planners, so one fault there would stop everything.
 *Suggestion:* prepare the same three steps at a second supplier, for example straight at one of the companies that now run them behind OpenRouter. If that fails too, typed chat comes last, as the spec has it.
 
+**20. Mumbai is far away from the backup chain's models (3.4, 4.2, 6.7).**
+The spec put the server in Mumbai because Qwen's voice runs in Singapore, close by. As far as I can tell, the services behind the backup chain are in the USA, and every answer takes three or four requests to them, one after the other. With a way as long as from Mumbai, its first word came about 3.1 seconds after the last word, instead of 2.0 from a computer near the services. This is an estimate. The test on your server shows the real figure.
+*Suggestion:* if your server confirms it, run the voice part on a small second server in the USA. Then the long way is travelled once for each answer, and in the same test the first word came after about 2.2 seconds. Accounts, payments, memory and tasks stay in Mumbai. A small server costs very roughly ₹500 to ₹1,000 a month.
+
 ### Before Phase 1
 
 **7. The Talk shortcut is already taken on many developers' PCs (3.5, 7.9).**

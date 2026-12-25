@@ -142,7 +142,7 @@ const languageNote = (hindi: boolean): string => `(Language: ${hindi ? "Hindi or
 /** The shared rules ask for the same. This adds what stays in English letters. */
 const DEVANAGARI = "Write every Hindi word in Devanagari, never in Roman letters. Names of apps and files and other English words stay in English letters.";
 const inHindi = (text: string): boolean => /\p{Script=Devanagari}/u.test(text);
-/** English words are written down in Latin letters. Hindi comes in its own letters, or now and then in those of a neighbour. */
+/** English words are written down in Latin letters, and Hindi words in their own. */
 const saidInHindi = (words: string): boolean => /[^\P{L}\p{Script=Latin}]/u.test(words);
 /**
  * Room for two short documents in the tool calls of one reply; a spoken reply needs about 60.

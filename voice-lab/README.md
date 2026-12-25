@@ -4,11 +4,11 @@ This is the test that chooses Beckon's voice (Phase 0). It compares three voice 
 
 Nothing really happens on your PC. When a voice says "Chrome is open", the lab has only pretended.
 
-**Most of it is done.** All three models have been measured from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) speak for C, the backup chain. What is missing is how quick it is and how it feels on your own PC. That is what this guide is for.
+**Most of it is done.** All three models have been measured from a computer in a data centre, and you have rated the voices. The [results so far](../docs/phase-reports/phase-0-first-results.md) speak for C, the backup chain. What is missing is how quick it is from India and how it feels to you. That is what this guide is for.
 
 This time the lab runs on your own server in Mumbai, so that the delays are real. You start it there in step 4. Nobody gets in without your password, and it is removed again at the end.
 
-**It takes** about two hours: half an hour to start it, an hour to test, and half an hour in which it works alone.
+**It takes** about half an hour to start it. After that, the short test needs ten minutes of your time, and the server works alone for half an hour. If you like, you can test for an hour more on your PC.
 
 **It costs** less than ₹100, out of the money that you have already paid in. The server costs nothing extra.
 
@@ -157,7 +157,29 @@ Paste the password from step 4 and press **Sign in**. Later, when the browser as
 
 ## 7. Run the test
 
-Plan about an hour. The lab keeps everything, so you can stop at any time and carry on later.
+I have already played your commands to C and let it talk for 30 minutes, from the data centre. Two short things are left that only you can do.
+
+**Listen for five minutes.** I send you the address of a small page in the chat. It works on your phone. You hear real questions and answers with pauses about as long as they will be in India, and say what you think of them. Then press **Copy my answers** and paste them to me.
+
+**Let the server measure the way from Mumbai.** Log in to the server and paste this line. It fetches the newest version, starts the lab again, lets a computer voice speak a conversation, and then talks to C for 20 minutes:
+
+```
+cd ~/beckon/voice-lab && git pull && sudo docker compose up --build --wait --wait-timeout 90 && sudo docker compose exec lab sh -c 'node src/cli/main.ts prepare-scripts && node src/cli/main.ts cost --candidate C --session long'
+```
+
+It takes about half an hour, and you need neither the page nor a microphone. Leave the window open and do something else. Do not talk to a model on the page meanwhile, because two conversations at once would have to wait for each other. It ends with a small table and a line that starts with `Saved as`. Copy the table and the line above it, and paste both to me. They hold only numbers.
+
+If the window closes or the connection breaks, do not start it again. It goes on by itself on the server. After half an hour, this shows the numbers:
+
+```
+sudo docker compose -p beckon-voice-lab exec -T lab node src/cli/main.ts report | sed -n '/^## Times/,/^## Right/p'
+```
+
+That is all I need. The rest of this step is for when you have an hour and want to try C yourself.
+
+### The long way: on your PC
+
+The lab keeps everything, so you can stop at any time and carry on later.
 
 **Bring in your recordings.** On the **Record** tab, open **Keep a copy, or bring recordings in** and choose `beckon-recordings-checked.zip`. The lab then shows the first sentence that is missing. Press **Switch on the microphone**, then the Space key, and read it aloud. The lab notices when you have finished and shows the next one. Press Space again before each sentence:
 

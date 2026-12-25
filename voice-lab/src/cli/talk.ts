@@ -4,9 +4,10 @@ import type { ParseArgsConfig } from "node:util";
 import { LabDriver, type Clip, type DriverEvent } from "../client/driver.ts";
 import type { CandidateStatus, Character, ProviderError, RunFile, SetupReply, TurnDetection, TurnRecord } from "../contract.ts";
 import { toInr } from "../cost.ts";
-import { inr } from "../limits.ts";
+import { inr, table } from "../limits.ts";
 import { seconds } from "../report.ts";
 import { runId } from "../run-id.ts";
+import type { CandidateSummary, Stat } from "../summary.ts";
 import { Problem, type Lab } from "./lab.ts";
 
 export const TALK_OPTIONS = {
@@ -199,6 +200,20 @@ export function addTurn(run: RunFile, record: TurnRecord): void {
 /** What a run has cost so far, for the person who watches the budget. */
 export const money = (run: RunFile, setup: SetupReply): string =>
   inr(toInr(run.records.reduce((sum, r) => sum + r.cost_usd, 0), setup.prices));
+
+/** How quickly the model answered in one run. */
+export function timesTable({ reply, command, model_stop }: CandidateSummary, mode: RunFile["mode"]): string {
+  const way = mode === "push-to-talk" ? "push_to_talk" : "hands_free";
+  const row = (name: string, { n, median, p95 }: Stat): string[] => [name, String(n), seconds(median), seconds(p95)];
+  return table(["Time", "Turns", "Median", "95%"], [
+    row("First sound, from the last word", reply[way]),
+    ...(way === "hands_free" ? [row("First sound, when nothing had to be done", reply.only_talk)] : []),
+    row("First sound, from the end of the turn", reply.after_end),
+    row("First tool call, from the last word", command[way]),
+    row("First tool call, from the end of the turn", command.after_end),
+    ...(model_stop.n > 0 ? [row("Until the model stopped", model_stop)] : []),
+  ]);
+}
 
 /** One turn in one line: ids, times, money and errors, but nothing that was said (spec 5.5). */
 export function turnLine(record: TurnRecord, setup: SetupReply, width: number): string {

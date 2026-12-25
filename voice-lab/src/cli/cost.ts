@@ -1,4 +1,4 @@
-/** Measures what a voice minute costs in the three scripted sessions of spec 6.5. */
+/** Measures what a voice minute costs in the three scripted sessions of spec 6.5, and how quick the answers are. */
 import { parseArgs } from "node:util";
 import type { Clip } from "../client/driver.ts";
 import type { RecordingInfo, SetupReply } from "../contract.ts";
@@ -7,7 +7,7 @@ import { inr, SESSIONS } from "../limits.ts";
 import { costProblem, runCostUsd, summarise, voiceSeconds } from "../summary.ts";
 import { Lab, Problem, type Io } from "./lab.ts";
 import { loadSessions, spokenLines, type Sessions } from "./sessions.ts";
-import { addTurn, newRun, oneOf, readChoice, Talk, TALK_OPTIONS, TALK_USAGE, turnLine, type Choice } from "./talk.ts";
+import { addTurn, newRun, oneOf, readChoice, Talk, TALK_OPTIONS, TALK_USAGE, timesTable, turnLine, type Choice } from "./talk.ts";
 
 export const COST_USAGE = `cost: measure what a voice minute costs, in three scripted sessions at the pace of a person.
 
@@ -86,7 +86,8 @@ export async function measure(name: SessionName, lines: Line[], { minutes, pause
   if (io.signal.aborted) return io.say("Stopped before the end, so nothing was saved: a part of a session would give a wrong cost.");
 
   const broken = run.records.flatMap((r) => r.errors).find((e) => e.fatal);
-  const each = summarise([run], [], setup.commands, setup.prices)[0]!.cost[name];
+  const summary = summarise([run], [], setup.commands, setup.prices)[0]!;
+  const each = summary.cost[name];
   if (broken) {
     io.say(`The session broke off after ${run.records.length} turns: ${broken.message}`);
     io.say(`It does not count as a measurement. Run it again with --session ${name}.`);
@@ -98,5 +99,6 @@ export async function measure(name: SessionName, lines: Line[], { minutes, pause
     io.say(`${run.records.length} turns in ${passed().toFixed(1)} minutes, with ${voice.toFixed(1)} voice minutes. ${inr(total)} in all, so ${inr(each)} a voice minute.`);
     if (passed() < 0.9 * minutes && minutes !== Infinity) io.say(`It was meant to last ${minutes} minutes, but the lines ran out. Add more to cost-sessions.yaml.`);
   }
+  io.say(`\n${timesTable(summary, choice.mode)}\n`);
   await lab.keepRun(run);
 }

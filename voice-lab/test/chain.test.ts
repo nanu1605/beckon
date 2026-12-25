@@ -243,7 +243,7 @@ test("the conversation is remembered, and whatever changes stays out of the firs
 
 test("the model is told the language of everything that is said, but not of what is typed", async (t) => {
   const { server, voice, log } = await open(t, {
-    hear: [heard("Chrome खोल दो।"), heard("Is it open?"), heard("ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.")],
+    hear: [heard("Chrome खोल दो।"), heard("Is it open?"), heard("ફોલ્ડર ઓપન કરો.")],
     think: Array.from({ length: 4 }, () => answered(["Yes."])),
   }, { voice: "kokoro:bm_george~hm_omega" });
   for (const turn of [1, 2, 3]) {
@@ -255,10 +255,25 @@ test("the model is told the language of everything that is said, but not of what
   const { messages } = server.of("think")[3]!.body as { messages: Message[] };
   const [hindi, english] = ["(Language: Hindi or Hinglish)", "(Language: English)"];
   assert.deepEqual(messages.filter((m) => m.role === "user").map((m) => m.content), [
-    `Chrome खोल दो।\n\n${hindi}`, `Is it open?\n\n${english}`, `ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.\n\n${hindi}`, "Volume kam karo",
+    `Chrome खोल दो।\n\n${hindi}`, `Is it open?\n\n${english}`, `फोल्डर ओपन करो.\n\n${hindi}`, "Volume kam karo",
   ]);
   // The voice follows the language of the question.
   assert.deepEqual(server.of("speak").map((c) => c.body.voice.includes("hm_omega")), [true, false, true, false]);
+});
+
+test("Hindi that was written down in Gujarati or Punjabi letters is put into its own", async (t) => {
+  const written = {
+    "ડાઉનલોડ્સ ફોલ્ડર ઓપન કરો.": "डाउनलोड्स फोल्डर ओपन करो.",
+    "ਮੇਰਾ ATM PIN ਯਾਦ ਰੱਖ ਲਓ 4297।": "मेरा ATM PIN याद रख लओ 4297।",
+    "ਮੈਂ ਪੰਜ ਵਜੇ ਜਾਵਾਂਗਾ": "मैं पंज वजे जावांगा",
+    "शुक्रिया, that's all.": "शुक्रिया, that's all.",
+  };
+  const { voice, log } = await open(t, { hear: Object.keys(written).map((words) => heard(words)), think: Object.keys(written).map(() => answered(["Yes."])) });
+  for (const turn of Object.keys(written).keys()) {
+    sayAndCommit(voice);
+    await log.until("turn-end", turn + 1);
+  }
+  assert.deepEqual(log.of("user-transcript").map(([words]) => words), Object.values(written));
 });
 
 // -- Interruptions ------------------------------------------------------------------------------
