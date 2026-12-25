@@ -241,8 +241,6 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   #audio: Uint8Array[] = [];
   #pauses: PauseFinder;
   #early: Early | null = null;
-  /** Requests that were begun in a pause for nothing and still run to their end. */
-  readonly #forNothing = new Set<AbortController>();
   /** What was begun in a pause for nothing. It is charged with the next turn. */
   #wasted: ProviderUsage[] = [];
   /** The last turn, also when it is over: its sound can still be playing. */
@@ -314,7 +312,6 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   async close(): Promise<void> {
     this.#closed = true;
     this.#dropEarly();
-    for (const stop of this.#forNothing) stop.abort();
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.over) this.#end(turn, "interrupted", 0);
@@ -449,16 +446,16 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   }
 
   /**
-   * The user went on speaking, so there is more to write down than was sent. The request runs to its end all
-   * the same: it is paid for, and breaking it off would close its connection just before the next one needs it.
+   * The user went on speaking, so there is more to write down than was sent. Letting the request run on would
+   * save its connection, but with a low balance the next one would then have to wait until it is paid for.
    */
   #dropEarly(): void {
-    const early = this.#early;
-    if (!early) return;
+    if (!this.#early) return;
+    this.#early.stop.abort();
+    this.#wasted.push(unmeasured(this.#setup.hear, this.#early.recording));
     this.#early = null;
-    this.#wasted.push(unmeasured(this.#setup.hear, early.recording));
-    this.#forNothing.add(early.stop);
-    void early.written.catch(() => {}).then(() => this.#forNothing.delete(early.stop));
+    // The user still speaks, so there is time for it.
+    if (!this.#closed) this.#api.openAgain();
   }
 
   async #hear(turn: Turn): Promise<string> {

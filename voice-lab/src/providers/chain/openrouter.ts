@@ -24,6 +24,7 @@ const IDLE_MS = 60_000;
 const CONNECTIONS = new EnvHttpProxyAgent({ keepAliveTimeout: IDLE_MS, allowH2: false });
 /** What a turn needs at the same moment: one for the text model's answer and two for speech. */
 const AT_ONCE = 3;
+const NOTICED_MS = 25;
 
 interface Waiting {
   /** Is told that the request has to wait. */
@@ -175,10 +176,20 @@ export class OpenRouter {
   warm(): void {
     if (performance.now() - this.#usedAt < IDLE_MS - 5000) return;
     this.#usedAt = performance.now();
-    for (let i = 0; i < AT_ONCE; i++) {
-      // Free. Whatever is wrong shows at the first real request.
-      this.send("/key", AbortSignal.timeout(5000)).then((r) => r.arrayBuffer()).catch(() => {});
-    }
+    for (let i = 0; i < AT_ONCE; i++) this.#open();
+  }
+
+  /**
+   * After a request was broken off. That has closed its connection, and the next request would have to wait
+   * for a new one. The library notices it only a moment later, and before that it would use another connection.
+   */
+  openAgain(): void {
+    setTimeout(() => this.#open(), NOTICED_MS).unref();
+  }
+
+  #open(): void {
+    // Free. Whatever is wrong shows at the first real request.
+    this.send("/key", AbortSignal.timeout(5000)).then((r) => r.arrayBuffer()).catch(() => {});
   }
 
   /** The cheapest check there is: free, and it answers a refused key and a spent cap. */

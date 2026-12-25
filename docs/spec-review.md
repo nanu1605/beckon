@@ -30,6 +30,7 @@ Keys should go into a secure form when I ask for them, never into the chat.
 **1. The one-second reply target cannot be met hands-free (6.5, 8.3, 8.8).**
 The app waits for 600 ms of silence before it decides you have finished. Qwen then needs about 0.7 to 1.0 seconds to start speaking, by published figures. That makes about 1.4 to 1.7 seconds from your last word. The spec also does not say which moment the clock starts from.
 *Suggestion:* start the clock at your last word. Keep 1.0 second for push-to-talk, set 1.5 seconds for hands-free, and use the test to find the shortest silence wait that does not cut you off.
+*After the first measurements:* the backup chain does not reach these. If you choose it, I suggest 2.5 seconds from your last word, together with the short line of decision 20.
 
 **2. Premium costs more than your profit rule allows (3.2, 6.6, 9.4, 22).**
 Google's price for Gemini 3.8 Flash doubles on 1 January 2027. At today's rate of about ₹93 to the dollar, a hard task then costs about ₹22 to ₹32, which is above the spec's own ₹20 cap. Thirty a month cost ₹650 to ₹970, and Premium's whole budget is about ₹670.
@@ -48,18 +49,20 @@ At the spec's own estimates it costs ₹465 to ₹2,190 a month at 10 minutes a 
 **5. Typed chat can use up Standard's budget, and the monthly ceiling does not stop it (6.6, 8.9, 12.7).**
 300 messages a day could cost roughly ₹100 to ₹400 a month. The cap is left to Gate 6, but the profit sum at Gate 0 needs it.
 *Suggestion:* set the cap at Gate 0, at around 50 a day, and count typed chat inside the ceiling.
+*After the first measurements:* with one live answer a day, only 25 fit into Standard. Premium can have 50.
 
 **6. The free trial has only one limit (3.2, 12.7).**
 It has 10 voice minutes a day, but no number for complex tasks and no cost cap.
 *Suggestion:* 10 minutes, 2 complex tasks and 50 typed messages a day, no hard tasks, and about ₹75 for the whole trial.
+*After the first measurements:* the daily limits of Standard. That is 10 minutes, 1 complex task, 25 typed messages and 1 live answer, and at most about ₹45 for the whole trial.
 
 **19. If the backup chain becomes the main voice, nothing takes over from it (3.3, 8.7).**
 The spec switches to the backup chain when the main voice fails. After the first measurements the backup chain is the suggestion for the main voice itself. It goes through OpenRouter, and so do typed chat and the planners, so one fault there would stop everything.
 *Suggestion:* prepare the same three steps at a second supplier, for example straight at one of the companies that now run them behind OpenRouter. If that fails too, typed chat comes last, as the spec has it.
 
-**20. Mumbai is far away from the backup chain's models (3.4, 4.2, 6.7).**
-The spec put the server in Mumbai because Qwen's voice runs in Singapore, close by. As far as I can tell, the services behind the backup chain are in the USA, and every answer takes three or four requests to them, one after the other. With a way as long as from Mumbai, its first word came about 3.1 seconds after the last word, instead of 2.0 from a computer near the services. This is an estimate. The test on your server shows the real figure.
-*Suggestion:* if your server confirms it, run the voice part on a small second server in the USA. Then the long way is travelled once for each answer, and in the same test the first word came after about 2.2 seconds. Accounts, payments, memory and tasks stay in Mumbai. A small server costs very roughly ₹500 to ₹1,000 a month.
+**20. Mumbai is far away from the backup chain's models (3.4, 4.2, 6.7, 7.7, 12.1).**
+Your server in Mumbai is close to your customers and to Qwen's voice in Singapore. But as far as I can tell, the services behind the backup chain are in the USA, and every answer takes three or four requests to them, one after the other. I expect its first word about 3 seconds after the last word, instead of about 2 close to the services. The test on your server shows how long the distance from Mumbai really takes.
+*Suggestion:* if that is good enough for you, change nothing. If not, let Beckon play a ready-made short line as soon as it starts an action, such as "On it, sir". The spec wants such a line for slower actions anyway (7.7), and it costs nothing. By my sums the first word then comes after about 2 seconds, also from Mumbai. Only if that is still too slow, run the voice on a small second server in the USA. That would save about two of the long distances. It costs very roughly ₹500 to ₹1,000 a month and changes the spec, which wants one server program that is not split (12.1). A direct connection from the app (4.2) would not help here, because the customer's PC is in India too.
 
 ### Before Phase 1
 

@@ -7,18 +7,14 @@ import { toBytes } from "../src/audio/pcm.ts";
 import { INPUT_FORMAT, OUTPUT_FORMAT } from "../src/contract.ts";
 import { createChainProvider } from "../src/providers/chain.ts";
 import { toolDefinitions } from "../src/tools.ts";
-import { answered, heard, KEY, speechFor, startOpenRouter, type Answer } from "./standins/openrouter-server.ts";
+import { answered, heard, KEY, silent, speechFor, startOpenRouter } from "./standins/openrouter-server.ts";
 
 /** Longer than Node keeps an idle connection by itself. */
 const PAUSE_MS = 4600;
 
 test("the backup chain opens its connections before the first turn, and they last until the next one", async (t) => {
   const reply = answered(["Certainly, sir. Chrome is open. Shall I open your mail as well?"]);
-  const late: Answer = async (call) => {
-    await sleep(120);
-    heard("Open Chrome")(call);
-  };
-  const server = await startOpenRouter({ think: [reply, reply, reply], hear: [late, heard("Open Chrome, please.")] });
+  const server = await startOpenRouter({ think: [reply, reply, reply], hear: [silent, heard("Open Chrome, please.")] });
   const provider = createChainProvider(loadCandidates().find((c) => c.id === "backup-chain")!, { OPENROUTER_API_KEY: KEY, OPENROUTER_BASE_URL: server.url });
   const voice = await provider.connect({
     instructions: "You are Sterling.", voice: "gemini:Charon", tools: toolDefinitions(loadCatalogue()),
@@ -46,7 +42,8 @@ test("the backup chain opens its connections before the first turn, and they las
   assert.equal(server.opened(), ready, "no step of a turn has to wait for a new connection");
   assert.equal(server.of("key").length, 4, "nothing more is asked while they are open");
 
-  // Somebody who stops to think in the middle of a sentence. What was begun in that pause is of no use.
+  // Somebody who stops to think in the middle of a sentence. What was begun in that pause is broken off, and
+  // its connection with it. A new one is opened while the person still speaks.
   const say = (samples: Int16Array): void => {
     for (let at = 0; at < samples.length; at += 320) voice.sendAudio(toBytes(samples.subarray(at, at + 320)));
   };
@@ -55,14 +52,14 @@ test("the backup chain opens its connections before the first turn, and they las
   say(new Int16Array(3200));
   await server.arrived("hear", 1);
   say(words);
-  say(new Int16Array(3200));
-  await server.arrived("hear", 2);
-  // While it still runs, it needs a connection of its own. What counts is that it gives that back.
+  await server.arrived("key", 5);
   while (server.calls.some((c) => c.running)) await sleep(5);
+  assert.equal(server.opened(), ready + 1);
+  say(new Int16Array(3200));
   voice.commitUserTurn();
   const before = turns;
   while (turns === before) await sleep(5);
   assert.equal(server.of("hear").length, 2);
-  assert.equal(server.opened(), ready, "nor after a pause inside a sentence");
+  assert.equal(server.opened(), ready + 1, "nor does the rest of that turn");
   assert.deepEqual(server.problems, []);
 });
