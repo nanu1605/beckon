@@ -185,7 +185,7 @@ Keep the page in front, or the test pauses. After each run the lab shows the rep
 sudo docker compose -p beckon-voice-lab exec lab node src/cli/main.ts soak --candidate C
 ```
 
-Leave the window open while it runs. It ends with a line that starts with `Saved as`.
+Leave the window open while it runs, and do not talk to a model on the page meanwhile. Two conversations at once would have to wait for each other. It ends with a line that starts with `Saved as`.
 
 If the window closes or the connection breaks, do not start the command again. It goes on by itself on the server. After half an hour its result is on the **Results** tab, under **Saved runs**.
 
