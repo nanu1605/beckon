@@ -14,7 +14,7 @@ Numbers in brackets are sections of the spec. Nothing has been built yet.
 |---|---|
 | GitHub account | For the private `beckon` repository. |
 | Access to the Mumbai server | The spec asks for this only in Phase 1 (20), but the voice test relays sound through that server (6.2). I would first only look at what is running there and report back (12.12). No web address is needed for the test. |
-| Alibaba Cloud account, Singapore | Open this one first. Alibaba lists India as a country it accepts, but I found no page confirming that Indian accounts can use Model Studio, and its pages disagree on whether an identity check is needed. |
+| Alibaba Cloud account, Singapore | Open this one first. Alibaba lists India as a country it accepts, but I found no page confirming that Indian accounts can use Model Studio, and its pages disagree on whether an identity check is needed. Two things are needed from it: an API key and the **workspace ID**, because this model answers only at an address that contains it. |
 | OpenRouter account | With a spending cap. |
 | Google AI Studio account | With billing switched on. The free level allows only about 20 requests a day. |
 | About an hour | To record the roughly 100 test commands, with 20 of them repeated over background noise. |
@@ -163,18 +163,19 @@ These have an obvious safe answer, so I would use it and mention it at the gate.
 
 ## 4. Outside facts
 
-The official Alibaba, Google, OpenRouter, Razorpay, RBI and Windows support pages could not be opened from this session. Those rows come from search extracts and other published sources, checked twice. I will open each official page once before any code or price table relies on it.
+Rows marked **official** were read on the provider's own page on 25 December 2026. The others come from search extracts and other published sources, checked twice.
 
 | The spec says | What was found |
 |---|---|
-| Qwen3.8 Omni Flash Realtime, Singapore | It exists there, and the audio prices match ($0.93 in, $1.87 out per million). The text of each spoken reply is charged as well. No British male voice was found, so Sterling may need a neutral one. ([Alibaba](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash-realtime), [technical report](https://arxiv.org/pdf/2609.25611)) |
-| Qwen can trim an interrupted reply to what was heard (8.5) | Cancelling works. No documented way to trim was found, so this needs a test. |
-| Gemini Live 1 | It exists and has been fully released since 16 December 2026. The prices match. ([Google changelog](https://ai.google.dev/gemini-api/docs/changelog)) |
-| DeepSeek V4.1 Flash, about ₹1 a task | It exists and the OpenRouter price matches, but it moves. At DeepSeek's own price a task would cost about ₹2.4 to ₹4.9, partly above the ₹3 cap. ([OpenRouter](https://openrouter.ai/deepseek/deepseek-v4.1-flash)) |
-| Gemini 3.8 Flash at $0.75 and $3.75 | Right until 31 December 2026, then $1.50 and $7.50. ([Google](https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.8), [price breakdown](https://apidog.com/blog/gemini-3-8-flash-pricing/)) |
+| Qwen3.8 Omni Flash Realtime, Singapore | **Official.** It exists there, and the audio prices match ($0.93 in, $1.87 out per million). The text of each spoken reply is charged as well, and so is the whole conversation again on every reply. The first million tokens are free for 90 days. One voice is described as British, a woman; no British man, so Sterling may need a neutral one. ([Alibaba](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash-realtime), [technical report](https://arxiv.org/pdf/2609.25611)) |
+| Qwen can trim an interrupted reply to what was heard (8.5) | **Official.** Cancelling works. There is no way to trim: the model will believe it said the whole reply. |
+| Qwen can look at a picture in the live session (9.6) | **Official.** Only as a JPEG of at most 1080p and about 190 KB, which is small for reading a full screen of text. A separate picture model is the better choice. |
+| Gemini Live 1 | **Official.** It exists, and the prices match. Repeated history is now discounted by 95%, so long talks may cost less than the spec's estimate, but new speech alone is still above Standard's budget. ([Google changelog](https://ai.google.dev/gemini-api/docs/changelog)) |
+| DeepSeek V4.1 Flash, about ₹1 a task | **Official.** It exists, but on 25 December OpenRouter charges $0.13 and $0.59, not $0.05 and $0.48, and the price changes often. A task may cost two to three times the spec's figure. ([OpenRouter](https://openrouter.ai/deepseek/deepseek-v4.1-flash)) |
+| Gemini 3.8 Flash at $0.75 and $3.75 | **Official.** Right until 31 December 2026, then $1.50 and $7.50. ([Google](https://ai.google.dev/gemini-api/docs/pricing)) |
 | ₹86 to the dollar | About ₹93 on 24 December 2026. ([daily rate data](https://www.npmjs.com/package/@fawazahmed0/currency-api)) |
 | Razorpay fee 2% plus GST | Correct, but card subscriptions add 0.9%. ([Razorpay pricing](https://razorpay.com/pricing.md)) |
-| Limits on automatic payments | ₹15,000 a charge without the customer's approval. ([RBI](https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13374)) |
+| Limits on automatic payments | **Official.** ₹15,000 a charge without the customer's approval. ([RBI](https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=13374)) |
 | Ctrl + Alt + Space, Ctrl + Alt + M | Both are in use. ([Microsoft's list for Claude](https://github.com/microsoft/PowerToys/blob/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Anthropic.Claude.en-US.yml), [JetBrains keymap](https://github.com/JetBrains/intellij-community/blob/master/platform/platform-resources/src/keymaps/$default.xml)) |
 | Windows glass on every surface | It turns solid when a window is not active. ([Microsoft](https://github.com/MicrosoftDocs/windows-dev-docs/blob/docs/hub/apps/design/style/acrylic.md)) |
 | Windows 10 22H2 | Tauri and WebView2 still support it. Microsoft ended normal support in October 2025. Home PCs that enrol get security updates until October 2027. ([Microsoft](https://www.microsoft.com/en-GB/windows/extended-security-updates)) |
