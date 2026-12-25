@@ -5,6 +5,15 @@
     "source": "npm package @fawazahmed0/currency-api, version 2026.12.24"
   },
   "models": {
+    "qwen/qwen3.8-omni-flash-realtime": {
+      "input_text": 0.23,
+      "input_audio": 0.93,
+      "output_text": 0.7,
+      "output_audio": 1.87,
+      "source": "https://openrouter.ai/qwen/qwen3.8-omni-flash-realtime",
+      "checked": "2026-12-25",
+      "note": "The same as at Alibaba. No discount for repeated input. The 5.5% fee for buying credit is added in the plan limits."
+    },
     "qwen3.8-omni-flash-realtime": {
       "input_text": 0.23,
       "input_audio": 0.93,

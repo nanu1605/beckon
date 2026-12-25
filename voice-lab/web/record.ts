@@ -216,8 +216,8 @@ export class RecordScreen {
     this.#setState("checking");
     const samples = new Int16Array(this.#take.length * FRAME);
     for (const [i, frame] of this.#take.entries()) samples.set(frame, i * FRAME);
-    const { id } = this.#list[this.#at]!;
-    const take = await checkTake(id, this.#set, samples, this.#model, new Date().toISOString());
+    const { id, say } = this.#list[this.#at]!;
+    const take = await checkTake(id, this.#set, samples, this.#model, new Date().toISOString(), say);
     if (take.problem) this.#reject(samples, take, `${take.problem} Press Space to try again.`);
     else await this.#save(samples, take);
   }

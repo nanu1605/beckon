@@ -8,9 +8,10 @@ import { INPUT_FORMAT, OUTPUT_FORMAT } from "../src/contract.ts";
 import type { Candidate, ProviderUsage, ToolCall, VoiceSession, VoiceSessionEvents, VoiceSessionOptions } from "../src/contract.ts";
 import { costUsd } from "../src/cost.ts";
 import { createQwenProvider } from "../src/providers/qwen.ts";
+import { heard, KEY as OPENROUTER_KEY, startOpenRouter } from "./standins/openrouter-server.ts";
 import { KEY, MODEL, QwenServer } from "./standins/qwen-server.ts";
 
-const candidate = loadCandidates().find((c) => c.id === "qwen-realtime")!;
+const candidate = loadCandidates().find((c) => c.id === "qwen-direct")!;
 const settings: VoiceSessionOptions = {
   instructions: "You are Sterling.",
   voice: "Andre",
@@ -857,4 +858,149 @@ test("the stand-in notices messages that break the documentation", limit, async 
     assert.match(server.problems.join("; "), problem, JSON.stringify(message));
   }
   socket.terminate();
+});
+
+// ---------------------------------------------------------------------------------------------
+// The same model through OpenRouter
+// ---------------------------------------------------------------------------------------------
+
+const passedOn = loadCandidates().find((c) => c.id === "qwen-realtime")!;
+
+/** Candidate A as it is really used: OpenRouter passes the model on, and a second model writes down the words. */
+async function talkThrough(t: TestContext, options: Partial<VoiceSessionOptions> = {}): Promise<{ server: QwenServer; session: VoiceSession; ear: Ear }> {
+  const [server, router] = [await QwenServer.start("OpenRouter"), await startOpenRouter({ hear: [heard("Open Chrome."), heard("And Paint.")] })];
+  const lab: Candidate = { ...passedOn, options: { ...passedOn.options, address: server.url } };
+  const session = await createQwenProvider(lab, { OPENROUTER_API_KEY: OPENROUTER_KEY, OPENROUTER_BASE_URL: router.url }).connect({ ...settings, ...options });
+  t.after(async () => {
+    await session.close();
+    server.close();
+    await router.close();
+    server.check();
+    assert.deepEqual(router.problems, []);
+  });
+  return { server, session, ear: new Ear(session) };
+}
+
+test("through OpenRouter, the settings have the names that it asks for", limit, async (t) => {
+  const { server, session } = await talkThrough(t);
+  assert.deepEqual(server.got[0]!.session, {
+    type: "realtime",
+    instructions: "You are Sterling.",
+    output_modalities: ["audio"],
+    audio: {
+      input: { format: { type: "audio/pcm", rate: 16_000 }, turn_detection: null },
+      output: { format: { type: "audio/pcm", rate: 24_000 }, voice: "Andre" },
+    },
+    tools: [{ type: "function", ...settings.tools[0] }],
+    tool_choice: "auto",
+  });
+  session.updateContext("The user has 5 minutes left.");
+  await server.until(() => server.got.length === 2);
+  assert.deepEqual(server.got[1]!.session, { type: "realtime", instructions: "You are Sterling.\n\nThe user has 5 minutes left." });
+
+  const other = await talkThrough(t, { turnDetection: "provider", silenceMs: 600 });
+  const { input } = other.server.got[0]!.session!["audio"] as { input: object };
+  assert.deepEqual(input, { format: { type: "audio/pcm", rate: 16_000 }, turn_detection: { type: "server_vad", silence_duration_ms: 600 } });
+});
+
+test("through OpenRouter, a turn with a tool runs as it does at Alibaba, and the words are still written down", limit, async (t) => {
+  const { server, session, ear } = await talkThrough(t);
+  server.replies.push({ calls: [["app_open", '{"name":"Chrome"}']] }, { say: "Chrome is open.", ms: 300 });
+  speak(session, 400);
+  session.commitUserTurn();
+  await ear.until("tool-call");
+  session.sendToolResult(ear.all("tool-call")[0]![0].callId, opened);
+  await ear.until("turn-end");
+  assert.deepEqual(server.asked, ["session.update", "input_audio_buffer.commit", "response.create", "conversation.item.create", "response.create"]);
+  assert.ok(server.sent.includes("response.output_audio.delta") && !server.sent.includes("response.audio.delta"));
+  assert.equal(ear.all("audio").reduce((sum, [bytes]) => sum + bytes.length, 0), 300 * 48);
+  assert.deepEqual(ear.finals, ["Open Chrome.", "Chrome is open."]);
+  assert.deepEqual(ear.all("usage").map(([u]) => u.model).sort(), [passedOn.model, passedOn.model, "microsoft/mai-transcribe-2.5"].sort());
+  for (const [usage] of ear.all("usage")) assert.ok(costUsd(usage, loadPrices()) > 0);
+  assert.equal(ear.all("turn-end").length, 1);
+  assert.deepEqual(ear.all("error"), []);
+});
+
+test("through OpenRouter, talking over a reply stops it, and the next turn has its own words", limit, async (t) => {
+  const { server, session, ear } = await talkThrough(t);
+  server.replies.push({ say: "It was a dark and stormy night.", endless: true }, { say: "Very well." });
+  speak(session, 400);
+  session.commitUserTurn();
+  await ear.until("audio");
+  session.cancelReply(40);
+  const played = ear.all("audio").length;
+  await ear.until("turn-end");
+  assert.equal(server.asked.at(-1), "response.cancel");
+  assert.deepEqual([ear.all("audio").length, ear.all("interrupted").length], [played, 1]);
+  speak(session, 300);
+  session.commitUserTurn();
+  await ear.until("turn-end", 2);
+  assert.deepEqual(ear.all("user-transcript").at(-1), ["And Paint.", true]);
+  assert.deepEqual(ear.all("error"), []);
+});
+
+test("OpenRouter's reasons for refusing a connection are given in plain words", limit, async (t) => {
+  const server = await QwenServer.start("OpenRouter");
+  t.after(() => server.close());
+  const provider = createQwenProvider({ ...passedOn, options: { ...passedOn.options, address: server.url } }, { OPENROUTER_API_KEY: OPENROUTER_KEY });
+  const body = (code: number, realtime_error_code?: string): object =>
+    ({ error: { code, message: "secret words", ...(realtime_error_code ? { metadata: { realtime_error_code } } : {}) } });
+  const cases: [status: number, body: unknown, kind: string, words: RegExp][] = [
+    [401, body(401), "auth", /refused the key/],
+    [402, body(402), "quota", /balance is too low/],
+    [403, body(403), "refused", /does not let this key/],
+    [404, body(404), "refused", /does not offer this voice model/],
+    [429, body(429, "session_limit_reached"), "rate_limit", /are taken/],
+    [429, body(429, "rate_limited"), "rate_limit", /held back|holding this account back/],
+    [429, body(429), "rate_limit", /20 new voice conversations a minute/],
+    [503, body(503, "provider_unavailable"), "other", /no free place/],
+    [500, "<html>secret words</html>", "other", /OpenRouter's service had a fault of its own/],
+    [418, "<html>secret words</html>", "other", /OpenRouter refused the connection \(HTTP 418\)/],
+  ];
+  for (const [status, answer, kind, words] of cases) {
+    server.refusal = { status, body: answer };
+    const why = await provider.connect(settings).then(() => null, (error: Error & { kind: string; fatal: boolean }) => error);
+    assert.ok(why, `${status} was let in`);
+    assert.deepEqual([why.kind, why.fatal], [kind, true], why.message);
+    assert.match(why.message, words);
+    assert.doesNotMatch(why.message, /secret|sk-or/);
+  }
+  server.refusal = null;
+  assert.deepEqual(await provider.health(), { ok: true, detail: `The key works, and OpenRouter offers ${passedOn.model}.` });
+  assert.deepEqual(await createQwenProvider(passedOn, {}).health(), { ok: false, detail: "OPENROUTER_API_KEY is not set on the server." });
+});
+
+test("OpenRouter's reasons for ending a session are given in plain words", limit, async (t) => {
+  const cases: [code: number, reason: string, kind: string, words: RegExp][] = [
+    [1000, "idle_timeout", "timeout", /nobody had spoken/],
+    [1000, "max_session_duration", "timeout", /after 30 minutes/],
+    [1008, "budget_exhausted", "quota", /balance is too low/],
+    [1008, "access_revoked", "refused", /rules for this key/],
+    [1011, "relay_error", "other", /fault of its own/],
+    [1012, "server_restart", "other", /restarted its service/],
+    [1006, "", "network", /connection to OpenRouter ended/],
+  ];
+  for (const [code, reason, kind, words] of cases) {
+    const { server, ear } = await talkThrough(t);
+    if (code === 1006) server.drop();
+    else server.end(code, reason);
+    await ear.until("closed");
+    const [why] = ear.all("error")[0]!;
+    assert.deepEqual([why.kind, why.fatal, ear.all("error").length], [kind, true, 1], reason);
+    assert.match(why.message, words);
+  }
+});
+
+test("a setting that OpenRouter leaves out changes nothing, and one that it turns down is the lab's own fault", limit, async (t) => {
+  const { server, session, ear } = await talkThrough(t);
+  server.say("error", { error: { type: "invalid_request_error", code: "session_option_ignored", param: "session.audio.input.turn_detection.threshold", message: "secret words" } });
+  speak(session, 400);
+  session.commitUserTurn();
+  await ear.until("turn-end");
+  assert.deepEqual(ear.all("error"), []);
+  server.say("error", { error: { type: "invalid_request_error", code: "unsupported_option", param: "session.speed", message: "secret words" } });
+  await ear.until("error");
+  assert.deepEqual(ear.all("error")[0], [{
+    kind: "protocol", code: "unsupported_option", message: "OpenRouter did not accept something the lab sent (session.speed). This is a fault in the lab. Please report it.", fatal: false,
+  }]);
 });

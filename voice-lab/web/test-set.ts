@@ -3,13 +3,14 @@ import { LabDriver, type Clip } from "../src/client/driver.ts";
 import { TOP_FIVE, type TestCommand, type Topic } from "../src/content/types.ts";
 import type { RecordingInfo, RecordingSet } from "../src/contract.ts";
 import { toInr } from "../src/cost.ts";
+import { runId } from "../src/run-id.ts";
 import { endingError, scoreTurn } from "../src/score.ts";
 import { api, openSocket, serverStore } from "./api.ts";
 import { SpeechModel } from "./audio/speech-model.ts";
 import { callText, errorText, fill, h, plural, rupees, seconds, Status } from "./dom.ts";
 import { earList, waiting, type Reply } from "./ear.ts";
 import { loadClip, NoSpeech } from "./recordings.ts";
-import { runFile, runId } from "./runs.ts";
+import { runFile } from "./runs.ts";
 import { field, openMessage, options, SessionForm, type SessionChoice } from "./session-form.ts";
 import type { Shell, Tab } from "./shell.ts";
 
@@ -38,6 +39,8 @@ const IN_BACKGROUND =
 
 /** One run, from the first command until the last mark by ear. */
 interface Run {
+  /** Stays the same, because a mark by ear is saved over the run that it belongs to. */
+  id: string;
   choice: SessionChoice;
   set: RecordingSet;
   interrupt: boolean;
@@ -162,7 +165,9 @@ export class TestSetTab implements Tab {
   }
 
   async #run(commands: TestCommand[], choice: SessionChoice, set: RecordingSet, interrupt: boolean): Promise<void> {
-    const run: Run = { choice, set, interrupt, startedAt: new Date(), endedAt: new Date(), model: "", results: [], leftOut: [] };
+    const startedAt = new Date();
+    const id = runId(startedAt, interrupt ? "interruptions" : "commands", choice.candidate.id);
+    const run: Run = { id, choice, set, interrupt, startedAt, endedAt: startedAt, model: "", results: [], leftOut: [] };
     this.#stopped = false;
     this.#rows.replaceChildren();
     this.#ear.replaceChildren();
@@ -337,8 +342,7 @@ export class TestSetTab implements Tab {
 
   /** The server replaces a run that has the same id, so a mark given later is saved the same way. */
   async #save(run: Run): Promise<void> {
-    const { choice, set, startedAt, endedAt, model, results, interrupt } = run;
-    const id = runId(startedAt, interrupt ? "interruptions" : "commands", choice.candidate.id);
+    const { id, choice, set, startedAt, endedAt, model, results } = run;
     const file = runFile({ id, kind: "commands", recordings: set }, startedAt, endedAt, choice, model, results.map((r) => r.record));
     try {
       await api.saveRun(file);

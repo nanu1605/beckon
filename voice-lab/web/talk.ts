@@ -3,12 +3,13 @@ import type { DriverEvent } from "../src/client/driver.ts";
 import { LiveTalk, type Phase } from "../src/client/live.ts";
 import type { RunFile, TurnRecord } from "../src/contract.ts";
 import { toInr } from "../src/cost.ts";
+import { runId } from "../src/run-id.ts";
 import { api, openSocket } from "./api.ts";
 import { Microphone } from "./audio/mic.ts";
 import { Player } from "./audio/player.ts";
 import { SpeechModel } from "./audio/speech-model.ts";
 import { callText, errorText, fill, h, LevelMeter, plural, rupees, ScoreButtons, seconds, Status, usesSpace } from "./dom.ts";
-import { replyWav, runFile, runId } from "./runs.ts";
+import { replyWav, runFile } from "./runs.ts";
 import { candidateName, CHARACTERS, openMessage, SessionForm, type SessionChoice } from "./session-form.ts";
 import type { Shell, Tab } from "./shell.ts";
 

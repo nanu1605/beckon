@@ -20,9 +20,9 @@ The specification connects to Qwen3.8 Omni Flash Realtime directly at Alibaba Cl
 
 **Open before Beckon depends on it**
 
-- OpenRouter's terms (5.7) forbid using a model whose maker does not allow users in a country. Alibaba's published terms for this service do not exclude India, but Alibaba does turn Indian accounts away. Ask OpenRouter in writing whether an Indian company may use this model in a paid product for users in India.
+- OpenRouter's terms (5.7) forbid using a model whose maker does not allow users in a country. Alibaba's published terms for this service do not exclude India, but Alibaba does turn Indian accounts away. Ask OpenRouter in writing whether an Indian company may use this model in a paid product for users in India. The owner sent this question on 25 December 2026, and the answer is still to come.
 - Alibaba still runs the model, so it could close this route as well.
 
 **Not an option:** opening an Alibaba account with a false country. It breaks the terms, and the account could be closed with paying customers on it.
 
-The direct connection stays in the code. It can be switched on by configuration if a direct account becomes possible.
+The direct connection stays in the code. If a direct account becomes possible, setting its two keys on the server is enough. The model then appears a second time in the lab, as candidate D.

@@ -157,15 +157,17 @@ export interface VoiceChoice {
 
 /** `candidates.json`: what is being tested (spec 6.3). */
 export interface Candidate {
-  /** `qwen-realtime`, `gemini-live`, `backup-chain` or `mock`. */
+  /** `qwen-realtime`, `gemini-live`, `backup-chain`, `qwen-direct` or `mock`. */
   id: string;
-  /** A, B or C as in spec 6.3. */
+  /** A, B or C as in spec 6.3. D is A without OpenRouter in between. */
   letter: string;
   name: string;
   /** The model id sent to the provider, and the key in `prices.json`. */
   model: string;
   /** Environment variables that must be set on the relay. */
   needs: string[];
+  /** Left out of every list until its variables are set. */
+  optional?: boolean;
   voices: VoiceChoice[];
   default_voice: Record<Character, string>;
   /** Settings only this provider understands. */

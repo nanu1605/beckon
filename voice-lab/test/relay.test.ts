@@ -368,6 +368,16 @@ test("setup tells the page what can be tested, and never a key", async () => {
   assert.equal(without.defaults.silence_ms, 600);
 });
 
+test("a second way to a model is offered only when its keys are there", async () => {
+  const direct = { ...candidates[1]!, id: "direct", needs: ["DIRECT_KEY"], optional: true };
+  const offered = async (env: Record<string, string>): Promise<string[]> => {
+    const at = await lab({ env, content: { candidates: [...candidates, direct], prices, commands } });
+    return (await at.ask("GET", "/api/setup")).json<SetupReply>().candidates.map((c) => c.id);
+  };
+  assert.deepEqual(await offered({ CLOUD_KEY: KEY }), ["mock", "cloud"]);
+  assert.deepEqual(await offered({ CLOUD_KEY: KEY, DIRECT_KEY: KEY }), ["mock", "cloud", "direct"]);
+});
+
 test("recordings are kept, labelled, replaced and deleted", async () => {
   const at = await lab();
   const list = async (): Promise<RecordingInfo[]> => (await at.ask("GET", "/api/recordings")).json();

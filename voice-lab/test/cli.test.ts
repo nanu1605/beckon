@@ -89,7 +89,7 @@ async function standIn(t: TestContext, settings: Settings = {}): Promise<StandIn
   const opened: OpenMessage[] = [];
   const turns: StandIn["turns"] = [];
   const setup: SetupReply = {
-    candidates: loadCandidates().map((c) => ({ ...c, ready: c.id !== B, missing: c.id === B ? ["ITS_API_KEY"] : [] })),
+    candidates: loadCandidates().filter((c) => !c.optional).map((c) => ({ ...c, ready: c.id !== B, missing: c.id === B ? ["ITS_API_KEY"] : [] })),
     commands,
     prices: loadPrices(),
     defaults: { silence_ms: 20, address: "sir" },
@@ -212,7 +212,7 @@ describe("the command line", { concurrency: true }, () => {
     assert.deepEqual([opened[0]!.voice, opened[0]!.silence_ms, opened[0]!.address], ["tone-high", 30, "sir"]);
     assert.equal(runs.length, 1, "saved again under the same name as it grew");
     const [run] = runs;
-    assert.match(run!.id, /^\d{8}-\d{6}-commands-mock$/);
+    assert.match(run!.id, /^\d{8}-\d{6}-commands-mock-[0-9a-z]{4}$/);
     assert.deepEqual([run!.kind, run!.recordings, run!.mode, run!.silence_ms, run!.measured_from, run!.character], ["commands", "clean", "hands-free", 30, "test", "vesper"]);
     const verdicts = Object.fromEntries(run!.records.map((r) => [r.test_id, r.verdict]));
     assert.deepEqual(verdicts["volume-30-en"], { pass: false, reasons: ["system.volume: level was 13, expected 30."], false_action: false, needs_ear: false });
@@ -237,7 +237,7 @@ describe("the command line", { concurrency: true }, () => {
     const [record] = runs[0]!.records;
     assert.equal(record!.verdict, null);
     assert.ok(record!.timings.model_stop_ms! >= 38 && record!.timings.model_stop_ms! < 1000, `stopped after ${record!.timings.model_stop_ms} ms`);
-    assert.match(runs[0]!.id, /-interruptions-mock$/);
+    assert.match(runs[0]!.id, /-interruptions-mock-/);
     assert.match(printed(), /Until the model stopped +\| 1 /);
   });
 

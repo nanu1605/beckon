@@ -16,6 +16,8 @@ export interface RecordingStore {
 const RATE = INPUT_FORMAT.sampleRate;
 /** Automatic gain lifts ordinary speech far above this. */
 const TOO_QUIET_DB = -30;
+/** The quietest moment of a take. It was below -50 dB in 99 good takes from a quiet room, and -35 dB with music. */
+const NOISY_ROOM_DB = -45;
 /**
  * Sound that was too loud for the microphone has flat tops: much of it lies just below the loudest
  * sample, however quiet the browser made it afterwards. Clean speech stays under 0.2%, and the
@@ -35,9 +37,11 @@ export interface Take {
 /**
  * Finds the speech in a take. Loudness gives the exact moment, but takes a slammed door for speech,
  * so it only searches where the model heard a voice. With music in the background loudness says
- * nothing, and the model alone decides.
+ * nothing, and the model alone decides. `say` is the sentence that was to be read, if it is known.
  */
-export async function checkTake(id: string, set: RecordingSet, samples: Int16Array, model: SpeechModel | null, recorded_at: string): Promise<Take> {
+export async function checkTake(
+  id: string, set: RecordingSet, samples: Int16Array, model: SpeechModel | null, recorded_at: string, say?: string,
+): Promise<Take> {
   const whole = findSpeech(samples, RATE);
   const duration = Math.round((samples.length * 1000) / RATE);
   const heard = await model?.find(samples);
@@ -64,10 +68,19 @@ export async function checkTake(id: string, set: RecordingSet, samples: Int16Arr
   const found = model ? Boolean(heard) : whole.found;
   // Without the model, music hides where the voice starts and ends.
   const edges = model !== null || set === "clean";
-  return { label, problem: found ? fault(samples, label, edges) : NOTHING };
+  const problem = !found ? NOTHING : (background(set, label, say) ?? fault(samples, label, edges));
+  return { label, problem };
 }
 
 const NOTHING = "I did not hear any speech. Check that this is the right microphone and that it is not muted.";
+
+/** Music with singing in it sounds like somebody speaking. */
+function background(set: RecordingSet, label: RecordingLabel, say: string | undefined): string | null {
+  if (set === "clean" && label.noise_db > NOISY_ROOM_DB) return "There was music or noise in the background. This round needs a quiet room.";
+  const longest = say === undefined ? Infinity : 3_000 + 1_000 * say.split(/\s+/).length;
+  if (label.speech_end_ms - label.speech_start_ms <= longest) return null;
+  return "That was much longer than the sentence. If music is on, its singing was taken for your voice: choose music without singing, or a fan.";
+}
 
 function fault(samples: Int16Array, label: RecordingLabel, edges: boolean): string | null {
   const speech = samples.subarray((label.speech_start_ms * RATE) / 1000, (label.speech_end_ms * RATE) / 1000);

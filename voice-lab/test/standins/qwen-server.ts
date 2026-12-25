@@ -3,6 +3,9 @@
  * pages "Client events", "WebSocket integration" and "Function calling", read on 25 December 2026.
  * It answers in the shape, the order and the words of recorded traffic of this model.
  *
+ * It can also stand in for OpenRouter's realtime service, which passes the same model on. That one is
+ * held against OpenRouter's page "Realtime", read on the same day.
+ *
  * Nothing here waits for a clock: sound counts by its length, so tests need not run in real time.
  */
 import assert from "node:assert/strict";
@@ -11,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
 import { fromBase64, toBase64, toSamples } from "../../src/audio/pcm.ts";
+import { KEY as OPENROUTER_KEY } from "./openrouter-server.ts";
 
 // ---------------------------------------------------------------------------------------------
 // What the documentation allows
@@ -71,27 +75,56 @@ const SESSION = object({
     }),
   })),
 });
+/** The names of OpenAI's current interface. The page asks for these, and turns down any transcription. */
+const OPENROUTER_SESSION = object({
+  type: is("realtime"),
+  "instructions?": text,
+  "output_modalities?": is(["audio"], ["text"]),
+  "audio?": object({
+    "input?": object({
+      "format?": object({ type: is("audio/pcm"), rate: is(16_000) }),
+      "turn_detection?": orNull(object({ type: is("server_vad", "semantic_vad"), "silence_duration_ms?": between(200, 6_000) })),
+    }),
+    "output?": object({ "voice?": text, "format?": object({ type: is("audio/pcm"), rate: is(24_000) }) }),
+  }),
+  "tools?": listOf(object({
+    type: is("function"),
+    name: text,
+    "description?": text,
+    "parameters?": object({ type: is("object"), "properties?": anything, "required?": listOf(text) }),
+  })),
+  "tool_choice?": is("auto"),
+});
 const TOOL_RESULT = object({ "id?": text, type: is("function_call_output"), call_id: text, output: text });
 /** Not on the official page. This model was recorded accepting and answering it. */
 const TYPED_WORDS = object({ type: is("message"), role: is("user"), content: listOf(object({ type: is("input_text"), text })) });
 const item: Check = (value, path) => ((value as { type?: string } | null)?.type === "message" ? TYPED_WORDS : TOOL_RESULT)(value, path);
 
 const message = (fields: Record<string, Check> = {}): Check => object({ type: text, "event_id?": text, ...fields });
-const CLIENT_EVENTS: Record<string, Check> = {
-  "session.update": message({ session: SESSION }),
+const clientEvents = (session: Check): Record<string, Check> => ({
+  "session.update": message({ session }),
   "input_audio_buffer.append": message({ audio: sound }),
   "input_audio_buffer.commit": message(),
   "response.create": message(),
   "response.cancel": message(),
   "conversation.item.create": message({ item }),
+});
+/** What the two services do not have in common. */
+const SERVICES = {
+  Alibaba: {
+    path: "/api-ws/v1/realtime", key: "sk-stand-in-key", model: "qwen3.8-omni-flash-realtime", events: clientEvents(SESSION),
+  },
+  OpenRouter: {
+    path: "/api/alpha/realtime", key: OPENROUTER_KEY, model: "qwen/qwen3.8-omni-flash-realtime", events: clientEvents(OPENROUTER_SESSION),
+  },
 };
 
 // ---------------------------------------------------------------------------------------------
 // The server
 // ---------------------------------------------------------------------------------------------
 
-export const KEY = "sk-stand-in-key";
-export const MODEL = "qwen3.8-omni-flash-realtime";
+export const KEY = SERVICES.Alibaba.key;
+export const MODEL = SERVICES.Alibaba.model;
 
 export interface ClientMessage {
   type: string;
@@ -161,6 +194,7 @@ export class QwenServer {
   endsBeforeSpeech = false;
   transcriptsAfter: Promise<unknown> = Promise.resolve();
 
+  readonly #as: keyof typeof SERVICES;
   readonly #http: Server;
   readonly #sockets = new WebSocketServer({ noServer: true });
   // One session at a time. All of this starts again with each connection.
@@ -183,16 +217,20 @@ export class QwenServer {
 
   #waiting: { yes: () => boolean; tell: () => void }[] = [];
 
-  private constructor() {
+  private constructor(as: keyof typeof SERVICES) {
+    this.#as = as;
+    const { path, key, model } = SERVICES[as];
     this.#http = createServer();
     this.#http.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url ?? "", "http://stand-in");
-      if (url.pathname !== "/api-ws/v1/realtime") this.problems.push(`the path is ${url.pathname}`);
-      if (url.searchParams.get("model") !== MODEL) this.problems.push(`the model in the address is ${url.searchParams.get("model")}`);
-      const refusal = this.refusal ?? (request.headers.authorization === `Bearer ${KEY}`
+      if (url.pathname !== path) this.problems.push(`the path is ${url.pathname}`);
+      if (url.searchParams.get("model") !== model) this.problems.push(`the model in the address is ${url.searchParams.get("model")}`);
+      const refusal = this.refusal ?? (request.headers.authorization === `Bearer ${key}`
         ? null
-        // The service repeats the key in its answer.
-        : { status: 401, body: { code: "InvalidApiKey", message: `API-key ${request.headers.authorization?.slice(7)} is blocked.` } });
+        // The services repeat the key in their answer.
+        : { status: 401, body: as === "Alibaba"
+          ? { code: "InvalidApiKey", message: `API-key ${request.headers.authorization?.slice(7)} is blocked.` }
+          : { error: { code: 401, message: `No cookie or key ${request.headers.authorization?.slice(7)} found` } } });
       if (refusal) {
         const body = JSON.stringify(refusal.body);
         socket.end(`HTTP/1.1 ${refusal.status} Refused\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
@@ -202,14 +240,14 @@ export class QwenServer {
     });
   }
 
-  static async start(): Promise<QwenServer> {
-    const server = new QwenServer();
+  static async start(as: keyof typeof SERVICES = "Alibaba"): Promise<QwenServer> {
+    const server = new QwenServer(as);
     await new Promise<void>((resolve) => server.#http.listen(0, "127.0.0.1", resolve));
     return server;
   }
 
   get url(): string {
-    return `ws://127.0.0.1:${(this.#http.address() as AddressInfo).port}/api-ws/v1/realtime`;
+    return `ws://127.0.0.1:${(this.#http.address() as AddressInfo).port}${SERVICES[this.#as].path}`;
   }
   /** Connections that are still there. */
   get open(): number {
@@ -248,6 +286,8 @@ export class QwenServer {
 
   say(type: string, fields: Record<string, unknown> = {}): void {
     if (this.silent) return;
+    // The same message, by its newer name.
+    if (this.#as === "OpenRouter") type = type.replace("response.audio", "response.output_audio");
     this.sent.push(type);
     this.#socket?.send(JSON.stringify({ event_id: newId("event"), type, ...fields }));
     this.#look();
@@ -270,6 +310,7 @@ export class QwenServer {
       else this.#receive(JSON.parse(String(data)) as ClientMessage);
       this.#look();
     });
+    if (this.#as === "OpenRouter") this.say("openrouter.session.started", { session_id: newId("rt") });
     this.say("session.created", {
       session: {
         output_audio_format: "pcm", model: MODEL, id: newId("sess"), input_audio_transcription: { model: "qwen3-asr-flash-realtime" },
@@ -282,7 +323,7 @@ export class QwenServer {
 
   #receive(got: ClientMessage): void {
     this.got.push(got);
-    const check = CLIENT_EVENTS[got.type];
+    const check = SERVICES[this.#as].events[got.type];
     const problems = check ? [...check(got, got.type), ...this.#outOfOrder(got)] : [`${got.type} is not documented`];
     if (problems.length > 0) {
       this.problems.push(...problems);
@@ -290,11 +331,12 @@ export class QwenServer {
     }
     switch (got.type) {
       case "session.update": {
-        const detection = got.session!["turn_detection"] as { silence_duration_ms?: number } | null | undefined;
+        const settings = (this.#as === "Alibaba" ? got.session : (got.session!["audio"] as { input?: object } | undefined)?.input) ?? {};
+        const detection = (settings as { turn_detection?: { silence_duration_ms?: number } | null }).turn_detection;
         if (detection !== undefined) this.#silenceMs = detection && (detection.silence_duration_ms ?? 800);
         this.#ready = true;
-        // Tools come back flat, although they were sent nested.
-        const tools = ((got.session!["tools"] ?? []) as { function: object }[]).map((t) => ({ ...t.function, type: "function" }));
+        // Tools come back flat, also when they were sent nested.
+        const tools = ((got.session!["tools"] ?? []) as { function?: object }[]).map((t) => ({ ...(t.function ?? t), type: "function" }));
         this.say("session.updated", { session: { id: newId("sess"), object: "realtime.session", model: MODEL, ...got.session, tools } });
         break;
       }
@@ -380,6 +422,7 @@ export class QwenServer {
   }
 
   async #transcribe(id: string): Promise<void> {
+    if (this.#as === "OpenRouter") return;
     const transcript = this.words.shift() ?? "Hello.";
     const about = { item_id: id, content_index: 0, language: "en", emotion: "neutral" };
     await this.transcriptsAfter;

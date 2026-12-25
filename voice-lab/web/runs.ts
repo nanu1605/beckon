@@ -3,10 +3,6 @@ import { encodeWav, toSamples } from "../src/audio/pcm.ts";
 import { OUTPUT_FORMAT, type RunFile, type TurnRecord } from "../src/contract.ts";
 import type { SessionChoice } from "./session-form.ts";
 
-/** A name that sorts by date and is safe as a file name. */
-export const runId = (startedAt: Date, kind: string, candidate: string): string =>
-  `${startedAt.toISOString().slice(0, 19).replaceAll(/[-:]/g, "").replace("T", "-")}-${kind}-${candidate}`;
-
 export function runFile(
   about: Pick<RunFile, "id" | "kind" | "recordings">, startedAt: Date, endedAt: Date, choice: SessionChoice, model: string, records: TurnRecord[],
 ): RunFile {

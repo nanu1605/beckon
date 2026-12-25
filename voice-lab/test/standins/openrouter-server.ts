@@ -248,14 +248,17 @@ export const keyInfo = (left: number | null): Answer => (call) =>
 export const refused = (status: number, words: string, metadata?: object, headers: Record<string, string> = {}): Answer => (call) =>
   call.json(status, { error: { code: status, message: words, ...(metadata ? { metadata } : {}) } }, headers);
 
-/** With a low balance, the next request has to wait until the last ones are paid for. */
-export const unsettled = (seconds: number): Answer =>
-  refused(
-    402,
-    "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.",
-    { reason: "in_flight_budget_exhausted", limit_source: "openrouter_in_flight_budget", remedy_hint: "Retry after your in-flight requests settle (see the Retry-After header)." },
-    { "Retry-After": String(seconds) },
-  );
+/**
+ * With a low balance, the next request has to wait until the last ones are paid for. Recorded on 25
+ * December 2026, with $9.47 left. The two minutes are not true: the next request was accepted as soon
+ * as the one before it was complete.
+ */
+export const unsettled: Answer = refused(
+  402,
+  "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.",
+  { reason: "in_flight_budget_exhausted", limit_source: "openrouter_in_flight_budget", remedy_hint: "Retry after your in-flight requests settle (see the Retry-After header)." },
+  { "Retry-After": "120" },
+);
 
 /** A different answer each time, for a request that is made again. */
 export function inTurn(...answers: Answer[]): Answer {

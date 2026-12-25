@@ -9,6 +9,7 @@ import { createQwenProvider } from "./qwen.ts";
 export function createProvider(candidate: Candidate, env: Env): VoiceProvider {
   switch (candidate.id) {
     case "qwen-realtime":
+    case "qwen-direct":
       return createQwenProvider(candidate, env);
     case "gemini-live":
       return createGeminiProvider(candidate, env);

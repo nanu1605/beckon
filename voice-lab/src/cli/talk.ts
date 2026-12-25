@@ -6,6 +6,7 @@ import type { CandidateStatus, Character, ProviderError, RunFile, SetupReply, Tu
 import { toInr } from "../cost.ts";
 import { inr } from "../limits.ts";
 import { seconds } from "../report.ts";
+import { runId } from "../run-id.ts";
 import { Problem, type Lab } from "./lab.ts";
 
 export const TALK_OPTIONS = {
@@ -167,13 +168,14 @@ export const failedTurn = (test_id: string, error: ProviderError): TurnRecord =>
   verdict: null,
 });
 
-/** An empty result file. The name sorts by date, like those the page makes. */
+/** An empty result file. */
 export function newRun(choice: Choice, about: Pick<RunFile, "kind" | "script" | "recordings">, name: string = about.kind): RunFile {
-  const started_at = new Date().toISOString();
+  const startedAt = new Date();
+  const started_at = startedAt.toISOString();
   const { candidate, voice, character, turns, mode, silence_ms, from } = choice;
   return {
     version: 1,
-    id: `${started_at.slice(0, 19).replaceAll(/[-:]/g, "").replace("T", "-")}-${name}-${candidate.id}`,
+    id: runId(startedAt, name, candidate.id),
     ...about,
     candidate: candidate.id,
     model: candidate.model,

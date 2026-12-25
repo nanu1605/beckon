@@ -120,7 +120,7 @@ export async function createRelay(options: RelayOptions): Promise<Relay> {
   // -- /api -----------------------------------------------------------------------------------
 
   const setup = (): SetupReply => ({
-    candidates: context.candidates.map((candidate) => candidateStatus(candidate, env)),
+    candidates: context.candidates.map((candidate) => candidateStatus(candidate, env)).filter((c) => c.ready || !c.optional),
     commands: context.commands,
     prices: context.prices,
     defaults: { silence_ms: silenceMs, address: "sir" },

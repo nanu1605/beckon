@@ -10,24 +10,20 @@
  * The API is described at https://openrouter.ai/docs (read on 25 December 2026).
  */
 import { randomUUID } from "node:crypto";
-import { encodeWav, toBase64, toSamples } from "../audio/pcm.ts";
+import { toSamples } from "../audio/pcm.ts";
 import type { Env } from "../config.ts";
-import { INPUT_FORMAT, OUTPUT_FORMAT } from "../contract.ts";
+import { OUTPUT_FORMAT } from "../contract.ts";
 import type {
   Candidate, Character, ProviderUsage, ToolCall, ToolResult, VoiceProvider, VoiceSession, VoiceSessionEvents, VoiceSessionOptions,
 } from "../contract.ts";
-import { ChainError, explain, OpenRouter, refusal, UNSETTLED } from "./chain/openrouter.ts";
+import { secondsOf, unmeasured, writeDown, type Hear } from "./chain/hear.ts";
+import { ChainError, explain, OpenRouter, PATIENCE, PRIVATE, refusal, UNSETTLED, type Patience } from "./chain/openrouter.ts";
 import { readReply, type Call, type ChatUsage, type Thinking } from "./chain/reply.ts";
 import { cutSentences, forSpeech, hasWords } from "./chain/sentences.ts";
 import { soundReader } from "./chain/sound.ts";
 import { noUsage, SessionEmitter } from "./emitter.ts";
 
 /** `options` of this candidate in candidates.json. */
-interface Hear {
-  model: string;
-  only?: string[];
-  language?: string;
-}
 interface Options {
   hear: Hear;
   hear_choices: Hear[];
@@ -56,6 +52,8 @@ interface Sentence {
   /** Milliseconds of its sound that have been handed on. */
   ms: number;
   complete: boolean;
+  /** Settles when its request is over. It never fails. */
+  received: Promise<void>;
   /** Settles when all of its sound has been handed on. It never fails: a failure stops the turn. */
   out: Promise<void>;
 }
@@ -81,8 +79,6 @@ interface Turn {
   done: Promise<void>;
 }
 
-/** Only hosts that neither keep what they are sent nor train on it. */
-const PRIVATE = { data_collection: "deny", zdr: true };
 /** The shared prompt is for models that speak. This one writes, and another reads it out word for word. */
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal " +
@@ -107,7 +103,7 @@ export function createChainProvider(
   candidate: Candidate,
   env: Env,
   // Connecting may take 15 seconds, and the reason for a failure has to arrive within them.
-  limits: { connectMs: number; silentMs: number } = { connectMs: 14_000, silentMs: 20_000 },
+  limits: { connectMs: number; silentMs: number } & Patience = { connectMs: 14_000, silentMs: 20_000, ...PATIENCE },
 ): VoiceProvider {
   return {
     id: candidate.id,
@@ -117,7 +113,7 @@ export function createChainProvider(
           throw new ChainError("other", "turn_detection", "The backup chain cannot decide when you have finished, because its speech-to-text only takes finished recordings. Let the page decide that, not the voice model.");
         }
         const setup = readSetup(candidate, env, options.voice);
-        const api = new OpenRouter(env);
+        const api = new OpenRouter(env, limits);
         // There is no session to open. This proves the key, and leaves a connection open for the first turn.
         await api.checkKey(limits.connectMs);
         return new ChainSession(api, setup, options, limits.silentMs);
@@ -166,6 +162,8 @@ class ChainSession extends SessionEmitter implements VoiceSession {
   /** The last turn, also when it is over: its sound can still be playing. */
   #turn: Turn | null = null;
   #closed = false;
+  /** The balance is too low for two sentences at once, so each waits until the one before has arrived. */
+  #oneByOne = false;
   /** Learned from the provider's own count. */
   #lettersPerToken = LETTERS_PER_TOKEN;
 
@@ -337,24 +335,14 @@ class ChainSession extends SessionEmitter implements VoiceSession {
 
   async #hear(turn: Turn): Promise<string> {
     const recording = toSamples(Buffer.concat(turn.audio));
-    const seconds = recording.length / INPUT_FORMAT.sampleRate;
-    const { model, only, language } = this.#setup.hear;
+    const { hear } = this.#setup;
     let words = "";
     // Less than a tenth of a second is a key that was only tapped.
-    if (seconds >= 0.1) {
-      await this.#billed(turn, () => ({ ...noUsage(model), audio_seconds: seconds, estimated: true }), async () => {
-        const response = await this.#api.send("/audio/transcriptions", turn.stop.signal, {
-          model,
-          input_audio: { data: toBase64(encodeWav(recording, INPUT_FORMAT.sampleRate)), format: "wav" },
-          ...(language ? { language } : {}),
-          provider: { ...PRIVATE, ...(only ? { only } : {}) },
-        }, () => this.#held(turn));
-        const reply = (await response.json()) as { text?: string; usage?: { seconds?: number; cost?: number }; error?: { code?: number } };
-        if (reply.error) throw refusal(reply.error.code ?? 502, reply.error, model);
-        words = reply.text?.trim() ?? "";
-        const { seconds: counted, cost } = reply.usage ?? {};
-        if (counted === undefined && cost === undefined) return null;
-        return { ...noUsage(model), audio_seconds: counted ?? seconds, ...(cost === undefined ? {} : { reported_cost_usd: cost }) };
+    if (secondsOf(recording) >= 0.1) {
+      await this.#billed(turn, () => unmeasured(hear, recording), async () => {
+        const written = await writeDown(this.#api, hear, recording, turn.stop.signal, () => this.#held(turn));
+        ({ words } = written);
+        return written.usage;
       });
     }
     turn.audio = [];
@@ -391,7 +379,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
 
     const reply: Reply = { role: "assistant", content: null };
     await this.#billed(turn, estimate, async () => {
-      const response = await this.#api.send("/chat/completions", signal, request, () => this.#held(turn));
+      const response = await this.#api.send("/chat/completions", signal, request, { held: () => this.#held(turn) });
       this.#messages.push(reply);
       turn.replies.push(reply);
       let rest = "";
@@ -460,17 +448,20 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     const { sentences, rest } = cutSentences(text, done);
     for (const words of sentences.map(forSpeech).filter(hasWords)) {
       if (turn.over) return "";
-      const sentence: Sentence = { reply, text: words, ms: 0, complete: false, out: Promise.resolve() };
+      const sentence: Sentence = { reply, text: words, ms: 0, complete: false, received: Promise.resolve(), out: Promise.resolve() };
       // Two at a time: this one waits until the one before last is out.
-      sentence.out = this.#speak(turn, sentence, turn.sentences.at(-2)?.out, turn.sentences.at(-1)?.out);
+      sentence.out = this.#speak(turn, sentence, turn.sentences.at(-2)?.out, turn.sentences.at(-1));
       turn.sentences.push(sentence);
       this.emit("assistant-transcript", turn.sentences.map((s) => s.text).join(" "), false);
     }
     return rest;
   }
 
-  async #speak(turn: Turn, sentence: Sentence, beforeLast: Promise<void> | undefined, last: Promise<void> | undefined): Promise<void> {
+  async #speak(turn: Turn, sentence: Sentence, beforeLast: Promise<void> | undefined, before: Sentence | undefined): Promise<void> {
     const { signal } = turn.stop;
+    const last = before?.out;
+    const received = Promise.withResolvers<void>();
+    sentence.received = received.promise;
     const { model, voice, style, pricedByTokens } = this.#setup.speak;
     let bytes = 0;
     // OpenRouter reports no cost for speech, so it is worked out from the text and the sound.
@@ -487,6 +478,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
     };
     try {
       await beforeLast;
+      if (this.#oneByOne) await before?.received;
       await this.#billed(turn, estimate, async () => {
         const response = await this.#api.send("/audio/speech", signal, {
           model,
@@ -495,8 +487,11 @@ class ChainSession extends SessionEmitter implements VoiceSession {
           ...(style ? { instructions: style } : {}),
           response_format: "pcm",
           provider: PRIVATE,
+        }, {
           // A later sentence can wait while the one before it is heard.
-        }, last ? undefined : () => this.#held(turn));
+          held: before ? () => (this.#oneByOne = true) : () => this.#held(turn),
+          before: before?.received,
+        });
         const type = response.headers.get("content-type");
         if (type?.includes("json")) {
           const { error } = (await response.json()) as { error?: { code?: number } };
@@ -522,6 +517,7 @@ class ChainSession extends SessionEmitter implements VoiceSession {
           take(read(piece));
         }
         take(read(null));
+        received.resolve();
         if (bytes === 0) throw new ChainError("protocol", "no_sound", "The voice model sent no sound for a sentence. Try again, or choose another voice.");
         await last;
         sentence.complete = true;
@@ -531,6 +527,8 @@ class ChainSession extends SessionEmitter implements VoiceSession {
       // What was said before this sentence is still heard to its end.
       await last;
       turn.stop.abort(explain(error, signal));
+    } finally {
+      received.resolve();
     }
   }
 

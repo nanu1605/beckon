@@ -4,8 +4,8 @@
       "id": "qwen-realtime",
       "letter": "A",
       "name": "Qwen3.8 Omni Flash Realtime",
-      "model": "qwen3.8-omni-flash-realtime",
-      "needs": ["DASHSCOPE_API_KEY", "DASHSCOPE_WORKSPACE_ID"],
+      "model": "qwen/qwen3.8-omni-flash-realtime",
+      "needs": ["OPENROUTER_API_KEY"],
       "voices": [
         { "id": "Andre", "suits": "sterling", "note": "steady, natural male voice" },
         { "id": "Theo Calm", "suits": "sterling", "note": "calm and reassuring" },
@@ -20,8 +20,9 @@
       ],
       "default_voice": { "sterling": "Andre", "vesper": "Mione" },
       "options": {
-        "address": "wss://{workspace}.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime",
-        "transcription_model": "qwen3-asr-flash-realtime"
+        "route": "openrouter",
+        "address": "wss://openrouter.ai/api/alpha/realtime",
+        "hear": { "model": "microsoft/mai-transcribe-2.5" }
       }
     },
     {
@@ -80,6 +81,32 @@
           },
           "kokoro": { "model": "hexgrad/kokoro-82m" }
         }
+      }
+    },
+    {
+      "id": "qwen-direct",
+      "letter": "D",
+      "name": "Qwen3.8 Omni Flash Realtime, straight from Alibaba",
+      "model": "qwen3.8-omni-flash-realtime",
+      "needs": ["DASHSCOPE_API_KEY", "DASHSCOPE_WORKSPACE_ID"],
+      "optional": true,
+      "voices": [
+        { "id": "Andre", "suits": "sterling", "note": "steady, natural male voice" },
+        { "id": "Theo Calm", "suits": "sterling", "note": "calm and reassuring" },
+        { "id": "Li Cassian", "suits": "sterling", "note": "restrained, few words" },
+        { "id": "Zane", "suits": "sterling", "note": "magnetic and charming" },
+        { "id": "Raymond", "suits": "sterling", "note": "clear voice" },
+        { "id": "Mione", "suits": "vesper", "note": "mature British woman" },
+        { "id": "Katerina", "suits": "vesper", "note": "mature, commanding, resonant" },
+        { "id": "Maia", "suits": "vesper", "note": "thoughtful and gentle" },
+        { "id": "Serena", "suits": "vesper", "note": "gentle young woman" },
+        { "id": "Tina", "suits": "vesper", "note": "warm; the provider's default" }
+      ],
+      "default_voice": { "sterling": "Andre", "vesper": "Mione" },
+      "options": {
+        "route": "direct",
+        "address": "wss://{workspace}.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/realtime",
+        "transcription_model": "qwen3-asr-flash-realtime"
       }
     },
     {

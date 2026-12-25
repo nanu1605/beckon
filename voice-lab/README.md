@@ -299,7 +299,7 @@ sudo docker compose logs --tail 20
 
 ## Not needed now: an account at Alibaba
 
-If Alibaba ever accepts your account, the lab can reach its Qwen voice directly. Everything has to be in the region **Singapore**.
+If Alibaba ever accepts your account, the lab can reach its Qwen voice directly. It then appears in the lists as a second Qwen model, "straight from Alibaba". Everything has to be in the region **Singapore**.
 
 1. Set the cap first: open <https://modelstudio.console.alibabacloud.com/costing-balance/budget>, click **Set Budget**, enter the amount and switch on **Stop Service When Budget Reached**.
 2. Make a key at <https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key>. It is shown only once and goes into `DASHSCOPE_API_KEY`.

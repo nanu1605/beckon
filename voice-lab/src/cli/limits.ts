@@ -17,7 +17,7 @@ The other numbers are in limits.json and prices.json. Change them there and run 
 
 export async function limits(args: string[], io: Io): Promise<void> {
   const { values } = parseArgs({ args, options: { cost: { type: "string", multiple: true }, relay: { type: "string" } } });
-  const [file, prices, candidates] = [loadLimits(), loadPrices(), loadCandidates().filter((c) => c.id !== "mock")];
+  const [file, prices, candidates] = [loadLimits(), loadPrices(), loadCandidates().filter((c) => c.id !== "mock" && !c.optional)];
 
   let costs: VoiceCost[];
   if (values.cost) {

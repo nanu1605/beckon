@@ -4,8 +4,22 @@ import type { ErrorKind, ProviderError } from "../../contract.ts";
 
 /** OpenRouter's code for "the money for your last requests is still being settled". */
 export const UNSETTLED = "openrouter_in_flight_budget";
-/** Longer than this, waiting for it is worse than an error. */
-const SETTLE_LIMIT_MS = 10_000;
+/** Only hosts that neither keep what they are sent nor train on it. */
+export const PRIVATE = { data_collection: "deny", zdr: true };
+/** How to wait for that. */
+export interface Patience {
+  /** How long until the request is made again. */
+  againMs: number;
+  /** After this, waiting is worse than an error. */
+  limitMs: number;
+}
+export const PATIENCE: Patience = { againMs: 500, limitMs: 10_000 };
+interface Waiting {
+  /** Is told that the request has to wait. */
+  held?: (() => void) | undefined;
+  /** The request before this one. It settles when that one is complete. */
+  before?: Promise<void> | undefined;
+}
 
 /** A failure in plain words. It never holds the key, what was said, or the provider's own text. */
 export class ChainError extends Error implements ProviderError {
@@ -93,8 +107,10 @@ export function explain(error: unknown, signal?: AbortSignal): ChainError {
 export class OpenRouter {
   readonly #base: string;
   readonly #key: string;
+  readonly #patience: Patience;
 
-  constructor(env: Env) {
+  constructor(env: Env, patience: Patience = PATIENCE) {
+    this.#patience = patience;
     try {
       this.#key = need(env, "OPENROUTER_API_KEY");
     } catch (error) {
@@ -109,11 +125,11 @@ export class OpenRouter {
 
   /**
    * Returns only when OpenRouter has accepted the request. One refusal is not final: with a low
-   * balance the next request has to wait until the last ones are paid for. OpenRouter says how long,
-   * and `held` is told about it.
+   * balance the next request has to wait until the last ones are paid for. OpenRouter asks for two
+   * minutes, but was seen to accept the next request as soon as the one before was complete.
    */
-  async send(path: string, signal: AbortSignal, body?: { model: string; [field: string]: unknown }, held?: () => void): Promise<Response> {
-    for (let waited = 0; ; ) {
+  async send(path: string, signal: AbortSignal, body?: { model: string; [field: string]: unknown }, { held, before }: Waiting = {}): Promise<Response> {
+    for (let until = Infinity; ; ) {
       let response: Response;
       try {
         response = await fetch(this.#base + path, {
@@ -129,11 +145,15 @@ export class OpenRouter {
       const reply = (await response.json().catch(() => null)) as { error?: unknown } | null;
       const error = refusal(response.status, reply?.error, body?.model);
       error.unbilled = true;
-      const wait = Number(response.headers.get("retry-after")) * 1000;
-      if (error.code !== UNSETTLED || !(wait > 0) || waited + wait > SETTLE_LIMIT_MS) throw error;
+      if (error.code !== UNSETTLED || performance.now() > until) throw error;
       held?.();
-      await sleep(wait, undefined, { signal });
-      waited += wait;
+      if (before) {
+        await before;
+        before = undefined;
+      } else {
+        if (until === Infinity) until = performance.now() + this.#patience.limitMs;
+        await sleep(this.#patience.againMs, undefined, { signal });
+      }
     }
   }
 

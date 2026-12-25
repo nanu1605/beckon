@@ -16,7 +16,7 @@ import { soundReader } from "../src/providers/chain/sound.ts";
 import { toolDefinitions } from "../src/tools.ts";
 import {
   answered, chunk, heard, inTurn, KEY, keyInfo, refused, silent, speechFor, spoken, startOpenRouter, toolCalls, unsettled,
-  type Answer, type Message, type OpenRouterStandIn, type Script,
+  type Answer, type Exchange, type Message, type OpenRouterStandIn, type Script,
 } from "./standins/openrouter-server.ts";
 
 const candidate = loadCandidates().find((c) => c.id === "backup-chain")!;
@@ -64,10 +64,12 @@ const session = { instructions: "You are Sterling.", voice: "gemini:Charon", too
 
 /** Connects to a stand-in. Whatever a request did wrong fails the test at its end. */
 async function open(
-  t: TestContext, script: Script, more: { voice?: string; env?: Env; silentMs?: number; candidate?: Candidate } = {},
+  t: TestContext, script: Script, more: { voice?: string; env?: Env; silentMs?: number; settleMs?: number; candidate?: Candidate } = {},
 ): Promise<{ server: OpenRouterStandIn; voice: VoiceSession; log: Log }> {
   const server = await startOpenRouter(script);
-  const provider = createChainProvider(more.candidate ?? candidate, settings(server, more.env), { connectMs: 3000, silentMs: more.silentMs ?? 4000 });
+  const provider = createChainProvider(more.candidate ?? candidate, settings(server, more.env), {
+    connectMs: 3000, silentMs: more.silentMs ?? 4000, againMs: 10, limitMs: more.settleMs ?? 3000,
+  });
   const voice = await provider.connect({ ...session, voice: more.voice ?? session.voice });
   t.after(async () => {
     await voice.close();
@@ -369,7 +371,7 @@ test("connecting fails with a kind and a plain reason, and never shows the key",
     ["a wrong LAB_HEAR", "other", /from 1 to 4/, settings(fine, { LAB_HEAR: "9" })],
   ];
   for (const [what, kind, words, env, options] of cases) {
-    const provider = createChainProvider(candidate, env, { connectMs: kind === "timeout" ? 100 : 5000, silentMs: 1000 });
+    const provider = createChainProvider(candidate, env, { connectMs: kind === "timeout" ? 100 : 5000, silentMs: 1000, againMs: 10, limitMs: 100 });
     await assert.rejects(provider.connect({ ...session, ...options }), (error: Error & ProviderError) => {
       assert.deepEqual([error.kind, error.fatal], [kind, true], what);
       assert.match(error.message, words, what);
@@ -401,7 +403,6 @@ test("a refusal in mid-turn ends that turn with its kind, quotes nothing, and th
     // Not tried again, although it says when: the lab has to see every one of these.
     ["rate limit", { think: [refused(429, words, { error_type: "rate_limit_exceeded" }, { "Retry-After": "1" })] }, "rate_limit", "rate_limit_exceeded", false],
     ["no credit", { think: [refused(402, words, { limit_source: "openrouter_credits" })] }, "quota", "openrouter_credits", true],
-    ["requests that take too long to be paid for", { think: [unsettled(60)] }, "rate_limit", "openrouter_in_flight_budget", false],
     ["a spent cap comes as 403", { think: [refused(403, words, { limit_source: "openrouter_key_limit" })] }, "quota", "openrouter_key_limit", true],
     ["blocked words", { think: [refused(403, words, { error_type: "content_policy_violation" })] }, "refused", "content_policy_violation", false],
     ["no host that keeps nothing", { think: [refused(404, words)] }, "other", "404", false],
@@ -418,7 +419,11 @@ test("a refusal in mid-turn ends that turn with its kind, quotes nothing, and th
   ];
   for (const [what, script, kind, code, fatal] of cases) {
     await t.test(what, async (t) => {
-      const { voice, log } = await open(t, { hear: [...(script.hear ?? [heard("Hello")]), heard("Again")], think: [...(script.think ?? []), answered(["Yes."])], ...(script.speak ? { speak: script.speak } : {}) });
+      const { voice, log } = await open(t, {
+        hear: [...(script.hear ?? [heard("Hello")]), heard("Again")],
+        think: [...(script.think ?? []), answered(["Yes."])],
+        ...(script.speak ? { speak: script.speak } : {}),
+      });
       sayAndCommit(voice);
       await log.until("turn-end");
       const [[error]] = log.of("error") as [[ProviderError]];
@@ -435,11 +440,10 @@ test("a refusal in mid-turn ends that turn with its kind, quotes nothing, and th
 });
 
 test("a low balance only holds a turn up, and the turn is marked, because its delay says nothing about the models", async (t) => {
-  // OpenRouter gives whole seconds. A fraction keeps the test quick.
   const { server, voice, log } = await open(t, {
-    hear: [unsettled(0.05), heard("Hello")],
-    think: [unsettled(0.05), unsettled(0.05), answered(["Good morning, sir."])],
-    speak: { "Good morning, sir.": inTurn(unsettled(0.05), spoken()) },
+    hear: [unsettled, heard("Hello")],
+    think: [unsettled, unsettled, answered(["Good morning, sir."])],
+    speak: { "Good morning, sir.": inTurn(unsettled, spoken()) },
   });
   sayAndCommit(voice);
   await log.until("turn-end");
@@ -450,31 +454,52 @@ test("a low balance only holds a turn up, and the turn is marked, because its de
   assert.equal(log.of("usage").length, 3, "a request that is made again costs money once");
 });
 
-test("a later sentence that is held up is only late, and closing ends the wait", async (t) => {
+test("with a balance too low for two sentences at once, each follows as soon as the one before has arrived", async (t) => {
+  // As OpenRouter really does it: a second request is refused until the first is complete.
+  const alone = async (call: Exchange): Promise<void> => {
+    if (server.of("speak").some((c) => c !== call && c.running)) return void unsettled(call);
+    await spoken({ halfway: () => sleep(30) })(call);
+  };
+  const words = ["This one is first.", "This one is refused.", "This one waits.", "So does this."];
+  const more = ["The next reply knows it.", "Nothing is refused."];
   const { server, voice, log } = await open(t, {
-    think: [answered(["This one is first. This one is held up."]), answered(["This one never comes."])],
-    speak: {
-      // Silent until the other has been asked for again, so the refusal comes before any sound.
-      "This one is first.": async (call) => {
-        await server.arrived("speak", 3);
-        await spoken()(call);
-      },
-      "This one is held up.": inTurn(unsettled(0.05), spoken()),
-      "This one never comes.": unsettled(8),
-    },
+    think: [answered([words.join(" ")]), answered([more.join(" ")])],
+    speak: Object.fromEntries([...words, ...more].map((w) => [w, alone])),
   });
   voice.sendText("Hello");
   await log.until("turn-end");
-  assert.deepEqual(log.of("error"), []);
-  assert.deepEqual(log.sound(), joined(speechFor("This one is first."), speechFor("This one is held up.")));
+  assert.deepEqual(log.of("error"), [], "the user has heard the first one by then");
+  assert.deepEqual(log.sound(), joined(...words.map((w) => speechFor(w))));
+  assert.equal(server.of("speak").length, words.length + 1, "only one refusal: the others wait by themselves");
+  assert.equal(log.of("usage").length, words.length + 1, "a request that is made again costs money once");
 
   voice.sendText("Hello?");
+  await log.until("turn-end", 2);
+  assert.equal(server.of("speak").length, words.length + 1 + more.length);
+  assert.equal(server.mostSpeaking(), 2);
+});
+
+test("a turn is given up when the last requests are not paid for in time", async (t) => {
+  const { voice, log } = await open(t, { think: [unsettled, unsettled, answered(["Yes."])] }, { settleMs: 5 });
+  voice.sendText("Hello");
+  await log.until("turn-end");
+  assert.deepEqual(log.of("error").map(([e]) => [e.kind, e.code, e.fatal]), Array(2).fill(["rate_limit", "openrouter_in_flight_budget", false]));
+  assert.match(log.of("error")[1]![0].message, /Wait a few seconds, or add credit/);
+  assert.deepEqual(log.of("usage"), []);
+  voice.sendText("Hello?");
+  await log.until("turn-end", 2);
+  assert.deepEqual(finals(log), ["Yes."]);
+});
+
+test("closing ends the wait for money", async (t) => {
+  const { voice, log } = await open(t, { think: [answered(["This one never comes."])], speak: { "This one never comes.": unsettled } }, { settleMs: 60_000 });
+  voice.sendText("Hello");
   await log.until("error");
   voice.cancelReply(0);
-  assert.equal(log.of("turn-end").length, 2);
+  assert.equal(log.of("turn-end").length, 1);
   const from = performance.now();
   await voice.close();
-  assert.ok(performance.now() - from < 4000, "8 seconds were asked for, and nobody is waiting any more");
+  assert.ok(performance.now() - from < 2000);
 });
 
 test("a request that was turned down is not counted as a cost", async (t) => {
