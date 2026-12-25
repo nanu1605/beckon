@@ -1,0 +1,769 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "number": 1,
+      "id": "app.open",
+      "kind": "action",
+      "group": "apps",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Opens an app, optionally with a file or web address.",
+      "description": "Open an app on the user's PC, optionally with a file or web address. Use for 'open', 'launch', 'start', 'khol do'. Not for websites alone (use web_open) or files alone (use files_open).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "App name as the user said it, e.g. 'Chrome', 'VS Code'." },
+          "target": { "type": "string", "description": "Optional file reference or web address to open in the app." },
+          "new_window": { "type": "boolean", "description": "True to open another window if the app is already running." }
+        },
+        "required": ["name"]
+      }
+    },
+    {
+      "number": 2,
+      "id": "app.close",
+      "kind": "action",
+      "group": "apps",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Closes an app or the current window.",
+      "description": "Close an app or the window in use. Use for 'Chrome band karo'. It cannot close Beckon or stop parts of Windows, such as updates. Not for hiding a window (use app_minimise).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "App name, or 'this' for the window in use." },
+          "all_windows": { "type": "boolean", "description": "True to close every window of the app." }
+        },
+        "required": ["name"]
+      }
+    },
+    {
+      "number": 3,
+      "id": "app.switch",
+      "kind": "action",
+      "group": "apps",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Brings an app to the front.",
+      "description": "Bring an open app to the front, or go to the next or previous window. Use for 'Excel par jao'. Not for an app that is closed (use app_open).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "App name." },
+          "direction": { "type": "string", "enum": ["next", "previous"], "description": "Only if no app is named." }
+        }
+      }
+    },
+    {
+      "number": 4,
+      "id": "app.minimise",
+      "kind": "action",
+      "group": "apps",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Minimises, maximises or restores a window, or shows the desktop.",
+      "description": "Minimise, maximise or restore a window, or show the desktop. Use for 'window hatao', 'desktop dikhao'. Not for closing it (use app_close).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string", "description": "'this' for the window in use, an app name, or 'all'. 'all' with 'minimise' shows the desktop." },
+          "state": { "type": "string", "enum": ["minimise", "maximise", "restore"], "description": "'restore' is back to normal size." }
+        },
+        "required": ["target", "state"]
+      }
+    },
+    {
+      "number": 5,
+      "id": "system.volume",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Sets, raises, lowers or mutes the volume.",
+      "description": "Set, raise, lower or mute the volume. Give only one of level, change or mute. Use for 'awaaz band karo' (mute). Not for stopping music (use system_media).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "level": { "type": "integer", "minimum": 0, "maximum": 100, "description": "New volume in percent." },
+          "change": { "type": "integer", "minimum": -100, "maximum": 100, "description": "Percent to raise it by, negative to lower, e.g. -10 for 'thoda kam karo'." },
+          "mute": { "type": "boolean", "description": "True to mute, false to unmute." }
+        }
+      }
+    },
+    {
+      "number": 6,
+      "id": "system.media",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Plays, pauses, stops or skips what is already playing.",
+      "description": "Pause, resume, stop or skip what is playing. Use for 'gaana band karo', 'agla gaana chalao'. Not for starting something new (use web_search_play).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": { "type": "string", "enum": ["play", "pause", "next", "previous", "stop"], "description": "'play' carries on what was paused." }
+        },
+        "required": ["command"]
+      }
+    },
+    {
+      "number": 7,
+      "id": "system.brightness",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Sets or changes the screen brightness.",
+      "description": "Set or change the screen brightness. Give level or change, not both. Not for dark mode.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "level": { "type": "integer", "minimum": 0, "maximum": 100, "description": "New brightness in percent." },
+          "change": { "type": "integer", "minimum": -100, "maximum": 100, "description": "Percent to raise it by, negative to lower, e.g. 10 for 'thoda badhao'." }
+        }
+      }
+    },
+    {
+      "number": 8,
+      "id": "system.bluetooth",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Turns Bluetooth on or off.",
+      "description": "Turn Bluetooth on or off. It cannot connect a device or control WiFi.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "state": { "type": "string", "enum": ["on", "off"], "description": "On or off." }
+        },
+        "required": ["state"]
+      }
+    },
+    {
+      "number": 9,
+      "id": "system.lock",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Locks the PC.",
+      "description": "Lock the PC now. Not for later (use routines).",
+      "parameters": { "type": "object", "properties": {} }
+    },
+    {
+      "number": 10,
+      "id": "system.sleep",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Puts the PC to sleep.",
+      "description": "Put the PC to sleep now. Use for 'PC ko sula do'. Not for later (use routines).",
+      "parameters": { "type": "object", "properties": {} }
+    },
+    {
+      "number": 11,
+      "id": "system.power",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "risky",
+      "summary": "Shuts down or restarts the PC.",
+      "description": "Shut down or restart the PC now. Needs the user's approval, which the app asks for. Use for 'PC band karo'. It cannot be scheduled.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": { "type": "string", "enum": ["shutdown", "restart"], "description": "Shut down, or restart." }
+        },
+        "required": ["mode"]
+      }
+    },
+    {
+      "number": 12,
+      "id": "system.screenshot",
+      "kind": "action",
+      "group": "system",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Takes a screenshot and saves it on the PC.",
+      "description": "Take a screenshot and save it on the PC. Not for questions about the screen (use screen_explain).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "area": { "type": "string", "enum": ["screen", "window", "all_screens"], "description": "Use 'screen' if the user does not say." }
+        },
+        "required": ["area"]
+      }
+    },
+    {
+      "number": 13,
+      "id": "files.find",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Finds files or folders.",
+      "description": "Find files or folders on the PC by name, type, date or place, not by the text inside. Call it first whenever another tool needs a file reference. Not for the web (use web_search_play).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none." },
+          "kind": { "type": "string", "enum": ["document", "spreadsheet", "pdf", "image", "video", "audio", "folder", "any"], "description": "What to look for." },
+          "when": { "type": "string", "description": "When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'." },
+          "where": { "type": "string", "description": "'downloads', 'desktop', 'documents', 'pictures', or another folder by name or reference. Leave out to search everywhere." },
+          "sort": { "type": "string", "enum": ["newest", "oldest", "largest", "name"], "description": "Leave out for the best match first." },
+          "limit": { "type": "integer", "minimum": 1, "description": "Default 5. Give more when the user means all of them." }
+        }
+      }
+    },
+    {
+      "number": 14,
+      "id": "files.open",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "tier_note": "Dangerous when the file is a program or script (.exe, .msi, .bat, .cmd, .ps1, .vbs, .js, .jar, .scr, .com, .reg, a .lnk that points to one of these, and similar): approval every time, never \"Always allow\", never inside a task.",
+      "summary": "Opens a file or folder, or shows it in File Explorer.",
+      "description": "Open a file or folder, or show it in File Explorer. Also for a program or setup file ('setup file chalao'): the app asks for approval every time, and a task may never open one. It cannot install drivers. Not for saying what a file contains (use files_read).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": { "type": "string", "description": "Reference from files_find." },
+          "path": { "type": "string", "description": "Full path, or a folder such as 'downloads', only if there is no ref." },
+          "reveal": { "type": "boolean", "description": "True to show it in File Explorer instead." }
+        }
+      }
+    },
+    {
+      "number": 15,
+      "id": "files.new_folder",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Creates a folder.",
+      "description": "Make a new folder. Not for sorting many files (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "parent": { "type": "string", "description": "Folder to make it in, e.g. 'desktop'." },
+          "name": { "type": "string", "description": "Name of the new folder." }
+        },
+        "required": ["parent", "name"]
+      }
+    },
+    {
+      "number": 16,
+      "id": "files.move_rename",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "risky",
+      "summary": "Moves or renames files and folders.",
+      "description": "Move or rename files or folders on the user's PC. Needs the user's approval, which the app asks for. Use references returned by files_find, all in one call. It cannot copy.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Everything to move or rename.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": { "type": "string", "description": "A file reference from files_find." },
+                "to": { "type": "string", "description": "Destination folder or new name." }
+              },
+              "required": ["from", "to"]
+            }
+          }
+        },
+        "required": ["items"]
+      }
+    },
+    {
+      "number": 17,
+      "id": "files.delete",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "risky",
+      "summary": "Sends files to the Recycle Bin.",
+      "description": "Send files or folders to the Recycle Bin. Needs the user's approval, which the app asks for. Use references returned by files_find, all in one call. Use for 'files hata do'. It cannot delete permanently.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "description": "File references from files_find, at most 200.", "items": { "type": "string" } }
+        },
+        "required": ["items"]
+      }
+    },
+    {
+      "number": 18,
+      "id": "files.read",
+      "kind": "action",
+      "group": "files",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Reads the text of a document so the assistant can answer, summarise or use it.",
+      "description": "Read the text of a document so you can answer, summarise or use it. Use for 'PDF ka summary batao'. It reads at most 50 pages, and no scans or pictures. Not for showing it (use files_open) or making a file or email from it (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": { "type": "string", "description": "Reference from files_find." },
+          "path": { "type": "string", "description": "Full path, only if there is no ref." }
+        }
+      }
+    },
+    {
+      "number": 19,
+      "id": "create.spreadsheet",
+      "kind": "action",
+      "group": "create",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Makes an Excel file.",
+      "description": "Make an Excel file from data the user gives or you already have. Not for data that must first be gathered from files or the web (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Title of the file." },
+          "sheets": {
+            "type": "array",
+            "description": "One or more sheets.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "description": "Sheet name." },
+                "columns": { "type": "array", "description": "Column headings, shown in row 1.", "items": { "type": "string" } },
+                "rows": {
+                  "type": "array",
+                  "description": "Rows from row 2 down, cells in column order. Numbers as plain digits like 1250.50, dates like 2026-12-25.",
+                  "items": { "type": "array", "items": { "type": "string" } }
+                },
+                "formulas": {
+                  "type": "array",
+                  "description": "Cells worked out by a formula.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "cell": { "type": "string", "description": "E.g. 'D2'." },
+                      "formula": { "type": "string", "description": "E.g. '=B2*C2'." }
+                    },
+                    "required": ["cell", "formula"]
+                  }
+                },
+                "number_formats": { "type": "array", "description": "Excel format of each column, in order, e.g. '#,##0.00', or '' for text.", "items": { "type": "string" } },
+                "totals_row": { "type": "array", "description": "Headings of the columns to add up in a last row, e.g. 'Amount'.", "items": { "type": "string" } },
+                "frozen_header": { "type": "boolean", "description": "True to keep the headings in view when scrolling." }
+              },
+              "required": ["name", "columns", "rows"]
+            }
+          },
+          "save_to": { "type": "string", "description": "Folder to save in. Leave out for Documents\\Beckon." },
+          "open_after": { "type": "boolean", "description": "True to open it when it is ready." }
+        },
+        "required": ["title", "sheets"]
+      }
+    },
+    {
+      "number": 20,
+      "id": "create.document",
+      "kind": "action",
+      "group": "create",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Makes a Word or PDF document.",
+      "description": "Make a Word or PDF document. Use for 'letter likho'. Not for content that must first be gathered from files or the web (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "format": { "type": "string", "enum": ["docx", "pdf"], "description": "'docx' is Word. Use it unless the user asks for PDF." },
+          "title": { "type": "string", "description": "Title of the document." },
+          "blocks": {
+            "type": "array",
+            "description": "The content, in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["heading", "paragraph", "bullet_list", "numbered_list", "table", "page_break", "sources"], "description": "What this block is." },
+                "text": { "type": "string", "description": "For a heading or paragraph." },
+                "items": { "type": "array", "description": "For a list or sources, one entry each. Give a source as its name and link.", "items": { "type": "string" } },
+                "rows": { "type": "array", "description": "For a table, rows of cells with the headings first.", "items": { "type": "array", "items": { "type": "string" } } }
+              },
+              "required": ["kind"]
+            }
+          },
+          "save_to": { "type": "string", "description": "Folder to save in. Leave out for Documents\\Beckon." },
+          "open_after": { "type": "boolean", "description": "True to open it when it is ready." }
+        },
+        "required": ["format", "title", "blocks"]
+      }
+    },
+    {
+      "number": 21,
+      "id": "create.note",
+      "kind": "action",
+      "group": "create",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Saves a quick note, or adds to an existing one.",
+      "description": "Save a quick note, or add to one. Use for 'note likh lo', 'write this down', even with a date in it. Not for alerts (use reminders).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Short title for a new note. Make one up if the user gives none." },
+          "text": { "type": "string", "description": "What to write down." },
+          "append_to": { "type": "string", "description": "Title of an existing note to add to." }
+        },
+        "required": ["text"]
+      }
+    },
+    {
+      "number": 22,
+      "id": "create.email_draft",
+      "kind": "action",
+      "group": "create",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Opens a ready-written email in the user's mail app. It never sends.",
+      "description": "Open a ready-written email in the user's mail app. Use for 'mail bhejo'. It never sends, not even an open draft: ask the user to check it and press Send. Not for typing into an open email (use type_text), nor if files must be read first (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "array", "description": "Email addresses. If you do not know one, give the person's name. Never guess an address.", "items": { "type": "string" } },
+          "cc": { "type": "array", "description": "People to copy in, given the same way.", "items": { "type": "string" } },
+          "subject": { "type": "string", "description": "Subject line." },
+          "body": { "type": "string", "description": "The full email, as plain text." },
+          "attachments": { "type": "array", "description": "File references from files_find.", "items": { "type": "string" } }
+        },
+        "required": ["subject", "body"]
+      }
+    },
+    {
+      "number": 23,
+      "id": "web.open",
+      "kind": "action",
+      "group": "web",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Opens a website.",
+      "description": "Open a website in the default browser. Use for 'YouTube khol do', 'Gmail kholo'. Not for apps such as Spotify or WhatsApp (use app_open), or to search or play something (use web_search_play).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "description": "Full web address, starting with https:// or http://." },
+          "site": { "type": "string", "description": "Site name, only if there is no url." }
+        }
+      }
+    },
+    {
+      "number": 24,
+      "id": "web.search_play",
+      "kind": "action",
+      "group": "web",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Searches the web, YouTube and other places, or plays something.",
+      "description": "Open search results, or play a song or video. Use for 'Google par search karo', 'gaane chalao'. Say it is playing only if the result says so. Not for looking up a current fact (use web_live_answer).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "description": "What to search for or play." },
+          "where": { "type": "string", "enum": ["web", "youtube", "youtube_music", "spotify", "maps", "images"], "description": "If the user does not say, use 'web' to search and 'youtube' to play." },
+          "play": { "type": "boolean", "description": "True to start playing it, false to only show results." }
+        },
+        "required": ["query", "where", "play"]
+      }
+    },
+    {
+      "number": 25,
+      "id": "web.live_answer",
+      "kind": "action",
+      "group": "web",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Answers a question that needs current information.",
+      "description": "Answer a question that needs current information, such as weather, news, prices or scores. Not for a written report (use start_task).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string", "description": "The full question, with the city or date where it matters." }
+        },
+        "required": ["question"]
+      }
+    },
+    {
+      "number": 26,
+      "id": "web.research_report",
+      "kind": "action",
+      "group": "web",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Researches a topic and writes a report with sources.",
+      "description": "Research a topic on the web and write a report with sources. Only inside a running task. In conversation, call start_task instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "topic": { "type": "string", "description": "What to research, with any limits the user gave, such as a budget." },
+          "depth": { "type": "string", "enum": ["quick", "full"], "description": "'quick' is about 5 sources, 'full' up to 12. Use 'quick' unless the user wants depth." },
+          "format": { "type": "string", "enum": ["docx", "pdf"], "description": "'docx' is Word. Use it unless the user asks for PDF." }
+        },
+        "required": ["topic", "depth", "format"]
+      }
+    },
+    {
+      "number": 27,
+      "id": "screen.explain",
+      "kind": "action",
+      "group": "screen",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Looks at the screen and answers a question about it.",
+      "description": "Look at the user's screen and answer a question about it. Only when the user asks in this turn, never on a schedule. Use for 'is error ka matlab batao'. Not for a whole document (use files_read).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "question": { "type": "string", "description": "What the user wants to know, in their words." },
+          "area": { "type": "string", "enum": ["active_window", "screen"], "description": "Use 'screen' unless the user means one window." }
+        },
+        "required": ["area"]
+      }
+    },
+    {
+      "number": 28,
+      "id": "clipboard",
+      "kind": "action",
+      "group": "screen",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Reads the copied text, or puts text on the clipboard.",
+      "description": "Read the text the user copied, or copy text for them. Text only, not files. Read only when the user asks. Not for typing or pasting into an app (use type_text).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["read", "write"], "description": "Read what was copied, or write new text." },
+          "text": { "type": "string", "description": "The text to copy, for 'write', up to 20,000 characters." }
+        },
+        "required": ["op"]
+      }
+    },
+    {
+      "number": 29,
+      "id": "type_text",
+      "kind": "action",
+      "group": "screen",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Types what the user says into the app they are using.",
+      "description": "Type text into the app the user is using. Use for 'yahan likho'. After 'type what I say', type everything they say until 'stop typing'. Not for a note (use create_note).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string", "description": "Exactly what to type, up to 5,000 characters per call." },
+          "press_enter": { "type": "boolean", "description": "True only if the user says to press Enter." }
+        },
+        "required": ["text"]
+      }
+    },
+    {
+      "number": 30,
+      "id": "reminders",
+      "kind": "action",
+      "group": "personal",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Sets, lists, cancels and snoozes reminders and timers.",
+      "description": "Create, list, cancel or snooze reminders and timers. Use for 'yaad dilana'. A reminder needs text and when, a timer needs duration: ask for what is missing. Not for facts to keep, 'yaad rakhna' (use memory).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["create", "list", "cancel", "snooze"], "description": "What to do." },
+          "text": { "type": "string", "description": "What to remind about, or which reminder or timer to cancel or snooze." },
+          "when": { "type": "string", "description": "Local date and time it is due, like 2026-12-25T16:00. If it repeats, the first time." },
+          "repeat": { "type": "string", "enum": ["daily", "weekdays", "weekly", "monthly", "yearly"], "description": "Leave out if it happens once." },
+          "duration": { "type": "integer", "minimum": 1, "description": "Seconds for a timer or snooze, e.g. 600 for ten minutes." }
+        },
+        "required": ["op"]
+      }
+    },
+    {
+      "number": 31,
+      "id": "memory",
+      "kind": "action",
+      "group": "personal",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Remembers, recalls and forgets facts about the user.",
+      "description": "Remember, recall, forget or list facts about the user. Use for 'yaad rakhna', even if the fact has a date. Save only when the user asks or agrees, and never passwords, PINs, card numbers or ID numbers. Not for alerts, 'yaad dilana' (use reminders).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["remember", "recall", "forget", "list"], "description": "What to do." },
+          "text": { "type": "string", "description": "The fact in one short sentence, with any date in full, or what to recall or forget." }
+        },
+        "required": ["op"]
+      }
+    },
+    {
+      "number": 32,
+      "id": "routines",
+      "kind": "action",
+      "group": "personal",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Creates, runs, lists, changes and deletes named sets of actions.",
+      "description": "Create, run, list, update or delete routines: named sets of actions that run by phrase or at a set time. Use for 'start my work day', 'lock the PC in ten minutes'. Not for alerts, even daily ones (use reminders).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["create", "run", "list", "update", "delete"], "description": "'update' changes only what you give." },
+          "name": { "type": "string", "description": "Name of the routine, or the phrase the user said to run it." },
+          "phrases": { "type": "array", "description": "What the user can say to run it.", "items": { "type": "string" } },
+          "schedule": { "type": "string", "description": "When it runs by itself: 'daily 09:00', 'weekdays 09:00', 'mon,thu 18:30', or once, like 2026-12-25T16:00. Not for actions that need approval." },
+          "steps": {
+            "type": "array",
+            "description": "The actions, in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": { "type": "string", "description": "Tool name, e.g. 'app_open'." },
+                "parameters": { "type": "string", "description": "Its parameters as JSON text, e.g. '{\"name\": \"Outlook\"}'." }
+              },
+              "required": ["action"]
+            }
+          }
+        },
+        "required": ["op"]
+      }
+    },
+    {
+      "number": 33,
+      "id": "pc.status",
+      "kind": "action",
+      "group": "pc",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Reports the state of the PC.",
+      "description": "Report the PC's battery, free disk space, memory, processor, graphics card, network, temperature and uptime. Not for why it is slow or which apps use the most (use pc_slow).",
+      "parameters": { "type": "object", "properties": {} }
+    },
+    {
+      "number": 34,
+      "id": "pc.slow",
+      "kind": "action",
+      "group": "pc",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Explains what is slowing the PC.",
+      "description": "Find what is slowing the PC, and which apps use the most processor, memory or disk. It only looks: ask the user before closing an app.",
+      "parameters": { "type": "object", "properties": {} }
+    },
+    {
+      "number": 35,
+      "id": "phone.send_screenshot",
+      "kind": "action",
+      "group": "phone",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Takes a screenshot and sends it to the user's phone.",
+      "description": "Take a screenshot of the PC and send it to the user's phone. Use for 'screenshot bhejo'. Not for saving it on the PC (use system_screenshot).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "area": { "type": "string", "enum": ["screen", "window", "all_screens"], "description": "Use 'screen' if the user does not say." }
+        },
+        "required": ["area"]
+      }
+    },
+    {
+      "number": 36,
+      "id": "phone.send_file",
+      "kind": "action",
+      "group": "phone",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Sends a file to the user's phone.",
+      "description": "Send a file of up to 100 MB from the PC to the user's own phone. Not for other people (use create_email_draft).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": { "type": "string", "description": "Reference from files_find." },
+          "path": { "type": "string", "description": "Full path, only if there is no ref." }
+        }
+      }
+    },
+    {
+      "number": 0,
+      "id": "start_task",
+      "kind": "helper",
+      "group": "helper",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Hands a complex request to the planner.",
+      "description": "Hand over a request that needs several steps with reading, writing or research in between, more than four actions, or work on many files one by one. Use for 'research karke report banao', 'Downloads sort karo'. Do not use for one or two simple actions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "goal": { "type": "string", "description": "The whole request in the user's own words." },
+          "estimated_steps": { "type": "integer", "description": "How many steps you expect." },
+          "documents_to_read": { "type": "integer", "description": "How many documents must be read." },
+          "needs_writing": { "type": "boolean", "description": "True if a file or email must be written." },
+          "needs_web_research": { "type": "boolean", "description": "True if facts must be found on the web." }
+        },
+        "required": ["goal"]
+      }
+    },
+    {
+      "number": 0,
+      "id": "task.control",
+      "kind": "helper",
+      "group": "helper",
+      "runs_on": "server",
+      "tier": "everyday",
+      "summary": "Pauses, resumes or stops the running task, or reports its progress.",
+      "description": "Pause, resume or stop the running task, or say how far it has got. Not for music (use system_media).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["pause", "resume", "stop", "progress"], "description": "'progress' says how far it has got." }
+        },
+        "required": ["op"]
+      }
+    },
+    {
+      "number": 0,
+      "id": "undo_last",
+      "kind": "helper",
+      "group": "helper",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Undoes the most recent file move, rename or delete.",
+      "description": "Undo the last file move, rename or delete. Use for 'wapas kar do'. It cannot undo anything else.",
+      "parameters": { "type": "object", "properties": {} }
+    },
+    {
+      "number": 0,
+      "id": "beckon.control",
+      "kind": "helper",
+      "group": "helper",
+      "runs_on": "pc",
+      "tier": "everyday",
+      "summary": "Controls Beckon itself: its window and pages, character, quiet mode, game mode and microphone.",
+      "description": "Control Beckon itself: open its window or a page, switch character, quiet mode, game mode, mute the microphone. Use for 'settings kholo'. Not for Windows settings (use app_open) or the PC's sound (use system_volume).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "op": { "type": "string", "enum": ["open", "switch_character", "quiet_mode", "game_mode", "mute_microphone"], "description": "What to do." },
+          "page": { "type": "string", "enum": ["talk", "activity", "memory", "routines", "reminders", "research", "settings"], "description": "Page to open. Leave out for the main window." },
+          "character": { "type": "string", "enum": ["sterling", "vesper"], "description": "Who to switch to." },
+          "state": { "type": "string", "enum": ["on", "off"], "description": "For quiet_mode and game_mode." }
+        },
+        "required": ["op"]
+      }
+    }
+  ]
+}
