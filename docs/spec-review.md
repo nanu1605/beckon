@@ -14,8 +14,8 @@ Numbers in brackets are sections of the spec. Nothing has been built yet.
 |---|---|
 | GitHub account | For the private `beckon` repository. |
 | Access to the Mumbai server | The spec asks for this only in Phase 1 (20), but the voice test relays sound through that server (6.2). I would first only look at what is running there and report back (12.12). No web address is needed for the test. |
-| Alibaba Cloud account, Singapore | Open this one first. Alibaba lists India as a country it accepts, but I found no page confirming that Indian accounts can use Model Studio, and its pages disagree on whether an identity check is needed. Two things are needed from it: an API key and the **workspace ID**, because this model answers only at an address that contains it. |
-| OpenRouter account | With a spending cap. |
+| ~~Alibaba Cloud account~~ | Not needed any more. Alibaba refuses Indian accounts, so the Qwen voice is tested through OpenRouter ([decision 0003](decisions/0003-qwen-through-openrouter.md)). |
+| OpenRouter account | With a spending cap. It now carries two of the three candidates. |
 | Google AI Studio account | With billing switched on. The free level allows only about 20 requests a day. |
 | About an hour | To record the roughly 100 test commands, with 20 of them repeated over background noise. |
 
