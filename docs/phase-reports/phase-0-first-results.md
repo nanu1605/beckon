@@ -1,52 +1,73 @@
-# Phase 0: first results from real conversations
+# Phase 0: results so far
 
 **Date:** 25 December 2026
-**This is not the gate report.** It keeps what has been measured so far. The report for Gate 0 (`phase-0.md`) follows when Gemini Live has been tested in full and the times have been taken from the owner's PC.
+**This is not the gate report.** It keeps what has been measured from a computer in a data centre. Still missing for Gate 0: the owner's ratings of the voices, the times from the owner's PC through Mumbai, the 30-minute endurance tests, and the owner's decisions.
 
-**How it was measured.** The owner's recordings were played to the real services from a computer in a data centre: 99 sentences from a quiet room and 19 with music in the background. The commands, the instructions and the 40 actions were the same for all three models. Times from the owner's PC through Mumbai will be different.
+## In short
+
+- **The backup chain (C) is the one to choose.** It is the only one that meets both targets for the right action, it is as reliable in a long conversation as alone, and it costs about a tenth of Qwen and a thirtieth of Gemini.
+- **Its weak point is speed.** It acts 1.4 seconds after the last word (target 1.2) and speaks after 1.6 seconds (target 1.0). From India it will be somewhat slower.
+- **Gemini Live (B) is the fastest and the most natural, but far too expensive.** Ten voice minutes a day would cost more than Premium brings in.
+- **Qwen (A) is out.** From the second command of a conversation on, it often says that something is done and does nothing.
 
 ## Results
 
-| | A: Qwen, through OpenRouter | B: Gemini Live 1 | C: Backup chain | Target |
-|---|---|---|---|---|
-| Right action, each command alone, quiet room | 91 of 99 | 5 of 6 (see below) | 89 of 99 | 90% |
-| Right action, with music | 17 of 19 | not measured | 19 of 19 | none |
-| Right action, ten commands in one conversation | **53 of 87** | 18 of 20, typed | **80 of 87** | 90% |
-| An action was needed, and nothing was done | 32 of 68 | 0 of 14, typed | 2 of 68 | none |
-| Small talk that started an action | 0 | 0 | 0 | at most 2% |
-| First action, from the last word (median) | 1.7 to 1.9 s | 0.7 s | 1.9 s | 1.2 s |
-| First sound when nothing had to be done (median) | 2.0 s | 0.6 s, one turn | 2.5 s | 1.0 s |
-| Opening a conversation (median) | 3.1 s | 0.3 s | no connection needed | none |
-| Hindi and Hinglish commands answered in Hindi or Hinglish | 28 of 116 | 6 of 18 | 62 of 77 | the owner's rating |
-| A voice minute, ten short commands | ₹2.80 | about ₹6.50 to ₹9.70 | see below | the plans assume ₹0.65 |
-| A voice minute, 5-minute chat | ₹1.34 | not measured | see below | |
-| A voice minute, 20-minute session | ₹2.94 | not measured | see below | |
+The owner's recordings were played to the real services: 99 sentences from a quiet room and 19 with music. All three models got the same instructions and the same 40 actions.
 
-- **B** could only be tested a little. Its key belongs to a Google project without billing, which allows 20 requests a day, and on that level Google may use what it is sent. After six of the owner's recordings no more were sent. The longer conversations were typed, with sentences that hold nothing personal.
-- **C**: its three cost sessions are still running. Single commands came to about ₹1.60 a voice minute.
+| | A: Qwen | B: Gemini Live 1 | C: Backup chain, improved | Target |
+|---|---|---|---|---|
+| Right action, five most used kinds | 33 of 35 | 30 of 35 | **34 of 35** | 95% |
+| Right action, all commands in a quiet room | 91 of 99 | 87 of 99 | **92 of 99** | 90% |
+| Right action, with music | 18 of 19 | 19 of 19 | 19 of 19 | none |
+| Right action, ten commands in one conversation | **53 of 87** | 79 of 87 | **81 of 87** | 90% |
+| There, an action was needed and nothing was done | 32 of 68 | 2 of 68 | 2 of 68 | none |
+| Small talk that started an action | 0 of 11 | 1 of 11 | 0 of 11 | at most 2% |
+| First action, from the last word, quiet room: median / 95% | 1.8 / 2.6 s | **0.7 / 1.8 s** | 1.4 / 2.3 s | 1.2 s |
+| First sound when nothing had to be done, quiet room: median / 95% | 2.0 / 2.6 s | **0.8 / 0.9 s** | 1.6 / 2.3 s | 1.0 / 1.8 s |
+| Stops when it is interrupted | 0.31 s | the lab silences it at once; when Gemini itself stops is not reported | at once | 0.3 s |
+| Opening a conversation | 3.1 s | 0.3 s | no connection needed | none |
+| A voice minute, ten short commands | ₹2.80 | ₹9.25 | **₹0.30** | the plans assume ₹0.65 |
+| A voice minute, 5-minute chat | ₹1.34 | ₹5.28 | **₹0.19** | |
+| A voice minute, 20-minute session | ₹2.94 | ₹8.36 | still being measured | |
+
 - The same model gives different answers from run to run. A difference of two or three commands means nothing.
+- 23 of the answers can only be judged by a person. They count as right until then.
+- With music, C needs 1.9 seconds for the first action. See "What was improved in C".
+- The ten commands in one conversation were measured with C as it was before the improvements. They change its speed and its voice, not how it decides.
+- Six of the owner's recordings went to Google while the key was still on the free level, where Google may use what it is sent. All others were sent after billing was on.
+
+## What was improved in C
+
+| | Before | After |
+|---|---|---|
+| First action, from the last word | 1.9 s | 1.4 s |
+| First sound when nothing had to be done | 2.5 s | 1.6 s |
+| A voice minute, ten short commands | ₹1.41 | ₹0.30 |
+| A voice minute, 5-minute chat | ₹1.50 | ₹0.19 |
+
+- **It starts to write down the words in the pause before the turn ends.** The lab notices the pause by loudness alone, which does not work over music. The app will have real speech detection.
+- **It speaks with Kokoro.** With Google's voice, speaking was nine tenths of the whole cost. Kokoro is also the quickest to start.
+
+| Speaking voice | First sound | A minute of speech | English and Hinglish |
+|---|---|---|---|
+| Google, Gemini 3.8 Flash-Lite | 0.7 s | ₹1.67 (from 1 January 2027) | one voice for both |
+| Kokoro, a pair | 0.3 to 0.6 s | ₹0.06 | British for English, another voice for Hindi and Hinglish |
+| Qwen Audio 3.1 Flash | 1.1 to 1.9 s | ₹0.14 | one voice for both. The host does not promise to keep nothing |
 
 ## What stands out
 
-**Qwen says that it did something, and did nothing.** The first command of a conversation goes well: 9 of 9. From the second one on it often only claims success. "I've set a reminder for you to call the bank at 4 PM" came without a reminder, and once it made up the weather. These repairs were tried on the same conversations:
+**Qwen says that it did something, and did nothing.** "I've set a reminder for you to call the bank at 4 PM" came without a reminder. With 16 actions instead of 40 and a clearer rule it got 34 of 38 everyday commands right, against 17 before. In four of them it still claimed something it had not done. The other two got 37 of the same 38, with nothing claimed.
 
-| Repair | Right |
-|---|---|
-| As it is | 53 of 87 |
-| A rule at the end of the instructions to act on every request | 58 of 87 |
-| The same reminder attached to every single reply | 16 of 20 (13 of 20 without) |
-| Its own spoken sentences deleted after every turn | 23 of 40 |
+**A clearer rule helps C as well.** Most of its mistakes are guesses about the PC: "nothing is playing", "Windows doesn't allow it". With the rule "You cannot see the PC, so call the tool and let the PC answer", its commands went from 75 to 82 of 87. The instructions are to be tuned in Phase 2, so this is a suggestion for then. The results above were measured without it.
 
-The specification tests each command in a conversation of its own (6.4), which cannot show this. The lab now has a test for it: `batch --together 10`.
+**Hindi and Hinglish.** C answers four of five Hindi and Hinglish commands in the same language. Qwen answers most of them in English.
 
-**Qwen answers Hinglish in English.** A rule at the end of the instructions raised its Hinglish answers to Hinglish commands from 5 of 32 to 19 of 41.
+**Gemini's cost is reading.** For every answer it reads the instructions and all 40 actions again. A shorter list would lower the cost by about a quarter, not by the factor of ten that would be needed.
 
-**No model comes near the cost the plans assume.** Every answer makes the model read all instructions and all 40 actions again, 8,000 to 9,000 tokens. With Gemini that is almost the whole cost.
+## What this means for the plans
 
-**OpenRouter's realtime service** worked through about 330 conversations with one lost line. It allows 20 new conversations a minute for the whole product, and opening one takes three seconds.
+The profit rule leaves ₹219 a month for a Standard customer who uses everything. Typed messages, complex tasks, live answers and the server take ₹230 of it before a single voice minute, at 50 typed messages a day. The assumptions are in `voice-lab/limits.json`. So the limits have to change with any voice model. With C at about ₹0.30, ten voice minutes a day cost ₹95 a month. With Qwen they would cost about ₹930, and with Gemini at least ₹1,580.
 
-**The recordings.** Two sentences hold only music and are still missing ("Open Chrome." in the quiet room, "Chrome khol do." with noise). "What's on my screen?" from the quiet room sounds like "What's an ice cream?" to every speech recogniser and should be recorded again.
+## Recordings to repeat
 
-## Corrections to the test set after these runs
-
-Three expected answers were too strict and now accept what the user would have been content with: "I'll" for "I will" in a dictated sentence, and a first date in the past for two reminders that repeat. Four commands now allow a look at the files before the work is handed over. None of this changes the picture above.
+Three sentences: "Open Chrome." in the quiet room and "Chrome khol do." with noise hold only music, and "What's on my screen?" from the quiet room sounds like "What's an ice cream?" to every speech recogniser.
