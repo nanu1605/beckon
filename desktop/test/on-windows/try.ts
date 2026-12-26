@@ -10,9 +10,11 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createServer as createSecureServer } from "node:tls";
 
 /** Playwright is installed on the machine and not a package of this project, so its types are not known here. */
 type Page = any;
@@ -64,8 +66,8 @@ const until = async <T>(what: string, look: () => Promise<T | undefined | false>
   }
 };
 
-const asUser = (program: string, given: string, set = "", wait = true): number | null =>
-  spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(set ? ["-Set", set] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
+const asUser = (program: string, given = "", wait = true): number | null =>
+  spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
 
 const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
 const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
@@ -114,8 +116,10 @@ const codeFor = async (email: string): Promise<string> => {
 };
 
 const start = async (): Promise<void> => {
-  assert.equal(asUser(APP, "", `BECKON_SERVER=${server.url}`, false), 0);
+  assert.equal(asUser(APP, "", false), 0);
 };
+/** How long it took from the start of the app until now. */
+const age = async (): Promise<number> => Date.now() - (await hands<number>("started", { process: "beckon" }));
 const stop = async (): Promise<void> => {
   await letGo();
   spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
@@ -170,12 +174,22 @@ await step("the test server starts", async () => {
   const process_ = spawn("node", [join(HERE, "../../core/tests/server.ts")], { stdio: ["pipe", "pipe", "inherit"] });
   const { value } = await createInterface({ input: process_.stdout! })[Symbol.asyncIterator]().next();
   server = { process: process_, ...(JSON.parse(value as string) as { url: string; control: string }) };
+  // The app calls it by its real name, with the certificate from prepare.ps1. On the real server, Caddy stands in this place.
+  const port = Number(new URL(server.url).port);
+  const files = (name: string): Buffer => readFileSync(`C:\\beckon-test\\${name}.pem`);
+  const front = createSecureServer({ cert: files("server"), key: files("server-key") }, (socket) => {
+    const onward = connect(port, "127.0.0.1");
+    socket.pipe(onward).pipe(socket);
+    for (const [one, other] of [[socket, onward], [onward, socket]] as const) one.on("error", () => other.destroy()).on("close", () => other.destroy());
+  });
+  front.on("tlsClientError", (error) => say(`        ${String(error)}`));
+  await new Promise<void>((resolve, reject) => { front.on("error", reject).listen(443, "127.0.0.1", resolve); });
 });
 
 await step("the first start shows where one signs in", async () => {
   await start();
   await until("the main window", mainWindow, 30);
-  measures["very_first_start_to_window_ms"] = await hands("age", { process: "beckon" });
+  measures["very_first_start_to_window_ms"] = await age();
   const main = await page("main");
   await main.getByRole("heading", { name: "Welcome to Beckon" }).waitFor({ timeout: 15_000 });
   await main.getByText("18 or older").waitFor();
@@ -222,7 +236,7 @@ await step("the main window closes, and the orb stays", async () => {
   await until("the main window to go", async () => !(await mainWindow()));
   assert.ok(await orb());
   // Another program of the same user. One of the administrator would not let itself be put aside so easily.
-  asUser("notepad.exe", "", "", false);
+  asUser("notepad.exe", "", false);
   notepad = await until("Notepad", async () => ((await hands<Seen[] | null>("windows", { process: "notepad" })) ?? []).find((w) => w.visible && w.right - w.left > 200));
   await hands("front", { handle: notepad.handle });
   await hands("click", { ...middle(notepad), times: 1 });
@@ -232,10 +246,17 @@ await step("the main window closes, and the orb stays", async () => {
 await step("the shortcut opens the quick bar, and one can type at once", async () => {
   await hands("point", { x: 960, y: 700 });
   await letGo();
-  const times: number[][] = [];
+  let flickers = 0;
+  const times: { seen: number; full: number }[] = [];
   for (let i = 0; i < 6; i += 1) {
-    times.push(await hands<number[]>("time", { keys: TALK, x: 960, y: 310 }));
-    await sleep(500);
+    // Under this place there is the white Notepad. The bar fades in, so it only ever gets darker there.
+    const looks = await hands<number[][]>("watch", { keys: TALK, x: 960, y: 310 });
+    say(`        ${looks.map(([time, ...color]) => `${time} ms: ${color}`).join("   ")}`);
+    const light = looks.map(([, red, green, blue]) => red! + green! + blue!);
+    assert.ok(light.length > 1 && light.at(-1)! < 120, "the bar is there");
+    times.push({ seen: looks[1]![0]!, full: looks.at(-1)![0]! });
+    if (!light.every((now, n) => n === 0 || now < light[n - 1]! + 9)) flickers += 1;
+    await sleep(300);
     if (i < 5) {
       await hands("press", { keys: [ESCAPE], hold: 30 });
       await until("the bar to go", async () => !(await bar()));
@@ -243,8 +264,9 @@ await step("the shortcut opens the quick bar, and one can type at once", async (
       await sleep(300);
     }
   }
-  measures["shortcut_to_first_sight_ms"] = times.map((time) => Math.round(time[0]!));
-  measures["shortcut_to_full_ms"] = times.map((time) => Math.round(time[1]!));
+  measures["shortcut_to_first_sight_ms"] = times.map((time) => time.seen);
+  measures["shortcut_to_full_ms"] = times.map((time) => time.full);
+  assert.equal(flickers, 0, "it never shows an old picture first");
   const open = (await bar())!;
   assert.deepEqual([open.left, open.top, open.right, open.bottom], [580, 302, 1340, 378]);
   assert.equal((await hands<Seen>("foreground")).title, "Beckon quick bar");
@@ -310,7 +332,7 @@ await step("the shortcut does not switch the keyboard language, although Alt and
   measures["alt_and_shift_alone_switch_the_language"] = switches;
   if (switches) { await toggle(); await until("English again", async () => (await language()) === ENGLISH, 3); }
   // Tapped and held, and let go in every order that fingers do it.
-  for (const hold of [40, 700]) for (const up of [[SPACE, SHIFT, ALT], [ALT, SHIFT, SPACE], [SHIFT, ALT, SPACE], [SHIFT, SPACE, ALT]]) for (const down of [TALK, [SHIFT, ALT, SPACE]]) {
+  for (const hold of [40, 700]) for (const up of [[SPACE, SHIFT, ALT], [SPACE, ALT, SHIFT], [ALT, SHIFT, SPACE], [ALT, SPACE, SHIFT], [SHIFT, ALT, SPACE], [SHIFT, SPACE, ALT]]) for (const down of [TALK, [SHIFT, ALT, SPACE]]) {
     await hands("press_and_release", { down, up, hold });
     await until("the bar", bar, 5);
     await sleep(200);
@@ -452,17 +474,6 @@ await step("the recorder takes a new shortcut", async () => {
   await closeMain();
 });
 
-await step("the icon beside the clock opens the main window", async () => {
-  type Spot = { x: number; y: number };
-  const find = async (name: string): Promise<Spot | undefined> => (await hands<Spot | null>("find", { name })) ?? undefined;
-  assert.deepEqual(await hands<string[]>("show_icon", { program: "beckon.exe" }), ["Beckon"], "Windows knows one icon of the app");
-  const icon = await until("the icon", () => find("Beckon"), 8).catch(async (error: unknown) => { say(`        in the taskbar: ${(await hands<string[]>("taskbar")).join(" | ")}`); throw error; });
-  await picture("tray");
-  await hands("click", { ...icon, times: 1 });
-  await until("the main window", mainWindow, 5);
-  await closeMain();
-});
-
 await step("the orb can be dragged", async () => {
   const before = (await orb())!;
   // The taskbar of this machine belongs to an administrator. While it is in front, Windows does not say that the button is down.
@@ -493,13 +504,43 @@ await step("what the app needs while it does nothing", async () => {
   measures["idle_cpu_percent_of_pc"] = +((second.cpu_seconds - first.cpu_seconds) / 20 / second.cores * 100).toFixed(2);
 });
 
+await step("the icon beside the clock opens the main window, and ends the app", async () => {
+  await stop();
+  // The taskbar of this machine belongs to the administrator and takes icons from nobody else. So the app runs as this one here.
+  spawn(APP, { detached: true, stdio: "ignore" }).unref();
+  await until("the main window", mainWindow, 30);
+  await closeMain();
+  type Spot = { x: number; y: number };
+  const find = async (name: string): Promise<Spot | undefined> => (await hands<Spot | null>("find", { name })) ?? undefined;
+  // Windows hides new icons behind a little arrow, and a user can take them out.
+  say(`        icons of the app: ${(await hands<string[]>("show_icon", { program: "beckon.exe" })).join(", ")}`);
+  const icon = await until("the icon", () => find("Beckon"), 8).catch(async (error: unknown) => { say(`        in the taskbar: ${(await hands<string[]>("taskbar")).join(" | ")}`); throw error; });
+  await picture("tray");
+  await hands("click", { ...icon, times: 1 });
+  await until("the main window", mainWindow, 5);
+  await closeMain();
+  await hands("right_click", icon);
+  const quit = await until("the menu", () => find("Quit Beckon"), 5);
+  await picture("tray-menu");
+  await hands("click", { ...quit, times: 1 });
+  await until("the app to end", async () => !spawnSync("tasklist", ["/FI", "IMAGENAME eq beckon.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" }).stdout.includes("beckon.exe"), 5);
+});
+
 await step("after a restart the user is still signed in, and the orb is where it was", async () => {
   await stop();
   // Somebody else has the shortcut now.
   assert.ok(await hands("take", { modifiers: 3, key: J }));
-  await start();
-  await until("the orb", orb, 30);
-  measures["start_to_orb_ms"] = await hands("age", { process: "beckon" });
+  // Once as after the PC was switched on, when everything has to come from the disk, and once more as usual. The icon beside the
+  // clock is there from the moment that the app writes down its start.
+  for (const kind of ["cold", "warm"]) {
+    if (kind === "cold") assert.ok(await hands("forget_files"));
+    else await stop();
+    await start();
+    await until("the orb", orb, 60);
+    measures[`${kind}_start_to_orb_ms`] = await age();
+    const written = readFileSync(`${DATA}\\beckon.log`, "utf8").split("\n").findLast((line) => line.includes("app.started"))!;
+    measures[`${kind}_start_to_icon_ms`] = Date.parse(written.split(" ")[0]!) - (await hands<number>("started", { process: "beckon" }));
+  }
   const { x, y } = middle((await orb())!);
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
   await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 15_000 });
@@ -544,13 +585,20 @@ await step("when Beckon moves to another PC, this one says so", async () => {
   await picture("signed-out");
 });
 
-await step("moving it back asks first", async () => {
-  await control("/sql", { text: "UPDATE email_codes SET created_at = created_at - interval '2 hours'" });
+await step("signing in with Google goes through the browser, and moving back asks first", async () => {
   const main = await page("main");
-  const { left, top } = (await mainWindow())!;
-  await hands("click", { x: left + 300, y: top + 24, times: 1 });
-  await signIn(main);
+  await main.getByRole("button", { name: "Continue with Google" }).click();
+  // The browser gets the address of Google's page. That page cannot be reached from here (prepare.ps1), and the test does what
+  // it would do: it sends the browser back to the app with a code.
+  const address = await until("the browser", async () => (await hands<string | null>("opened", { start: "https://accounts.google.com/" })) ?? undefined, 30);
+  await picture("browser");
+  const asked = new URL(address).searchParams;
+  const { code } = await control("/google", { sub: "asha-at-google", email: EMAIL, hd: "example.com", given_name: "Asha", nonce: asked.get("nonce") });
+  const back = await fetch(`${asked.get("redirect_uri")}?${new URLSearchParams({ state: asked.get("state")!, iss: "https://accounts.google.com", code })}`);
+  assert.ok(back.ok, `the app answers the browser: ${back.status}`);
   await main.getByRole("heading", { name: "Move Beckon to this PC?" }).waitFor({ timeout: 15_000 });
+  measures["after_google_the_app_is_in_front"] = (await hands<Seen>("foreground")).process === "beckon";
+  spawnSync("taskkill", ["/F", "/T", "/IM", "msedge.exe"], { stdio: "ignore" });
   await main.getByText("in use on HOME-PC").waitFor();
   await picture("move");
   await main.getByRole("button", { name: "Move it to this PC" }).click();

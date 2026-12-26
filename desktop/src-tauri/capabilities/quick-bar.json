@@ -9,6 +9,7 @@
     "allow-watch",
     "allow-ask",
     "allow-close-quick-bar",
+    "allow-hide-quick-bar",
     "allow-size-quick-bar"
   ]
 }

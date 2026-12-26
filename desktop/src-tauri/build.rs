@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "watch",
     "open_quick_bar",
     "close_quick_bar",
+    "hide_quick_bar",
     "size_quick_bar",
     "size_nudge",
     "ask",

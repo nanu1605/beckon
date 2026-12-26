@@ -103,6 +103,12 @@ public static class Hands
         for (int i = 0; i < times; i++) { mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); }
     }
 
+    public static void RightClick(int x, int y)
+    {
+        SetCursorPos(x, y); Thread.Sleep(60);
+        mouse_event(8, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(16, 0, 0, 0, UIntPtr.Zero);
+    }
+
     public static void Point(int x, int y) { SetCursorPos(x, y); }
 
     public static void Drag(int x, int y, int toX, int toY)
@@ -122,20 +128,40 @@ public static class Hands
 
     public static int[] Pixel(int x, int y) { Color color = Look(x, y); return new int[] { color.R, color.G, color.B }; }
 
-    /// Presses the keys and measures how long it takes until something can be seen at a place of the screen, and until the window is
-    /// there in full: it fades in, and then it is dark green.
-    public static double[] TimeToOpen(int[] keys, int x, int y)
+    /// Presses the keys and looks at one place of the screen for half a second. Returns each new colour with the time when it came.
+    public static int[][] Watch(int[] keys, int x, int y)
     {
-        Color before = Look(x, y);
+        List<int[]> seen = new List<int[]>();
+        Color last = Look(x, y);
+        seen.Add(new int[] { 0, last.R, last.G, last.B });
         foreach (int key in keys) Key((byte)key, false);
         Stopwatch watch = Stopwatch.StartNew();
-        while (Look(x, y) == before && watch.ElapsedMilliseconds < 5000) { }
-        double seen = watch.Elapsed.TotalMilliseconds;
-        Color color;
-        do { color = Look(x, y); } while ((color.R > 40 || color.G > 60 || color.B > 50 || color.G <= color.R) && watch.ElapsedMilliseconds < 5000);
-        double full = watch.Elapsed.TotalMilliseconds;
+        while (watch.ElapsedMilliseconds < 500)
+        {
+            Color now = Look(x, y);
+            if (now != last) seen.Add(new int[] { (int)watch.ElapsedMilliseconds, now.R, now.G, now.B });
+            last = now;
+        }
         for (int i = keys.Length - 1; i >= 0; i--) Key((byte)keys[i], true);
-        return new double[] { seen, full };
+        return seen.ToArray();
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] struct Right { public int Count; public long Id; public int On; }
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string system, string name, out long id);
+    [DllImport("advapi32.dll")] static extern bool AdjustTokenPrivileges(IntPtr token, bool none, ref Right right, int size, IntPtr before, IntPtr needed);
+    [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int what, ref int how, int size);
+
+    /// Empties what Windows keeps in the memory of the files that it has read. So the next start of a program has to read
+    /// everything from the disk, as after the PC was switched on.
+    public static bool ForgetFiles()
+    {
+        IntPtr token; Right right = new Right { Count = 1, On = 2 };
+        OpenProcessToken(Process.GetCurrentProcess().Handle, 0x28, out token);
+        LookupPrivilegeValue(null, "SeProfileSingleProcessPrivilege", out right.Id);
+        AdjustTokenPrivileges(token, false, ref right, 0, IntPtr.Zero, IntPtr.Zero);
+        int write = 3, forget = 4;
+        return NtSetSystemInformation(80, ref write, 4) == 0 && NtSetSystemInformation(80, ref forget, 4) == 0;
     }
 
     public static void Picture(string file, int left, int top, int width, int height)
@@ -152,11 +178,11 @@ public static class Hands
 }
 '@
 
-# Where something with this name is on the screen, as a screen reader would find it.
+# Where something with this name is in the taskbar or in an open menu, as a screen reader would find it.
 function Find-Named([string]$name) {
   $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
   foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
-    if ($window.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') { continue }
+    if ($window.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow', '#32768') { continue }
     $found = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
     if ($found -and -not $found.Current.IsOffscreen) { $r = $found.Current.BoundingRectangle; return @{ x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2) } }
   }
@@ -178,6 +204,12 @@ function Get-TaskbarNames {
     foreach ($part in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $all)) { if ($part.Current.Name) { $part.Current.Name } }
   }
   , @($names)
+}
+
+# The address with this beginning that a browser has been started with.
+function Get-OpenedAddress([string]$start) {
+  $line = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($start) } | Select-Object -First 1 -ExpandProperty CommandLine
+  if ($line) { [regex]::Match($line, [regex]::Escape($start) + '[^"\s]*').Value }
 }
 
 # How much memory and time the app and everything that it has started use. "private" is what the Task Manager shows.
@@ -204,11 +236,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'language' { [Hands]::Language() }
       'type' { [Hands]::Type($ask.text); $true }
       'click' { [Hands]::Click($ask.x, $ask.y, $ask.times); $true }
+      'right_click' { [Hands]::RightClick($ask.x, $ask.y); $true }
       'point' { [Hands]::Point($ask.x, $ask.y); $true }
       'drag' { [Hands]::Drag($ask.x, $ask.y, $ask.to_x, $ask.to_y); $true }
       'pixel' { , @([Hands]::Pixel($ask.x, $ask.y)) }
-      'time' { , @([Hands]::TimeToOpen([int[]]$ask.keys, $ask.x, $ask.y)) }
-      'age' { [math]::Round(((Get-Date) - (Get-Process $ask.process | Sort-Object StartTime | Select-Object -First 1).StartTime).TotalMilliseconds) }
+      'watch' { , @([Hands]::Watch([int[]]$ask.keys, $ask.x, $ask.y)) }
+      'forget_files' { [Hands]::ForgetFiles() }
+      'opened' { Get-OpenedAddress $ask.start }
+      'started' { [DateTimeOffset]::new((Get-Process $ask.process | Sort-Object StartTime | Select-Object -First 1).StartTime).ToUnixTimeMilliseconds() }
       'picture' { [Hands]::Picture($ask.file, $ask.left, $ask.top, $ask.width, $ask.height); $true }
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }

@@ -27,6 +27,7 @@ export type AppEvent =
   | { kind: "state"; state: AppState }
   /** The quick bar has just opened. Its answer can be this many pixels high. */
   | { kind: "opened"; longest_answer: number }
+  /** The bar closes. Its page empties itself, and then asks for its window to be hidden. */
   | { kind: "closed" }
   | { kind: "answer"; text: string };
 
@@ -77,6 +78,7 @@ export const closeMain = (): Promise<void> => invoke("close_main");
 
 export const openQuickBar = (): Promise<void> => invoke("open_quick_bar");
 export const closeQuickBar = (): Promise<void> => invoke("close_quick_bar");
+export const hideQuickBar = (): Promise<void> => invoke("hide_quick_bar");
 /** How high the bar is together with the answer under it, so that the window ends where they end. */
 export const sizeQuickBar = (height: number): Promise<void> => invoke("size_quick_bar", { height });
 export const ask = (text: string): Promise<void> => invoke("ask", { text });

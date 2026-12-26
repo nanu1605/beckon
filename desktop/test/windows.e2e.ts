@@ -302,6 +302,11 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   const fake = await open("quick-bar", { ...signedIn, account: { email: "a@example.com", character: "vesper" } }, { width: 760, height: 300 }, { ask: new Error("I'm offline. I'll be back when the connection returns.") });
   const { page } = fake;
   const input = page.getByRole("textbox", { name: "Ask Vesper" });
+  const shown = async (): Promise<boolean> => (await page.locator("main").evaluate((element: Element) => getComputedStyle(element).opacity)) === "1";
+  await input.waitFor();
+  assert.equal(await shown(), false, "nothing can be seen before the bar opens");
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  assert.equal(await shown(), true);
   await input.fill("Hello");
   await page.keyboard.press("Enter");
   await page.getByText("I'm offline.").waitFor();
@@ -311,8 +316,12 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   // A click elsewhere closes the bar. What was typed is still there when it opens again, and what was shown is not.
   await input.fill("half a sentence");
   await fake.tell({ kind: "closed" });
+  assert.equal(await shown(), false, "the last picture of the window is an empty one");
+  await page.waitForFunction(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); }));
+  assert.equal(commands(fake).at(-1), "hide_quick_bar", "and then the window goes");
   await fake.tell({ kind: "answer", text: "Too late." });
   await fake.tell({ kind: "opened", longest_answer: 220 });
+  assert.equal(await shown(), true);
   assert.equal(await input.inputValue(), "half a sentence");
   assert.equal(await page.getByRole("status").count(), 0);
   await page.keyboard.type("Another one");
@@ -346,7 +355,8 @@ test("the quick bar: keys count wherever one has clicked, and a very early quest
   const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
   const { page } = fake;
   const input = page.getByRole("textbox");
-  // The bar was opened before its page could hear of it.
+  // A page that was not ready when the bar opened hears of it as soon as it listens.
+  await fake.tell({ kind: "opened", longest_answer: 220 });
   await input.fill("Hello");
   await page.keyboard.press("Enter");
   assert.equal(await input.getAttribute("placeholder"), "Working", "the state in words");

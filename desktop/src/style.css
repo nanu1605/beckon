@@ -80,6 +80,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 /* The quick bar and the answer under it */
 .quick { display: flex; flex-direction: column; gap: 12px; }
+/* Not "hidden", so that the field keeps the focus and no key gets lost */
+.quick.away { opacity: 0; }
 .bar { height: 76px; display: flex; align-items: center; gap: 16px; padding: 0 18px 0 12px; border-radius: 38px; background: var(--glass-small); border: 1px solid var(--line); animation: rise 0.12s ease-out; }
 .bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 22px; line-height: 30px; user-select: text; -webkit-user-select: text; }
 .bar input::placeholder { color: var(--muted); }

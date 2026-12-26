@@ -34,6 +34,8 @@ pub const MAIN: &str = "main";
 pub struct Surfaces {
     app: AppHandle,
     bar_is_open: AtomicBool,
+    /// How high the answer under the open bar can be.
+    longest_answer: Mutex<f64>,
     /// Who had the focus before the quick bar. To anybody but Windows, a window is only a number.
     before: AtomicIsize,
     main_is_coming: AtomicBool,
@@ -59,6 +61,7 @@ impl Surfaces {
         Self {
             app: app.clone(),
             bar_is_open: AtomicBool::new(false),
+            longest_answer: Mutex::new(320.0),
             before: AtomicIsize::new(0),
             main_is_coming: AtomicBool::new(false),
             dragging: AtomicBool::new(false),
@@ -231,17 +234,25 @@ impl Surfaces {
         let Some((window, handle)) = self.window(QUICK_BAR) else { return };
         if !self.bar_is_open.swap(true, SeqCst) {
             self.before.store(win::foreground().0 as isize, SeqCst);
-            let longest_answer = win::screen_with_the_mouse().map_or(320.0, |(screen, pointer_y)| {
+            if let Some((screen, pointer_y)) = win::screen_with_the_mouse() {
                 let bar = place::quick_bar(&screen, pointer_y, BAR);
                 win::put(handle, bar.window, screen.scale, Shape::Bar);
-                bar.longest_answer
-            });
+                *self.longest_answer.lock().expect("no other thread has failed here") = bar.longest_answer;
+            }
             let _ = window.as_ref().show();
             win::show(handle);
-            self.state().tell(QUICK_BAR, AppEvent::Opened { longest_answer });
+            self.tell_whether_bar_is_open();
         }
         win::may_come_to_the_front();
         let _ = window.set_focus();
+    }
+
+    /// Its page shows nothing until it hears this. If it was opened before the page was ready, the page hears it then.
+    pub fn tell_whether_bar_is_open(&self) {
+        if self.bar_is_open.load(SeqCst) {
+            let longest_answer = *self.longest_answer.lock().expect("no other thread has failed here");
+            self.state().tell(QUICK_BAR, AppEvent::Opened { longest_answer });
+        }
     }
 
     /// The page says how high the bar and the answer are together. The bar itself stays where it is.
@@ -260,12 +271,24 @@ impl Surfaces {
             return;
         }
         let Some((_, handle)) = self.window(QUICK_BAR) else { return };
-        let had_the_focus = win::foreground() == handle;
-        self.hide_bar();
-        if had_the_focus {
+        // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. So the page
+        // empties itself first, and then it says that its window can go.
+        self.state().tell(QUICK_BAR, AppEvent::Closed);
+        if win::foreground() == handle {
             win::give_back(HWND(self.before.load(SeqCst) as *mut _));
         }
-        self.state().tell(QUICK_BAR, AppEvent::Closed);
+        // It goes in any case, also if the page is stuck.
+        let app = self.app.clone();
+        spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            app.state::<App>().surfaces.on_main_thread(Self::hide_closed_bar);
+        });
+    }
+
+    pub fn hide_closed_bar(&self) {
+        if !self.bar_is_open.load(SeqCst) {
+            self.hide_bar();
+        }
     }
 
     /// Hides the window, and lets the page in it sleep (13.10).

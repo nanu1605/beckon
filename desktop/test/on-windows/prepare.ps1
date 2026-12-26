@@ -1,5 +1,6 @@
 # Gets a fresh Windows machine at GitHub ready for try.ts: a larger screen, the database, a user without administrator rights,
-# and a way for the test to read the pages of the app. Needs administrator rights, and changes the machine for good.
+# the name and the certificate of the server, and a way for the test to read the pages of the app. Needs administrator rights,
+# and changes the machine for good.
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force C:\beckon-test | Out-Null
 
@@ -16,6 +17,24 @@ New-LocalUser asha -Password (ConvertTo-SecureString $password -AsPlainText -For
 Add-LocalGroupMember -SID S-1-5-32-545 -Member asha
 Set-Service seclogon -StartupType Manual
 Start-Service seclogon
+
+# The app talks only to its real server, by name and with a certificate that Windows trusts. Here this machine plays it.
+$name = (Get-Content "$PSScriptRoot/../../../shared/app-identity.json" -Raw | ConvertFrom-Json).hosts.staging_api
+$key = [Security.Cryptography.RSA]::Create(2048)
+$request = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$name", $key, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$names = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+$names.AddDnsName($name)
+$request.CertificateExtensions.Add($names.Build())
+$certificate = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+Set-Content C:\beckon-test\server.pem $certificate.ExportCertificatePem()
+Set-Content C:\beckon-test\server-key.pem $key.ExportPkcs8PrivateKeyPem()
+$trusted = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+$trusted.Open('ReadWrite')
+$trusted.Add($certificate)
+$trusted.Close()
+Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n127.0.0.1 $name"
+# The app opens Google's page in the browser. Nothing goes to Google from here.
+Add-Content C:\Windows\System32\drivers\etc\hosts "127.0.0.1 accounts.google.com"
 
 # The pages of an app can be read only if an administrator allows it for this one program.
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'

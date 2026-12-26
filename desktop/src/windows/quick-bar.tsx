@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ask, closeQuickBar, messageOf, sizeQuickBar } from "../bridge.ts";
+import { ask, closeQuickBar, hideQuickBar, messageOf, sizeQuickBar } from "../bridge.ts";
 import { OrbView } from "../orb/orb.tsx";
 import { useApp } from "../state.ts";
 
@@ -19,6 +19,7 @@ const QuickBar = () => {
   const [leaving, setLeaving] = useState(false);
   const [held, setHeld] = useState(false);
   const [opened, setOpened] = useState(0);
+  const [away, setAway] = useState(true);
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
@@ -35,10 +36,12 @@ const QuickBar = () => {
       case "opened":
         document.documentElement.style.setProperty("--longest", `${event.longest_answer}px`);
         isOpen.current = true;
+        setAway(false);
         setOpened((times) => times + 1);
         break;
       case "closed":
         isOpen.current = false;
+        setAway(true);
         setHeld(false);
         show(undefined);
         break;
@@ -53,6 +56,14 @@ const QuickBar = () => {
 
   // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked.
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [opened, state !== undefined]);
+
+  // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. That has to be an
+  // empty one. In the first frame it is drawn, and in the second one it has been seen.
+  useLayoutEffect(() => {
+    if (!away || opened === 0) return undefined;
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => void hideQuickBar()); });
+    return () => cancelAnimationFrame(frame);
+  }, [away]);
 
   // Keys count wherever the focus is: a click on the answer or on the hint takes it out of the field.
   useEffect(() => {
@@ -88,7 +99,7 @@ const QuickBar = () => {
   return (
     <main
       ref={root}
-      class="quick"
+      class={`quick${away ? " away" : ""}`}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
     >
@@ -99,7 +110,6 @@ const QuickBar = () => {
           event.preventDefault();
           const words = text.trim();
           if (!words || waiting) return;
-          isOpen.current = true;
           sent.current = words;
           setText("");
           show(undefined);

@@ -8,7 +8,6 @@ use std::{
 
 use beckon_core::{
     api::Api,
-    identity,
     link::{Link, LinkCommand, LinkEvent, envelope},
     log::Log,
     session::{Account, Session},
@@ -17,7 +16,7 @@ use beckon_core::{
     sign_in::{Failure, SignIn, Step, Ways},
 };
 use beckon_protocol::{
-    identity::SHORT_NAME,
+    identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
         AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, Platform, ServerToApp, TextInputMessage,
     },
@@ -130,7 +129,8 @@ impl App {
     pub fn new(handle: &AppHandle) -> tauri::Result<Self> {
         let folder = handle.path().app_local_data_dir()?;
         let (settings, log) = (Settings::open(&folder), Log::open(&folder));
-        let api = Api::new(&identity::server(std::env::var("BECKON_SERVER").ok().as_deref()));
+        // Test versions use the test server until the product is live (Phase 6).
+        let api = Api::new(&format!("https://{STAGING_API_HOST}"));
         let session = Session::open(api.clone(), Arc::new(CredentialManager));
         let device = DeviceInfo {
             installation: settings.installation(),
@@ -180,8 +180,10 @@ impl App {
     pub fn watch(&self, page: &str, channel: Channel<AppEvent>) {
         let _ = channel.send(AppEvent::State { state: locked(&self.view).clone() });
         locked(&self.watchers).insert(page.to_owned(), channel);
-        if page == ORB_WINDOW {
-            self.surfaces.place_orb();
+        match page {
+            ORB_WINDOW => self.surfaces.place_orb(),
+            QUICK_BAR => self.surfaces.tell_whether_bar_is_open(),
+            _ => {}
         }
     }
 

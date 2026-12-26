@@ -3,7 +3,6 @@
 
 pub mod api;
 pub mod browser;
-pub mod identity;
 pub mod link;
 pub mod log;
 pub mod place;

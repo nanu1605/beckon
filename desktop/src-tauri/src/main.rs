@@ -28,6 +28,7 @@ fn main() {
             commands::watch,
             commands::open_quick_bar,
             commands::close_quick_bar,
+            commands::hide_quick_bar,
             commands::size_quick_bar,
             commands::size_nudge,
             commands::ask,

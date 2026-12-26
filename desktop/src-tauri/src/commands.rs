@@ -26,6 +26,11 @@ pub fn close_quick_bar(app: State<'_, App>) {
 }
 
 #[tauri::command]
+pub fn hide_quick_bar(app: State<'_, App>) {
+    app.surfaces.hide_closed_bar();
+}
+
+#[tauri::command]
 pub fn size_quick_bar(app: State<'_, App>, height: f64) {
     app.surfaces.size_quick_bar(height);
 }
