@@ -1,0 +1,9 @@
+[Unit]
+Description=Beckon test server: look for a new version every three minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=3min
+
+[Install]
+WantedBy=timers.target

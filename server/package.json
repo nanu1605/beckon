@@ -4,7 +4,9 @@
   "private": true,
   "description": "Beckon's server: accounts, devices and the connection to the apps",
   "type": "module",
-  "engines": { "node": ">=22.19" },
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
@@ -14,6 +16,7 @@
     "@fastify/helmet": "13.2.1",
     "@fastify/rate-limit": "11.3.1",
     "@fastify/websocket": "11.3.8",
+    "age-encryption": "0.4.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "fastify": "5.12.10",

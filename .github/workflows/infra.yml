@@ -1,0 +1,29 @@
+# Checks the scripts for the server, and tries the whole test server on a machine that plays the owner's.
+name: infra
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", "server/**", "shared/**", ".github/workflows/infra.yml"]
+  pull_request:
+    paths: ["infra/**", "server/**", "shared/**", ".github/workflows/infra.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The scripts have no known mistakes
+        run: |
+          shellcheck infra/look-and-report.sh
+          cd infra/staging && shellcheck --external-sources *.sh && shellcheck --external-sources --source-path . test/try.sh
+      - name: The program that opens a backup without Beckon
+        run: sudo apt-get install --yes --quiet age
+      - name: Set up, update, go back, back up and restore
+        run: sudo bash infra/staging/test/try.sh

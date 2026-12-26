@@ -1,0 +1,97 @@
+# Beckon's test server, on a machine that it shares with other projects (spec 12.12). It has its own project, its own networks
+# and fixed limits. set-up.sh copies this file to the server and writes the settings (.env) beside it.
+name: beckon-staging
+
+x-every-service: &every-service
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  database:
+    <<: *every-service
+    image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+    environment:
+      POSTGRES_USER: beckon
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?}
+    volumes: ["database:/var/lib/postgresql"]
+    # Nothing outside this network can reach the database, and the database can reach nothing outside.
+    networks: [inside]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cpus: 1
+    mem_limit: 2g
+    memswap_limit: 2g
+    shm_size: 256m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "beckon", "--host", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  server:
+    <<: *every-service
+    image: ${IMAGE:?}
+    environment:
+      BECKON_ENV: staging
+      DATABASE_URL: postgresql://beckon:${DATABASE_PASSWORD:?}@database/beckon
+      TOKEN_KEY: ${TOKEN_KEY:?}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-none}
+      MAIL_API_KEY: ${MAIL_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    depends_on:
+      database: { condition: service_healthy }
+    networks:
+      inside:
+      outside:
+      # The web server that is already there passes Beckon's address on to this name.
+      proxy: { aliases: [beckon-staging] }
+    read_only: true
+    cap_drop: [ALL]
+    cpus: 2
+    mem_limit: 3g
+    memswap_limit: 3g
+    pids_limit: 200
+    stop_grace_period: 25s
+
+  # Runs for a moment each night and is gone again. It never sees the settings of the server, and the server never sees these.
+  backup:
+    <<: *every-service
+    profiles: [jobs]
+    image: ${IMAGE:?}
+    command: ["node", "src/backup/main.ts", "save"]
+    restart: "no"
+    environment:
+      BACKUP_ENDPOINT: ${BACKUP_ENDPOINT:-}
+      BACKUP_BUCKET: ${BACKUP_BUCKET:-}
+      BACKUP_KEY_ID: ${BACKUP_KEY_ID:-}
+      BACKUP_SECRET: ${BACKUP_SECRET:-}
+      BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY:-}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
+    networks: [outside]
+    read_only: true
+    cap_drop: [ALL]
+    cpus: 1
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 100
+    healthcheck: { disable: true }
+
+networks:
+  inside:
+    internal: true
+  outside:
+  # Belongs to the web server that is already there.
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?}
+
+volumes:
+  database:

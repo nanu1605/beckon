@@ -1,0 +1,8 @@
+[Unit]
+Description=Beckon test server: fetch the newest tested version
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/beckon-staging/update.sh

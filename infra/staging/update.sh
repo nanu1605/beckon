@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#
+# Fetches the server that GitHub has built and tested last, and goes back to the one before if the new one does not work.
+# A timer runs it every few minutes. It changes nothing but Beckon's own program: the settings, the limits and these scripts
+# change only when the owner runs set-up.sh.
+#
+#   update.sh           looks for a new version
+#   update.sh --back    goes back to the version before, and stays there until there is a newer one
+
+set -euo pipefail
+cd "$(dirname "$0")"
+. ./settings.sh
+alone --exclusive --nonblock || exit 0
+
+start() { docker compose up --detach --wait --wait-timeout 120 server > /dev/null 2>&1; }
+
+now=$(get IMAGE)
+if [ "${1:-}" = "--back" ]; then
+  new=$(get PREVIOUS_IMAGE)
+  [ -n "$new" ] || { echo "There is no version before this one."; exit 1; }
+  put REFUSED_IMAGE "$now"
+else
+  new=$(newest) || { echo "The newest version could not be fetched. The next try is in a few minutes."; exit 0; }
+  if [ -z "$new" ] || [ "$new" = "$now" ] || [ "$new" = "$(get REFUSED_IMAGE)" ]; then exit 0; fi
+fi
+
+put IMAGE "$new"
+if start; then
+  put PREVIOUS_IMAGE "$now"
+  echo "Now running ${new##*:}, before that ${now##*:}."
+  # Older ones are not needed any more. Only Beckon's own images are looked at.
+  docker image ls --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_NAME" | sort -u |
+    grep -vxF -e "$new" -e "$now" -e "$IMAGE_NAME@<none>" | xargs --no-run-if-empty docker image rm > /dev/null 2>&1 || true
+else
+  put REFUSED_IMAGE "$new"
+  put IMAGE "$now"
+  start || { echo "Neither ${new##*:} nor ${now##*:} starts."; exit 1; }
+  echo "${new##*:} does not start, so ${now##*:} runs again."
+  exit 1
+fi

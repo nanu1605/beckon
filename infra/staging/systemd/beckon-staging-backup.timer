@@ -1,0 +1,9 @@
+[Unit]
+Description=Beckon test server: copy the database every night at 2:30 in India
+
+[Timer]
+OnCalendar=*-*-* 21:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Beckon test server: nightly copy of the database
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/beckon-staging/backup.sh

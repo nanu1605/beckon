@@ -11,6 +11,7 @@ Accounts, devices and the connection to the apps (spec section 12). The assistan
 | `src/users/`, `src/plans/` | The account, its settings, and the plan with its limits |
 | `src/mail/` | Emails. The service can be changed in one place |
 | `src/jobs/` | Deletes what is no longer needed, once an hour |
+| `src/backup/` | Locks the nightly copy of the database and puts it into a storage elsewhere (12.12). `infra/staging` starts it |
 | `src/lib/log.ts` | The log. Only a fixed list of fields gets through, and never any content (5.5) |
 | `migrations/` | The tables. They run by themselves at every start |
 | `data/` | Domains of throwaway email addresses |
@@ -39,6 +40,8 @@ The tests start a database of their own and play Google and the email service th
 | `MAIL_API_KEY`, `MAIL_FROM`, `MAIL_REPLY_TO` | For the email service |
 | `MAIL_DAILY_LIMIT` | Codes in 24 hours, all users together. 100 if it is missing |
 | `PORT` | 8080 if it is missing |
+
+The nightly copy has settings of its own (`BACKUP_...` in `infra/staging/compose.yml`), which the server never sees.
 
 What the owner can change without a new version stands in the database: the table `plans` with all limits, and the table `settings`.
 
