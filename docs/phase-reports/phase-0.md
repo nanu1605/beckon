@@ -1,7 +1,7 @@
 # Phase 0, the voice test: report for Gate 0
 
 **Date:** 25 December 2026. Your points for the new voices were added on 26 December.
-**Decided by the owner on 26 December 2026:** all seven points as suggested, with the voices Bram and Tabitha ([decision 0004](../decisions/0004-gate-0-the-voice.md)).
+**Decided by the owner on 26 December 2026:** all seven points as suggested, with the voices Bram and Tabitha ([decision 0004](../decisions/0004-gate-0-the-voice.md)). A second check on the same day found four statements that were too rosy or unclear. They are marked with **Corrected**.
 
 ## The result in short
 
@@ -13,7 +13,7 @@
 
 **So I improved C on its two weak points.** It has new voices. And after about 1 second it says a short word, such as "जी, sir", while it works out the rest. The answer itself still takes about 3 seconds from Mumbai, as before.
 
-**Then you listened to it.** Six of the seven new voices got 5 points from you, and one got 4. The pause is now quick enough for you. So the improved C is the only one that is good enough in your ears, in the test and in its costs.
+**Then you listened to it.** Six of the seven new voices got 5 points from you, and one got 4. The pause is now quick enough for you. So the improved C is the only one that sounds good enough to you, does the right thing often enough and is cheap enough. Only its actions still come later than the spec wants (point 6).
 
 | | A: Qwen | B: Gemini Live | C, first version | C, improved |
 |---|---|---|---|---|
@@ -24,18 +24,24 @@
 | Right action, ten commands in one conversation | 60% | 90% | 94% | 95% |
 | Ten minutes a day cost, for a month | ₹423 to ₹931 | ₹1,585 to ₹2,776 | ₹82 to ₹127 | ₹123 to ₹146 |
 
+"With a copied delay" means: I measured the improved C on a test computer, where every request had to wait as long as the way from Mumbai to the USA and back takes. Your server has not measured it yet. There, the answer may come about 0.3 seconds later.
+
 ## What is left for you
 
-**Decide the seven points below.** If you agree with all of them, "I agree with your suggestions" is enough.
+**Send the letter to HeyGen.** You get the finished text from me in the chat. Fill in your name and your company, send it from your company's e-mail address, and paste the answer to me. If none has come after two weeks, tell me.
 
-## What you decide
+## What you decided
 
-1. **The voice model.** Suggested: the improved C. Each character has voices with 5 points from you, and the pause is short enough for you.
+1. **The voice model.** Suggested: the improved C, for the reasons above.
 2. **The two voices.** Three men and three women have 5 points: Bram, Soren and Simon (Sterling 1, 2 and 3 on the page), and Tabitha, Felicity and Iona (Vesper 1, 2 and 3). Suggested: Bram and Tabitha, because everything was measured with these two.
 
-   **They are provisional until HeyGen, the company behind them, has answered a letter.** Its rules allow a paid product. But they forbid speech about politics, and allow religion only with a voice of one's own, while customers will ask Beckon about the news, elections and festivals. They also let HeyGen train its models with the texts, unless one objects. You get the letter from me in the chat, and all points are in the [list of licences](../licences.md#heygens-rules).
+   **Corrected: the choice is final only when HeyGen, the company that makes these voices, has agreed in writing.** I had written that its rules allow a paid product. That is true only for those who pay HeyGen itself. All points are in the [list of licences](../licences.md#heygens-rules), and the main ones are:
 
-   Phase 1 does not need the answer, but Phase 2 does. If HeyGen says no, I look for another voice. Those that might be good enough cost almost four times as much, and Standard could then have only about 4 voice minutes a day.
+   - **Selling.** Beckon pays OpenRouter, and the rules do not say whether that counts. If it does not, we open an account at HeyGen and keep the voices. I check its price first.
+   - **Topics.** The rules forbid speech about politics, and these ready-made voices may not speak about religion either. But customers will ask Beckon about the news, elections and festivals. If HeyGen says no to that, I look for other voices.
+   - **Data.** HeyGen may train its models with the texts, unless one objects. The letter objects.
+
+   Phase 1 can begin without the answer, because it builds the server, the sign-in and the first windows. Phase 2 builds the voice and needs it. Other voices that might be good enough cost almost four times as much. A whole voice minute would then cost about ₹1.08 instead of ₹0.44, both with OpenRouter's fee, and Standard could have only about 4 voice minutes a day. So points 3, 4 and 5 would have to be decided again.
 3. **The plan limits.** Suggested, with the numbers of the spec in brackets:
 
    | | Voice minutes a day | Typed messages a day | Live answers a day | Complex tasks a day | Hard tasks a month |
@@ -46,14 +52,14 @@
    A *voice minute* is 60 seconds of speech, the customer's and Beckon's together. Ten of them are about 50 questions with their answers. A *live answer* needs the web, such as the weather. A *complex task* takes several steps, such as reading three PDFs and writing a summary. A *hard task* is a very big one, for a stronger model.
 
    The spec's numbers would cost almost three times what your profit rule allows, even with C. But this is little for a customer: when the 10 voice minutes are used up, Standard has only 15 typed messages left for that day. Other ways to divide the money are [below](#what-each-model-would-mean-for-the-plans).
+
+   **Corrected: these limits only just fit your profit rule.** They need about 94 paying customers, who share the server, and a dollar that costs no more than about ₹93. The voice minutes rest on measurements. The typed messages, the live answers and the tasks are still estimates, so you see them again with real costs at Gates 4 and 6.
 4. **The free trial.** Suggested: 7 days with the daily limits of Standard. Somebody who uses all of it costs about ₹45. By the rule of the spec it would be only 5 voice minutes a day, and about ₹30.
 5. **The top-up.** Suggested: 100 minutes for ₹99, valid for 90 days, as in the spec. The minutes cost you ₹41 to ₹49.
-6. **The speed targets.** From Mumbai, C acts after 1.9 seconds. The spec wants 1.2, and the finished command after 1.5. So I suggest targets that C can reach, for half of the answers and counted from your last word: 1 second to the first sound, 2 seconds to the action, and 4 seconds to the answer itself.
-7. **What takes over when C fails.** C, typed chat and complex tasks all go through one company, OpenRouter. If it fails, everything stops. Suggested: the same three steps at a second company, and typed chat if that fails too ([decision 19](../spec-review.md)). Beckon would then speak with George or Isabella, because only HeyGen has the new voices.
+6. **The speed targets.** From Mumbai, C acts after 1.9 seconds. The spec wants 1.2, and the finished command after 1.5. So I suggest other targets, for half of the answers and counted from your last word: 1 second to the first sound, 2 seconds to the action, and 4 seconds to the answer itself. **Corrected:** I had written that C can reach them. It just misses the first one, with 1.01 to 1.05 seconds, and it only just reaches the second, with 1.9 to 2.0. Both were taken at the server, and the way to the customer's PC comes on top. Phase 2 has to make up for that.
+7. **What takes over when C fails.** C works in three steps: it writes down the words, thinks and speaks. All three go through one company, OpenRouter, and so do typed chat and complex tasks. If it fails, everything stops. Suggested: the same three steps at a second company, and typed chat if that fails too ([decision 19](../spec-review.md)). **Corrected:** so typed chat needs a second company as well. Beckon would then speak with George or Isabella, because only HeyGen has the new voices.
 
-**If you agree,** I write your decision down, and Phase 1 can begin.
-
-This is all you need for your answer. The rest is for looking things up.
+The rest is for looking things up.
 
 ## All results against the targets
 
@@ -116,7 +122,7 @@ By your profit rule, a customer who uses everything may cost at most half of wha
 | The suggested Premium would cost you | ₹1,240 to ₹2,253 | ₹3,560 to ₹5,942 | **₹658** (allowed: ₹659) |
 | Standard would need this price a month | ₹1,160 to ₹2,310 | ₹3,800 to ₹6,500 | ₹499, as planned |
 
-With C, the ₹218 for Standard are about ₹133 for the voice minutes, ₹35 for the complex task, ₹24 for the server, ₹16 for the live answer and ₹9 for the typed messages.
+With C, the ₹218 for Standard are about ₹133 for the voice minutes (10 a day at ₹0.42, and the 5.5 percent that OpenRouter takes for paying in), ₹35 for the complex task, ₹24 for the server, ₹16 for the live answer and ₹9 for the typed messages.
 
 - **It fits only just.** I counted ₹0.42 for a voice minute, the dearest of the three sessions in the spec, 100 paying customers, who share ₹2,400 a month for the server, and ₹93 for a dollar. Your own commands cost ₹0.43 to ₹0.46 a minute. At ₹0.46, Standard would cost ₹230 and Premium ₹683. It is also too much with fewer than about 94 customers, or at ₹94 for a dollar. The spec then stops the voice of a customer who uses everything before the end of the month (12.7).
 - **Two costs are not counted yet:** the bank's fee for paying in dollars, and GST on services from abroad. Your CA should look at both.

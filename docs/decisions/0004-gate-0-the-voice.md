@@ -8,11 +8,11 @@ The voice test is finished, and the owner agreed with all seven suggestions of t
 | | Decision |
 |---|---|
 | Voice model | The improved backup chain, candidate C. Microsoft's MAI-Transcribe 2.5 writes down the words, DeepSeek V4.1 Flash thinks, and HeyGen Voice Turbo speaks, all three through OpenRouter. A short ready-made phrase comes first |
-| Voices | Bram for Sterling and Tabitha for Vesper. **Provisional:** HeyGen first has to answer the open points of [its rules](../licences.md#heygens-rules) in writing. Phase 2 needs that answer, Phase 1 does not |
+| Voices | Bram for Sterling and Tabitha for Vesper. **Provisional:** HeyGen first has to agree in writing to the open points of [its rules](../licences.md#heygens-rules). Phase 2 needs that, Phase 1 does not. Other voices would cost more, and then the limits, the trial and the top-up have to be decided again |
 | Free trial | 7 days with the daily limits of Standard, without hard tasks |
 | Top-up | 100 voice minutes for ₹99, valid for 90 days |
-| Speed targets | For half of the answers, counted from the user's last word: 1 second to the first sound, 2 seconds to the action, 4 seconds to the answer itself |
-| When C fails | The same three steps at a second company, with George and Isabella as voices. If that fails too, typed chat |
+| Speed targets | For half of the answers, counted from the user's last word: 1 second to the first sound, 2 seconds to the action, 4 seconds to the answer itself. Measured so far, at the server and with a copied delay: 1.01 to 1.05, 1.9 to 2.0 and 2.9 to 3.1 seconds. The way to the customer's PC comes on top, so Phase 2 has to win a little time |
+| When C fails | The same three steps at a second company, with George and Isabella as voices. If that fails too, typed chat. Typed chat and the planners go through OpenRouter as well, so they also need a second company, with an account outside OpenRouter |
 | Second server in the USA | Not now. It can be added later without a change in the apps |
 
 | | Standard | Premium |
@@ -23,7 +23,7 @@ The voice test is finished, and the owner agreed with all seven suggestions of t
 | Complex tasks a day | 1 | 3 |
 | Hard tasks a month | none | 7 |
 
-These numbers are settings and never stand in the code (5.4). Gate 4 looks at the tasks again with measured costs, and Gate 6 at the typed messages (21).
+These numbers are settings and never stand in the code (5.4). They only just fit the profit rule: from about 94 paying customers on, and while a dollar costs no more than about ₹93. Gate 4 looks at the tasks again with measured costs, and Gate 6 at the typed messages (21).
 
 ## What this changes in the specification
 
