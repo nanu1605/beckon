@@ -18,7 +18,6 @@ const QuickBar = () => {
   const [answer, setAnswer] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const [held, setHeld] = useState(false);
-  const [opened, setOpened] = useState(0);
   const [away, setAway] = useState(true);
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -37,7 +36,6 @@ const QuickBar = () => {
         document.documentElement.style.setProperty("--longest", `${event.longest_answer}px`);
         isOpen.current = true;
         setAway(false);
-        setOpened((times) => times + 1);
         break;
       case "closed":
         isOpen.current = false;
@@ -54,13 +52,17 @@ const QuickBar = () => {
     }
   });
 
-  // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked.
-  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [opened, state !== undefined]);
+  // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked. That
+  // happens when the bar closes, because the first letters can come before the page hears that it is open again.
+  useLayoutEffect(() => {
+    input.current?.focus();
+    if (away) input.current?.select();
+  }, [away, state !== undefined]);
 
   // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. That has to be an
   // empty one. In the first frame it is drawn, and in the second one it has been seen.
   useLayoutEffect(() => {
-    if (!away || opened === 0) return undefined;
+    if (!away) return undefined;
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => void hideQuickBar()); });
     return () => cancelAnimationFrame(frame);
   }, [away]);
@@ -90,8 +92,8 @@ const QuickBar = () => {
 
   // The window is exactly as high as what it shows, so that a click beside it goes to the program below.
   useLayoutEffect(() => {
-    if (state && root.current) void sizeQuickBar(Math.ceil(root.current.getBoundingClientRect().height));
-  }, [state !== undefined, answer, opened]);
+    if (state && !away && root.current) void sizeQuickBar(Math.ceil(root.current.getBoundingClientRect().height));
+  }, [state !== undefined, answer, away]);
 
   if (!state) return null;
   const character = state.account?.character ?? "sterling";
@@ -104,7 +106,6 @@ const QuickBar = () => {
       onMouseLeave={() => setHeld(false)}
     >
       <form
-        key={opened}
         class="bar"
         onSubmit={(event) => {
           event.preventDefault();

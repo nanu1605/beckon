@@ -333,6 +333,13 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   await page.keyboard.type("Another one");
   assert.equal(await input.inputValue(), "Another one", "typing replaces what was there");
 
+  // The first letters can come before the page hears that the bar is open.
+  await fake.tell({ kind: "closed" });
+  await page.keyboard.type("op");
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.keyboard.type("en it");
+  assert.equal(await input.inputValue(), "open it");
+
   // Escape throws it away.
   await page.keyboard.press("Escape");
   assert.equal(commands(fake).at(-1), "close_quick_bar");

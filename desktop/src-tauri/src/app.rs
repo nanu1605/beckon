@@ -226,8 +226,10 @@ impl App {
 
     pub async fn google(&self) -> Result<Step, String> {
         let step = self.sign_in.google(win::open_in_browser).await;
-        // The user is in the browser now, and wants to come back.
-        self.surfaces.open_main();
+        // The user is in the browser now, and wants to come back. After five minutes without an answer, nobody does.
+        if !matches!(&step, Err(failure) if failure.code == "too_long") {
+            self.surfaces.open_main();
+        }
         self.follow(step).await
     }
 

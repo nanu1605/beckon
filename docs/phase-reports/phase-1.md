@@ -45,7 +45,7 @@ The use of the graphics card could not be measured there.
 
 | What | How |
 |---|---|
-| The app on Windows | 33 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
+| The app on Windows | 34 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
 | The pages of the app | 21 tests in a browser, also with the keyboard only, high contrast, still pictures and small windows |
 | The app with the server | Signing in, moving to another PC, a broken connection, and messages that were missed meanwhile |
 | The server | 77 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |

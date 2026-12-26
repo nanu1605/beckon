@@ -291,6 +291,17 @@ await step("Escape closes it and gives the focus back", async () => {
   await until("Notepad in front again", inNotepad);
 });
 
+await step("whoever types right after the shortcut loses no letter", async () => {
+  for (let i = 0; i < 3; i += 1) {
+    await hands("press", { keys: TALK, hold: 40 });
+    await hands("type", { text: "open chrome" });
+    await until("all letters", async () => (await (await page("quick-bar")).getByRole("textbox").inputValue()) === "open chrome", 3);
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await until("the bar to go", async () => !(await bar()));
+    await until("Notepad in front again", inNotepad);
+  }
+});
+
 await step("Alt + F4 closes it too, and it opens again", async () => {
   for (let i = 0; i < 2; i += 1) {
     await hands("press", { keys: TALK, hold: 60 });
@@ -417,9 +428,11 @@ await step("it can be moved by its title bar, also after a short tap on it", asy
 
 await step("while the recorder waits or its window is closed, the present shortcut works elsewhere", async () => {
   await (await page("main")).getByRole("button", { name: "Change" }).click();
-  await sleep(300);
+  // As long as Playwright listens, a page believes that it always has the focus.
+  await letGo();
   await hands("front", { handle: notepad.handle });
   await until("Notepad in front", inNotepad);
+  await sleep(300);
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar", bar, 5);
   await hands("press", { keys: [ESCAPE], hold: 30 });

@@ -82,7 +82,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 .quick { display: flex; flex-direction: column; gap: 12px; }
 /* Not "hidden", so that the field keeps the focus and no key gets lost */
 .quick.away { opacity: 0; }
-.bar { height: 76px; display: flex; align-items: center; gap: 16px; padding: 0 18px 0 12px; border-radius: 38px; background: var(--glass-small); border: 1px solid var(--line); animation: rise 0.12s ease-out; }
+.bar { height: 76px; display: flex; align-items: center; gap: 16px; padding: 0 18px 0 12px; border-radius: 38px; background: var(--glass-small); border: 1px solid var(--line); }
+.quick:not(.away) .bar { animation: rise 0.12s ease-out; }
 .bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 22px; line-height: 30px; user-select: text; -webkit-user-select: text; }
 .bar input::placeholder { color: var(--muted); }
 .bar .hint { font-size: 13px; line-height: 18px; color: var(--muted); padding: 4px 10px; border: 1px solid rgba(244, 241, 232, 0.24); border-radius: 8px; white-space: nowrap; }
@@ -90,7 +91,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .answer.leaving { opacity: 0; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-@media (prefers-reduced-motion: reduce) { .bar, .answer { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .quick:not(.away) .bar, .answer { animation: none; } }
 /* With high contrast, everything is solid (13.3), and the lines and the grey text are as light as the rest. */
 @media (forced-colors: active) {
   :root { --muted: var(--ivory); --line: var(--ivory); --glass: var(--ink); --glass-small: var(--ink); }
