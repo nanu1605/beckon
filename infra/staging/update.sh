@@ -23,8 +23,9 @@ if [ "${1:-}" = "--back" ]; then
   put REFUSED_IMAGE "$now"
 else
   new=$(newest) || { echo "The newest version could not be fetched. The next try is in a few minutes."; new=$now; }
-  # Nothing new. Still, the present version has to run, also if something was cut off the last time.
-  if [ "$new" = "$now" ] || [ "$new" = "$(get REFUSED_IMAGE)" ]; then start || echo "The server does not start."; exit 0; fi
+  # Nothing new. Still, the present version has to run, also if something was cut off the last time. Then the first try only
+  # starts it, because Compose does not wait for a container that has never run before.
+  if [ "$new" = "$now" ] || [ "$new" = "$(get REFUSED_IMAGE)" ]; then start || start || echo "The server does not start."; exit 0; fi
 fi
 
 put IMAGE "$new"

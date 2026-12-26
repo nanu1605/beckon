@@ -15,7 +15,7 @@ Every user can change them. The defaults are:
 | Mute microphone | Ctrl + Alt + M | **Ctrl + Alt + Shift + M** | Phase 2 |
 | Stop everything | Ctrl + Alt + Backspace | **Ctrl + Alt + Shift + Backspace** | Phase 2 |
 
-- **Why:** the Claude app opens with Ctrl + Alt + Space, and Windows gives a shortcut to whichever app asks first. The new ones were compared with the shortcut lists of 44 programs, Visual Studio Code and the JetBrains editors. Only Adobe Illustrator uses one of them: the one for mute.
+- **Why:** the Claude app opens with Ctrl + Alt + Space, and Windows gives a shortcut to whichever app asks first. The new ones were compared with the shortcut lists of 44 programs, Visual Studio Code and the JetBrains editors. Only the one for mute is in use, by Adobe Illustrator and by WhatsApp in the browser.
 - Talk needs one hand, which also helps when it is held while one talks (Phase 2).
 - On many keyboards, the right Alt key counts as Ctrl and Alt together. So Ctrl + Alt + Shift + Space opens the bar as well, as long as the user has not chosen another shortcut.
 - Alt and Shift alone switch the keyboard language of Windows. Together with Space they must not. The trial on a real Windows checks this, tapped and held, in every order in which the keys can be let go.
