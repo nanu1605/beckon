@@ -113,7 +113,9 @@ await step("a voice of Windows, spoken by the person, and by the app with an ech
     show("the least delay of an echo in ms", least_delay_ms);
     const delay_ms = Math.max(120, least_delay_ms + 5);
     await person.sounds_like({ echo_db: -12, delay_ms, tail_ms: 0 });
-    const spoken = await app.say(file);
+    const answer = "C:\\beckon-test\\answer.wav";
+    assert.equal(powershell("voice.ps1", "It will be sunny, with a light wind in the evening.", answer, "Microsoft David Desktop", "24000"), 0);
+    const spoken = await app.say(answer);
     const played = await person.heard(spoken.from_ms - 100, spoken.to_ms + 100);
     const echo = await app.heard(spoken.from_ms, spoken.to_ms + 200);
     show("the app said, the person heard, and what came back to the app", [spoken, played, echo]);

@@ -95,7 +95,8 @@ impl Room {
                 let speaker = lock(&self.speaker);
                 if !speaker.sound.is_empty() {
                     let newest = speaker.time(speaker.sound.len());
-                    person.least_delay = (to - newest).max(person.least_delay - SECOND / 100_000);
+                    // One late moment is forgotten after a few seconds.
+                    person.least_delay = (to - newest).max(person.least_delay - SECOND / 10_000);
                 }
                 if let Some(echo) = &mut person.echo {
                     // The times are not exact to the sample. Only a real difference may tear the echo.
