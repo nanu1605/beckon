@@ -12,8 +12,8 @@ Copy-Item $Lines $work -Recurse -Force
 Copy-Item "$work\room.exe" C:\Users\Public\room.exe
 
 $own = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Only for this test machine' -CertStoreLocation Cert:\CurrentUser\My
-Export-Certificate $own -FilePath "$work\own.cer" | Out-Null
-foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate "$work\own.cer" -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
+Export-Certificate -Cert $own -FilePath "$work\own.cer" | Out-Null
+foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath "$work\own.cer" -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
 $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
 & $signtool.FullName sign /fd SHA256 /sha1 $own.Thumbprint "$work\lines.sys" "$work\lines.cat" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'the driver could not be signed' }
