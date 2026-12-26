@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -31,8 +31,15 @@ mkdirSync(pictures, { recursive: true });
 
 interface Seen { handle: number; title: string; process: string; left: number; top: number; right: number; bottom: number; visible: boolean; style: number }
 
-const helper = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "hands.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
+/** The job runs in PowerShell 7, whose modules the older one of Windows cannot load. Without this variable, it takes its own. */
+const { PSModulePath: _, ...env } = process.env;
+const POWERSHELL = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"];
+
+const helper = spawn("powershell", [...POWERSHELL, join(HERE, "hands.ps1")], { stdio: ["pipe", "pipe", "inherit"], env });
 const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+/** What happens stands in the log of GitHub and beside the pictures. */
+const say = (text: string): void => { console.log(text); appendFileSync(join(pictures, "trial.txt"), `${text}\n`); };
+
 /** Asks the helper to do something. The questions run one after the other. */
 let turn: Promise<unknown> = Promise.resolve();
 const hands = <T = boolean>(what: string, more: Record<string, unknown> = {}): Promise<T> => {
@@ -58,7 +65,7 @@ const until = async <T>(what: string, look: () => Promise<T | undefined | false>
 };
 
 const asUser = (program: string, given: string, set = "", wait = true): number | null =>
-  spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(set ? ["-Set", set] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit" }).status;
+  spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(set ? ["-Set", set] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
 
 const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
 const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
@@ -103,15 +110,18 @@ const stop = async (): Promise<void> => {
 
 const measures: Record<string, unknown> = {};
 let failed = 0;
+let installing = false;
 const step = async (name: string, work: () => Promise<void>): Promise<void> => {
   const began = performance.now();
   try {
     await work();
-    console.log(`ok      ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)`);
+    say(`ok      ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failed += 1;
-    console.log(`FAILED  ${name}: ${(error as Error).message}`);
-    await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch(() => undefined);
+    say(`FAILED  ${name}: ${(error as Error).stack}`);
+    await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch((e: unknown) => say(`        no picture: ${String(e)}`));
+    // Without the app there is nothing to try.
+    if (!existsSync(APP) && installing) process.exit(1);
   }
 };
 
@@ -125,6 +135,7 @@ await step("the user has no administrator rights", async () => {
 });
 
 await step("the installer needs no administrator", async () => {
+  installing = true;
   const installer = readFileSync(setup);
   assert.ok(installer.includes('level="asInvoker"') && !installer.includes("requireAdministrator"));
   measures["installer_mb"] = +(statSync(setup).size / 1024 / 1024).toFixed(1);
@@ -404,6 +415,7 @@ await step("the log says nothing about the user", async () => {
 });
 
 await step("the uninstaller leaves nothing behind if the user wants that", async () => {
+  installing = false;
   await browser?.close().catch(() => undefined);
   const keys = (): string => { asUser("cmd.exe", "/c cmdkey /list > C:\\Users\\Public\\keys.txt"); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
   assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
@@ -413,8 +425,8 @@ await step("the uninstaller leaves nothing behind if the user wants that", async
 });
 
 writeFileSync(join(pictures, "measures.json"), JSON.stringify(measures, null, 2));
-console.log(JSON.stringify(measures, null, 2));
-console.log(failed ? `${failed} steps failed` : "everything works");
+say(JSON.stringify(measures, null, 2));
+say(failed ? `${failed} steps failed` : "everything works");
 helper.kill();
 server!?.process.stdin?.end();
 spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });

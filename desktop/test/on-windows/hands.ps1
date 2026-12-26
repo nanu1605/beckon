@@ -135,6 +135,7 @@ public static class Hands
 function Measure-App([string]$name) {
   $all = Get-CimInstance Win32_Process
   $ids = @($all | Where-Object Name -eq "$name.exe" | ForEach-Object ProcessId)
+  if ($ids.Count -eq 0) { throw "$name is not running" }
   do { $count = $ids.Count; $ids = @($all | Where-Object { $ids -contains $_.ProcessId -or $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) } while ($ids.Count -gt $count)
   $processes = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
   $private = (Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum
