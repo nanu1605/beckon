@@ -49,7 +49,8 @@ CADDYFILE=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\t"}}{{
 line "Web server" "Caddy, in the container \"$PROXY\", with its settings in $CADDYFILE"
 
 # What Caddy uses at this moment, and what its file says.
-in_use() { docker exec "$PROXY" wget -qO- http://localhost:2019/config/ 2> /dev/null; }
+# By number, because with IPv6 the name "localhost" can lead past it.
+in_use() { docker exec "$PROXY" wget -qO- http://127.0.0.1:2019/config/ 2> /dev/null; }
 in_file() { docker exec "$PROXY" caddy adapt --config "$CONFIG" --adapter caddyfile 2> /dev/null; }
 connected() { in_use | grep -F "\"$HOST\"" > /dev/null; }
 # Adding Beckon means that Caddy reads its whole file again. For the other projects that must change nothing, so the file has

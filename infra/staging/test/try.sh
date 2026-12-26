@@ -65,7 +65,7 @@ before=$(sha256sum < "$WORK/caddy/Caddyfile")
 
 # Without a yes, nothing happens.
 said=$(printf '\n\n\n\nno\n' | bash "$STAGING/set-up.sh" 2>&1 || true)
-has "$said" "Nothing was changed" "it stops without a yes"
+has "$said" "you did not say yes" "it stops without a yes"
 { [ ! -e "$FOLDER" ] && [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ]; } || bad "it changed something without a yes"
 ok "without a yes, nothing is changed"
 
