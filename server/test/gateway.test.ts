@@ -17,7 +17,8 @@ test("without a valid token there is no connection", async () => {
 test("hello is answered with who is signed in, the plan and the settings", async () => {
   const me = await account();
   const line = await connect(server, me);
-  const { user, plan, usage, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
+  const { user, settings, plan, usage, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
+  assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata" });
   assert.equal(user.id, me.user.id);
   assert.equal(plan.id, "trial");
   assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });
@@ -64,6 +65,31 @@ test("nobody can say hello as another device", async () => {
   line.hello(other.device_id);
   assert.equal(await line.closed, 4401);
   assert.equal(line.received.length, 0);
+});
+
+test("whoever is signed out loses the connection too, however it happens", async () => {
+  // Another person signs in on the same PC.
+  const device = pc();
+  const first = await signedIn(server, "first-holder@example.com", device);
+  const line = await connect(server, first);
+  await signedIn(server, "second-holder@example.com", device);
+  assert.equal(await line.closed, 4401);
+
+  // The device is signed out while it is connecting: its token was checked before, and hello comes after.
+  const late = await account();
+  const connecting = new Line(server, late.tokens.access_token);
+  await connecting.opened();
+  await server.database.query("UPDATE devices SET removed_at = now(), removed_because = 'signed_out' WHERE id = $1", [late.device_id]);
+  connecting.hello(late.device_id);
+  assert.equal(await connecting.closed, 4401);
+
+  // What was still waiting in the line is not worked on any more.
+  const busy = await account();
+  const full = await connect(server, busy);
+  for (let i = 0; i < 20; i += 1) full.send({ type: "text.input", text: `number ${i}` });
+  server.app.gateway.signOut(busy.device_id);
+  assert.equal(await full.closed, 4401);
+  assert.ok(full.received.filter((message) => message.type === "answer.panel").length < 20, "the rest was dropped");
 });
 
 test("everything else has to wait for hello", async () => {

@@ -232,6 +232,27 @@ export interface ApprovalAnswerMessage {
   answer: ApprovalAnswer;
 }
 
+/** How Hindi is shown. */
+export type HindiScript = "roman" | "devanagari";
+
+/** How much of it. */
+export type Humour = "serious" | "light" | "playful";
+
+/** Settings of the user that are the same on all devices (13.6). */
+export interface Settings {
+  character: Character;
+  /** How the assistant addresses the user. Empty means not at all. */
+  address: string;
+  /** First name. */
+  name?: string;
+  /** Such as Asia/Kolkata. */
+  time_zone: string;
+  /** For the weather. */
+  city?: string;
+  humour: Humour;
+  hindi_script: HindiScript;
+}
+
 /** The first message after connecting. From the PC and the phone. */
 export interface HelloMessage {
   id: MessageId;
@@ -410,6 +431,7 @@ export interface WelcomeMessage {
   v: Version;
   ts: Time;
   user: User;
+  settings: Settings;
   plan: Plan;
   usage: Usage;
   /** Switches for features, set on the server. */
@@ -610,12 +632,6 @@ export type ServerToApp =
   | ErrorMessage
   | PongMessage;
 
-/** How much of it. */
-export type Humour = "serious" | "light" | "playful";
-
-/** How Hindi is shown. */
-export type HindiScript = "roman" | "devanagari";
-
 /** An account has one PC and one phone. */
 export type DeviceKind = "pc" | "phone";
 
@@ -712,21 +728,6 @@ export interface MoveDevice {
 export interface Refresh {
   /** The last one that the app got. */
   refresh_token: string;
-}
-
-/** Settings of the user that are the same on all devices (13.6). */
-export interface Settings {
-  character: Character;
-  /** How the assistant addresses the user. Empty means not at all. */
-  address: string;
-  /** First name. */
-  name?: string;
-  /** Such as Asia/Kolkata. */
-  time_zone: string;
-  /** For the weather. */
-  city?: string;
-  humour: Humour;
-  hindi_script: HindiScript;
 }
 
 /** PATCH /v1/me. Only what changes. */

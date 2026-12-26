@@ -10,6 +10,15 @@
     "address": "ma'am",
     "character": "vesper"
   },
+  "settings": {
+    "character": "vesper",
+    "address": "ma'am",
+    "name": "Asha",
+    "humour": "light",
+    "hindi_script": "roman",
+    "time_zone": "Asia/Kolkata",
+    "city": "Pune"
+  },
   "plan": {
     "id": "trial",
     "name": "Trial",

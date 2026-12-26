@@ -522,6 +522,56 @@ impl std::fmt::Debug for ApprovalAnswerMessage {
     }
 }
 
+/// How Hindi is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HindiScript {
+    #[serde(rename = "roman")]
+    Roman,
+    #[serde(rename = "devanagari")]
+    Devanagari,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// How much of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Humour {
+    #[serde(rename = "serious")]
+    Serious,
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "playful")]
+    Playful,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// Settings of the user that are the same on all devices (13.6).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub character: Character,
+    /// How the assistant addresses the user. Empty means not at all.
+    pub address: String,
+    /// First name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Such as Asia/Kolkata.
+    pub time_zone: String,
+    /// For the weather.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    pub humour: Humour,
+    pub hindi_script: HindiScript,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Settings")
+    }
+}
+
 /// The first message after connecting. From the PC and the phone.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct HelloMessage {
@@ -904,6 +954,7 @@ pub struct WelcomeMessage {
     pub v: Version,
     pub ts: Time,
     pub user: User,
+    pub settings: Settings,
     pub plan: Plan,
     pub usage: Usage,
     /// Switches for features, set on the server.
@@ -1330,32 +1381,6 @@ impl std::fmt::Debug for ServerToApp {
     }
 }
 
-/// How much of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Humour {
-    #[serde(rename = "serious")]
-    Serious,
-    #[serde(rename = "light")]
-    Light,
-    #[serde(rename = "playful")]
-    Playful,
-    /// A value that this version does not know yet. It can be read, but never sent.
-    #[serde(other, skip_serializing)]
-    Unknown,
-}
-
-/// How Hindi is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum HindiScript {
-    #[serde(rename = "roman")]
-    Roman,
-    #[serde(rename = "devanagari")]
-    Devanagari,
-    /// A value that this version does not know yet. It can be read, but never sent.
-    #[serde(other, skip_serializing)]
-    Unknown,
-}
-
 /// An account has one PC and one phone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DeviceKind {
@@ -1528,30 +1553,6 @@ pub struct Refresh {
 impl std::fmt::Debug for Refresh {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Refresh")
-    }
-}
-
-/// Settings of the user that are the same on all devices (13.6).
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Settings {
-    pub character: Character,
-    /// How the assistant addresses the user. Empty means not at all.
-    pub address: String,
-    /// First name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Such as Asia/Kolkata.
-    pub time_zone: String,
-    /// For the weather.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub city: Option<String>,
-    pub humour: Humour,
-    pub hindi_script: HindiScript,
-}
-
-impl std::fmt::Debug for Settings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Settings")
     }
 }
 

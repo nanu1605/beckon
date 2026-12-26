@@ -16,6 +16,8 @@ struct Hotkeys {
     manager: GlobalHotKeyManager,
     talk: Shortcut,
     registered: Option<HotKey>,
+    /// Whether somebody is signed in. Without anybody, the shortcut belongs to the other apps.
+    wanted: bool,
     /// While the user records a new shortcut, the present one must not open the bar.
     recording: bool,
 }
@@ -27,7 +29,7 @@ thread_local! {
 fn with<T>(work: impl FnOnce(&mut Hotkeys) -> Result<T, String>) -> Result<T, String> {
     HOTKEYS.with_borrow_mut(|hotkeys| match hotkeys {
         Some(hotkeys) => work(hotkeys),
-        None => Err("Windows does not let Beckon use shortcuts.".to_owned()),
+        None => Err("Windows does not allow this app to use shortcuts.".to_owned()),
     })
 }
 
@@ -56,7 +58,7 @@ impl Hotkeys {
     }
 
     fn listen(&mut self) -> Result<(), String> {
-        if self.registered.is_none() {
+        if self.wanted && self.registered.is_none() {
             self.registered = Some(self.take(&self.talk)?);
         }
         Ok(())
@@ -67,7 +69,7 @@ impl Hotkeys {
 /// somebody is signed in.
 pub fn prepare(app: &AppHandle, talk: Shortcut) {
     let Ok(manager) = GlobalHotKeyManager::new() else { return };
-    HOTKEYS.set(Some(Hotkeys { manager, talk, registered: None, recording: false }));
+    HOTKEYS.set(Some(Hotkeys { manager, talk, registered: None, wanted: false, recording: false }));
     let app = app.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         // The bar comes at once, whether this becomes a tap or a hold. Push-to-talk follows in Phase 2.
@@ -79,26 +81,31 @@ pub fn prepare(app: &AppHandle, talk: Shortcut) {
 
 /// Takes the shortcut. The error is for the user.
 pub fn listen() -> Result<(), String> {
-    with(Hotkeys::listen)
+    with(|hotkeys| {
+        hotkeys.wanted = true;
+        hotkeys.listen()
+    })
 }
 
 /// Gives the shortcut back, because nobody is signed in any more.
 pub fn rest() {
     let _ = with(|hotkeys| {
+        hotkeys.wanted = false;
         hotkeys.release();
         Ok(())
     });
 }
 
-pub fn record(on: bool) {
-    let _ = with(|hotkeys| {
+/// The error says why the present shortcut does not come back.
+pub fn record(on: bool) -> Result<(), String> {
+    with(|hotkeys| {
         hotkeys.recording = on;
         if on {
             hotkeys.release();
             return Ok(());
         }
         hotkeys.listen()
-    });
+    })
 }
 
 /// Finds out whether a shortcut could be used, by taking it for a moment.

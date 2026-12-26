@@ -89,6 +89,7 @@ public static class Hands
     {
         SetCursorPos(x, y); Thread.Sleep(100);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(100);
+        SetCursorPos(x - 3, y); Thread.Sleep(30); SetCursorPos(x - 6, y); Thread.Sleep(120);
         for (int i = 1; i <= 25; i++) { SetCursorPos(x + (toX - x) * i / 25, y + (toY - y) * i / 25); Thread.Sleep(20); }
         Thread.Sleep(150);
         mouse_event(4, 0, 0, 0, UIntPtr.Zero);
@@ -101,27 +102,27 @@ public static class Hands
 
     public static int[] Pixel(int x, int y) { Color color = Look(x, y); return new int[] { color.R, color.G, color.B }; }
 
-    /// Presses the keys and measures how long it takes until the window is there, and until it is drawn: then it is dark green near its upper edge.
-    public static double[] TimeToOpen(int[] keys, long handle)
+    /// Presses the keys and measures how long it takes until something can be seen at a place of the screen, and until the window is
+    /// there in full: it fades in, and then it is dark green.
+    public static double[] TimeToOpen(int[] keys, int x, int y)
     {
-        IntPtr window = new IntPtr(handle);
+        Color before = Look(x, y);
         foreach (int key in keys) Key((byte)key, false);
         Stopwatch watch = Stopwatch.StartNew();
-        while (!IsWindowVisible(window) && watch.ElapsedMilliseconds < 5000) Thread.Sleep(1);
-        double there = watch.Elapsed.TotalMilliseconds;
-        RECT rect; GetWindowRect(window, out rect);
+        while (Look(x, y) == before && watch.ElapsedMilliseconds < 5000) { }
+        double seen = watch.Elapsed.TotalMilliseconds;
         Color color;
-        do { color = Look((rect.Left + rect.Right) / 2, rect.Top + 8); } while ((color.R > 40 || color.G > 60 || color.B > 50 || color.G <= color.R) && watch.ElapsedMilliseconds < 5000);
-        double drawn = watch.Elapsed.TotalMilliseconds;
+        do { color = Look(x, y); } while ((color.R > 40 || color.G > 60 || color.B > 50 || color.G <= color.R) && watch.ElapsedMilliseconds < 5000);
+        double full = watch.Elapsed.TotalMilliseconds;
         for (int i = keys.Length - 1; i >= 0; i--) Key((byte)keys[i], true);
-        return new double[] { there, drawn };
+        return new double[] { seen, full };
     }
 
     public static void Picture(string file, int left, int top, int width, int height)
     {
         using (Bitmap picture = new Bitmap(width, height)) using (Graphics graphics = Graphics.FromImage(picture))
         {
-            graphics.CopyFromScreen(left, top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+            graphics.CopyFromScreen(left, top, 0, 0, new Size(width, height));
             picture.Save(file, ImageFormat.Png);
         }
     }
@@ -155,7 +156,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'point' { [Hands]::Point($ask.x, $ask.y); $true }
       'drag' { [Hands]::Drag($ask.x, $ask.y, $ask.to_x, $ask.to_y); $true }
       'pixel' { , @([Hands]::Pixel($ask.x, $ask.y)) }
-      'time' { , @([Hands]::TimeToOpen([int[]]$ask.keys, $ask.handle)) }
+      'time' { , @([Hands]::TimeToOpen([int[]]$ask.keys, $ask.x, $ask.y)) }
+      'age' { [math]::Round(((Get-Date) - (Get-Process $ask.process | Sort-Object StartTime | Select-Object -First 1).StartTime).TotalMilliseconds) }
       'picture' { [Hands]::Picture($ask.file, $ask.left, $ask.top, $ask.width, $ask.height); $true }
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }

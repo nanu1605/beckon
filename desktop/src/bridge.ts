@@ -74,6 +74,8 @@ export const saveTalkShortcut = (saved: string): Promise<void> => invoke("save_t
 export const minimiseMain = (): Promise<void> => invoke("minimise_main");
 export const maximiseMain = (): Promise<void> => invoke("maximise_main");
 export const closeMain = (): Promise<void> => invoke("close_main");
+/** Lets the main window follow the mouse until the button is released. */
+export const dragMain = (): Promise<void> => invoke("drag_main");
 
 export const openQuickBar = (): Promise<void> => invoke("open_quick_bar");
 export const closeQuickBar = (): Promise<void> => invoke("close_quick_bar");

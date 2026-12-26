@@ -22,6 +22,8 @@ const QuickBar = () => {
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
+  /** The words that were sent last. */
+  const sent = useRef("");
 
   const show = (words: string | undefined): void => {
     setWaiting(false);
@@ -43,12 +45,23 @@ const QuickBar = () => {
       case "answer":
         // Who has closed the bar does not want to see the answer any more.
         if (isOpen.current) show(event.text);
+        // It has arrived after all, although the connection broke off in between, so nobody has to send it again.
+        setText((now) => (now === sent.current ? "" : now));
         break;
     }
   });
 
   // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked.
   useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [opened, state !== undefined]);
+
+  // Keys count wherever the focus is: a click on the answer or on the hint takes it out of the field.
+  useEffect(() => {
+    const press = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") { setText(""); void closeQuickBar(); } else if (event.key.length === 1 && !event.ctrlKey && !event.altKey) input.current?.focus();
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, []);
 
   // The answer stays while the mouse is on it or something is typed. Then it fades, and the bar goes with it.
   const typing = text !== "";
@@ -59,8 +72,10 @@ const QuickBar = () => {
     return () => { timers.forEach(clearTimeout); setLeaving(false); };
   }, [answer, held, typing]);
 
+  /** What could not be sent stands in the field again. */
+  const fail = (words: string): void => { show(words); setText((now) => now || sent.current); };
   const online = state?.online;
-  useEffect(() => { if (waiting && online === false) show(OFFLINE); }, [online]);
+  useEffect(() => { if (waiting && online === false) fail(OFFLINE); }, [online]);
 
   // The window is exactly as high as what it shows, so that a click beside it goes to the program below.
   useLayoutEffect(() => {
@@ -74,7 +89,6 @@ const QuickBar = () => {
     <main
       ref={root}
       class="quick"
-      onKeyDown={(event) => { if (event.key === "Escape") { setText(""); void closeQuickBar(); } }}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
     >
@@ -85,17 +99,19 @@ const QuickBar = () => {
           event.preventDefault();
           const words = text.trim();
           if (!words || waiting) return;
+          isOpen.current = true;
+          sent.current = words;
           setText("");
           show(undefined);
           setWaiting(true);
-          ask(words).catch((error: unknown) => show(messageOf(error)));
+          ask(words).catch((error: unknown) => fail(messageOf(error)));
         }}
       >
         <OrbView character={character} mode={waiting ? "working" : "idle"} size={56} mini />
         <input
           ref={input}
           aria-label={`Ask ${NAME[character]}`}
-          placeholder={`Ask ${NAME[character]}, or type`}
+          placeholder={waiting ? "Working" : `Ask ${NAME[character]}, or type`}
           value={text}
           maxLength={4000}
           autocomplete="off"

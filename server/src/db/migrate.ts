@@ -16,7 +16,9 @@ export const migrate = async (connectionString: string, folder: URL = FOLDER): P
     const { rows } = await client.query<{ name: string; sha256: string }>("SELECT name, sha256 FROM schema_migrations ORDER BY name");
     const before = new Map(rows.map((row) => [row.name, row.sha256]));
     const files = readdirSync(folder).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file)).sort();
-    for (const name of before.keys()) if (!files.includes(name)) throw new Error(`Migration ${name} is in the database but not in the folder`);
+    // A name after the last file comes from a newer version. The way back has to work, so this version lives with it: a
+    // migration only ever adds what the version before can do without.
+    for (const name of before.keys()) if (!files.includes(name) && name < (files.at(-1) ?? "")) throw new Error(`Migration ${name} is in the database but not in the folder`);
     const last = rows.at(-1)?.name ?? "";
     const done: string[] = [];
     for (const name of files) {

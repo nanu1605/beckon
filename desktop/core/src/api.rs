@@ -2,9 +2,12 @@
 
 use std::{fmt, time::Duration};
 
-use beckon_protocol::protocol::{
-    AppConfig, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, MoveDevice, Refresh, SignInResult,
-    Tokens,
+use beckon_protocol::{
+    protocol::{
+        AppConfig, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, MoveDevice, Refresh, SignInResult,
+        Tokens,
+    },
+    short_name,
 };
 use reqwest::{Client, Method, RequestBuilder, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
@@ -23,9 +26,9 @@ pub enum ApiError {
 impl ApiError {
     pub fn message(&self) -> &str {
         match self {
-            Self::Offline => "Beckon can't reach its server. Check your internet connection and try again.",
+            Self::Offline => "The server can't be reached. Check your internet connection and try again.",
             Self::Refused { message, .. } => message,
-            Self::Broken => "The server gave an answer that Beckon does not understand. Try again in a minute.",
+            Self::Broken => "The server gave an answer that this app does not understand. Try again in a minute.",
         }
     }
 
@@ -56,7 +59,7 @@ pub struct Api {
 impl Api {
     pub fn new(server: &str) -> Self {
         let http = Client::builder()
-            .user_agent(concat!("Beckon/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!(short_name!(), "/", env!("CARGO_PKG_VERSION")))
             .https_only(!server.starts_with("http://127.0.0.1:"))
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))

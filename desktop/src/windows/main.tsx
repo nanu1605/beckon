@@ -1,7 +1,8 @@
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import {
-  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, maximiseMain, messageOf, minimiseMain, moveHere, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
+  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, dragMain, maximiseMain, messageOf, minimiseMain, moveHere, type Pressed, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
   type SignInStep, signInWithCode, signInWithGoogle, signOut,
 } from "../bridge.ts";
 import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
@@ -79,7 +80,7 @@ const SignIn = ({ signedOut }: { signedOut: string | null }) => {
 
   switch (step.at) {
     case "start":
-      return page("Welcome to Beckon", "Sign in, and try everything free for 7 days.", ways ? (
+      return page(`Welcome to ${SHORT_NAME}`, "Sign in to start your free trial.", ways ? (
         <>
           {ways.google && <button type="button" class="button google" disabled={busy} onClick={google}><GoogleIcon />Continue with Google</button>}
           {ways.email && <button type="button" class="button" disabled={busy} onClick={() => { clear(); setStep({ at: "address" }); }}><MailIcon />Continue with email</button>}
@@ -90,7 +91,7 @@ const SignIn = ({ signedOut }: { signedOut: string | null }) => {
       ) : problem ? <button type="button" class="button main" onClick={load}>Try again</button> : null);
 
     case "browser":
-      return page("Go on in your browser", "Choose your Google account there, then come back to Beckon.", (
+      return page("Go on in your browser", `Choose your Google account there, then come back to ${SHORT_NAME}.`, (
         <>
           <button type="button" class="button" onClick={() => void reopenBrowser()}>Open the page again</button>
           <button type="button" class="link" onClick={() => void cancelSignIn()}>Cancel</button>
@@ -110,21 +111,21 @@ const SignIn = ({ signedOut }: { signedOut: string | null }) => {
       return page("Type the code", `It is in the email that we have just sent to ${step.email}.`, (
         <form class="stack" style={{ marginTop: 0 }} onSubmit={(event) => { event.preventDefault(); void run(async () => follow(await signInWithCode(code))); }}>
           <input
-            ref={field} class="field" inputMode="numeric" required maxLength={6} pattern="[0-9]{6}" autocomplete="off" aria-label="Code with six digits" placeholder="123456" value={code}
+            ref={field} class="field" inputMode="numeric" required maxLength={64} pattern="[0-9]{6}" autocomplete="off" aria-label="Code with six digits" placeholder="123456" value={code}
             onInput={(event) => { const digits = event.currentTarget.value.replace(/\D/g, "").slice(0, 6); event.currentTarget.value = digits; setCode(digits); }}
           />
           <button type="submit" class="button main" disabled={busy || code.length !== 6}>Sign in</button>
-          <button type="button" class="link" disabled={busy || wait > 0} onClick={() => void askForCode(step.email)}>{wait > 0 ? `Send a new code in ${wait} seconds` : "Send a new code"}</button>
+          {wait > 0 ? <p class="muted small waiting">You can ask for a new code in {wait} seconds.</p> : <button type="button" class="link" disabled={busy} onClick={() => void askForCode(step.email)}>Send a new code</button>}
           <button type="button" class="link" onClick={back}>Use another way</button>
         </form>
       ));
 
     case "move":
-      return page("Move Beckon to this PC?", `Your account is in use on ${step.other}. It would be signed out there.`, (
+      return page(`Move ${SHORT_NAME} to this PC?`, `Your account is in use on ${step.other}. It would be signed out there.`, (
         <>
           <button type="button" class="button main" disabled={busy || step.left === 0} onClick={() => void run(async () => follow(await moveHere()))}>Move it to this PC</button>
           <button type="button" class="button" onClick={back}>Cancel</button>
-          <p class="muted small">{step.left === 0 ? "You have moved Beckon too often in the last 30 days. Wait a few days." : `You can move it ${step.left === 1 ? "once" : `${step.left} times`} in 30 days.`}</p>
+          <p class="muted small">{step.left === 0 ? "You have moved it too often. It works again when the first of these moves is 30 days old." : `You can still do this ${step.left === 1 ? "once" : `${step.left} times`} in the next 30 days.`}</p>
         </>
       ));
   }
@@ -133,6 +134,7 @@ const SignIn = ({ signedOut }: { signedOut: string | null }) => {
 /** Records a new shortcut (7.9, 13.6). It shows the keys while they are pressed, and says what speaks against them. */
 const Recorder = ({ onDone }: { onDone: () => void }) => {
   const [checked, setChecked] = useState<CheckedShortcut>();
+  const [hears, setHears] = useState(true);
   const { busy, problem, run } = useRequest();
   const box = useRef<HTMLDivElement>(null);
 
@@ -143,6 +145,10 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
     return () => void recordShortcut(false);
   }, []);
 
+  // The keys whose press has come here, and what was held at the last press.
+  const down = useRef(new Set<string>());
+  const held = useRef<Omit<Pressed, "code" | "key">>(undefined);
+
   const press = (event: KeyboardEvent): void => {
     // Tab moves on and Escape cancels, as everywhere. With Ctrl or Alt they can be part of a shortcut.
     if (!event.ctrlKey && !event.altKey && (event.key === "Tab" || event.key === "Escape")) {
@@ -151,20 +157,28 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
     }
     event.preventDefault();
     if (event.repeat) return;
-    void checkShortcut({ ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, win: event.metaKey, alt_graph: event.getModifierState("AltGraph"), code: event.code, key: event.key }).then(setChecked);
+    down.current.add(event.code);
+    held.current = { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, win: event.metaKey, alt_graph: event.getModifierState("AltGraph") };
+    void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
   };
-  const verdict = checked?.saved ? checked.verdict : undefined;
+  // If another app has the shortcut, Windows gives it the press of the last key, and only the release comes here. The
+  // program finds out that it is taken, and says so.
+  const release = (event: KeyboardEvent): void => {
+    const missed = !down.current.delete(event.code);
+    if (missed && held.current && (held.current.ctrl || held.current.alt || held.current.shift)) void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
+  };
+  const verdict = checked?.verdict;
 
   return (
     <>
-      <div ref={box} class="recorder" tabIndex={0} role="textbox" aria-label="Press the new shortcut" onKeyDown={press}>
-        {checked?.keys.length ? <Keys keys={checked.keys} /> : <span class="muted">Press the new shortcut</span>}
+      <div ref={box} class="recorder" tabIndex={0} role="textbox" aria-label="Press the new shortcut" onFocus={() => { down.current.clear(); held.current = undefined; setHears(true); }} onBlur={() => setHears(false)} onKeyDown={press} onKeyUp={release}>
+        {checked?.keys.length ? <Keys keys={checked.keys} /> : <span class="muted">{hears ? "Press the new shortcut" : "Click here, then press the new shortcut"}</span>}
       </div>
       {verdict && verdict.kind !== "good" && <Note>{verdict.text}</Note>}
       {problem && <Note>{problem}</Note>}
       <div class="actions">
         <button type="button" class="button" onClick={onDone}>Cancel</button>
-        <button type="button" class="button main" disabled={busy || !verdict || verdict.kind === "refused"} onClick={() => void run(async () => { await saveTalkShortcut(checked!.saved!); onDone(); })}>Use this shortcut</button>
+        <button type="button" class="button main" disabled={busy || !checked?.saved || verdict?.kind === "refused"} onClick={() => void run(async () => { await saveTalkShortcut(checked!.saved!); onDone(); })}>Use this shortcut</button>
       </div>
     </>
   );
@@ -179,7 +193,7 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   return (
     <main class="page">
       <OrbView character={account!.character} size={180} />
-      <h1>{first ? `How do you want to call ${name}?` : "Beckon is ready"}</h1>
+      <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
       <p class="lead">{first ? "Press this shortcut anywhere in Windows. You can also click the orb at the bottom right of your screen." : state.online ? "Press the shortcut anywhere in Windows, or click the orb." : "I'm offline. I'll be back when the connection returns."}</p>
       <section class="card">
         {recording ? <Recorder onDone={() => setRecording(false)} /> : (
@@ -210,8 +224,14 @@ const MainWindow = () => {
   if (state && !state.account) signedOutBefore.current = true;
   return (
     <div class="window">
-      <header class="titlebar" data-tauri-drag-region>
-        <img src="wordmark.svg" alt="Beckon" />
+      <header
+        class="titlebar"
+        onMouseDown={(event) => {
+          if (event.button !== 0 || (event.target as Element).closest("button")) return;
+          void (event.detail === 2 ? maximiseMain() : dragMain());
+        }}
+      >
+        <img src="wordmark.svg" alt={SHORT_NAME} />
         <div>
           <button type="button" aria-label="Minimise" onClick={() => void minimiseMain()}><MinimiseIcon /></button>
           <button type="button" aria-label="Maximise" onClick={() => void maximiseMain()}><MaximiseIcon /></button>

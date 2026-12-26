@@ -16,8 +16,12 @@ use beckon_core::{
     shortcut::{Pressed, Shortcut, Verdict, judge},
     sign_in::{Failure, SignIn, Step, Ways},
 };
-use beckon_protocol::protocol::{
-    AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, Platform, ServerToApp, TextInputMessage,
+use beckon_protocol::{
+    identity::SHORT_NAME,
+    protocol::{
+        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, Platform, ServerToApp, TextInputMessage,
+    },
+    short_name,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, async_runtime::spawn, ipc::Channel};
@@ -25,17 +29,20 @@ use tokio::sync::mpsc;
 
 use crate::{
     hotkeys,
-    surfaces::{MAIN, QUICK_BAR, Surfaces},
+    surfaces::{MAIN, ORB_WINDOW, QUICK_BAR, Surfaces},
     tray,
     vault::CredentialManager,
     win,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The version of docs/BECKON_SPEC.md that this app follows.
+/// Which build this is. Missing if somebody has built it by hand.
+const BUILD: Option<&str> = option_env!("APP_BUILD");
+/// The version of the specification (docs/) that this app follows.
 const SPECIFICATION: &str = "1.1";
 const OFFLINE: &str = "I'm offline. I'll be back when the connection returns.";
-const SIGNED_OUT: &str = "You were signed out on this PC. Beckon may be in use on another one now.";
+const SIGNED_OUT: &str =
+    concat!("You were signed out on this PC. ", short_name!(), " may be in use on another one now.");
 const LONGEST_TEXT: usize = 4_000;
 const NUDGE: Duration = Duration::from_secs(20);
 
@@ -140,7 +147,10 @@ impl App {
             glass: !win::no_glass(),
             signed_out: None,
             nudge: None,
-            version: format!("Beckon {VERSION}, protocol {PROTOCOL_VERSION}, specification {SPECIFICATION}"),
+            version: format!(
+                "{SHORT_NAME} {VERSION}{}, protocol {PROTOCOL_VERSION}, specification {SPECIFICATION}",
+                BUILD.map(|build| format!(", build {build}")).unwrap_or_default()
+            ),
         };
         hotkeys::prepare(handle, talk);
         Ok(Self {
@@ -170,10 +180,18 @@ impl App {
     pub fn watch(&self, page: &str, channel: Channel<AppEvent>) {
         let _ = channel.send(AppEvent::State { state: locked(&self.view).clone() });
         locked(&self.watchers).insert(page.to_owned(), channel);
+        if page == ORB_WINDOW {
+            self.surfaces.place_orb();
+        }
     }
 
+    /// Has to be called on the main thread.
     pub fn page_is_gone(&self, page: &str) {
         locked(&self.watchers).remove(page);
+        // A page that is closed while it records a shortcut says nothing more.
+        if page == MAIN {
+            self.record_shortcut(false);
+        }
     }
 
     pub fn tell(&self, page: &str, event: AppEvent) {
@@ -381,10 +399,20 @@ impl App {
         self.surfaces.remove_nudge();
     }
 
+    /// While a new shortcut is recorded, the present one sleeps. Has to be called on the main thread.
+    pub fn record_shortcut(&self, on: bool) {
+        let problem = hotkeys::record(on).err();
+        if !on {
+            self.change(|view| view.talk.problem = problem);
+        }
+    }
+
     /// Judges the keys that were pressed in the recorder. Has to be called on the main thread.
     pub fn check_shortcut(&self, pressed: &Pressed) -> Checked {
         let Some(shortcut) = pressed.shortcut() else {
-            return Checked { saved: None, keys: pressed.modifiers(), verdict: Verdict::Good };
+            let unknown = || Verdict::Refused("This key can't be used. Choose another one.".to_owned());
+            let verdict = if pressed.is_unknown() { unknown() } else { Verdict::Good };
+            return Checked { saved: None, keys: pressed.modifiers(), verdict };
         };
         let verdict = match judge(&shortcut) {
             refused @ Verdict::Refused(_) => refused,

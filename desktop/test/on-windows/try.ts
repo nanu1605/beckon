@@ -84,6 +84,12 @@ const picture = async (name: string): Promise<void> => {
 };
 
 let browser: Page;
+/** As long as Playwright listens, the pages of hidden windows stay awake. So it goes before anything is measured. */
+const letGo = async (): Promise<void> => {
+  await browser?.close().catch(() => undefined);
+  browser = undefined;
+  await sleep(500);
+};
 /** The page in one of the windows, for reading and for clicking on what has a name. */
 const page = (name: string): Promise<Page> => until(`the page ${name}`, async () => {
   browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
@@ -101,8 +107,7 @@ const start = async (): Promise<void> => {
   assert.equal(asUser(APP, "", `BECKON_SERVER=${server.url}`, false), 0);
 };
 const stop = async (): Promise<void> => {
-  await browser?.close().catch(() => undefined);
-  browser = undefined;
+  await letGo();
   spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
   await until("the app to end", async () => (await windows()).length === 0);
   await sleep(1_000);
@@ -157,13 +162,11 @@ await step("the test server starts", async () => {
 });
 
 await step("the first start shows where one signs in", async () => {
-  const began = performance.now();
   await start();
   await until("the main window", mainWindow, 30);
-  measures["first_start_to_window_ms"] = Math.round(performance.now() - began);
+  measures["very_first_start_to_window_ms"] = await hands("age", { process: "beckon" });
   const main = await page("main");
   await main.getByRole("heading", { name: "Welcome to Beckon" }).waitFor({ timeout: 15_000 });
-  measures["first_start_to_page_ms"] = Math.round(performance.now() - began);
   await main.getByText("18 or older").waitFor();
   assert.equal(await orb(), undefined, "nobody is signed in, so there is no orb yet");
   await picture("sign-in");
@@ -209,20 +212,20 @@ await step("the main window closes, and the orb stays", async () => {
   await (await page("main")).getByRole("button", { name: "Done" }).click();
   await until("the main window to go", async () => !(await mainWindow()));
   assert.ok(await orb());
-  const other = spawn("notepad.exe", { detached: true, stdio: "ignore" });
-  other.unref();
-  notepad = await until("Notepad", async () => ((await hands<Seen[] | null>("windows", { process: "notepad" })) ?? []).concat((await hands<Seen[] | null>("windows", { process: "Notepad" })) ?? []).find((w) => w.visible && w.right - w.left > 200));
+  // Another program of the same user. One of the administrator would not let itself be put aside so easily.
+  asUser("notepad.exe", "", "", false);
+  notepad = await until("Notepad", async () => ((await hands<Seen[] | null>("windows", { process: "notepad" })) ?? []).find((w) => w.visible && w.right - w.left > 200));
   await hands("front", { handle: notepad.handle });
   await hands("click", { ...middle(notepad), times: 1 });
   await until("Notepad in front", inNotepad);
 });
 
 await step("the shortcut opens the quick bar, and one can type at once", async () => {
-  const hidden = (await bar(false))!;
   await hands("point", { x: 960, y: 700 });
+  await letGo();
   const times: number[][] = [];
   for (let i = 0; i < 6; i += 1) {
-    times.push(await hands<number[]>("time", { keys: TALK, handle: hidden.handle }));
+    times.push(await hands<number[]>("time", { keys: TALK, x: 960, y: 310 }));
     await sleep(500);
     if (i < 5) {
       await hands("press", { keys: [ESCAPE], hold: 30 });
@@ -231,8 +234,8 @@ await step("the shortcut opens the quick bar, and one can type at once", async (
       await sleep(300);
     }
   }
-  measures["shortcut_to_window_ms"] = times.map((time) => Math.round(time[0]!));
-  measures["shortcut_to_drawn_ms"] = times.map((time) => Math.round(time[1]!));
+  measures["shortcut_to_first_sight_ms"] = times.map((time) => Math.round(time[0]!));
+  measures["shortcut_to_full_ms"] = times.map((time) => Math.round(time[1]!));
   const open = (await bar())!;
   assert.deepEqual([open.left, open.top, open.right, open.bottom], [580, 302, 1340, 378]);
   assert.equal((await hands<Seen>("foreground")).title, "Beckon quick bar");
@@ -292,11 +295,68 @@ await step("a click on the orb opens the bar", async () => {
 });
 
 await step("a double click on the orb opens the main window", async () => {
+  await sleep(700); // or the click of the step before would count as the first one
   await hands("click", { ...middle((await orb())!), times: 2 });
   await until("the main window", mainWindow);
   await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
   await until("the bar to go", async () => !(await bar()));
   await picture("main-window");
+});
+
+const closeMain = async (): Promise<void> => {
+  await (await page("main")).getByRole("button", { name: "Close to tray" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+};
+const openMain = async (): Promise<Page> => {
+  await sleep(700);
+  await hands("click", { ...middle((await orb())!), times: 2 });
+  await until("the main window", mainWindow);
+  const main = await page("main");
+  await main.getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
+  return main;
+};
+
+await step("the main window comes back as it was, again and again", async () => {
+  const size = ({ left, top, right, bottom }: Seen): number[] => [left, top, right - left, bottom - top];
+  const first = size((await mainWindow())!);
+  for (let i = 0; i < 3; i += 1) {
+    await closeMain();
+    await openMain();
+    assert.deepEqual(size((await mainWindow())!), first);
+  }
+});
+
+await step("it can be moved by its title bar, also after a short tap on it", async () => {
+  const { left, top } = (await mainWindow())!;
+  await hands("click", { x: left + 300, y: top + 24, times: 1 });
+  await sleep(700);
+  await hands("drag", { x: left + 300, y: top + 24, to_x: left + 340, to_y: top + 64 });
+  await sleep(300);
+  const now = (await mainWindow())!;
+  assert.ok(Math.abs(now.left - left - 40) < 12 && Math.abs(now.top - top - 40) < 12, `${left}, ${top} and then ${now.left}, ${now.top}`);
+});
+
+await step("closing the window while a shortcut is recorded leaves the present one as it was", async () => {
+  await (await page("main")).getByRole("button", { name: "Change" }).click();
+  await sleep(300);
+  await closeMain();
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar", bar, 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+  await openMain();
+});
+
+await step("the recorder warns of a shortcut that another app has", async () => {
+  const main = await page("main");
+  assert.ok(await hands("take", { modifiers: 3, key: J }));
+  await main.getByRole("button", { name: "Change" }).click();
+  await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
+  await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+  await main.getByText("Ctrl + Alt + J is used by another app").waitFor({ timeout: 5_000 });
+  await picture("recorder-taken");
+  assert.ok(await hands("give_back"));
+  await main.getByRole("button", { name: "Cancel" }).click();
 });
 
 await step("the recorder takes a new shortcut", async () => {
@@ -311,8 +371,7 @@ await step("the recorder takes a new shortcut", async () => {
   await main.locator("kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });
   await main.getByRole("button", { name: "Use this shortcut" }).click();
   await main.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
-  await main.getByRole("button", { name: "Close to tray" }).click();
-  await until("the main window to go", async () => !(await mainWindow()));
+  await closeMain();
   await hands("press", { keys: TALK, hold: 60 });
   await sleep(500);
   assert.equal(await bar(), undefined, "the old one is free again");
@@ -328,9 +387,11 @@ await step("the orb can be dragged", async () => {
   const { x, y } = middle((await orb())!);
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
   assert.equal(await bar(), undefined, "dragging is no click");
+  await picture("orb-moved");
 });
 
 await step("what the app needs while it does nothing", async () => {
+  await letGo();
   await sleep(6_000);
   interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
   const first = await hands<Use>("measure", { process: "beckon" });
@@ -345,10 +406,9 @@ await step("after a restart the user is still signed in, and the orb is where it
   await stop();
   // Somebody else has the shortcut now.
   assert.ok(await hands("take", { modifiers: 3, key: J }));
-  const began = performance.now();
   await start();
   await until("the orb", orb, 30);
-  measures["start_to_orb_ms"] = Math.round(performance.now() - began);
+  measures["start_to_orb_ms"] = await hands("age", { process: "beckon" });
   const { x, y } = middle((await orb())!);
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
   await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 15_000 });
@@ -357,15 +417,14 @@ await step("after a restart the user is still signed in, and the orb is where it
 await step("a bubble says that another app has the shortcut", async () => {
   const bubble = await until("the bubble", nudge);
   const beside = (await orb())!;
-  assert.equal(bubble.left, beside.right + 4, "on the right, because the orb is at the left edge of the free space");
+  assert.equal(bubble.left, beside.right + 4, "on the right, because there is no room on the left");
   await (await page("main")).getByText("Ctrl + Alt + J is used by another app").waitFor();
   await picture("shortcut-taken");
   assert.ok(await hands("give_back"));
 });
 
 await step("a second start only brings the first one to the front", async () => {
-  await (await page("main")).getByRole("button", { name: "Close to tray" }).click();
-  await until("the main window to go", async () => !(await mainWindow()));
+  await closeMain();
   const count = (await hands<{ processes: number }>("measure", { process: "beckon" })).processes;
   await start();
   await until("the main window", mainWindow);
@@ -416,8 +475,8 @@ await step("the log says nothing about the user", async () => {
 
 await step("the uninstaller leaves nothing behind if the user wants that", async () => {
   installing = false;
-  await browser?.close().catch(() => undefined);
-  const keys = (): string => { asUser("cmd.exe", "/c cmdkey /list > C:\\Users\\Public\\keys.txt"); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
+  await letGo();
+  const keys = (): string => { asUser("cmd.exe", "/c \"cmdkey /list > C:\\Users\\Public\\keys.txt\""); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
   assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
   assert.equal(asUser(`${PROFILE}\\AppData\\Local\\Beckon\\uninstall.exe`, "/S /DELETEAPPDATA"), 0);
   await until("the files to go", async () => !existsSync(APP) && !existsSync(DATA), 30);

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { Character } from "../../../shared/generated/typescript/protocol.ts";
-import { mix, type Mode, orbAt, type Shape } from "./geometry.ts";
+import { mix, type Mode, type Orb, orbAt, type Shape } from "./geometry.ts";
 import { paint } from "./paint.ts";
 
 export const ACCENT: Record<Character, string> = { sterling: "#2FE0A0", vesper: "#FFB48A" };
@@ -33,7 +33,8 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
     const element = canvas.current!;
     const still = matchMedia("(prefers-reduced-motion: reduce)");
     const started = performance.now();
-    let from: Mode = now.current.mode;
+    let from: Orb | undefined;
+    let shown: Orb | undefined;
     let to: Mode = now.current.mode;
     let changedAt = -Infinity;
     let drawnAt = -Infinity;
@@ -50,7 +51,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
       frame = requestAnimationFrame(draw);
       const { mode: wanted, character: who, level: loudness } = now.current;
       if (wanted !== to) {
-        from = to;
+        from = shown;
         to = wanted;
         changedAt = at;
       }
@@ -61,7 +62,8 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
       // Under reduced motion the orb stands still, and only fades from one state to the next (13.12).
       const moment = { shape: SHAPE[who], mini, time: still.matches ? 1.3 : (at - started) / 1000, level: still.matches ? 0.8 : (loudness?.() ?? 0) };
       const target = orbAt({ ...moment, mode: to });
-      paint(element, progress < 1 ? mix(orbAt({ ...moment, mode: from }), target, ease(progress)) : target, ACCENT[who]);
+      shown = progress < 1 && from?.marks.length === target.marks.length ? mix(from, target, ease(progress)) : target;
+      paint(element, shown, ACCENT[who]);
     };
 
     // Nothing is drawn while the window is hidden.

@@ -54,7 +54,7 @@ interface Fake {
 const STATE: AppState = { account: null, online: true, talk: { keys: ["Ctrl", "Alt", "Space"], problem: null }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.1.0, protocol 1, specification 1.1" };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
-const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce" } = {}): Promise<Fake> => {
+const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light" } = {}): Promise<Fake> => {
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, ...options });
   const page = await context.newPage();
   const complaints: string[] = [];
@@ -132,11 +132,16 @@ test("signing in with a code, with a wrong one first, and then moving Beckon to 
   await picture(fake, "3-address");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Type the code" }).waitFor();
-  assert.ok(await page.getByRole("button", { name: /new code in \d+ seconds/ }).isDisabled());
+  await page.getByText(/ask for a new code in \d+ seconds/).waitFor();
   const code = page.getByLabel("Code with six digits");
   assert.ok(await code.evaluate((element: Element) => element === document.activeElement), "one can type at once");
   await code.pressSequentially("12a 3456 7");
   assert.equal(await code.inputValue(), "123456", "only the six digits stay");
+  for (const pasted of [" 123456", "123 456", "123-456\n", "Your code to sign in is 123456"]) {
+    await code.fill("");
+    await code.evaluate((element: HTMLInputElement, text: string) => { element.focus(); document.execCommand("insertText", false, text); }, pasted);
+    assert.equal(await code.inputValue(), "123456", pasted);
+  }
   await page.keyboard.press("Enter");
   await page.getByRole("alert").getByText("not the right code").waitFor();
   await picture(fake, "4-code");
@@ -145,6 +150,7 @@ test("signing in with a code, with a wrong one first, and then moving Beckon to 
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("heading", { name: "Move Beckon to this PC?" }).waitFor();
   await page.getByText("in use on OFFICE-PC").waitFor();
+  await page.getByText("You can still do this 3 times in the next 30 days.").waitFor();
   await picture(fake, "5-move");
   fake.answers("move_here", { step: "done" });
   await page.getByRole("button", { name: "Move it to this PC" }).click();
@@ -205,9 +211,48 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
   assert.deepEqual(fake.complaints, []);
 });
 
+test("the recorder notices a shortcut that another app has, although Windows hides the key", async () => {
+  const fake = await open("main", signedIn, MAIN, {
+    check_shortcut: (given: Record<string, unknown>) => {
+      const { code } = given["pressed"] as { code: string };
+      if (code === "Pause") return { saved: null, keys: ["Ctrl", "Alt"], verdict: { kind: "refused", text: "This key can't be used. Choose another one." } };
+      return code === "Space" ? { saved: "ctrl+alt+Space", keys: ["Ctrl", "Alt", "Space"], verdict: { kind: "refused", text: "Ctrl + Alt + Space is used by another app. Choose a different shortcut." } }
+        : { saved: null, keys: ["Ctrl", "Alt"], verdict: { kind: "good" } };
+    },
+  });
+  const { page } = fake;
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.keyboard.down("Control");
+  await page.keyboard.down("Alt");
+  // The other app gets the press, and only the release comes here.
+  await page.evaluate(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key: " ", code: "Space", ctrlKey: true, altKey: true, bubbles: true })));
+  await page.getByText("Ctrl + Alt + Space is used by another app").waitFor();
+  await page.keyboard.up("Alt");
+  await page.keyboard.up("Control");
+  await page.getByText("Ctrl + Alt + Space is used by another app").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Use this shortcut" }).isDisabled());
+
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Pause");
+  await page.getByText("This key can't be used").waitFor();
+  await page.keyboard.up("Control");
+});
+
+test("the recorder says when it does not hear", async () => {
+  const fake = await open("main", signedIn, MAIN);
+  const { page } = fake;
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByText("Press the new shortcut", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Beckon is ready" }).click();
+  await page.getByText("Click here, then press the new shortcut").click();
+  await page.getByText("Press the new shortcut", { exact: true }).waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
 test("Escape leaves the recorder, and a problem with the shortcut is shown", async () => {
   const fake = await open("main", { ...signedIn, online: false, talk: { keys: ["Ctrl", "Alt", "Space"], problem: "Ctrl + Alt + Space is used by another app. Choose a different shortcut." } }, MAIN);
   const { page } = fake;
+  await page.getByRole("heading", { name: "Beckon is offline" }).waitFor();
   await page.getByText("I'm offline.").waitFor();
   await page.getByText("Ctrl + Alt + Space is used by another app").waitFor();
   await page.getByRole("button", { name: "Change" }).click();
@@ -259,6 +304,7 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   await input.fill("Hello");
   await page.keyboard.press("Enter");
   await page.getByText("I'm offline.").waitFor();
+  assert.equal(await input.inputValue(), "Hello", "what could not be sent is still there");
   await picture(fake, "12-vesper-offline");
 
   // A click elsewhere closes the bar. What was typed is still there when it opens again, and what was shown is not.
@@ -288,6 +334,32 @@ test("the quick bar: when the connection breaks, nobody waits for ever", async (
   await fake.tell({ kind: "state", state: { ...signedIn, online: false } });
   await fake.page.getByText("I'm offline.").waitFor();
   await fake.page.getByRole("img", { name: "Ready" }).waitFor();
+  assert.equal(await fake.page.getByRole("textbox").inputValue(), "Hello");
+  // The message had arrived after all, and the answer comes with the next connection.
+  await fake.tell({ kind: "answer", text: "Done." });
+  await fake.page.getByRole("status").getByText("Done.").waitFor();
+  assert.equal(await fake.page.getByRole("textbox").inputValue(), "");
+});
+
+test("the quick bar: keys count wherever one has clicked, and a very early question is answered too", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  const input = page.getByRole("textbox");
+  // The bar was opened before its page could hear of it.
+  await input.fill("Hello");
+  await page.keyboard.press("Enter");
+  assert.equal(await input.getAttribute("placeholder"), "Working", "the state in words");
+  await fake.tell({ kind: "answer", text: "An answer to read." });
+  await page.getByText("An answer to read.").click();
+  await page.keyboard.type("More");
+  assert.equal(await input.inputValue(), "More");
+  for (const place of [page.getByText("Esc to close"), page.getByRole("img", { name: "Ready" })]) {
+    await place.click();
+    await page.keyboard.press("Escape");
+    assert.equal(commands(fake).at(-1), "close_quick_bar");
+    fake.calls.length = 0;
+  }
+  assert.equal(await input.inputValue(), "");
 });
 
 test("the bubble beside the orb says how large it is, and a click opens the main window", async () => {
@@ -342,10 +414,67 @@ test("the floating orb: click, double click and dragging", async () => {
   await page.mouse.up();
   await page.waitForTimeout(50);
   assert.deepEqual(commands(fake), ["open_quick_bar", "open_quick_bar", "open_main", "drag_orb"]);
+
+  // Near the edge the first small move already leaves the orb. It follows all the same, and only while the button is down.
+  fake.calls.length = 0;
+  await page.mouse.move(10, 46);
+  await page.mouse.down();
+  await page.mouse.move(6, 46);
+  await page.mouse.move(2, 46);
+  await page.mouse.up();
+  await page.mouse.move(40, 40);
+  await page.mouse.move(60, 60);
+  assert.deepEqual(commands(fake), ["drag_orb"]);
   await fake.tell({ kind: "state", state: { ...signedIn, online: false } });
   await page.getByRole("button", { name: "Beckon is offline" }).waitFor();
   await picture(fake, "14-orb-offline");
   assert.deepEqual(fake.complaints, []);
+});
+
+test("the title bar moves the window, and a double click makes it large", async () => {
+  const fake = await open("main", signedIn, MAIN);
+  const { page } = fake;
+  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
+  await page.mouse.click(400, 24);
+  assert.deepEqual(commands(fake), ["drag_main"]);
+  await page.mouse.dblclick(400, 24);
+  assert.equal(commands(fake).at(-1), "maximise_main");
+  fake.calls.length = 0;
+  await page.getByRole("button", { name: "Minimise" }).click();
+  assert.deepEqual(commands(fake), ["minimise_main"], "the buttons are no place to take the window by");
+});
+
+test("with high contrast, the logo and the lines can be seen", async () => {
+  const fake = await open("main", signedIn, MAIN, {}, { forcedColors: "active", colorScheme: "light" });
+  const { page } = fake;
+  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
+  const style = (selector: string, name: string) => page.locator(selector).first().evaluate((element: Element, property: string) => getComputedStyle(element).getPropertyValue(property), name);
+  assert.equal(await style(".window", "background-color"), "rgb(12, 31, 26)");
+  assert.deepEqual([await style("h1", "color"), await style(".button", "border-top-color")], ["rgb(244, 241, 232)", "rgb(244, 241, 232)"]);
+  await picture(fake, "17-high-contrast");
+});
+
+test("the orb does not jump when an answer comes quickly", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await page.getByRole("textbox").waitFor();
+  // How high the middle bar of the orb is in each picture.
+  await page.evaluate(() => {
+    const heights: number[] = [];
+    (window as unknown as { heights: number[] }).heights = heights;
+    const context = document.querySelector("canvas")!.getContext("2d")!;
+    const round = context.roundRect.bind(context);
+    let count = 0;
+    context.roundRect = ((x: number, y: number, width: number, height: number, radii: number) => { if (count % 3 === 1) heights.push(height); count += 1; round(x, y, width, height, radii); }) as typeof context.roundRect;
+  });
+  await page.getByRole("textbox").fill("Hello");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(80);
+  await fake.tell({ kind: "answer", text: "Done." });
+  await page.waitForTimeout(500);
+  const heights = await page.evaluate(() => (window as unknown as { heights: number[] }).heights) as number[];
+  const steps = heights.slice(1).map((height, i) => Math.abs(height - heights[i]!));
+  assert.ok(heights.length > 15 && Math.max(...steps) < 25, `the largest step is ${Math.max(...steps).toFixed(1)} of ${Math.max(...heights).toFixed(0)}`);
 });
 
 test("the orb draws little at rest, and nothing while its window is hidden", async () => {

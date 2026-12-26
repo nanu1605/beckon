@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import type { MailConfig } from "../config.ts";
 import { Problem } from "../lib/problem.ts";
 
@@ -58,15 +59,15 @@ export const createMailer = (config: MailConfig, send?: Send): Mailer => {
     works: deliver !== undefined,
     perDay,
     sendCode: (to, code, minutes, id) => post({
-      id, to, subject: `${code} is your Beckon code`,
-      text: `Your code to sign in to Beckon is ${code}.\n\nIt works for ${minutes} minutes. Nobody from Beckon will ever ask you for it.\n\nIf you did not ask for a code, you can ignore this email.`,
+      id, to, subject: `${code} is your ${SHORT_NAME} code`,
+      text: `Your code to sign in to ${SHORT_NAME} is ${code}.\n\nIt works for ${minutes} minutes. Nobody from ${SHORT_NAME} will ever ask you for it.\n\nIf you did not ask for a code, you can ignore this email.`,
     }),
     sendNewDevice: (to, device, at, timeZone, id) => {
       const thing = device.kind === "pc" ? "PC" : "phone";
       const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeStyle: "short", timeZone }).format(at);
       return post({
-        id, to, subject: `Beckon: signed in on a new ${thing}`,
-        text: `Your Beckon account was signed in on a new ${thing}: ${device.name}, on ${when}.\n\nIf this was you, there is nothing to do.\n\nIf it was not you, open Beckon on your own ${thing} and sign in again. That signs the other one out. Then change the password of your email or Google account.`,
+        id, to, subject: `${SHORT_NAME}: signed in on a new ${thing}`,
+        text: `Your ${SHORT_NAME} account was signed in on a new ${thing}: ${device.name}, on ${when}.\n\nIf this was you, there is nothing to do.\n\nIf it was not you, first change the password of your email or Google account. Then open ${SHORT_NAME} on your own ${thing} and sign in again.`,
       });
     },
   };

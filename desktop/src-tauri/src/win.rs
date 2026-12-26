@@ -5,7 +5,7 @@ use std::{ffi::c_void, mem::size_of};
 use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
+        Foundation::{HWND, LPARAM, POINT, RECT, TRUE, WPARAM},
         Graphics::Gdi::{
             CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
             HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
@@ -18,12 +18,16 @@ use windows::{
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, INPUT, INPUT_MOUSE, ReleaseCapture, SendInput, VK_LBUTTON, VK_RBUTTON,
+            },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
-                GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST,
-                IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
-                SW_SHOWNORMAL, SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+                GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+                HTCAPTION, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, PostMessageW, SM_REMOTESESSION, SM_SWAPBUTTON,
+                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE,
+                SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, SystemParametersInfoW, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -66,11 +70,8 @@ fn rect(RECT { left, top, right, bottom }: RECT) -> Rect {
 
 /// The screen with the mouse on it, and how far down the mouse is.
 pub fn screen_with_the_mouse() -> Option<(Screen, i32)> {
-    let mut at = POINT::default();
-    // SAFETY: Windows writes only into `at`.
-    let _ = unsafe { GetCursorPos(&raw mut at) };
-    let screens = screens();
-    screens.iter().find(|s| s.all.contains(at.x, at.y)).or(screens.first()).map(|screen| (*screen, at.y))
+    let ((x, y), screens) = (pointer(), screens());
+    screens.iter().find(|s| s.all.contains(x, y)).or(screens.first()).map(|screen| (*screen, y))
 }
 
 /// The shape of a small window. What lies outside does not belong to it, so clicks there go to the window below.
@@ -112,14 +113,78 @@ pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
     }
 }
 
-/// Keeps a small window out of the list that Alt + Tab shows, and out of the taskbar.
-pub fn leave_out_of_alt_tab(window: HWND) {
-    // SAFETY: the handle belongs to a window of this app, and only two bits of its style change.
+/// Keeps a new small window out of the taskbar and of the list that Alt + Tab shows, and out of sight until it is put in
+/// its place. While a window is being made, Windows does not accept a place that is on no screen.
+pub fn prepare_small(window: HWND) {
+    // SAFETY: the handle belongs to a window of this app, and only two bits of its style and its place change.
     unsafe {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
         let style = (style & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
         SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+        let _ = SetWindowPos(window, None, -32_000, -32_000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+}
+
+/// Where a window stands, with everything that belongs to it.
+pub fn place_of(window: HWND) -> Option<Rect> {
+    let mut place = RECT::default();
+    // SAFETY: Windows writes only into `place`, and checks the handle itself.
+    unsafe { GetWindowRect(window, &raw mut place) }.ok()?;
+    Some(rect(place))
+}
+
+fn pointer() -> (i32, i32) {
+    let mut at = POINT::default();
+    // SAFETY: Windows writes only into `at`.
+    let _ = unsafe { GetCursorPos(&raw mut at) };
+    (at.x, at.y)
+}
+
+/// Whether the button is down that the user calls the left one.
+pub fn main_button_is_down() -> bool {
+    // SAFETY: both calls take a number and return one.
+    unsafe {
+        let button = if GetSystemMetrics(SM_SWAPBUTTON) == 0 { VK_LBUTTON } else { VK_RBUTTON };
+        GetAsyncKeyState(i32::from(button.0)) < 0
+    }
+}
+
+/// Where the user has taken hold of a window: how far the pointer is from its corner.
+pub fn grip(window: HWND) -> Option<(i32, i32)> {
+    let (place, (x, y)) = (place_of(window)?, pointer());
+    Some((x - place.left, y - place.top))
+}
+
+/// Moves a window so that the pointer is at the same spot of it as before.
+pub fn follow_the_pointer(window: HWND, grip: (i32, i32)) {
+    let (x, y) = pointer();
+    // SAFETY: the handle belongs to a window of this app, and only its place changes.
+    let _ =
+        unsafe { SetWindowPos(window, None, x - grip.0, y - grip.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+/// Lets Windows move the window as if the user had taken it by an ordinary title bar. Not after the button is up again:
+/// the window would then hang on the pointer until the next click.
+pub fn drag_by_title_bar(window: HWND) {
+    if !main_button_is_down() {
+        return;
+    }
+    let (x, y) = pointer();
+    #[expect(clippy::cast_possible_truncation, reason = "Windows wants the lower 16 bits of both numbers")]
+    let at = LPARAM(isize::from(x as i16) & 0xffff | (isize::from(y as i16) & 0xffff) << 16);
+    // SAFETY: the handle belongs to a window of this app, and the message is the one that Windows sends for a title bar.
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = PostMessageW(Some(window), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), at);
+    }
+}
+
+/// Asks Windows to let the next window of this app come to the front. A click on the orb goes to the browser part, which is
+/// a program of its own, so without this Windows would not know that the user has just used this app.
+pub fn may_come_to_the_front() {
+    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    // SAFETY: the input is complete, and it is a mouse that neither moves nor clicks.
+    unsafe { SendInput(&[nothing], i32::try_from(size_of::<INPUT>()).unwrap_or_default()) };
 }
 
 /// Shows a small window without giving it the focus. Tauri's own way would take the focus from the user's program.
@@ -257,7 +322,7 @@ pub mod listen {
         HEAR.with(|cell| {
             let _ = cell.set(Box::new(hear));
         });
-        let name = w!("BeckonListener");
+        let name = w!("ChangeListener");
         // SAFETY: the function below has the form that Windows wants, and all texts live as long as the app.
         unsafe {
             let app = GetModuleHandleW(None)?;

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import type { Device, DeviceInfo } from "../../../shared/generated/typescript/protocol.ts";
 import type { Client, Database } from "../db/database.ts";
 import { hashOf } from "../auth/sessions.ts";
@@ -7,7 +8,7 @@ import { Problem } from "../lib/problem.ts";
 const TICKET_MINUTES = 10;
 
 export type Placed =
-  | { kind: "placed"; deviceId: string; isNew: boolean; isFirst: boolean; replaced: string | undefined }
+  | { kind: "placed"; deviceId: string; isNew: boolean; isFirst: boolean; signedOut: string[] }
   | { kind: "taken"; ticket: string; otherDevice: string; movesLeft: number };
 
 interface Row { id: string; installation: string; name: string; active: boolean }
@@ -21,13 +22,14 @@ export const placeDevice = async (client: Client, userId: string, device: Device
   // The row of the user is the lock: two sign-ins at the same time wait for each other.
   await client.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
   // The same PC can only be signed in to one account.
-  await client.query("UPDATE devices SET removed_at = now(), removed_because = 'signed_out' WHERE installation = $1 AND user_id <> $2 AND removed_at IS NULL", [device.installation, userId]);
+  const { rows: others } = await client.query<{ id: string }>("UPDATE devices SET removed_at = now(), removed_because = 'signed_out' WHERE installation = $1 AND user_id <> $2 AND removed_at IS NULL RETURNING id", [device.installation, userId]);
+  const signedOut = others.map(({ id }) => id);
 
   const { rows } = await client.query<Row>("SELECT id, installation, name, removed_at IS NULL AS active FROM devices WHERE user_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1", [userId, device.kind]);
   const last = rows[0];
   if (last?.installation === device.installation) {
     await client.query("UPDATE devices SET name = $2, app_version = $3, platform = $4, last_seen_at = now(), removed_at = NULL, removed_because = NULL WHERE id = $1", [last.id, device.name, device.app_version, device.platform]);
-    return { kind: "placed", deviceId: last.id, isNew: false, isFirst: false, replaced: undefined };
+    return { kind: "placed", deviceId: last.id, isNew: false, isFirst: false, signedOut: [...signedOut, last.id] };
   }
 
   if (last) {
@@ -42,13 +44,13 @@ export const placeDevice = async (client: Client, userId: string, device: Device
     }
     if (movesLeft === 0) {
       const thing = device.kind === "pc" ? "PC" : "phone";
-      throw new Problem(403, "no_moves_left", `Beckon has been moved to another ${thing} ${movesAllowed} times in the last 30 days. Wait a few days, or go on with the ${thing} you used last.`);
+      throw new Problem(403, "no_moves_left", `${SHORT_NAME} has been moved to another ${thing} ${movesAllowed} times in the last 30 days. Go on with the ${thing} you used last, or wait until the first of these moves is 30 days old.`);
     }
     await client.query("UPDATE devices SET removed_at = now(), removed_because = 'moved' WHERE id = $1 AND removed_at IS NULL", [last.id]);
   }
   const { rows: made } = await client.query<{ id: string }>(
     "INSERT INTO devices (user_id, kind, platform, installation, name, app_version) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id", [userId, device.kind, device.platform, device.installation, device.name, device.app_version]);
-  return { kind: "placed", deviceId: made[0]!.id, isNew: true, isFirst: !last, replaced: last?.active ? last.id : undefined };
+  return { kind: "placed", deviceId: made[0]!.id, isNew: true, isFirst: !last, signedOut: [...signedOut, ...(last?.active ? [last.id] : [])] };
 };
 
 /** Takes the ticket of a sign-in that waits for "Move Beckon to this PC?". It works once. */

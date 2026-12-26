@@ -669,6 +669,74 @@ final class ApprovalAnswerMessage implements AppToServer, ServerToApp {
       };
 }
 
+/// How Hindi is shown.
+enum HindiScript {
+  roman('roman'),
+  devanagari('devanagari'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const HindiScript(this.wire);
+
+  final String wire;
+
+  static HindiScript fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How much of it.
+enum Humour {
+  serious('serious'),
+  light('light'),
+  playful('playful'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Humour(this.wire);
+
+  final String wire;
+
+  static Humour fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// Settings of the user that are the same on all devices (13.6).
+final class Settings {
+  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript});
+
+  factory Settings.fromJson(Map<String, Object?> json) => Settings(
+        character: Character.fromWire(json['character'] as String),
+        address: json['address'] as String,
+        name_: json['name'] == null ? null : json['name'] as String,
+        timeZone: json['time_zone'] as String,
+        city: json['city'] == null ? null : json['city'] as String,
+        humour: Humour.fromWire(json['humour'] as String),
+        hindiScript: HindiScript.fromWire(json['hindi_script'] as String),
+      );
+
+  final Character character;
+  /// How the assistant addresses the user. Empty means not at all.
+  final String address;
+  /// First name.
+  final String? name_;
+  /// Such as Asia/Kolkata.
+  final String timeZone;
+  /// For the weather.
+  final String? city;
+  final Humour humour;
+  final HindiScript hindiScript;
+
+  Map<String, Object?> toJson() => {
+        'character': character.wire,
+        'address': address,
+        if (name_ != null) 'name': name_,
+        'time_zone': timeZone,
+        if (city != null) 'city': city,
+        'humour': humour.wire,
+        'hindi_script': hindiScript.wire,
+      };
+}
+
 /// The first message after connecting. From the PC and the phone.
 final class HelloMessage implements AppToServer {
   const HelloMessage({required this.id, required this.v, required this.ts, required this.deviceId, required this.appVersion, required this.platform, required this.codecs, required this.catalogueVersion, this.lastMessageId});
@@ -1159,13 +1227,14 @@ final class UnknownAppToServer implements AppToServer {
 
 /// The answer to hello.
 final class WelcomeMessage implements ServerToApp {
-  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.plan, required this.usage, required this.features, required this.minAppVersion, required this.resumed});
+  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.settings, required this.plan, required this.usage, required this.features, required this.minAppVersion, required this.resumed});
 
   factory WelcomeMessage.fromJson(Map<String, Object?> json) => WelcomeMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
         user: User.fromJson(json['user'] as Map<String, Object?>),
+        settings: Settings.fromJson(json['settings'] as Map<String, Object?>),
         plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
         usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
         features: {for (final e in (json['features'] as Map<String, Object?>).entries) e.key: e.value as bool},
@@ -1177,6 +1246,7 @@ final class WelcomeMessage implements ServerToApp {
   final int v;
   final String ts;
   final User user;
+  final Settings settings;
   final Plan plan;
   final Usage usage;
   /// Switches for features, set on the server.
@@ -1193,6 +1263,7 @@ final class WelcomeMessage implements ServerToApp {
         'v': v,
         'ts': ts,
         'user': user.toJson(),
+        'settings': settings.toJson(),
         'plan': plan.toJson(),
         'usage': usage.toJson(),
         'features': features,
@@ -1737,37 +1808,6 @@ final class UnknownServerToApp implements ServerToApp {
   Map<String, Object?> toJson() => json;
 }
 
-/// How much of it.
-enum Humour {
-  serious('serious'),
-  light('light'),
-  playful('playful'),
-
-  /// A value that this version does not know yet.
-  unknown('unknown');
-
-  const Humour(this.wire);
-
-  final String wire;
-
-  static Humour fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
-}
-
-/// How Hindi is shown.
-enum HindiScript {
-  roman('roman'),
-  devanagari('devanagari'),
-
-  /// A value that this version does not know yet.
-  unknown('unknown');
-
-  const HindiScript(this.wire);
-
-  final String wire;
-
-  static HindiScript fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
-}
-
 /// An account has one PC and one phone.
 enum DeviceKind {
   pc('pc'),
@@ -2019,43 +2059,6 @@ final class Refresh {
 
   Map<String, Object?> toJson() => {
         'refresh_token': refreshToken,
-      };
-}
-
-/// Settings of the user that are the same on all devices (13.6).
-final class Settings {
-  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript});
-
-  factory Settings.fromJson(Map<String, Object?> json) => Settings(
-        character: Character.fromWire(json['character'] as String),
-        address: json['address'] as String,
-        name_: json['name'] == null ? null : json['name'] as String,
-        timeZone: json['time_zone'] as String,
-        city: json['city'] == null ? null : json['city'] as String,
-        humour: Humour.fromWire(json['humour'] as String),
-        hindiScript: HindiScript.fromWire(json['hindi_script'] as String),
-      );
-
-  final Character character;
-  /// How the assistant addresses the user. Empty means not at all.
-  final String address;
-  /// First name.
-  final String? name_;
-  /// Such as Asia/Kolkata.
-  final String timeZone;
-  /// For the weather.
-  final String? city;
-  final Humour humour;
-  final HindiScript hindiScript;
-
-  Map<String, Object?> toJson() => {
-        'character': character.wire,
-        'address': address,
-        if (name_ != null) 'name': name_,
-        'time_zone': timeZone,
-        if (city != null) 'city': city,
-        'humour': humour.wire,
-        'hindi_script': hindiScript.wire,
       };
 }
 

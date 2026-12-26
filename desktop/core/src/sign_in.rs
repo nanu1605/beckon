@@ -3,7 +3,7 @@
 
 use std::{
     sync::{Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use beckon_protocol::protocol::{DeviceInfo, EmailVerify, GoogleSignIn, SignInResult};
@@ -64,6 +64,8 @@ struct Pending {
     /// Google's page, and what ends the wait for it.
     browser: Option<(String, oneshot::Sender<()>)>,
     code_id: Option<String>,
+    /// Where the last code went, and until when the server sends no other one there.
+    sent: Option<(String, Instant)>,
     ticket: Option<String>,
 }
 
@@ -97,7 +99,7 @@ impl SignIn {
             Failure::new("no_google", "Signing in with Google is not set up yet. Use your email address instead.")
         })?;
         let browser = BrowserSignIn::start(&client_id).await.map_err(|_| {
-            Failure::new("no_port", "Beckon could not wait for your browser. Try again, or use your email address.")
+            Failure::new("no_port", "This PC could not wait for your browser. Try again, or use your email address.")
         })?;
         let page = browser.page().to_owned();
         let (cancel, cancelled) = oneshot::channel();
@@ -153,8 +155,18 @@ impl SignIn {
         if email.len() > 254 || !email.contains('@') {
             return Err(Failure::new("address", "This is not an email address. Check it and try again."));
         }
+        // The code from a moment ago still works, so the page can go straight to its field.
+        if let Some((to, until)) = &self.pending().sent
+            && to.eq_ignore_ascii_case(email)
+            && let Some(left) = until.checked_duration_since(Instant::now())
+        {
+            return Ok(i64::try_from(left.as_secs()).unwrap_or(0) + 1);
+        }
         let started = self.api.email_start(email).await?;
-        self.pending().code_id = Some(started.code_id);
+        let wait = Duration::from_secs(started.resend_after_seconds.max(0).unsigned_abs());
+        let mut pending = self.pending();
+        pending.code_id = Some(started.code_id);
+        pending.sent = Some((email.to_owned(), Instant::now() + wait));
         Ok(started.resend_after_seconds)
     }
 
@@ -172,7 +184,12 @@ impl SignIn {
     pub async fn move_here(&self) -> Result<Step, Failure> {
         let ticket = self.pending().ticket.take();
         let ticket = ticket.ok_or_else(|| Failure::new("no_ticket", "This took too long. Please sign in again."))?;
-        self.follow(self.api.move_here(&ticket).await?).await
+        let result = self.api.move_here(&ticket).await;
+        if result == Err(ApiError::Offline) {
+            // It may work in a moment.
+            self.pending().ticket = Some(ticket);
+        }
+        self.follow(result?).await
     }
 
     async fn follow(&self, result: SignInResult) -> Result<Step, Failure> {

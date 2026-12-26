@@ -2,6 +2,7 @@
 
 use std::{fmt, sync::LazyLock};
 
+use beckon_protocol::identity::SHORT_NAME;
 use serde::{Deserialize, Serialize};
 
 /// The key next to Ctrl, Alt and Shift. It is named after its place on the keyboard, as in the browser
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Key(String);
 
-const NAMED: [(&str, &str); 25] = [
+const NAMED: [(&str, &str); 26] = [
     ("Space", "Space"),
     ("Enter", "Enter"),
     ("Backspace", "Backspace"),
@@ -35,6 +36,7 @@ const NAMED: [(&str, &str); 25] = [
     ("Period", "."),
     ("Slash", "/"),
     ("Backquote", "`"),
+    ("Backslash", "\\"),
 ];
 
 impl Key {
@@ -64,6 +66,11 @@ impl Key {
         !(self.0.starts_with('F')
             || matches!(self.0.as_str(), "Escape" | "Insert" | "Home" | "End" | "PageUp" | "PageDown"))
             && !self.0.starts_with("Arrow")
+    }
+
+    /// Whether the key types a character that one sees. With the right Alt key, it may type another one.
+    fn prints(&self) -> bool {
+        self.types() && !matches!(self.0.as_str(), "Space" | "Enter" | "Backspace" | "Delete" | "Tab")
     }
 }
 
@@ -189,6 +196,12 @@ impl Pressed {
         })
     }
 
+    /// Whether this is a key that cannot be part of a shortcut, and not only Ctrl, Alt, Shift or the Windows key.
+    pub fn is_unknown(&self) -> bool {
+        let modifier = ["Control", "Alt", "Shift", "Meta"].iter().any(|name| self.code.starts_with(name));
+        !modifier && self.shortcut().is_none()
+    }
+
     /// Ctrl, Alt and Shift as long as nothing else is pressed.
     pub fn modifiers(&self) -> Vec<String> {
         [(self.ctrl || self.alt_graph, "Ctrl"), (self.alt || self.alt_graph, "Alt"), (self.shift, "Shift")]
@@ -250,23 +263,23 @@ pub fn judge(shortcut: &Shortcut) -> Verdict {
     if OF_WINDOWS.contains(&shortcut.saved().as_str()) || shortcut.code() == "F12" {
         return refused("Windows needs this shortcut itself. Choose another one.");
     }
-    if let Some((_, apps)) = KNOWN.iter().find(|(known, _)| *known == shortcut.saved()) {
+    let apps = KNOWN.iter().find(|(known, _)| *known == shortcut.saved()).map(|(_, apps)| {
         let names: Vec<_> = apps.split(", ").take(3).collect();
         let list = match names.as_slice() {
             [one] => (*one).to_owned(),
             [first @ .., last] => format!("{} and {last}", first.join(", ")),
             [] => unreachable!("every line of the list names a program"),
         };
-        return Verdict::Careful(format!(
-            "{list} also use{} this shortcut. It would then always go to Beckon.",
-            if names.len() == 1 { "s" } else { "" }
-        ));
-    }
-    if shortcut.ctrl && shortcut.alt && !shortcut.shift && shortcut.key.types() && shortcut.code() != "Space" {
-        return Verdict::Careful(
-            "On some keyboards, Ctrl + Alt and this key type a special character. It would then always go to Beckon."
-                .to_owned(),
-        );
+        let use_ = if names.len() == 1 { "uses" } else { "use" };
+        format!("{list} also {use_} this shortcut. It would then always go to {SHORT_NAME}.")
+    });
+    // Windows takes the right Alt key of many keyboards for Ctrl and Alt together.
+    let right_alt = (shortcut.ctrl && shortcut.alt && shortcut.key.prints()).then_some(
+        "On some keyboards, the right Alt key types a special character with this key. That would no longer work.",
+    );
+    let warnings: Vec<_> = apps.as_deref().into_iter().chain(right_alt).collect();
+    if !warnings.is_empty() {
+        return Verdict::Careful(warnings.join(" "));
     }
     Verdict::Good
 }
@@ -326,6 +339,8 @@ mod tests {
         assert_eq!(pressed("KeyQ", "A").shortcut(), Some(s("alt+shift+KeyA")), "the letter counts, not its place");
         assert_eq!(pressed("KeyM", "ṁ").shortcut(), Some(s("alt+shift+KeyM")));
         assert_eq!(pressed("AltLeft", "Alt").shortcut(), None, "only modifiers so far");
+        assert!(!pressed("AltLeft", "Alt").is_unknown() && !pressed("Backslash", "\\").is_unknown());
+        assert!(pressed("Pause", "Pause").is_unknown() && pressed("NumpadAdd", "+").is_unknown());
         let right_alt = Pressed { alt: false, alt_graph: true, ..pressed("Space", " ") };
         assert_eq!(right_alt.shortcut(), Some(s("ctrl+alt+shift+Space")));
         assert_eq!(right_alt.modifiers(), ["Ctrl", "Alt", "Shift"]);
@@ -361,6 +376,10 @@ mod tests {
     fn a_shortcut_of_another_program_gets_a_warning_with_its_name() {
         assert!(matches!(judge(&s("ctrl+alt+Space")), Verdict::Careful(text) if text.contains("Claude")));
         assert!(matches!(judge(&s("ctrl+alt+KeyM")), Verdict::Careful(text) if text.starts_with("Word, ")));
+        // On Indian keyboards, the right Alt key and 4 type the sign of the rupee.
+        assert!(
+            matches!(judge(&s("ctrl+alt+Digit4")), Verdict::Careful(text) if text.contains("also use") && text.contains("right Alt key"))
+        );
         assert!(matches!(judge(&s("ctrl+alt+KeyU")), Verdict::Careful(text) if text.contains("special character")));
     }
 }

@@ -6,8 +6,8 @@ import { Problem } from "../lib/problem.ts";
 
 const ACCESS_SECONDS = 15 * 60;
 const REFRESH_DAYS = 60;
-/** The answer to a refresh can get lost. For this long the app may show the old token once more. */
-const GRACE_SECONDS = 30;
+/** The answer to a refresh can get lost. For this long the app may show the old token once more. It is longer than any pause of the app. */
+const GRACE_SECONDS = 600;
 const ISSUER = "beckon";
 const TYPE = "at+jwt";
 

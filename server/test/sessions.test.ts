@@ -25,7 +25,7 @@ test("a refresh gives a new pair, and the old refresh token is spent", async () 
   assert.equal((await refresh(next.body.refresh_token)).status, 200);
 });
 
-test("if the answer got lost, the old token works once more for half a minute", async () => {
+test("if the answer got lost, the old token works once more for ten minutes", async () => {
   const { tokens } = await account();
   const lost = await refresh(tokens.refresh_token);
   const again = await refresh(tokens.refresh_token);
@@ -63,10 +63,16 @@ test("the token that took the place of a lost one cannot come back later", async
   assert.equal((await refresh(lost.body.refresh_token)).status, 401);
 });
 
-test("after half a minute, showing a spent token is a theft", async () => {
+test("after ten minutes, showing a spent token is a theft", async () => {
+  // The app waits up to half a minute between two tries, and the network can be gone for longer than that.
+  const lucky = await account();
+  await refresh(lucky.tokens.refresh_token);
+  await server.database.query("UPDATE refresh_tokens SET used_at = used_at - interval '9 minutes' WHERE hash = $1", [hash(lucky.tokens.refresh_token)]);
+  assert.equal((await refresh(lucky.tokens.refresh_token)).status, 200);
+
   const { tokens } = await account();
   await refresh(tokens.refresh_token);
-  await server.database.query("UPDATE refresh_tokens SET used_at = used_at - interval '31 seconds' WHERE hash = $1", [hash(tokens.refresh_token)]);
+  await server.database.query("UPDATE refresh_tokens SET used_at = used_at - interval '11 minutes' WHERE hash = $1", [hash(tokens.refresh_token)]);
   assert.equal((await refresh(tokens.refresh_token)).status, 401);
 });
 

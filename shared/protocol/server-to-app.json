@@ -76,6 +76,9 @@
         "user": {
           "$ref": "common.json#/definitions/user"
         },
+        "settings": {
+          "$ref": "common.json#/definitions/settings"
+        },
         "plan": {
           "$ref": "common.json#/definitions/plan"
         },
@@ -105,6 +108,7 @@
         "v",
         "ts",
         "user",
+        "settings",
         "plan",
         "usage",
         "features",

@@ -3,23 +3,6 @@
   "$id": "http.json",
   "title": "The bodies of the HTTP interface",
   "definitions": {
-    "humour": {
-      "type": "string",
-      "description": "How much of it.",
-      "enum": [
-        "serious",
-        "light",
-        "playful"
-      ]
-    },
-    "hindi_script": {
-      "type": "string",
-      "description": "How Hindi is shown.",
-      "enum": [
-        "roman",
-        "devanagari"
-      ]
-    },
     "device_kind": {
       "type": "string",
       "description": "An account has one PC and one phone.",
@@ -318,49 +301,6 @@
       ],
       "additionalProperties": false
     },
-    "settings": {
-      "type": "object",
-      "description": "Settings of the user that are the same on all devices (13.6).",
-      "properties": {
-        "character": {
-          "$ref": "common.json#/definitions/character"
-        },
-        "address": {
-          "type": "string",
-          "description": "How the assistant addresses the user. Empty means not at all.",
-          "maxLength": 40
-        },
-        "name": {
-          "type": "string",
-          "description": "First name.",
-          "maxLength": 80
-        },
-        "time_zone": {
-          "type": "string",
-          "description": "Such as Asia/Kolkata.",
-          "maxLength": 64
-        },
-        "city": {
-          "type": "string",
-          "description": "For the weather.",
-          "maxLength": 80
-        },
-        "humour": {
-          "$ref": "#/definitions/humour"
-        },
-        "hindi_script": {
-          "$ref": "#/definitions/hindi_script"
-        }
-      },
-      "required": [
-        "character",
-        "address",
-        "humour",
-        "hindi_script",
-        "time_zone"
-      ],
-      "additionalProperties": false
-    },
     "change_settings": {
       "type": "object",
       "description": "PATCH /v1/me. Only what changes.",
@@ -389,10 +329,10 @@
           "maxLength": 80
         },
         "humour": {
-          "$ref": "#/definitions/humour"
+          "$ref": "common.json#/definitions/humour"
         },
         "hindi_script": {
-          "$ref": "#/definitions/hindi_script"
+          "$ref": "common.json#/definitions/hindi_script"
         }
       },
       "required": [],
@@ -409,7 +349,7 @@
           "$ref": "common.json#/definitions/plan"
         },
         "settings": {
-          "$ref": "#/definitions/settings"
+          "$ref": "common.json#/definitions/settings"
         }
       },
       "required": [

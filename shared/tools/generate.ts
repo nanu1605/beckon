@@ -32,7 +32,23 @@ export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [\n${list("server-to-app", "
 `;
 };
 
+/** The names of the product, so that no text has to spell them out (spec 5.4). */
+interface Identity { product_name: string; short_name: string; app_id: string; company_name: string; hosts: { website: string; api: string; staging_api: string } }
+const FROM_IDENTITY = "Generated from shared/app-identity.json by \"npm run generate\" in shared/. Do not edit.";
+const identities = ({ product_name, short_name, app_id, company_name, hosts }: Identity): { typescript: string; rust: string } => {
+  const all: [string, string, string][] = [
+    ["SHORT_NAME", short_name, "What the product is called in its own texts."], ["PRODUCT_NAME", product_name, "The full name, for stores and installers."],
+    ["APP_ID", app_id, "Tells the app from all others."], ["COMPANY_NAME", company_name, "Who makes it."],
+    ["WEBSITE_HOST", hosts.website, "The website."], ["API_HOST", hosts.api, "The server."], ["STAGING_API_HOST", hosts.staging_api, "The test server."],
+  ];
+  return {
+    typescript: `// ${FROM_IDENTITY}\n\n${all.map(([name, value, doc]) => `/** ${doc} */\nexport const ${name} = ${JSON.stringify(value)};\n`).join("")}`,
+    rust: `// ${FROM_IDENTITY}\n\n/// The short name, for texts that are put together while compiling, such as \`concat!("Open ", short_name!())\`.\n#[macro_export]\nmacro_rules! short_name {\n    () => {\n        ${JSON.stringify(short_name)}\n    };\n}\n\n${all.map(([name, value, doc]) => `/// ${doc}\npub const ${name}: &str = ${JSON.stringify(value)};\n`).join("")}`,
+  };
+};
+
 export const generated = (): Map<string, string> => {
+  const identity = identities(readJson(join(SHARED, "app-identity.json")) as Identity);
   const model = readProtocol(join(SHARED, "protocol"));
   const { actions, version, model: actionModel } = readActions(join(SHARED, "actions", "catalogue.json"));
   const { version: protocol } = readJson(join(SHARED, "protocol", "version.json")) as { version: number };
@@ -40,6 +56,8 @@ export const generated = (): Map<string, string> => {
   return new Map([
     ["generated/typescript/protocol.ts", `${typescript(FROM_PROTOCOL, model)}\n/** ${versionDoc} */\nexport const PROTOCOL_VERSION = ${protocol};\n`],
     ["generated/typescript/samples.ts", typedSamples()],
+    ["generated/typescript/identity.ts", identity.typescript],
+    ["generated/rust/src/identity.rs", identity.rust],
     ["generated/typescript/actions.ts", typescriptActions(FROM_ACTIONS, actionModel, actions, version)],
     ["generated/rust/src/protocol.rs", `${rust(FROM_PROTOCOL, model)}\n/// ${versionDoc}\npub const PROTOCOL_VERSION: i64 = ${protocol};\n`],
     ["generated/rust/src/actions.rs", rustActions(FROM_ACTIONS, actionModel, actions, version)],

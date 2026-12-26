@@ -21,7 +21,6 @@
     "allow-minimise-main",
     "allow-maximise-main",
     "allow-close-main",
-    "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize"
+    "allow-drag-main"
   ]
 }

@@ -1,29 +1,6 @@
-//! The names and addresses of the product. They stand in `shared/app-identity.json` and nowhere else (spec 5.4).
+//! Which server the app talks to. Its address and all names of the product stand in `shared/app-identity.json` (spec 5.4).
 
-use std::sync::LazyLock;
-
-use serde::Deserialize;
-
-#[derive(Debug, Deserialize)]
-pub struct Identity {
-    pub product_name: String,
-    pub short_name: String,
-    pub app_id: String,
-    pub company_name: String,
-    pub hosts: Hosts,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Hosts {
-    pub website: String,
-    pub api: String,
-    pub staging_api: String,
-}
-
-pub static IDENTITY: LazyLock<Identity> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../shared/app-identity.json"))
-        .expect("shared/app-identity.json is complete")
-});
+use beckon_protocol::identity::STAGING_API_HOST;
 
 /// The server that this version talks to. Test versions use the test server until the product is live (Phase 6).
 ///
@@ -34,7 +11,7 @@ pub fn server(wanted: Option<&str>) -> String {
         Some(url) if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") => {
             url.origin().ascii_serialization()
         }
-        _ => format!("https://{}", IDENTITY.hosts.staging_api),
+        _ => format!("https://{STAGING_API_HOST}"),
     }
 }
 

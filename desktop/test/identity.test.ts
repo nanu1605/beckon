@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const json = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -22,4 +22,17 @@ test("each window may only ask for what its page uses (17.5)", () => {
     const allowed = (json(`../src-tauri/capabilities/${window}.json`).permissions as string[]).filter((permission) => !permission.startsWith("core:"));
     assert.deepEqual(allowed.toSorted(), ["allow-watch", ...used].toSorted(), window);
   }
+});
+
+test("no text spells out the name of the product, so that it can be changed in one place (5.4)", () => {
+  const { short_name } = json("../../shared/app-identity.json");
+  const root = new URL("../../", import.meta.url);
+  const files = globSync(["desktop/{core,src-tauri}/src/**/*.rs", "desktop/src/**/*.{ts,tsx}", "desktop/scripts/*.ts", "server/src/**/*.ts"], { cwd: root });
+  assert.ok(files.length > 40);
+  const spelled = files.flatMap((file) => readFileSync(new URL(file, root), "utf8").split("\n").flatMap((line, i) => {
+    // Comments may name it.
+    const code = line.replace(/^\s*(\/\/|\*|\/\*).*$/, "").replace(/\s\/\/ .*$/, "").replace(/\/\*\*? .*? \*\//, "");
+    return new RegExp(`\\b${short_name}\\b`).test(code) ? [`${file}:${i + 1}`] : [];
+  }));
+  assert.deepEqual(spelled, []);
 });

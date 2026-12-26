@@ -18,6 +18,7 @@ export const openDatabase = (connectionString: string, onLost: (error: Error) =>
     application_name: "beckon-server",
   });
   pool.on("error", onLost); // without it, a lost connection that nobody uses would end the program
+  pool.on("connect", (client) => { client.on("error", () => undefined); }); // and the same for one that a transaction has taken
   return pool;
 };
 

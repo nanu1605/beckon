@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "minimise_main",
     "maximise_main",
     "close_main",
+    "drag_main",
     "drag_orb",
     "sign_in_ways",
     "sign_in_with_google",

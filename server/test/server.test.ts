@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import type { AppConfig } from "../../shared/generated/typescript/protocol.ts";
 import { type Config, readConfig } from "../src/config.ts";
-import { openDatabase } from "../src/db/database.ts";
+import { inTransaction, openDatabase } from "../src/db/database.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { Outbox } from "../src/gateway/outbox.ts";
 import { cleanUp } from "../src/jobs/jobs.ts";
@@ -40,14 +40,19 @@ test("migrations run once, one server at a time, and refuse surprises", async ()
     const folder = mkdtempSync(join(tmpdir(), "beckon-migrations-"));
     const at = pathToFileURL(`${folder}/`);
     for (const file of files) writeFileSync(join(folder, file), readFileSync(new URL(`../migrations/${file}`, import.meta.url)));
-    writeFileSync(join(folder, "0900_broken.sql"), "CREATE TABLE half_done (id int); SELECT * FROM no_such_table;");
+    writeFileSync(join(folder, "0900_next.sql"), "CREATE TABLE half_done (id int); SELECT * FROM no_such_table;");
     await assert.rejects(migrate(postgres.url, at), /no_such_table/);
     const client = new pg.Client({ connectionString: postgres.url });
     await client.connect();
     assert.equal((await client.query("SELECT to_regclass('half_done') AS t")).rows[0].t, null, "a broken one leaves nothing behind");
     await client.end();
 
-    rmSync(join(folder, "0900_broken.sql"));
+    // The way back to the version before: it does not know the newest table, and works without it.
+    writeFileSync(join(folder, "0900_next.sql"), "CREATE TABLE only_new (id int);");
+    assert.deepEqual(await migrate(postgres.url, at), ["0900_next.sql"]);
+    assert.deepEqual(await migrate(postgres.url), []);
+
+    rmSync(join(folder, "0900_next.sql"));
     writeFileSync(join(folder, files[0]!), "-- changed");
     await assert.rejects(migrate(postgres.url, at), /was changed after it had run/);
     rmSync(join(folder, files[0]!));
@@ -89,8 +94,19 @@ test("too many tries are held back", async () => {
     for (let i = 0; i < 5; i += 1) statuses.push((await call(server, "POST", "/v1/auth/email/start", { email: `limit-${i}@example.com` })).status);
     assert.deepEqual(statuses, [200, 200, 200, 429, 429]);
     const last = await call(server, "POST", "/v1/auth/email/start", { email: "limit-9@example.com" });
-    assert.match(last.body.error.message, /Try again in \d+ seconds/);
-    assert.ok(Number(last.headers.get("retry-after")) > 0);
+    assert.equal(last.body.error.message, "Too many tries. Try again in 10 minutes.");
+    assert.ok(Number(last.headers.get("retry-after")) > 500);
+  } finally { await server.stop(); }
+});
+
+test("one internet address cannot use up the emails of a whole day", async () => {
+  const server = await startServer({ codesADay: 2 });
+  try {
+    const ask = async (address: string, email: string) => fetch(`${server.url}/v1/auth/email/start`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": address }, body: JSON.stringify({ email }) });
+    assert.deepEqual([(await ask("203.0.113.1", "d1@example.com")).status, (await ask("203.0.113.1", "d2@example.com")).status], [200, 200]);
+    const refused = await ask("203.0.113.1", "d3@example.com");
+    assert.match(((await refused.json()) as { error: { message: string } }).error.message, /Try again in 24 hours/);
+    assert.equal((await ask("203.0.113.2", "d4@example.com")).status, 200);
   } finally { await server.stop(); }
 });
 
@@ -129,6 +145,17 @@ test("a database that goes away does not end the program", async (t) => {
   await postgres.restart!();
   assert.equal((await database.query("SELECT 1 AS one")).rows[0].one, 1);
   assert.ok(lost >= 1);
+
+  // Also not in the middle of a transaction, when the connection belongs to nobody but the transaction.
+  const cut = inTransaction(database, async (client) => {
+    await client.query("SELECT 1");
+    await postgres.kill!();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await client.query("SELECT 1");
+  });
+  await assert.rejects(cut);
+  await postgres.restart!();
+  assert.equal((await database.query("SELECT 2 AS two")).rows[0].two, 2);
   await database.end();
   await postgres.stop();
 });

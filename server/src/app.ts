@@ -33,7 +33,7 @@ export interface Parts {
   google: GoogleSettings | undefined;
   build: string;
   /** Only the tests change these. */
-  limits?: { perAddress?: number; signIns?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number };
+  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number };
 }
 
 export interface App {
@@ -44,6 +44,8 @@ export interface App {
 }
 
 const MINUTE = 60_000;
+
+const inWords = (seconds: number): string => (seconds < 120 ? `${seconds} seconds` : seconds < 7_200 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3_600)} hours`);
 
 export const createApp = async ({ database, log, mailer, tokenKey, google, build, limits = {} }: Parts): Promise<App> => {
   const http = Fastify({
@@ -69,11 +71,13 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
     log,
     ...(limits.silentMs ? { silentMs: limits.silentMs } : {}),
     async welcome({ userId }) {
-      const [{ user }, plan, { features, min_app_version }] = await Promise.all([readUser(database, userId), planOf(database, userId), settings()]);
-      return { user, plan, usage: usageOf(plan), features, min_app_version };
+      const [{ user, settings: mine }, plan, { features, min_app_version }] = await Promise.all([readUser(database, userId), planOf(database, userId), settings()]);
+      return { user, settings: mine, plan, usage: usageOf(plan), features, min_app_version };
     },
-    async onHello({ deviceId }, { app_version }) {
-      await database.query("UPDATE devices SET last_seen_at = now(), app_version = $2 WHERE id = $1", [deviceId, app_version]);
+    // The device may have been signed out while it was connecting, and the token was checked before.
+    async onHello({ deviceId, sessionId }, { app_version }) {
+      const { rowCount } = await database.query("UPDATE devices d SET last_seen_at = now(), app_version = $3 FROM sessions s WHERE d.id = $1 AND s.id = $2 AND s.device_id = d.id AND s.ended_at IS NULL AND d.removed_at IS NULL", [deviceId, sessionId, app_version]);
+      return rowCount === 1;
     },
     onMessage(_caller, message, send) {
       // The assistant itself comes in Phase 2. Until then the server says so, and claims nothing else.
@@ -107,10 +111,12 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
       const result = await check(request);
       if (result.isAllowed || !result.isExceeded) return;
       reply.header("retry-after", result.ttlInSeconds);
-      throw new Problem(429, "too_many_requests", `Too many tries in a short time. Try again in ${result.ttlInSeconds} seconds.`);
+      throw new Problem(429, "too_many_requests", `Too many tries. Try again in ${inWords(result.ttlInSeconds)}.`);
     };
   };
   const signIns = limit(limits.signIns ?? 20, 10 * MINUTE);
+  // The codes of a day are few and for everybody, so one address must not use them all up.
+  const codesADay = limit(limits.codesADay ?? 20, 24 * 60 * MINUTE);
   const refreshes = limit(limits.refreshes ?? 60, 10 * MINUTE);
   const perUser = limit(limits.perUser ?? 120, MINUTE, (request) => request.caller!.userId);
 
@@ -169,7 +175,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
     const { placed } = result;
     if (placed.kind === "taken") return { type: "device_taken", ticket: placed.ticket, other_device: placed.otherDevice, moves_left: placed.movesLeft };
     const { tokens, user, isNew, timeZone } = result as Extract<typeof result, { tokens: Tokens }>;
-    if (placed.replaced) gateway.signOut(placed.replaced);
+    for (const id of placed.signedOut) gateway.signOut(id);
     // An email that fails must not stop the sign-in, which has already happened.
     if (placed.isNew && !isNew && mailer.works) {
       mailer.sendNewDevice(user.email, device, new Date(), timeZone, placed.deviceId).catch((err: unknown) => log.warn({ err, device: placed.deviceId }, "auth.mail_failed"));
@@ -185,7 +191,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
     return signIn(byIdentity({ provider: "google", subject, email, ownsAddress, name }, b.adult_confirmed), b.device);
   });
 
-  http.post<{ Body: EmailStart }>("/v1/auth/email/start", { config: { open: true }, onRequest: signIns, schema: { body: body("email_start"), response: { 200: body("email_started") } } }, async ({ body: b }): Promise<EmailStarted> => {
+  http.post<{ Body: EmailStart }>("/v1/auth/email/start", { config: { open: true }, onRequest: [signIns, codesADay], schema: { body: body("email_start"), response: { 200: body("email_started") } } }, async ({ body: b }): Promise<EmailStarted> => {
     const { codeId, expiresInSeconds, resendAfterSeconds } = await codes.start(b.email);
     return { code_id: codeId, expires_in_seconds: expiresInSeconds, resend_after_seconds: resendAfterSeconds };
   });

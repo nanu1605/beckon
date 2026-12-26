@@ -95,7 +95,7 @@ export const startServer = async (limits: Parts["limits"] = {}, mailPerDay = 1_0
   const app = await createApp({
     database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test",
     google: { clientId: google.clientId, clientSecret: "test-secret", tokenUrl: google.tokenUrl, keysUrl: google.keysUrl },
-    limits: { perAddress: 100_000, signIns: 100_000, refreshes: 100_000, perUser: 100_000, settingsMs: 0, ...limits },
+    limits: { perAddress: 100_000, signIns: 100_000, codesADay: 100_000, refreshes: 100_000, perUser: 100_000, settingsMs: 0, ...limits },
   });
   const url = await app.http.listen({ port: 0, host: "127.0.0.1", listenTextResolver: () => "server.listening" });
   return {

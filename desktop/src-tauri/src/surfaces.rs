@@ -6,12 +6,13 @@
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst},
     },
     time::Duration,
 };
 
 use beckon_core::place::{self, BAR, ORB, ORB_EDGE, Rect};
+use beckon_protocol::{identity::SHORT_NAME, short_name};
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -25,7 +26,7 @@ use crate::{
     win::{self, Shape},
 };
 
-const ORB_WINDOW: &str = "orb";
+pub const ORB_WINDOW: &str = "orb";
 const NUDGE: &str = "nudge";
 pub const QUICK_BAR: &str = "quick-bar";
 pub const MAIN: &str = "main";
@@ -36,16 +37,18 @@ pub struct Surfaces {
     /// Who had the focus before the quick bar. To anybody but Windows, a window is only a number.
     before: AtomicIsize,
     main_is_coming: AtomicBool,
-    /// Whether the user is moving the orb, and how often it has moved.
+    /// Whether the user is moving the orb.
     dragging: AtomicBool,
-    moves: AtomicU32,
     /// Where the main window stood when it was last seen at its normal size.
     main_place: Mutex<Option<Rect>>,
+    /// Whether the page of the main window sleeps, because the window is minimised.
+    main_sleeps: AtomicBool,
 }
 
-fn rect_of(window: &WebviewWindow) -> Option<Rect> {
+/// Where a window can be put again later: its corner, and its size without the invisible border that Windows adds.
+fn restorable(window: &WebviewWindow) -> Option<Rect> {
     let (PhysicalPosition { x, y }, PhysicalSize { width, height }) =
-        (window.outer_position().ok()?, window.outer_size().ok()?);
+        (window.outer_position().ok()?, window.inner_size().ok()?);
     Some(Rect { left: x, top: y, right: x + i32::try_from(width).ok()?, bottom: y + i32::try_from(height).ok()? })
 }
 
@@ -57,8 +60,8 @@ impl Surfaces {
             before: AtomicIsize::new(0),
             main_is_coming: AtomicBool::new(false),
             dragging: AtomicBool::new(false),
-            moves: AtomicU32::new(0),
             main_place: Mutex::new(None),
+            main_sleeps: AtomicBool::new(false),
         }
     }
 
@@ -83,10 +86,8 @@ impl Surfaces {
         let window = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(format!("{label}.html").into()))
             .title(title)
             .inner_size(92.0, 92.0)
-            .position(-32_000.0, -32_000.0)
             .decorations(false)
             .transparent(true)
-            .no_redirection_bitmap(true)
             .shadow(false)
             .resizable(false)
             .maximizable(false)
@@ -98,7 +99,7 @@ impl Surfaces {
             .browser_accelerator_keys(false)
             .build()?;
         if let Ok(handle) = window.hwnd() {
-            win::leave_out_of_alt_tab(handle);
+            win::prepare_small(handle);
         }
         Ok(window)
     }
@@ -107,17 +108,11 @@ impl Surfaces {
     /// to be called on the main thread, where making a window can wait for itself.
     pub fn create_small(&self) -> tauri::Result<()> {
         if self.window(ORB_WINDOW).is_none() {
-            let orb = self.create(ORB_WINDOW, "Beckon", false)?;
-            self.on_main_thread(Self::place_orb);
-            let app = self.app.clone();
-            orb.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Moved(_)) {
-                    app.state::<App>().surfaces.orb_has_moved();
-                }
-            });
+            // It appears as soon as its page is there.
+            self.create(ORB_WINDOW, SHORT_NAME, false)?;
         }
         if self.window(QUICK_BAR).is_none() {
-            let bar = self.create(QUICK_BAR, "Beckon quick bar", true)?;
+            let bar = self.create(QUICK_BAR, concat!(short_name!(), " quick bar"), true)?;
             self.on_main_thread(Self::hide_bar);
             let app = self.app.clone();
             bar.on_window_event(move |event| {
@@ -156,51 +151,53 @@ impl Surfaces {
         }
     }
 
-    /// Lets the orb follow the mouse until the button is released.
+    /// Lets the orb follow the mouse until the button is released. Windows itself would move a window that never takes the
+    /// focus only at the end.
     pub fn drag_orb(&self) {
-        if let Some((window, _)) = self.window(ORB_WINDOW) {
-            self.dragging.store(true, SeqCst);
-            let _ = window.start_dragging();
-        }
-    }
-
-    /// The new place is saved as soon as the orb stands still. Only the user's own dragging counts, and not when the app or
-    /// Windows moves it.
-    fn orb_has_moved(&self) {
-        if !self.dragging.load(SeqCst) {
+        let Some(grip) = self.window(ORB_WINDOW).and_then(|(_, handle)| win::grip(handle)) else { return };
+        if self.dragging.swap(true, SeqCst) {
             return;
         }
-        let move_number = self.moves.fetch_add(1, SeqCst) + 1;
         let app = self.app.clone();
         spawn(async move {
-            tokio::time::sleep(Duration::from_millis(400)).await;
             let state = app.state::<App>();
-            if state.surfaces.moves.load(SeqCst) == move_number {
-                state.surfaces.on_main_thread(|surfaces| {
-                    if let Some(place) = surfaces.window(ORB_WINDOW).and_then(|(window, _)| rect_of(&window)) {
-                        surfaces.dragging.store(false, SeqCst);
-                        surfaces.state().settings.set(&Self::orb_key(), &place.to_string());
-                        // On a screen with another scale, it needs another size.
-                        surfaces.place_orb();
-                    }
-                });
+            while state.surfaces.dragging.load(SeqCst) {
+                state.surfaces.on_main_thread(move |surfaces| surfaces.follow_the_pointer(grip));
+                tokio::time::sleep(Duration::from_millis(8)).await;
             }
         });
+    }
+
+    fn follow_the_pointer(&self, grip: (i32, i32)) {
+        let still_held = win::main_button_is_down();
+        let Some((_, handle)) = self.window(ORB_WINDOW) else {
+            self.dragging.store(false, SeqCst);
+            return;
+        };
+        if still_held {
+            win::follow_the_pointer(handle, grip);
+        } else if self.dragging.swap(false, SeqCst)
+            && let Some(place) = win::place_of(handle)
+        {
+            self.state().settings.set(&Self::orb_key(), &place.to_string());
+            // On a screen with another scale, it needs another size.
+            self.place_orb();
+        }
     }
 
     // The bubble beside the orb.
 
     pub fn create_nudge(&self) -> tauri::Result<()> {
         if self.window(NUDGE).is_none() {
-            self.create(NUDGE, "Beckon", false)?;
+            self.create(NUDGE, SHORT_NAME, false)?;
         }
         Ok(())
     }
 
     /// The page says how large its words are, and then the bubble appears.
     pub fn size_nudge(&self, width: f64, height: f64) {
-        let (Some((_, bubble)), Some((orb, _))) = (self.window(NUDGE), self.window(ORB_WINDOW)) else { return };
-        let (Some(orb), screens) = (rect_of(&orb), win::screens()) else { return };
+        let (Some((_, bubble)), Some((_, orb))) = (self.window(NUDGE), self.window(ORB_WINDOW)) else { return };
+        let (Some(orb), screens) = (win::place_of(orb), win::screens()) else { return };
         let size = (width.clamp(20.0, 600.0), height.clamp(20.0, 200.0));
         if let Some(place) = place::bubble(orb, &screens, size) {
             win::put(bubble, place, f64::from(place.height()) / size.1, Shape::Bubble);
@@ -229,13 +226,14 @@ impl Surfaces {
             win::show(handle);
             self.state().tell(QUICK_BAR, AppEvent::Opened { longest_answer });
         }
+        win::may_come_to_the_front();
         let _ = window.set_focus();
     }
 
     /// The page says how high the bar and the answer are together. The bar itself stays where it is.
     pub fn size_quick_bar(&self, height: f64) {
         let Some((window, handle)) = self.window(QUICK_BAR) else { return };
-        let (Some(now), Ok(scale)) = (rect_of(&window), window.scale_factor()) else { return };
+        let (Some(now), Ok(scale)) = (win::place_of(handle), window.scale_factor()) else { return };
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
         let height = (height.clamp(BAR, 2_000.0) * scale).round() as i32;
         if self.bar_is_open.load(SeqCst) {
@@ -272,6 +270,7 @@ impl Surfaces {
         self.on_main_thread(Self::close_quick_bar);
         if let Some((window, _)) = self.window(MAIN) {
             let _ = window.unminimize();
+            win::may_come_to_the_front();
             let _ = window.set_focus();
             return;
         }
@@ -293,7 +292,7 @@ impl Surfaces {
         let saved = self.state().settings.get(MAIN).and_then(|text| text.parse().ok());
         let place = place::main_window(saved, &win::screens());
         let window = WebviewWindowBuilder::new(&self.app, MAIN, WebviewUrl::App("main.html".into()))
-            .title("Beckon")
+            .title(SHORT_NAME)
             .inner_size(1120.0, 720.0)
             .center()
             .visible(false)
@@ -315,18 +314,27 @@ impl Surfaces {
         }
         let app = self.app.clone();
         window.on_window_event(move |event| match event {
-            WindowEvent::Moved(_) | WindowEvent::Resized(_) => app.state::<App>().surfaces.note_main_place(),
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => app.state::<App>().surfaces.main_has_changed(),
             WindowEvent::CloseRequested { .. } => app.state::<App>().surfaces.save_main_place(),
             _ => {}
         });
+        self.main_sleeps.store(false, SeqCst);
         window.show()?;
+        win::may_come_to_the_front();
         window.set_focus()
     }
 
-    fn note_main_place(&self) {
+    fn main_has_changed(&self) {
         let Some((window, _)) = self.window(MAIN) else { return };
-        let normal = !window.is_maximized().unwrap_or(true) && !window.is_minimized().unwrap_or(true);
-        if normal && let Some(place) = rect_of(&window) {
+        let minimised = window.is_minimized().unwrap_or(false);
+        // The page does not notice that nobody sees it any more, and would go on drawing (13.10).
+        if self.main_sleeps.swap(minimised, SeqCst) != minimised {
+            let _ = if minimised { window.as_ref().hide() } else { window.as_ref().show() };
+        }
+        if !minimised
+            && !window.is_maximized().unwrap_or(true)
+            && let Some(place) = restorable(&window)
+        {
             *self.main_place.lock().expect("no other thread has failed here") = Some(place);
         }
     }
@@ -353,6 +361,13 @@ impl Surfaces {
     pub fn maximise_main(&self) {
         if let Some((window, _)) = self.window(MAIN) {
             let _ = if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() };
+        }
+    }
+
+    /// Lets the main window follow the mouse, after the user has taken it by its title bar.
+    pub fn drag_main(&self) {
+        if let Some((_, handle)) = self.window(MAIN) {
+            win::drag_by_title_bar(handle);
         }
     }
 }

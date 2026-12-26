@@ -61,6 +61,11 @@ pub fn maximise_main(app: State<'_, App>) {
 }
 
 #[tauri::command]
+pub fn drag_main(app: State<'_, App>) {
+    app.surfaces.drag_main();
+}
+
+#[tauri::command]
 pub fn drag_orb(app: State<'_, App>) {
     app.surfaces.drag_orb();
 }
@@ -107,8 +112,8 @@ pub async fn sign_out(app: State<'_, App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn record_shortcut(on: bool) {
-    crate::hotkeys::record(on);
+pub fn record_shortcut(app: State<'_, App>, on: bool) {
+    app.record_shortcut(on);
 }
 
 #[tauri::command]

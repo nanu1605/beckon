@@ -1,6 +1,7 @@
 //! The safe place for the sign-in: the Credential Manager of Windows (spec 13.9, 17.5). Only this user can read it.
 
-use beckon_core::{identity::IDENTITY, session::Vault};
+use beckon_core::session::Vault;
+use beckon_protocol::identity::{APP_ID, SHORT_NAME};
 use windows::{
     Win32::Security::Credentials::{
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
@@ -12,7 +13,7 @@ pub struct CredentialManager;
 
 /// The uninstaller deletes the entry with this name (`installer/hooks.nsh`).
 fn name() -> HSTRING {
-    HSTRING::from(format!("{}/session", IDENTITY.app_id))
+    HSTRING::from(format!("{}/session", APP_ID))
 }
 
 impl Vault for CredentialManager {
@@ -32,7 +33,7 @@ impl Vault for CredentialManager {
     }
 
     fn save(&self, secret: &str) -> Result<(), String> {
-        let (name, user) = (name(), HSTRING::from(IDENTITY.short_name.as_str()));
+        let (name, user) = (name(), HSTRING::from(SHORT_NAME));
         let mut bytes = secret.as_bytes().to_vec();
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,

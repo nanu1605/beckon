@@ -7,6 +7,8 @@ const MINUTES = 10;
 const ATTEMPTS = 5;
 const RESEND_SECONDS = 60;
 const PER_HOUR = 5;
+/** Any fixed number will do. It names the lock in the database. */
+const ONE_AT_A_TIME = 727_004;
 
 export interface Codes {
   start(email: string): Promise<{ codeId: string; expiresInSeconds: number; resendAfterSeconds: number }>;
@@ -20,21 +22,26 @@ export const createCodes = (database: Database, mailer: Mailer, key: Buffer): Co
 
   return {
     async start(email) {
-      const { rows } = await database.query<{ wait: number | null; this_hour: number; today: number }>(
-        `SELECT ceil($2 - extract(epoch FROM now() - max(created_at) FILTER (WHERE lower(email) = lower($1))))::int AS wait,
-                count(*) FILTER (WHERE lower(email) = lower($1) AND created_at > now() - interval '1 hour')::int AS this_hour,
-                count(*)::int AS today
-         FROM email_codes WHERE created_at > now() - interval '24 hours'`, [email, RESEND_SECONDS]);
-      const { wait, this_hour, today } = rows[0]!;
-      if (wait !== null && wait > 0) throw new Problem(429, "code_just_sent", `We have just sent you a code. You can ask for a new one in ${wait} seconds.`);
-      if (this_hour >= PER_HOUR) throw new Problem(429, "too_many_codes", "We have sent several codes to this address. Use the newest one, or try again in an hour.");
-      if (today >= mailer.perDay) throw new Problem(503, "mail_limit", "We can't send more codes today. Sign in with Google, or try again tomorrow.");
+      const { codeId, code } = await inTransaction(database, async (client) => {
+        // One after the other, so that requests at the same moment see each other's codes.
+        await client.query("SELECT pg_advisory_xact_lock($1)", [ONE_AT_A_TIME]);
+        const { rows } = await client.query<{ wait: number | null; this_hour: number; today: number }>(
+          `SELECT ceil($2 - extract(epoch FROM now() - max(created_at) FILTER (WHERE lower(email) = lower($1))))::int AS wait,
+                  count(*) FILTER (WHERE lower(email) = lower($1) AND created_at > now() - interval '1 hour')::int AS this_hour,
+                  count(*)::int AS today
+           FROM email_codes WHERE created_at > now() - interval '24 hours'`, [email, RESEND_SECONDS]);
+        const { wait, this_hour, today } = rows[0]!;
+        if (wait !== null && wait > 0) throw new Problem(429, "code_just_sent", `We have just sent you a code. You can ask for a new one in ${wait} seconds.`);
+        if (this_hour >= PER_HOUR) throw new Problem(429, "too_many_codes", "We have sent several codes to this address. Use the newest one, or try again in an hour.");
+        if (today >= mailer.perDay) throw new Problem(503, "mail_limit", "We can't send more codes today. Sign in with Google, or try again tomorrow.");
 
-      const code = String(randomInt(1_000_000)).padStart(6, "0");
-      const { rows: made } = await database.query<{ id: string }>(
-        "INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, '', now() + make_interval(mins => $2)) RETURNING id", [email, MINUTES]);
-      const codeId = made[0]!.id;
-      await database.query("UPDATE email_codes SET hash = $2 WHERE id = $1", [codeId, hash(codeId, code)]);
+        const code = String(randomInt(1_000_000)).padStart(6, "0");
+        const { rows: made } = await client.query<{ id: string }>(
+          "INSERT INTO email_codes (email, hash, expires_at) VALUES ($1, '', now() + make_interval(mins => $2)) RETURNING id", [email, MINUTES]);
+        const codeId = made[0]!.id;
+        await client.query("UPDATE email_codes SET hash = $2 WHERE id = $1", [codeId, hash(codeId, code)]);
+        return { codeId, code };
+      });
       try {
         await mailer.sendCode(email, code, MINUTES, codeId);
       } catch (error) {

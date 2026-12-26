@@ -21,7 +21,8 @@ export interface GatewayParts {
   log: Log;
   /** What the first answer holds: who is signed in, the plan and the settings. */
   welcome(caller: Caller): Promise<Omit<Extract<Outgoing, { type: "welcome" }>, "type" | "resumed">>;
-  onHello(caller: Caller, hello: HelloMessage): Promise<void>;
+  /** False if the device is not signed in any more. */
+  onHello(caller: Caller, hello: HelloMessage): Promise<boolean>;
   onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
   silentMs?: number;
 }
@@ -109,7 +110,8 @@ export class Gateway {
       let message: unknown;
       try { message = JSON.parse((data as Buffer).toString("utf8")); } catch { return refuse("not_json", "The app sent something the server does not understand. Update the app."); }
       if (!isAppMessage(message)) return refuse("bad_message", "The app sent something the server does not understand. Update the app.");
-      queue = queue.then(() => take(message)).catch((err: unknown) => {
+      // A connection that is being closed gets nothing done any more, not even what was already waiting.
+      queue = queue.then(() => (socket.readyState === socket.OPEN ? take(message) : undefined)).catch((err: unknown) => {
         log.error({ err, device: deviceId, code: message.type }, "gateway.message_failed");
         answer({ type: "error", code: "server_error", message: "Something went wrong on our side. Try again in a minute.", about: message.id });
       });
@@ -125,7 +127,7 @@ export class Gateway {
   async #greet(connection: Connection, hello: HelloMessage, answer: (message: Outgoing) => void, onDone: () => void): Promise<void> {
     const { caller, socket } = connection;
     if (hello.device_id !== caller.deviceId) return socket.close(CLOSE.signedOut, "another device");
-    await this.#parts.onHello(caller, hello);
+    if (!(await this.#parts.onHello(caller, hello))) return socket.close(CLOSE.signedOut, "signed out");
     const welcome = await this.#parts.welcome(caller);
     const missed = hello.last_message_id ? this.#outbox(caller.deviceId).since(hello.last_message_id) : undefined;
     onDone();

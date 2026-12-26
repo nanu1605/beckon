@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import type { ChangeSettings, Settings, User } from "../../../shared/generated/typescript/protocol.ts";
 import type { Client, Database } from "../db/database.ts";
 import { Problem } from "../lib/problem.ts";
@@ -29,16 +30,16 @@ export const findOrCreateUser = async (client: Client, identity: Identity, adult
 
   const { rows: known } = await client.query<{ user_id: string }>("SELECT i.user_id FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = $1 AND i.subject = $2 AND u.deleted_at IS NULL", [provider, subject]);
   if (known[0]) return { userId: known[0].user_id, isNew: false };
+  // An address can change hands, and Google goes on naming it. Only a code by email shows who can read it now.
+  if (!ownsAddress) throw new Problem(409, "confirm_by_email", "Google can't tell whether this address is still yours. Sign in with a code by email.");
 
   const { rows: same } = await client.query<{ id: string }>("SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL", [email]);
   if (same[0]) {
-    // An address can change hands. Only somebody who can read its email now may enter the account.
-    if (!ownsAddress) throw new Problem(409, "confirm_by_email", "There is already an account with this email address. Sign in with a code by email this time. After that, Google works too.");
     await client.query("INSERT INTO identities (provider, subject, user_id) VALUES ($1, $2, $3)", [provider, subject, same[0].id]);
     return { userId: same[0].id, isNew: false };
   }
 
-  if (!adultConfirmed) throw new Problem(403, "adults_only", "Beckon is only for people of 18 or older. Confirm your age to create an account.");
+  if (!adultConfirmed) throw new Problem(403, "adults_only", `${SHORT_NAME} is only for people of 18 or older. Confirm your age to create an account.`);
   if (isThrowaway(email)) throw new Problem(403, "address_refused", "This kind of email address can't be used for a new account. Use your usual address.");
   const { rows: made } = await client.query<{ id: string }>("INSERT INTO users (email, name, adult_confirmed_at) VALUES ($1, $2, now()) RETURNING id", [email, name ?? null]);
   const userId = made[0]!.id;
@@ -62,8 +63,13 @@ export const readUser = async (database: Database | Client, userId: string): Pro
 
 const CHANGEABLE = ["character", "address", "name", "humour", "hindi_script", "time_zone", "city"] as const satisfies readonly (keyof ChangeSettings)[];
 
+/** Only names. Offsets such as +05:30 are left out, because PostgreSQL reads them the other way round. */
+const isTimeZone = (timeZone: string): boolean => {
+  try { return /^[A-Za-z]/.test(timeZone) && new Intl.DateTimeFormat("en", { timeZone }) !== undefined; } catch { return false; }
+};
+
 export const changeSettings = async (database: Database, userId: string, change: ChangeSettings): Promise<void> => {
-  if (change.time_zone !== undefined && !Intl.supportedValuesOf("timeZone").includes(change.time_zone) && change.time_zone !== "Asia/Kolkata") throw new Problem(400, "bad_time_zone", "This time zone is not known.");
+  if (change.time_zone !== undefined && !isTimeZone(change.time_zone)) throw new Problem(400, "bad_time_zone", "This time zone is not known.");
   const entries = CHANGEABLE.filter((key) => change[key] !== undefined).map((key) => [key, key === "name" || key === "city" ? change[key]?.trim() || null : change[key]] as const);
   if (!entries.length) return;
   await database.query(`UPDATE users SET ${entries.map(([key], i) => `${key} = $${i + 2}`).join(", ")} WHERE id = $1`, [userId, ...entries.map(([, value]) => value)]);

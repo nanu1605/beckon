@@ -1,5 +1,6 @@
 //! The icon in the tray (spec 13.1, 15.5). It is always there while the app runs.
 
+use beckon_protocol::{identity::SHORT_NAME, short_name};
 use tauri::{
     AppHandle, Manager,
     image::Image,
@@ -22,12 +23,12 @@ fn icon() -> Image<'static> {
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItemBuilder::with_id("open", "Open Beckon").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit Beckon").build(app)?;
+    let open = MenuItemBuilder::with_id("open", concat!("Open ", short_name!())).build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", concat!("Quit ", short_name!())).build(app)?;
     let menu = MenuBuilder::new(app).item(&open).separator().item(&quit).build()?;
     TrayIconBuilder::with_id(ID)
         .icon(icon())
-        .tooltip("Beckon")
+        .tooltip(SHORT_NAME)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -53,6 +54,6 @@ pub fn refresh(app: &AppHandle) {
 
 pub fn set_online(app: &AppHandle, online: bool) {
     if let Some(tray) = app.tray_by_id(ID) {
-        let _ = tray.set_tooltip(Some(if online { "Beckon" } else { "Beckon is offline" }));
+        let _ = tray.set_tooltip(Some(if online { SHORT_NAME } else { concat!(short_name!(), " is offline") }));
     }
 }

@@ -7,10 +7,11 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { SHORT_NAME } from "../../shared/generated/typescript/identity.ts";
 
 const HERE = join(import.meta.dirname, "..");
 const OUT = join(HERE, "dist");
-const WINDOWS = { orb: "Beckon", nudge: "Beckon", "quick-bar": "Beckon quick bar", main: "Beckon" };
+const WINDOWS = { orb: SHORT_NAME, nudge: SHORT_NAME, "quick-bar": `${SHORT_NAME} quick bar`, main: SHORT_NAME };
 const FONTS = ["latin-400", "latin-500", "latin-ext-400", "latin-ext-500"];
 
 rmSync(OUT, { recursive: true, force: true });

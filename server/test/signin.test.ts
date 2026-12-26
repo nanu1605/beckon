@@ -81,6 +81,13 @@ test("codes can't be asked for without end", async () => {
   assert.equal((await start("many@example.com")).body.error.code, "too_many_codes");
 });
 
+test("codes asked for at the same moment count one after the other", async () => {
+  const before = server.mails.length;
+  const answers = await Promise.all(Array.from({ length: 20 }, () => call(server, "POST", "/v1/auth/email/start", { email: "flood@example.com" })));
+  assert.equal(answers.filter((answer) => answer.status === 200).length, 1);
+  assert.equal(server.mails.length - before, 1);
+});
+
 test("a failed email leaves no code behind, so the user can try again at once", async () => {
   server.breakMail(true);
   const failed = await start("broken@example.com");
@@ -139,7 +146,7 @@ test("the browser may only lead back to this PC", async () => {
   }
 });
 
-test("Google gets into an existing account only if the address surely belongs to the same person", async () => {
+test("Google opens an account only if the address surely belongs to the same person", async () => {
   const own = await signInByMail(server, "old@company.example", pc());
   assert.ok(own.body.type === "signed_in");
   const stranger = await signInByGoogle(server, { sub: "google-3", email: "old@company.example" }, phone()) as unknown as { status: number; body: { error: { code: string } } };
@@ -149,11 +156,12 @@ test("Google gets into an existing account only if the address surely belongs to
   assert.ok(company.body.type === "signed_in");
   assert.equal(company.body.user.id, own.body.user.id);
 
-  // The other way round: who can read the email gets in.
-  const google = await signInByGoogle(server, { sub: "google-5", email: "someone@else.example" }, pc());
-  const mail = await signInByMail(server, "someone@else.example", phone());
-  assert.ok(google.body.type === "signed_in" && mail.body.type === "signed_in");
-  assert.equal(mail.body.user.id, google.body.user.id);
+  // An address like this can go to somebody else later, and Google would still name it. So it opens no new account either:
+  // the person before would keep a key to it.
+  const other = await signInByGoogle(server, { sub: "google-5", email: "someone@else.example" }, pc()) as unknown as { status: number; body: { error: { code: string; message: string } } };
+  assert.deepEqual([other.status, other.body.error.code], [409, "confirm_by_email"]);
+  assert.match(other.body.error.message, /Sign in with a code by email/);
+  assert.equal((await signInByMail(server, "someone@else.example", phone())).status, 200);
 });
 
 test("two first sign-ins at the same moment make one account", async () => {

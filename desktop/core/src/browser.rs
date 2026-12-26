@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, io, time::Duration};
 
+use beckon_protocol::{identity::SHORT_NAME, short_name};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -109,8 +110,13 @@ async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, Brow
     let mut query: HashMap<_, _> = url.query_pairs().into_owned().collect();
     // Without the right state, the request does not belong to this sign-in. The real one can still come.
     if query.get("state").map(String::as_str) != Some(state) || query.get("iss").is_some_and(|iss| iss != ISSUER) {
-        reply(&mut stream, "400 Bad Request", "This sign-in does not belong here.", "Go back to Beckon and try again.")
-            .await;
+        reply(
+            &mut stream,
+            "400 Bad Request",
+            "This sign-in does not belong here.",
+            concat!("Go back to ", short_name!(), " and try again."),
+        )
+        .await;
         return None;
     }
     let answer = match (query.remove("code"), query.get("error").map(String::as_str)) {
@@ -119,10 +125,23 @@ async fn serve(mut stream: TcpStream, state: &str) -> Option<Result<String, Brow
         _ => Err(BrowserError::Refused),
     };
     match &answer {
-        Ok(_) => reply(&mut stream, "200 OK", "Thank you.", "You can close this tab and go back to Beckon.").await,
+        Ok(_) => {
+            reply(
+                &mut stream,
+                "200 OK",
+                "Thank you.",
+                concat!("You can close this tab and go back to ", short_name!(), "."),
+            )
+            .await
+        }
         Err(_) => {
-            reply(&mut stream, "200 OK", "You were not signed in.", "You can close this tab and try again in Beckon.")
-                .await
+            reply(
+                &mut stream,
+                "200 OK",
+                "You were not signed in.",
+                concat!("You can close this tab and try again in ", short_name!(), "."),
+            )
+            .await
         }
     }
     Some(answer)
@@ -143,7 +162,7 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
 
 async fn reply(stream: &mut TcpStream, status: &str, title: &str, text: &str) {
     let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Beckon</title><style>body{{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;\
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{SHORT_NAME}</title><style>body{{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;\
          background:#0C1F1A;color:#F4F1E8;font:19px/28px Outfit,'Segoe UI',sans-serif}}h1{{margin:0 0 8px;font-size:32px;line-height:40px;font-weight:500}}p{{margin:0;color:#B9C6BC}}</style>\
          <h1>{title}</h1><p>{text}</p></html>"
     );
@@ -207,7 +226,7 @@ mod tests {
             &format!("/callback?state={state}&code=4%2F0AbC&iss=https%3A%2F%2Faccounts.google.com&scope=email"),
         )
         .await;
-        assert!(page.starts_with("HTTP/1.1 200") && page.contains("go back to Beckon"));
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains(concat!("go back to ", short_name!())));
         assert!(!page.contains("0AbC"), "the page does not repeat what it was given");
         let code = waiting.await.unwrap().ok().unwrap();
         assert_eq!(

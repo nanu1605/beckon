@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { useRef } from "preact/hooks";
+import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { dragOrb, openMain, openQuickBar } from "../bridge.ts";
 import { OrbView } from "../orb/orb.tsx";
 import { useApp } from "../state.ts";
@@ -19,8 +20,13 @@ const FloatingOrb = () => {
     <button
       type="button"
       class={`floating${state.online ? "" : " offline"}`}
-      aria-label={state.online ? "Beckon" : "Beckon is offline"}
-      onPointerDown={(event) => { if (event.button === 0) pressed.current = { x: event.screenX, y: event.screenY }; }}
+      aria-label={state.online ? SHORT_NAME : `${SHORT_NAME} is offline`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        // From now on every move and the release come here, also from outside the orb.
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pressed.current = { x: event.screenX, y: event.screenY };
+      }}
       onPointerMove={(event) => {
         const start = pressed.current;
         if (!start || Math.hypot(event.screenX - start.x, event.screenY - start.y) < DRAG_PX) return;
