@@ -1,0 +1,161 @@
+//! Who is signed in on this PC, and the tokens that prove it.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use beckon_protocol::protocol::{Character, SignedIn, User};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+
+use crate::api::{Api, ApiError, ApiResult};
+
+/// A safe place of the system for secrets. On Windows that is the Credential Manager (spec 13.9).
+pub trait Vault: Send + Sync {
+    fn load(&self) -> Option<String>;
+    fn save(&self, secret: &str) -> Result<(), String>;
+    fn clear(&self);
+}
+
+/// What the app keeps to stay signed in.
+#[derive(Clone, Serialize, Deserialize)]
+struct Kept {
+    refresh_token: String,
+    device_id: String,
+    email: String,
+    character: Character,
+}
+
+/// Who is signed in, for the windows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Account {
+    pub device_id: String,
+    pub email: String,
+    pub character: Character,
+}
+
+impl From<&Kept> for Account {
+    fn from(kept: &Kept) -> Self {
+        Self { device_id: kept.device_id.clone(), email: kept.email.clone(), character: kept.character }
+    }
+}
+
+struct Inside {
+    kept: Option<Kept>,
+    access: Option<(String, Instant)>,
+}
+
+#[derive(Clone)]
+pub struct Session {
+    api: Api,
+    vault: Arc<dyn Vault>,
+    /// The lock also makes sure that only one refresh runs at a time. Two of them would look like a theft to the server.
+    inside: Arc<Mutex<Inside>>,
+}
+
+/// A new access token is fetched this long before the old one ends.
+const EARLY: Duration = Duration::from_secs(60);
+
+impl Session {
+    pub fn open(api: Api, vault: Arc<dyn Vault>) -> Self {
+        let kept = vault.load().and_then(|text| serde_json::from_str(&text).ok());
+        Self { api, vault, inside: Arc::new(Mutex::new(Inside { kept, access: None })) }
+    }
+
+    pub fn server(&self) -> &str {
+        self.api.server()
+    }
+
+    pub async fn account(&self) -> Option<Account> {
+        self.inside.lock().await.kept.as_ref().map(Account::from)
+    }
+
+    /// Keeps what a sign-in has brought.
+    pub async fn begin(&self, signed_in: SignedIn) -> Result<Account, String> {
+        let SignedIn { tokens, device_id, user, .. } = signed_in;
+        let kept =
+            Kept { refresh_token: tokens.refresh_token, device_id, email: user.email, character: user.character };
+        let mut inside = self.inside.lock().await;
+        self.keep(&kept)?;
+        inside.access = Some((tokens.access_token, ends(tokens.expires_in_seconds)));
+        let account = Account::from(&kept);
+        inside.kept = Some(kept);
+        Ok(account)
+    }
+
+    /// Takes over what the server says about the user now.
+    pub async fn update(&self, user: &User) -> Option<Account> {
+        let mut inside = self.inside.lock().await;
+        let kept = inside.kept.as_mut()?;
+        if (&kept.email, kept.character) != (&user.email, user.character) {
+            kept.email.clone_from(&user.email);
+            kept.character = user.character;
+            // If this fails, the old name is shown at the next start until the server answers. Nothing else happens.
+            let _ = self.keep(kept);
+        }
+        Some(Account::from(&*kept))
+    }
+
+    /// An access token that is still good for a while. `Refused` with 401 means that this PC is signed out.
+    pub async fn access(&self) -> ApiResult<String> {
+        let mut inside = self.inside.lock().await;
+        if let Some((token, ends)) = &inside.access
+            && Instant::now() < *ends
+        {
+            return Ok(token.clone());
+        }
+        let Some(kept) = &inside.kept else { return Err(signed_out()) };
+        match self.api.refresh(&kept.refresh_token).await {
+            Ok(tokens) => {
+                let kept = Kept { refresh_token: tokens.refresh_token, ..kept.clone() };
+                // Without the new token on the disk, the next start would show the old one, and the server would take that
+                // for a theft. There is nothing better to do than to go on, and to ask for a sign-in then.
+                let _ = self.keep(&kept);
+                inside.kept = Some(kept);
+                inside.access = Some((tokens.access_token.clone(), ends(tokens.expires_in_seconds)));
+                Ok(tokens.access_token)
+            }
+            Err(error) => {
+                if error.is_signed_out() {
+                    self.forget(&mut inside);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The server did not accept the access token, so the next one has to be new.
+    pub async fn distrust(&self, access_token: &str) {
+        let mut inside = self.inside.lock().await;
+        if inside.access.as_ref().is_some_and(|(token, _)| token == access_token) {
+            inside.access = None;
+        }
+    }
+
+    /// Signs this PC out. It is forgotten here even if the server cannot be reached.
+    pub async fn end(&self) {
+        let access = self.access().await;
+        self.forget(&mut *self.inside.lock().await);
+        if let Ok(access) = access {
+            let _ = self.api.sign_out(&access).await;
+        }
+    }
+
+    fn keep(&self, kept: &Kept) -> Result<(), String> {
+        self.vault.save(&serde_json::to_string(kept).expect("what is kept can be written"))
+    }
+
+    fn forget(&self, inside: &mut Inside) {
+        self.vault.clear();
+        *inside = Inside { kept: None, access: None };
+    }
+}
+
+fn ends(in_seconds: i64) -> Instant {
+    Instant::now() + Duration::from_secs(in_seconds.max(0).unsigned_abs()).saturating_sub(EARLY)
+}
+
+fn signed_out() -> ApiError {
+    ApiError::Refused { status: 401, code: "signed_out".to_owned(), message: "Please sign in again.".to_owned() }
+}

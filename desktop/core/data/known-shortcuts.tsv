@@ -1,0 +1,197 @@
+# Shortcuts that common programs use, so that the recorder can warn (spec 7.9).
+# From the shortcut lists of Microsoft PowerToys, commit 22ea44f (MIT licence), and the help pages of WhatsApp.
+# Only combinations of two or more of Ctrl, Alt and Shift with another key, because Beckon suggests nothing else.
+alt+shift+ArrowDown	PowerPoint, Visual Studio Code, IntelliJ IDEA, Slack, Discord, Photoshop, Godot, InDesign, Project, Windows Terminal
+alt+shift+ArrowLeft	PowerPoint, InDesign, Project, Windows Terminal
+alt+shift+ArrowRight	PowerPoint, Project, Windows Terminal
+alt+shift+ArrowUp	PowerPoint, Visual Studio Code, IntelliJ IDEA, Slack, Discord, Illustrator, Godot, Project, Windows Terminal
+alt+shift+BracketLeft	Photoshop, Illustrator
+alt+shift+BracketRight	Illustrator
+alt+shift+Equal	Project, Windows Terminal
+alt+shift+F10	IntelliJ IDEA
+alt+shift+F6	Publisher, Visio
+alt+shift+F9	IntelliJ IDEA
+alt+shift+KeyA	Teams, Visual Studio Code, Photoshop
+alt+shift+KeyB	Edge, Photoshop
+alt+shift+KeyC	Word, PowerPoint, Photoshop
+alt+shift+KeyD	Photoshop, Inkscape, OneNote, Publisher
+alt+shift+KeyE	Photoshop
+alt+shift+KeyF	Visual Studio Code, Photoshop, OneNote
+alt+shift+KeyG	Photoshop
+alt+shift+KeyH	Photoshop
+alt+shift+KeyI	Chrome, Edge, Photoshop
+alt+shift+KeyJ	Photoshop
+alt+shift+KeyK	Photoshop
+alt+shift+KeyL	Photoshop
+alt+shift+KeyM	Photoshop
+alt+shift+KeyN	Chrome, Photoshop, Brave
+alt+shift+KeyO	Teams, Photoshop, Godot
+alt+shift+KeyP	Photoshop, File Explorer, Inkscape, Publisher
+alt+shift+KeyQ	Photoshop
+alt+shift+KeyR	Teams, Photoshop
+alt+shift+KeyS	Photoshop, ON1 Photo RAW
+alt+shift+KeyT	Edge, Photoshop, OneNote, Publisher
+alt+shift+KeyU	Photoshop
+alt+shift+KeyV	PowerPoint, Teams, Photoshop
+alt+shift+KeyW	Photoshop
+alt+shift+KeyX	Photoshop
+alt+shift+KeyY	Outlook, Photoshop
+alt+shift+KeyZ	Photoshop
+alt+shift+Minus	Illustrator, Project, Windows Terminal
+ctrl+alt+ArrowDown	Visual Studio Code, Slack, Discord, Godot, InDesign
+ctrl+alt+ArrowLeft	Outlook, InDesign, Windows Terminal
+ctrl+alt+ArrowRight	Outlook, Illustrator, InDesign
+ctrl+alt+ArrowUp	Visual Studio Code, Slack, Discord
+ctrl+alt+Backslash	Postman
+ctrl+alt+Backspace	Photoshop, InDesign, WhatsApp in the browser
+ctrl+alt+BracketLeft	Illustrator
+ctrl+alt+BracketRight	Illustrator
+ctrl+alt+Comma	Windows Terminal
+ctrl+alt+Digit0	Slack, ON1 Photo RAW
+ctrl+alt+Digit1	Word, Outlook, Teams, Slack, Photoshop, OneNote, Windows Terminal
+ctrl+alt+Digit2	Word, Outlook, Teams, Slack, Photoshop, Illustrator, Godot, InDesign, OneNote, Windows Terminal
+ctrl+alt+Digit3	Word, Outlook, Teams, Slack, Photoshop, Illustrator, Godot, OneNote, Windows Terminal
+ctrl+alt+Digit4	Outlook, Photoshop
+ctrl+alt+Digit5	Photoshop, Illustrator
+ctrl+alt+Digit6	Photoshop
+ctrl+alt+Digit7	Photoshop, Illustrator, InDesign
+ctrl+alt+Digit9	Photoshop, Windows Terminal
+ctrl+alt+Enter	IntelliJ IDEA, Postman
+ctrl+alt+Equal	Excel
+ctrl+alt+F5	Excel
+ctrl+alt+F6	Illustrator
+ctrl+alt+KeyA	Discord, Photoshop, Illustrator
+ctrl+alt+KeyB	IntelliJ IDEA, Illustrator, Ableton Live, Godot
+ctrl+alt+KeyC	Word, Illustrator, 1Password, Inkscape, OneNote, Postman
+ctrl+alt+KeyD	Word, Inkscape, OneNote
+ctrl+alt+KeyE	Illustrator
+ctrl+alt+KeyF	Word, IntelliJ IDEA, Photoshop, Godot
+ctrl+alt+KeyG	Photoshop, Illustrator, InDesign
+ctrl+alt+KeyH	OneNote
+ctrl+alt+KeyI	Word, Visual Studio Code, IntelliJ IDEA, Illustrator
+ctrl+alt+KeyJ	InDesign, Inkscape
+ctrl+alt+KeyK	Illustrator, InDesign, Postman
+ctrl+alt+KeyL	IntelliJ IDEA, Illustrator, Ableton Live
+ctrl+alt+KeyM	Word, PowerPoint, IntelliJ IDEA, Illustrator, Godot, Postman
+ctrl+alt+KeyN	IntelliJ IDEA, Illustrator, InDesign, Inkscape
+ctrl+alt+KeyO	PowerPoint, Illustrator, GIMP, Godot
+ctrl+alt+KeyP	IntelliJ IDEA, Illustrator, Godot, Postman
+ctrl+alt+KeyQ	Slack, Illustrator, Blender, InDesign
+ctrl+alt+KeyR	Teams, Slack, Photoshop, Postman
+ctrl+alt+KeyS	Word, IntelliJ IDEA, Illustrator, Godot, Notepad, Postman
+ctrl+alt+KeyT	IntelliJ IDEA, Slack, Photoshop, Illustrator, Ableton Live, Godot, InDesign, Inkscape
+ctrl+alt+KeyV	Word, Excel, PowerPoint, IntelliJ IDEA, Inkscape, OneNote, Postman
+ctrl+alt+KeyW	Postman
+ctrl+alt+KeyX	Teams, Illustrator
+ctrl+alt+KeyY	Illustrator
+ctrl+alt+KeyZ	Firefox, IntelliJ IDEA, Photoshop, Notepad
+ctrl+alt+Minus	Excel
+ctrl+alt+PageDown	InDesign
+ctrl+alt+PageUp	InDesign
+ctrl+alt+Period	InDesign
+ctrl+alt+Slash	InDesign
+ctrl+alt+Space	Claude, Illustrator, InDesign
+ctrl+alt+Tab	Windows
+ctrl+alt+shift+ArrowDown	Discord, InDesign
+ctrl+alt+shift+ArrowLeft	InDesign
+ctrl+alt+shift+ArrowUp	Discord
+ctrl+alt+shift+Digit1	InDesign
+ctrl+alt+shift+Digit2	Illustrator, InDesign
+ctrl+alt+shift+Digit3	Illustrator, InDesign
+ctrl+alt+shift+Digit4	InDesign
+ctrl+alt+shift+Digit5	InDesign
+ctrl+alt+shift+Digit6	InDesign
+ctrl+alt+shift+Digit7	InDesign
+ctrl+alt+shift+Digit8	Illustrator
+ctrl+alt+shift+Equal	Illustrator
+ctrl+alt+shift+F6	Illustrator
+ctrl+alt+shift+KeyA	Photoshop, InDesign
+ctrl+alt+shift+KeyB	Photoshop, Illustrator
+ctrl+alt+shift+KeyC	Slack, Illustrator
+ctrl+alt+shift+KeyD	Illustrator
+ctrl+alt+shift+KeyE	Photoshop, Illustrator
+ctrl+alt+shift+KeyF	Illustrator
+ctrl+alt+shift+KeyG	Photoshop, InDesign
+ctrl+alt+shift+KeyH	Zoom, Photoshop, Illustrator, InDesign
+ctrl+alt+shift+KeyI	Illustrator
+ctrl+alt+shift+KeyJ	InDesign
+ctrl+alt+shift+KeyK	Illustrator
+ctrl+alt+shift+KeyL	Visual Studio Code, Photoshop
+ctrl+alt+shift+KeyM	Illustrator, WhatsApp in the browser
+ctrl+alt+shift+KeyN	IntelliJ IDEA
+ctrl+alt+shift+KeyP	Illustrator
+ctrl+alt+shift+KeyS	Photoshop, Illustrator, Godot, Inkscape
+ctrl+alt+shift+KeyT	IntelliJ IDEA, Photoshop, Illustrator
+ctrl+alt+shift+KeyU	Illustrator, InDesign
+ctrl+alt+shift+KeyW	Illustrator
+ctrl+alt+shift+KeyX	Photoshop
+ctrl+alt+shift+KeyY	Illustrator, InDesign
+ctrl+alt+shift+KeyZ	InDesign
+ctrl+alt+shift+PageDown	InDesign
+ctrl+alt+shift+PageUp	InDesign
+ctrl+alt+shift+Period	Illustrator
+ctrl+alt+shift+Slash	InDesign
+ctrl+shift+ArrowDown	Word, PowerPoint, IntelliJ IDEA, DaVinci Resolve, Godot, InDesign, Telegram, Windows Terminal
+ctrl+shift+ArrowLeft	Word, PowerPoint, InDesign
+ctrl+shift+ArrowRight	Word, PowerPoint, Illustrator
+ctrl+shift+ArrowUp	Word, PowerPoint, IntelliJ IDEA, Illustrator, DaVinci Resolve, Godot, Telegram, Windows Terminal
+ctrl+shift+BracketLeft	PowerPoint, Photoshop, Illustrator, Publisher
+ctrl+shift+BracketRight	PowerPoint, Illustrator, Publisher
+ctrl+shift+Comma	Outlook, Claude, Godot, Windows Terminal
+ctrl+shift+Delete	Chrome, Edge, Firefox, Brave
+ctrl+shift+Digit0	Slack, Photoshop
+ctrl+shift+Digit1	Slack, Windows Terminal
+ctrl+shift+Digit2	Slack, Windows Terminal
+ctrl+shift+Digit3	Windows Terminal
+ctrl+shift+Digit4	Visio, Windows Terminal
+ctrl+shift+Digit5	Windows Terminal
+ctrl+shift+Digit7	Slack
+ctrl+shift+Digit8	Word, Slack
+ctrl+shift+Digit9	Slack
+ctrl+shift+End	Word, Excel, Firefox, InDesign, Inkscape, Windows Terminal
+ctrl+shift+Enter	Word, Chrome, Visual Studio Code, IntelliJ IDEA, Slack, Brave, DaVinci Resolve
+ctrl+shift+Equal	Word, Excel, PowerPoint, Illustrator, OneNote, Publisher, Visio
+ctrl+shift+Escape	Windows
+ctrl+shift+F10	Illustrator
+ctrl+shift+F11	Illustrator, Godot
+ctrl+shift+F12	IntelliJ IDEA
+ctrl+shift+F2	Project
+ctrl+shift+F5	Godot
+ctrl+shift+F6	Teams, Illustrator, Access
+ctrl+shift+F7	IntelliJ IDEA
+ctrl+shift+F8	IntelliJ IDEA, Illustrator
+ctrl+shift+F9	IntelliJ IDEA, Illustrator, Godot
+ctrl+shift+Home	Word, Excel, Firefox, Inkscape, Windows Terminal
+ctrl+shift+KeyA	Word, Teams, Firefox, IntelliJ IDEA, Slack, Illustrator, DaVinci Resolve, GIMP, Inkscape, Postman, Project, Visio, Windows Terminal
+ctrl+shift+KeyB	Teams, Chrome, Edge, Firefox, Visual Studio Code, IntelliJ IDEA, Illustrator, Brave, GIMP, Godot, InDesign, Postman, Visio
+ctrl+shift+KeyC	PowerPoint, Teams, Firefox, Slack, 1Password, Ableton Live, GIMP, Godot, Greenshot, Inkscape, ON1 Photo RAW, Publisher, Visio
+ctrl+shift+KeyD	Word, PowerPoint, Teams, Chrome, Edge, Firefox, Visual Studio Code, Discord, Illustrator, 1Password, Brave, Godot, Inkscape, Publisher, Visio, Windows Terminal
+ctrl+shift+KeyE	Word, Edge, Firefox, Visual Studio Code, Claude, Slack, Photoshop, Illustrator, DaVinci Resolve, File Explorer, GIMP, Godot, Inkscape
+ctrl+shift+KeyF	Teams, Visual Studio Code, IntelliJ IDEA, Slack, Photoshop, Illustrator, 1Password, GIMP, Godot, Inkscape, Obsidian, Postman, Publisher, Visio, Windows Terminal
+ctrl+shift+KeyG	PowerPoint, Chrome, Edge, Visual Studio Code, Slack, Photoshop, Illustrator, Ableton Live, Brave, Inkscape, Publisher
+ctrl+shift+KeyH	Teams, Firefox, Visual Studio Code, Slack, Discord, Photoshop, Illustrator, InDesign, Inkscape
+ctrl+shift+KeyI	Teams, Chrome, Visual Studio Code, Claude, Slack, Illustrator, Brave, DaVinci Resolve, GIMP, Godot, InDesign, Paint
+ctrl+shift+KeyJ	PowerPoint, Firefox, Visual Studio Code, IntelliJ IDEA, Slack, Photoshop, Illustrator, Visio
+ctrl+shift+KeyK	Teams, Edge, Firefox, Visual Studio Code, IntelliJ IDEA, Slack, Illustrator, Godot, InDesign, Inkscape, Obsidian, Postman, Publisher, Visio, Windows Terminal
+ctrl+shift+KeyL	Edge, Visual Studio Code, Slack, Photoshop, Illustrator, 1Password, GIMP, InDesign, Inkscape, Publisher, Visio
+ctrl+shift+KeyM	Word, Teams, Chrome, Edge, Firefox, Visual Studio Code, Slack, Discord, Illustrator, Inkscape, OneNote, Project, Telegram, Visio, Windows Terminal
+ctrl+shift+KeyN	Word, Teams, Chrome, Edge, Firefox, Visual Studio Code, IntelliJ IDEA, Slack, Discord, Photoshop, Illustrator, Brave, File Explorer, GIMP, Inkscape, Notepad, OneNote, Postman, Publisher, Telegram, Windows Terminal
+ctrl+shift+KeyO	Teams, Chrome, Edge, Firefox, Visual Studio Code, Illustrator, Brave, Godot, Inkscape, Publisher
+ctrl+shift+KeyP	Edge, Firefox, Illustrator, GIMP, Godot, InDesign, Inkscape, Visio, Windows Terminal
+ctrl+shift+KeyQ	Firefox, Photoshop, Godot, Inkscape
+ctrl+shift+KeyR	Outlook, Chrome, IntelliJ IDEA, Brave, GIMP, Godot, ON1 Photo RAW, Postman, Visio
+ctrl+shift+KeyS	PowerPoint, Teams, Firefox, Visual Studio Code, Slack, Illustrator, Ableton Live, Blender, DaVinci Resolve, GIMP, Godot, Greenshot, Inkscape, Notepad, ON1 Photo RAW, Paint, Postman
+ctrl+shift+KeyT	Teams, Chrome, Edge, Firefox, Visual Studio Code, IntelliJ IDEA, Slack, Discord, Photoshop, Illustrator, Ableton Live, Brave, GIMP, Godot, InDesign, Inkscape, Obsidian, Postman, Visio, Windows Terminal
+ctrl+shift+KeyU	Edge, Visual Studio Code, IntelliJ IDEA, Slack, Discord, Ableton Live, InDesign, Publisher, Visio
+ctrl+shift+KeyV	Word, PowerPoint, Edge, Firefox, Visual Studio Code, IntelliJ IDEA, Illustrator, GIMP, Inkscape, ON1 Photo RAW, Obsidian, OneNote, Postman, Publisher, Visio
+ctrl+shift+KeyW	Chrome, Edge, IntelliJ IDEA, Slack, Brave, Godot, Inkscape, Notepad, Visio, Windows Terminal
+ctrl+shift+KeyX	Teams, Visual Studio Code, Slack, Photoshop, Illustrator, DaVinci Resolve, GIMP, Godot, InDesign, Inkscape, Paint, Telegram
+ctrl+shift+KeyY	Edge, Slack, Godot, InDesign, Inkscape, Postman
+ctrl+shift+KeyZ	IntelliJ IDEA, Slack, Photoshop, Illustrator, Blender, DaVinci Resolve, Godot, ON1 Photo RAW
+ctrl+shift+Minus	Word, Illustrator, OneNote
+ctrl+shift+PageDown	Chrome, Firefox, Visual Studio Code, Brave, Inkscape, Windows Terminal
+ctrl+shift+PageUp	Chrome, Firefox, Visual Studio Code, Brave, Inkscape, Windows Terminal
+ctrl+shift+Period	Illustrator, Godot, Windows Terminal
+ctrl+shift+Slash	IntelliJ IDEA, 1Password, InDesign
+ctrl+shift+Space	Word, Visual Studio Code, IntelliJ IDEA, Slack, 1Password, Project, Windows Terminal
+ctrl+shift+Tab	PowerPoint, Chrome, Edge, Slack, Photoshop, Brave, File Explorer, Godot, Inkscape, Obsidian, OneNote, Postman, Visio, Windows Terminal

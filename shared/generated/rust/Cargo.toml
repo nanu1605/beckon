@@ -8,3 +8,6 @@ description = "The messages between the apps and the server, and the actions. Ev
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Its own rules: the code is generated.
+[lints]
