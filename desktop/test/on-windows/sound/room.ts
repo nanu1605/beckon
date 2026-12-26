@@ -15,7 +15,7 @@ export const ROOM = "C:\\Users\\Public\\room.exe";
 
 export interface Said { from_ms: number; to_ms: number }
 export interface Heard { level_db: number; first_ms: number | null; last_ms: number | null }
-export interface Device { name: string; does: "plays" | "records"; standard: boolean; standard_for_calls: boolean; raw: boolean; id: string }
+export interface Device { name: string; does: "plays" | "records"; standard: boolean; standard_for_calls: boolean; raw: boolean; form: number; id: string }
 /** How the room sounds. Without `echo_db`, the microphone does not hear the loudspeaker, as with a headset. Without `noise_db`,
  * it is a quiet room with -70 dB. */
 export interface Acoustics { echo_db?: number; delay_ms?: number; tail_ms?: number; noise_db?: number }

@@ -18,10 +18,12 @@ pub struct Tape {
     /// For each part that arrived: where it stands, when it was heard, and when it arrived.
     pub parts: Vec<(usize, i64, i64)>,
     pub sound: Vec<f32>,
-    /// How often Windows had lost something before a part, or for what is played, how often it came too late.
+    /// How often Windows had lost something before a part.
     pub gaps: usize,
     /// How many parts came without a valid time.
     pub unsure: usize,
+    /// For what is played: how many samples were left when it was the closest.
+    pub least_left: u32,
     /// The number that Windows gave to the first sample.
     first: Option<usize>,
 }

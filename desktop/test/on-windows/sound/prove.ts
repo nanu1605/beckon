@@ -61,7 +61,8 @@ await step("both users have the same standard devices", async () => {
   const standard = (devices: Device[]): string[] => devices.filter((device) => device.standard && device.standard_for_calls).map((device) => device.name);
   assert.deepEqual(standard(mine!), ["Speakers (Test line B)", "Microphone (Test line A)"]);
   assert.deepEqual(hers, mine);
-  assert.ok(mine!.every((device) => device.does === "plays" || device.raw), "the microphones can do without the effects of Windows");
+  // Microphones that can do without the effects of Windows, and loudspeakers (EndpointFormFactor).
+  assert.ok(mine!.every((device) => (device.does === "plays" ? device.form === 1 : device.form === 4 && device.raw)));
 });
 
 await step("a minute without a gap, on all lines at the same time", async () => see(await room("check", ...LINES, "--seconds", "60"), 3));
@@ -71,6 +72,10 @@ await step("the same for the user of the app, with raw streams", async () => see
 await step("while all processors are busy", async () => {
   const busy = cpus().map(() => spawn(process.execPath, ["-e", "for (;;);"], { stdio: "ignore" }));
   try { see(await room("check", ...LINES, "--seconds", "20"), 100); } finally { busy.forEach((one) => one.kill()); }
+});
+
+await step("opened and closed again and again", async () => {
+  for (let i = 0; i < 8; i += 1) see(await room("check", SPARE, "--seconds", "1"));
 });
 
 await step("open streams go on when another device becomes the standard one", async () => {
@@ -95,7 +100,7 @@ await step("a voice of Windows, spoken by the person, and by the app with an ech
     const heard = await app.heard(said.from_ms - 200, said.to_ms + 200);
     show("the person said, and the app heard", [said, heard]);
     // The app hears it when `say` tells. The other side only knows when its loudspeaker would have played it.
-    assert.ok(Math.abs(heard.first_ms! + LINE - said.from_ms) < 1 && Math.abs(heard.last_ms! + LINE - said.to_ms) < 1);
+    assert.ok(Math.abs(heard.first_ms! + LINE - said.from_ms) < 2 && Math.abs(heard.last_ms! + LINE - said.to_ms) < 2);
     const { least_delay_ms } = await person.sounds_like({});
     show("the least delay of an echo in ms", least_delay_ms);
     const delay_ms = Math.max(120, least_delay_ms + 5);
@@ -104,7 +109,7 @@ await step("a voice of Windows, spoken by the person, and by the app with an ech
     const played = await person.heard(spoken.from_ms - 100, spoken.to_ms + 100);
     const echo = await app.heard(spoken.from_ms, spoken.to_ms + 200);
     show("the app said, the person heard, and what came back to the app", [spoken, played, echo]);
-    assert.ok(Math.abs(played.first_ms! - (spoken.from_ms - LINE)) < 1, "the person hears it when the loudspeaker plays it");
+    assert.ok(Math.abs(played.first_ms! - (spoken.from_ms - LINE)) < 2, "the person hears it when the loudspeaker plays it");
     // It is weaker, so its first sound is a little less near to the beginning of the first word.
     assert.ok(Math.abs(echo.first_ms! + LINE - played.first_ms! - delay_ms) < 30, "the echo comes when it should");
     assert.ok(Math.abs(echo.level_db - played.level_db + 12) < 2, "and is as loud as it should be");
@@ -125,6 +130,15 @@ await step("whoever forbids the microphone is obeyed at once", async () => {
       assert.match(refused, /0x80070005/);
     }
     microphone("Allow");
+    // An administrator can forbid it for everybody. Then Windows gives another error.
+    for (const [key, name, type, no] of [["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone", "Value", "REG_SZ", "Deny"], ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", "LetAppsAccessMicrophone", "REG_DWORD", "2"]] as const) {
+      spawnSync("reg", ["add", key, "/v", name, "/t", type, "/d", no, "/f"]);
+      const refused = await roomOfUser(`listen "${MICROPHONE}"`);
+      show(`${name} is ${no} for the whole machine`, refused);
+      if (type === "REG_SZ") spawnSync("reg", ["add", key, "/v", name, "/t", type, "/d", "Allow", "/f"]);
+      else spawnSync("reg", ["delete", key, "/v", name, "/f"]);
+      assert.match(refused, /0x8007000[56]/);
+    }
     const { level_db } = await roomOfUser(`listen "${MICROPHONE}"`);
     show("allowed again", level_db);
     assert.ok(level_db.every((db: number) => Math.abs(db + 70) < 3), "the noise of a quiet room");

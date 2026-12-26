@@ -48,7 +48,7 @@ fn play(name: &str, sound: &[f32]) -> Res<Tape> {
             fed.add(fed.sound.len(), at, now(), new);
         })?;
     }
-    fed.gaps = mouth.starved;
+    fed.least_left = mouth.least_left;
     // Until the last of it is heard.
     for _ in 0..6 {
         mouth.speak(&mut |_, _| ())?;
@@ -117,7 +117,7 @@ fn compare(sound: &[f32], from: usize, fed: &Tape, tape: &Tape) -> Res<Value> {
     let whole_way = tape.parts.iter().filter(inside).map(|part| part.2 - written((part.0 as i64 - offset) as usize));
     Ok(json!({ "level_db": db(gain), "noise_db": db(other), "delay_ms": spread(delays.into_iter()),
         "program_to_program_ms": spread(whole_way), "torn": torn.len(), "torn_at_ms": torn.iter().take(20).collect::<Vec<_>>(),
-        "played_too_late": fed.gaps, "clock": clock(tape) }))
+        "written_ahead_ms": fed.least_left * 1_000 / RATE as u32, "clock": clock(tape) }))
 }
 
 /// First plays into one line after the other, and then for some seconds into all of them at the same time. "torn" counts the

@@ -119,18 +119,21 @@ pub fn to_room_rate(sound: &[f32], from: usize) -> Vec<f32> {
         .collect()
 }
 
-/// The first and the last sample with sound. It is looked for in pieces of 10 ms, and a single click does not count.
+/// The first and the last sample with sound. A click does not count: for 20 ms it has to be loud.
 pub fn sound_in(recording: &[f32], over_db: f32) -> Option<(usize, usize)> {
     const PIECE: usize = RATE / 100;
-    let limit = from_db(over_db);
-    let loud: Vec<bool> = recording.chunks(PIECE).map(|piece| rms(piece) > limit).collect();
-    let real = |i: &usize| loud[*i] && (loud.get(i + 1) == Some(&true) || (*i > 0 && loud[i - 1]));
-    let (first, last) = ((0..loud.len()).find(real)?, (0..loud.len()).rev().find(real)?);
-    let heard = |s: &f32| s.abs() > limit;
-    let end = ((last + 1) * PIECE).min(recording.len());
-    let begins = recording[first * PIECE..].iter().position(heard)?;
-    let ends = recording[last * PIECE..end].iter().rposition(heard)?;
-    Some((first * PIECE + begins, last * PIECE + ends + 1))
+    let limit = f64::from(from_db(over_db));
+    let mut sums = vec![0.0];
+    sums.extend(recording.iter().scan(0.0, |sum, s| {
+        *sum += f64::from(s * s);
+        Some(*sum)
+    }));
+    let loud = |from: usize| sums[from + PIECE] - sums[from] > limit * limit * PIECE as f64;
+    let heard = |i: &usize| f64::from(recording[*i].abs()) > limit;
+    let end = (recording.len() + 1).checked_sub(2 * PIECE)?;
+    let first = (0..end).find(|i| heard(i) && loud(*i) && loud(i + PIECE))?;
+    let last = (0..end).rev().find(|i| heard(&(i + 2 * PIECE - 1)) && loud(*i) && loud(i + PIECE))?;
+    Some((first, last + 2 * PIECE))
 }
 
 /// Where a part of the noise begins in a recording, how loud it is there compared with the original, and how much of what is
@@ -200,7 +203,12 @@ mod tests {
         for s in &mut recording[9_700..19_300] {
             *s = 0.1;
         }
-        assert_eq!(sound_in(&recording, -45.0), Some((9_700, 19_300)));
+        for cut in [0, 7, 333, 9_700] {
+            assert_eq!(sound_in(&recording[cut..], -45.0), Some((9_700 - cut, 19_300 - cut)));
+        }
+        assert_eq!(sound_in(&recording[..19_300], -45.0), Some((9_700, 19_300)));
+        assert_eq!(sound_in(&recording[..9_800], -45.0), None);
         assert_eq!(sound_in(&vec![0.0; RATE], -45.0), None);
+        assert_eq!(sound_in(&[], -45.0), None);
     }
 }

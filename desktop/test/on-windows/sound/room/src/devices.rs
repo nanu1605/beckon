@@ -11,7 +11,8 @@ use windows::{
             AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
             AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Other, AudioClientProperties, DEVICE_STATE_ACTIVE, EDataFlow,
             ERole, IAudioCaptureClient, IAudioClient2, IAudioClock, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-            MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
+            MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, eCapture, eCommunications, eConsole, eMultimedia,
+            eRender,
         },
         Storage::EnhancedStorage::PKEY_Devices_AudioDevice_RawProcessingSupported,
         System::{
@@ -134,8 +135,10 @@ pub fn list() -> Res<Value> {
             let id = id(&device)?;
             let raw =
                 property(&device, &PKEY_Devices_AudioDevice_RawProcessingSupported).and_then(|v| bool::try_from(&v));
+            let form = property(&device, &PKEY_AudioEndpoint_FormFactor).and_then(|v| u32::try_from(&v));
             devices.push(json!({ "name": name(&device)?, "does": word, "standard": is(eConsole, &id),
-                "standard_for_calls": is(eCommunications, &id), "raw": raw.unwrap_or(false), "id": id }));
+                "standard_for_calls": is(eCommunications, &id), "raw": raw.unwrap_or(false),
+                "form": form.unwrap_or_default(), "id": id }));
         }
     }
     Ok(devices.into())
@@ -283,8 +286,8 @@ impl Ear {
     }
 }
 
-/// How much the mouth writes in advance: three rounds of the sound engine. Less would tear the sound when the machine is busy.
-const AHEAD: u32 = RATE as u32 * 3 / 100;
+/// How much the mouth writes in advance: two rounds of the sound engine. With less, the sound would have gaps.
+const AHEAD: u32 = RATE as u32 * 2 / 100;
 
 pub struct Mouth {
     room: IAudioRenderClient,
@@ -292,8 +295,8 @@ pub struct Mouth {
     /// Steps of the clock in a second.
     pace: u64,
     written: usize,
-    /// How often everything had been played before something new came.
-    pub starved: usize,
+    /// The least that was left when something new came, in samples. If it is 0, there may have been a gap.
+    pub least_left: u32,
     stream: Stream,
 }
 
@@ -306,7 +309,7 @@ impl Mouth {
             let pace = clock.GetFrequency().map_err(said("speaking"))?;
             (stream.client.GetService().map_err(said("speaking"))?, clock, pace.max(1))
         };
-        let mut mouth = Self { room, clock, pace, written: 0, starved: 0, stream };
+        let mut mouth = Self { room, clock, pace, written: 0, least_left: AHEAD, stream };
         mouth.write(&vec![0.0; AHEAD as usize])?;
         mouth.stream.start()?;
         Ok(mouth)
@@ -338,7 +341,7 @@ impl Mouth {
         let mut new = vec![0.0; AHEAD.saturating_sub(waiting) as usize];
         // Before the first sample is heard, nobody knows when that will be.
         if position > 0 && !new.is_empty() {
-            self.starved += usize::from(waiting == 0);
+            self.least_left = self.least_left.min(waiting);
             let heard = (u128::from(position) * RATE as u128 / u128::from(self.pace)) as usize;
             give(looked as i64 + ticks(self.written.saturating_sub(heard)), &mut new);
         }
