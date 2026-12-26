@@ -60,7 +60,7 @@ It has 10 voice minutes a day, but no number for complex tasks and no cost cap.
 
 **19. If the backup chain becomes the main voice, nothing takes over from it (3.3, 8.7).**
 The spec switches to the backup chain when the main voice fails. After the first measurements the backup chain is the suggestion for the main voice itself. It goes through OpenRouter, and so do typed chat and the planners, so one fault there would stop everything.
-*Suggestion:* prepare the same three steps at a second supplier, for example straight at one of the companies that now run them behind OpenRouter. If that fails too, typed chat comes last, as the spec has it. The new voices need this most, because only HeyGen itself runs them. George or Isabella could speak in their place.
+*Suggestion:* prepare the same three steps at a second supplier, for example straight at one of the companies that now run them behind OpenRouter. If that fails too, typed chat comes last, as the spec has it. George and Isabella, Beckon's voices since then ([decision 0010](decisions/0010-the-voices.md)), are offered by several companies, so the voice can stay the same.
 
 **20. Mumbai is far away from the backup chain's models (3.4, 4.2, 6.7, 7.7, 12.1).**
 Your server in Mumbai is close to your customers and to Qwen's voice in Singapore. But as far as I can tell, the services behind the backup chain are in the USA, and every answer takes three or four requests to them, one after the other. On your server its first word came 3.0 seconds after the last word, instead of about 2 close to the services. That is too slow for you.
@@ -121,8 +121,8 @@ Section 1 launches Windows first. Section 19 launches both together, which means
 *Suggestion:* decide before Phase 8.
 
 **18. Some students may be too young for the AI services (1.3, 3.3, 9.1).**
-Google allows them only in products that are not aimed at people under 18, nor likely to be used by them ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). Students are your second group of customers, and the stronger planner is a Google model. HeyGen, which makes the chosen voices, and OpenRouter, which carries everything, also ask for users of 18 or older ([HeyGen's terms](https://www.heygen.com/terms), "General", and [OpenRouter's](https://openrouter.ai/terms), 2).
-*Suggestion:* sell Beckon to people of 18 or older, and say so at sign-up and in the terms. The other way is hard: no Google models, and a written yes from both HeyGen and OpenRouter.
+Google allows them only in products that are not aimed at people under 18, nor likely to be used by them ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). Students are your second group of customers, and the stronger planner is a Google model. OpenRouter, which carries everything, also asks for users of 18 or older ([its terms](https://openrouter.ai/terms), 2).
+*Suggestion:* sell Beckon to people of 18 or older, and say so at sign-up and in the terms. The other way is hard: no Google models, and a written yes from OpenRouter.
 **Decided on 26 December 2026:** only 18 and older ([decision 0005](decisions/0005-only-adults.md)).
 
 ---

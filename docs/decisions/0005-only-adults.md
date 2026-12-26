@@ -3,7 +3,7 @@
 **Date:** 26 December 2026
 **Decided by:** the owner
 
-HeyGen, OpenRouter and Google all ask for users of 18 or older, and Beckon has to bind its customers to their rules ([licences](../licences.md#heygens-rules)). So Beckon is sold only to adults. This settles decision 18 of the [spec review](../spec-review.md).
+HeyGen, OpenRouter and Google all ask for users of 18 or older, and Beckon has to bind its customers to their rules ([licences](../licences.md#heygens-rules)). HeyGen's voices are not used any more ([decision 0010](0010-the-voices.md)), and the reason stands without them. So Beckon is sold only to adults. This settles decision 18 of the [spec review](../spec-review.md).
 
 **What follows from it**
 

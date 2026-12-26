@@ -36,6 +36,6 @@ Where this decision and the specification differ, this decision counts.
 | 8.7 | The backup chain takes over when the voice model fails | The backup chain is the voice model, and its replacement runs at a second company. The rule "over 4 seconds for three turns in a row" needs a new number in Phase 2, because the answer itself takes 3 to 5 seconds |
 | 8.8 | 1.0 second to the first sound, and 1.5 seconds until a simple command is done | The first sound stays at 1.0 second and may be a ready-made phrase. The action has 2 seconds, and the answer 4 |
 
-*Later the same day:* at Gate 1, the owner decided to start Phase 2 before HeyGen has answered, with the reserve voices ([decision 0009](0009-gate-1.md)).
+*Later the same day:* HeyGen answered, and the owner chose George for Sterling and Isabella for Vesper for good ([decision 0010](0010-the-voices.md)). So Kokoro speaks instead of HeyGen Voice Turbo, also through OpenRouter. Everything else on this page stays.
 
 This settles decisions 1, 3, 4, 5, 6, 19 and 20 of the [spec review](../spec-review.md), and decision 2 as far as the number of hard tasks goes. OpenRouter's answer about Qwen ([decision 0003](0003-qwen-through-openrouter.md)) is no longer needed.

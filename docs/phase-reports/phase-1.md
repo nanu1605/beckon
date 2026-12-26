@@ -83,6 +83,5 @@ Phase 1 has cost nothing: no AI service is used in it, and all accounts in your 
 ## What I need from you
 
 1. Give UptimeRobot the new address, if you have not done it yet (step 7 of [your guide](../guide-phase-1.md)).
-2. The letter to HeyGen. Phase 2 can be built without its answer, but the end of Phase 2 needs it.
 
-You have answered everything else: the app also runs on Windows 10, in its last version, and the microphone stays closed after the daily greeting. All tools still support Windows 10, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.
+You have answered everything else. The app also runs on Windows 10, in its last version. The microphone stays closed after the daily greeting. And the voices are George and Isabella for good, without HeyGen ([decision 0010](../decisions/0010-the-voices.md)). All tools still support Windows 10, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.

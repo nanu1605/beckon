@@ -64,7 +64,7 @@
         { "id": "gemini:Vindemiatrix", "suits": "vesper", "note": "gentle. A voice minute costs about four times as much" },
         { "id": "gemini:Sulafat", "suits": "vesper", "note": "warm. A voice minute costs about four times as much" }
       ],
-      "default_voice": { "sterling": "heygen:bram", "vesper": "heygen:tabitha" },
+      "default_voice": { "sterling": "kokoro:bm_george~hm_omega", "vesper": "kokoro:bf_isabella~hf_alpha" },
       "options": {
         "hear": { "model": "microsoft/mai-transcribe-2.5" },
         "hear_after_ms": 160,

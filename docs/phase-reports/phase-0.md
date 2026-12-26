@@ -2,6 +2,7 @@
 
 **Date:** 25 December 2026. Your points for the new voices were added on 26 December.
 **Decided by the owner on 26 December 2026:** all seven points as suggested, with the voices Bram and Tabitha ([decision 0004](../decisions/0004-gate-0-the-voice.md)). A second check on the same day found four statements that were too rosy or unclear. They are marked with **Corrected**.
+**Changed later on the same day:** HeyGen has answered, and the voices are George for Sterling and Isabella for Vesper for good ([decision 0010](../decisions/0010-the-voices.md)). What this report says about HeyGen's voices is no longer of interest. The prices and limits stay.
 
 ## The result in short
 
@@ -28,7 +29,7 @@
 
 ## What is left for you
 
-**Send the letter to HeyGen.** You get the finished text from me in the chat. Fill in your name and your company, send it from your company's e-mail address, and paste the answer to me. If none has come after two weeks, tell me.
+Nothing. The letter to HeyGen has been sent and answered.
 
 ## What you decided
 
