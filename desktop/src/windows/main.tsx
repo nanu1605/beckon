@@ -138,9 +138,8 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
   const { busy, problem, run } = useRequest();
   const box = useRef<HTMLDivElement>(null);
 
-  // Before anything is shown, so that no key gets lost.
+  // The present shortcuts sleep only while the box has the focus. Whoever leaves the recorder open and works elsewhere needs them.
   useLayoutEffect(() => {
-    void recordShortcut(true);
     box.current?.focus();
     return () => void recordShortcut(false);
   }, []);
@@ -165,13 +164,13 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
   // program finds out that it is taken, and says so.
   const release = (event: KeyboardEvent): void => {
     const missed = !down.current.delete(event.code);
-    if (missed && held.current && (held.current.ctrl || held.current.alt || held.current.shift)) void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
+    if (missed && held.current && (held.current.ctrl || held.current.alt || held.current.shift || held.current.alt_graph)) void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
   };
   const verdict = checked?.verdict;
 
   return (
     <>
-      <div ref={box} class="recorder" tabIndex={0} role="textbox" aria-label="Press the new shortcut" onFocus={() => { down.current.clear(); held.current = undefined; setHears(true); }} onBlur={() => setHears(false)} onKeyDown={press} onKeyUp={release}>
+      <div ref={box} class="recorder" tabIndex={0} role="textbox" aria-label="Press the new shortcut" onFocus={() => { down.current.clear(); held.current = undefined; setHears(true); void recordShortcut(true); }} onBlur={() => { setHears(false); void recordShortcut(false); }} onKeyDown={press} onKeyUp={release}>
         {checked?.keys.length ? <Keys keys={checked.keys} /> : <span class="muted">{hears ? "Press the new shortcut" : "Click here, then press the new shortcut"}</span>}
       </div>
       {verdict && verdict.kind !== "good" && <Note>{verdict.text}</Note>}

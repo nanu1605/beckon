@@ -76,11 +76,14 @@ impl Hotkeys {
         }
     }
 
+    /// Takes the shortcut anew, so that what this says is always true at this moment.
     fn listen(&mut self) -> Result<(), String> {
-        if !self.wanted || !self.registered.is_empty() {
+        self.release();
+        if !self.wanted {
             return Ok(());
         }
-        let result = self.take(&self.talk).map(|hotkey| self.registered.push(hotkey));
+        let hotkey = self.take(&self.talk)?;
+        self.registered.push(hotkey);
         // If this one is taken, nobody has to know: it was never promised.
         if self.talk == standard()
             && let Some(second) = Shortcut::parse(TALK_WITH_THE_RIGHT_ALT)
@@ -88,7 +91,7 @@ impl Hotkeys {
         {
             self.registered.push(hotkey);
         }
-        result
+        Ok(())
     }
 }
 
@@ -118,7 +121,8 @@ pub fn prepare(app: &AppHandle, talk: Shortcut) {
 pub fn listen() -> Result<(), String> {
     with(|hotkeys| {
         hotkeys.wanted = true;
-        hotkeys.listen()
+        // Whoever has just signed in can be recording already. The shortcut comes when that is over.
+        if hotkeys.recording { Ok(()) } else { hotkeys.listen() }
     })
 }
 

@@ -210,6 +210,8 @@ docker compose up --detach --wait --wait-timeout 180 2>&1 | grep -iE "error|unhe
 if [ "$(docker compose ps --format '{{.Health}}' beckon-staging)" != healthy ]; then
   echo "The server does not start. Its last words:"
   docker compose logs --no-log-prefix --tail 15 beckon-staging
+  # A version that has never run is not kept, so that the next start of this script fetches a newer one.
+  [ -n "$(get PREVIOUS_IMAGE)" ] || put IMAGE ""
   exit 1
 fi
 line "" "Beckon's server and its database are running."

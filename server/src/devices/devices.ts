@@ -7,9 +7,10 @@ import { Problem } from "../lib/problem.ts";
 
 const TICKET_MINUTES = 10;
 
+/** `signedOut` are the devices whose connection has to end now. */
 export type Placed =
   | { kind: "placed"; deviceId: string; isNew: boolean; isFirst: boolean; signedOut: string[] }
-  | { kind: "taken"; ticket: string; otherDevice: string; movesLeft: number };
+  | { kind: "taken"; ticket: string; otherDevice: string; movesLeft: number; signedOut: string[] };
 
 interface Row { id: string; installation: string; name: string; active: boolean }
 
@@ -40,7 +41,7 @@ export const placeDevice = async (client: Client, userId: string, device: Device
     if (last.active && !move) {
       const ticket = randomBytes(24).toString("base64url");
       await client.query("INSERT INTO pending_moves (hash, user_id, device, expires_at) VALUES ($1, $2, $3, now() + make_interval(mins => $4))", [hashOf(ticket), userId, JSON.stringify(device), TICKET_MINUTES]);
-      return { kind: "taken", ticket, otherDevice: last.name, movesLeft };
+      return { kind: "taken", ticket, otherDevice: last.name, movesLeft, signedOut };
     }
     if (movesLeft === 0) {
       const thing = device.kind === "pc" ? "PC" : "phone";

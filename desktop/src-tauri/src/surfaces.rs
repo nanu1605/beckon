@@ -122,11 +122,15 @@ impl Surfaces {
             let bar = self.create(QUICK_BAR, concat!(short_name!(), " quick bar"), true)?;
             self.on_main_thread(Self::hide_bar);
             let app = self.app.clone();
-            bar.on_window_event(move |event| {
+            bar.on_window_event(move |event| match event {
                 // A click anywhere else closes the bar (13.2).
-                if matches!(event, WindowEvent::Focused(false)) {
+                WindowEvent::Focused(false) => app.state::<App>().surfaces.close_quick_bar(),
+                // Alt + F4 does too. The window itself has to stay, or the shortcut would find none any more.
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
                     app.state::<App>().surfaces.close_quick_bar();
                 }
+                _ => {}
             });
         }
         Ok(())

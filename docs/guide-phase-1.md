@@ -95,15 +95,15 @@ You can paste the line again at any time. It asks only for what is still missing
 ## 8. The app: Gate 1
 
 1. On your PC, open **Windows Security**, then **App & browser control**, then **Smart App Control settings**. If it says **On**, stop and tell me: it would block the installer, because the app is not signed before Phase 9. If it says "Off" or "Evaluation", go on. Windows 10 does not have this setting: go on there too.
-2. Download the installer. I send you the link in the chat. You have to be signed in to GitHub, and it comes as a zip file.
-3. Open the zip file and start the installer. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator.
+2. Download the installer to your PC. I send it to you in the chat.
+3. Start it. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator.
 4. Sign in, and look around:
 
    - The orb stands at the bottom right. Drag it somewhere else.
    - Press **Alt + Shift + Space** in any program, type something and press Enter. The answer is a fixed sentence: the assistant itself comes in Phase 2.
    - Press Esc. You are back in the program where you were.
    - In the main window, choose another shortcut.
-   - The small icon beside the clock opens the main window, and a right click on it ends the app. Windows may keep it behind the little arrow.
+   - The small icon beside the clock opens the main window. With a right click on it, you can quit the app. Windows may keep it behind the little arrow.
 
 After a restart of your PC, start the app yourself. It starts together with Windows from Phase 5 on.
 

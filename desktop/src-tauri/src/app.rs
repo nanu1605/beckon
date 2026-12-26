@@ -284,11 +284,17 @@ impl App {
         self.listen_for_the_shortcut();
 
         let (link, tell, mut events) = Link::new(self.session.clone(), VERSION);
+        let in_use = tell.downgrade();
         *locked(&self.link) = Some(tell);
         spawn(link.run());
         let handle = self.handle.clone();
         spawn(async move {
             while let Some(event) = events.recv().await {
+                // A connection can take a while to notice that its user has signed out. By then, somebody may be signed in
+                // again, and it must not say that the app is offline.
+                if in_use.upgrade().is_none() {
+                    break;
+                }
                 handle.state::<Self>().hear(event).await;
             }
         });

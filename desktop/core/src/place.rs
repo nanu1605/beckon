@@ -28,6 +28,10 @@ impl Rect {
     pub fn contains(&self, x: i32, y: i32) -> bool {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }
+
+    fn touches(&self, other: &Self) -> bool {
+        self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
+    }
 }
 
 /// How a place is saved, such as `100,80,1220,800`.
@@ -99,9 +103,13 @@ fn orb_at_home(screen: &Screen) -> Rect {
 /// The window of the orb where the user has put it, or at home if that place does not exist any more.
 pub fn orb(saved: Option<Rect>, screens: &[Screen]) -> Option<Rect> {
     if let Some(saved) = saved {
-        // Its middle has to be on a screen, so that the user can always reach it.
+        // Its middle has to be on a screen, so that the user can always reach it. Pushed further over the edge, it comes back
+        // as far as that.
         let (x, y) = (saved.left + saved.width() / 2, saved.top + saved.height() / 2);
-        if let Some(screen) = screens.iter().find(|s| s.all.contains(x, y)) {
+        let on = screens.iter().find(|s| s.all.contains(x, y));
+        if let Some(screen) = on.or_else(|| screens.iter().find(|s| s.all.touches(&saved))) {
+            let Rect { left, top, right, bottom } = screen.all;
+            let (x, y) = (x.clamp(left, right - 1), y.clamp(top, bottom - 1));
             let size = screen.pixels(ORB + 2.0 * ORB_EDGE);
             return Some(Rect::at(x - size / 2, y - size / 2, size, size));
         }
@@ -220,6 +228,8 @@ mod tests {
         assert_eq!((far.left, far.top, far.width()), (2989, 489, 115), "it takes the scale of the screen it is on");
         assert_eq!(orb(saved, &two[..1]), orb(None, &two[..1]), "the second screen is gone");
         assert_eq!(orb(None, &[]), None);
+        let pushed = orb("1890,500,1982,592".parse().ok(), &two[..1]).unwrap();
+        assert_eq!((pushed.left, pushed.top), (1919 - 46, 500), "pushed over the edge, half of it stays in sight");
     }
 
     #[test]

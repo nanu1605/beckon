@@ -72,7 +72,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .footer { margin-top: 24px; font-size: 14px; line-height: 20px; color: var(--muted); }
 
 /* The floating orb */
-.floating { position: fixed; inset: 8px; border-radius: 50%; padding: 0; border: 1px solid rgba(244, 241, 232, 0.24); background: var(--glass-small); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45); display: grid; place-items: center; transition: opacity 0.25s; }
+.floating { touch-action: none; position: fixed; inset: 8px; border-radius: 50%; padding: 0; border: 1px solid rgba(244, 241, 232, 0.24); background: var(--glass-small); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45); display: grid; place-items: center; transition: opacity 0.25s; }
 .floating.offline .orb { opacity: 0.45; }
 
 /* The bubble beside the orb. It is measured before its window has the right size, so the window does not limit it. */

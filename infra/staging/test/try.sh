@@ -75,6 +75,15 @@ has "$said" "you did not say yes" "it stops without a yes"
 { [ ! -e "$FOLDER" ] && [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ]; } || bad "it changed something without a yes"
 ok "without a yes, nothing is changed"
 
+# If the very first version does not start, it says so, and the next try takes a newer one.
+publish try-server:broken
+said=$(printf '\n\n\n\nyes\n' | bash "$STAGING/set-up.sh" 2>&1) && bad "a first version that does not start"
+has "$said" "The server does not start" "it says that the first version does not start"
+has "$said" "It is not finished yet" "it says how to go on"
+[ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] || bad "the web server was changed for a server that does not run"
+publish try-server:first
+ok "a first version that does not start is no dead end"
+
 # With what the owner has on the first day: only the key for the emails, and first a wrong one.
 said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' 'what?' Yes | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up"; }
 has "$said" "It is a word that starts with re_" "a wrong key is noticed"

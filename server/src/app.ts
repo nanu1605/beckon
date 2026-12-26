@@ -173,9 +173,9 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
       return { placed, tokens, user, isNew, timeZone: mine.time_zone };
     });
     const { placed } = result;
+    for (const id of placed.signedOut) gateway.signOut(id);
     if (placed.kind === "taken") return { type: "device_taken", ticket: placed.ticket, other_device: placed.otherDevice, moves_left: placed.movesLeft };
     const { tokens, user, isNew, timeZone } = result as Extract<typeof result, { tokens: Tokens }>;
-    for (const id of placed.signedOut) gateway.signOut(id);
     // An email that fails must not stop the sign-in, which has already happened.
     if (placed.isNew && !isNew && mailer.works) {
       mailer.sendNewDevice(user.email, device, new Date(), timeZone, placed.deviceId).catch((err: unknown) => log.warn({ err, device: placed.deviceId }, "auth.mail_failed"));

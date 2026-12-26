@@ -25,7 +25,7 @@ const HERE = import.meta.dirname;
 const PROFILE = "C:\\Users\\asha";
 const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
-const [SHIFT, CTRL, ALT, SPACE, ESCAPE, J] = [0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a];
+const [SHIFT, CTRL, ALT, SPACE, ESCAPE, J, F4] = [0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a, 0x73];
 const TALK = [ALT, SHIFT, SPACE];
 mkdirSync(pictures, { recursive: true });
 
@@ -291,6 +291,16 @@ await step("Escape closes it and gives the focus back", async () => {
   await until("Notepad in front again", inNotepad);
 });
 
+await step("Alt + F4 closes it too, and it opens again", async () => {
+  for (let i = 0; i < 2; i += 1) {
+    await hands("press", { keys: TALK, hold: 60 });
+    await until("the bar", bar, 5);
+    await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 5);
+    await hands("press", { keys: [ALT, F4], hold: 40 });
+    await until("the bar to go", async () => !(await bar()), 5);
+  }
+});
+
 await step("a click elsewhere closes the bar, and what was typed is kept", async () => {
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar", bar);
@@ -405,9 +415,15 @@ await step("it can be moved by its title bar, also after a short tap on it", asy
   assert.ok(Math.abs(now.left - left - 40) < 12 && Math.abs(now.top - top - 40) < 12, `${left}, ${top} and then ${now.left}, ${now.top}`);
 });
 
-await step("closing the window while a shortcut is recorded leaves the present one as it was", async () => {
+await step("while the recorder waits or its window is closed, the present shortcut works elsewhere", async () => {
   await (await page("main")).getByRole("button", { name: "Change" }).click();
   await sleep(300);
+  await hands("front", { handle: notepad.handle });
+  await until("Notepad in front", inNotepad);
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar", bar, 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
   await closeMain();
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar", bar, 5);

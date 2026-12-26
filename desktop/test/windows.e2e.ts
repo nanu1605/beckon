@@ -203,12 +203,17 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
   await page.keyboard.up("Alt");
   await page.keyboard.up("Control");
   await picture(fake, "9-recorder");
+  const sleeps = (): unknown[] => fake.calls.filter((call) => call.command === "record_shortcut").map((call) => call.given["on"]);
+  assert.deepEqual(sleeps(), [true], "the present shortcut sleeps while a new one is recorded");
   await save.click();
   await page.getByText("Another app already uses this shortcut").waitFor();
+  assert.equal(sleeps().at(-1), false, "and it works again as soon as one is somewhere else");
+  await page.getByRole("textbox", { name: "Press the new shortcut" }).focus();
+  assert.equal(sleeps().at(-1), true);
   fake.answers("save_talk_shortcut", null);
   await save.click();
   await page.getByRole("button", { name: "Change" }).waitFor();
-  assert.deepEqual(fake.calls.filter((call) => call.command === "record_shortcut").map((call) => call.given["on"]), [true, false], "the present shortcut sleeps while a new one is recorded");
+  assert.equal(sleeps().at(-1), false);
   assert.deepEqual(fake.calls.find((call) => call.command === "save_talk_shortcut")!.given, { saved: "ctrl+alt+KeyM" });
   assert.deepEqual(fake.complaints, []);
 });

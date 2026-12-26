@@ -94,6 +94,15 @@ test("another person on the same PC takes it over, and the first account is sign
   assert.equal((await call(server, "GET", "/v1/me", undefined, token(son))).status, 200);
 });
 
+test("the first account is cut off there at once, also while the second one is still asked whether to move", async () => {
+  const shared = pc("FAMILY-PC");
+  const mother = await signedIn(server, "mother-2@example.com", shared);
+  const line = await connect(server, mother);
+  await signedIn(server, "son-2@example.com", pc("SON-PC"));
+  taken(await signInByMail(server, "son-2@example.com", shared));
+  assert.equal(await line.closed, 4401);
+});
+
 test("a device can be removed from the other one, but never one of somebody else", async () => {
   const email = "owner@example.com";
   const office = await signedIn(server, email, pc());
