@@ -1,0 +1,42 @@
+# The person, the room and the measuring tool for the tests on GitHub's Windows machine. It is not part of the app and never
+# shipped, so it stands outside of the workspace: neither its packages nor its settings touch the app or the list of licences.
+[package]
+name = "room"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[target.'cfg(windows)'.dependencies]
+serde_json = "1"
+windows-core = "0.62" # the macros of the windows package name it
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
+[profile.dev]
+opt-level = 2 # it mixes sound as it is heard
+
+[profile.release]
+strip = true

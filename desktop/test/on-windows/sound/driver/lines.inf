@@ -1,0 +1,105 @@
+; Installs the driver of the two lines. A shorter SimpleAudioSample.inx of Microsoft's driver samples (MS-PL), with two devices.
+[Version]
+Signature   = "$Windows NT$"
+Class       = MEDIA
+ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %Maker%
+DriverVer   = 12/01/2026,1.0.0.0
+CatalogFile = lines.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %Maker%
+
+[SourceDisksFiles]
+lines.sys = 1
+
+[DestinationDirs]
+Line.Files = 13
+
+[Manufacturer]
+%Maker% = Lines,NTamd64.10.0...22000
+
+; What stands before the "=" is the name that Windows shows behind "Speakers" and "Microphone".
+[Lines.NTamd64.10.0...22000]
+%LineA% = Line,ROOT\TestLineA
+%LineB% = Line,ROOT\TestLineB
+
+[Line.NT]
+Include   = ks.inf,wdmaudio.inf
+Needs     = KS.Registration,WDMAUDIO.Registration
+CopyFiles = Line.Files
+AddReg    = Line.AddReg
+
+[Line.Files]
+lines.sys
+
+[Line.AddReg]
+HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
+HKR,,Driver,,lines.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%Maker%
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Description,,%Maker%
+
+[Line.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,WaveSpeaker,Wave
+AddInterface = %KSCATEGORY_RENDER%,WaveSpeaker,Wave
+AddInterface = %KSCATEGORY_REALTIME%,WaveSpeaker,Wave
+AddInterface = %KSCATEGORY_AUDIO%,TopologySpeaker,Topology
+AddInterface = %KSCATEGORY_TOPOLOGY%,TopologySpeaker,Topology
+AddInterface = %KSCATEGORY_AUDIO%,WaveMicArray1,Wave
+AddInterface = %KSCATEGORY_CAPTURE%,WaveMicArray1,Wave
+AddInterface = %KSCATEGORY_REALTIME%,WaveMicArray1,Wave
+AddInterface = %KSCATEGORY_AUDIO%,TopologyMicArray1,Topology
+AddInterface = %KSCATEGORY_TOPOLOGY%,TopologyMicArray1,Topology
+
+[Wave]
+AddReg = Wave.AddReg
+
+[Wave.AddReg]
+HKR,,CLSID,,%Proxy%
+HKR,,FriendlyName,,%Maker%
+
+[Topology]
+AddReg = Wave.AddReg,Topology.AddReg
+
+; The driver tells Windows when a packet is over (PKEY_AudioEndpoint_Supports_EventDriven_Mode).
+[Topology.AddReg]
+HKR,EP\0,"{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2",,"{00000000-0000-0000-0000-000000000000}"
+HKR,EP\0,"{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7",0x00010001,1
+
+[Line.NT.Services]
+AddService = TestLines,2,Service
+
+[Service]
+DisplayName   = %Maker%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\lines.sys
+
+[Line.NT.HW]
+AddReg = Device.AddReg
+
+[Device.AddReg]
+HKR,,DeviceType,0x10001,0x0000001D
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)"
+
+[Line.NT.Wdf]
+KmdfService = TestLines,Framework
+
+[Framework]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+Maker = "Test lines"
+LineA = "Test line A"
+LineB = "Test line B"
+Proxy = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO    = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER   = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE  = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"

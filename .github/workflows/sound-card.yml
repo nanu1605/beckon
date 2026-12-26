@@ -1,0 +1,59 @@
+# Gives a Windows machine two sound lines, so that the tests can speak into the microphone of the app and hear its loudspeaker,
+# and proves that they work. The driver is built here from Microsoft's own example.
+name: sound-card
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/test/on-windows/sound/**", ".github/workflows/sound-card.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sound-card-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lines:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: What kind of machine it is
+        run: |
+          "$((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version), image $env:ImageVersion, session $([Diagnostics.Process]::GetCurrentProcess().SessionId), $([Environment]::ProcessorCount) processors"
+          bcdedit /enum '{current}' | Select-String testsigning
+          try { "Secure Boot: $(Confirm-SecureBootUEFI)" } catch { "Secure Boot: $_" }
+          Get-Service audiosrv, AudioEndpointBuilder, camsvc | Format-Table Name, Status, StartType
+          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName
+          exit 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: lines
+        with:
+          path: C:\sound-lines
+          key: sound-lines-${{ hashFiles('desktop/test/on-windows/sound/build.ps1', 'desktop/test/on-windows/sound/driver/*', 'desktop/test/on-windows/sound/room/**') }}
+      - name: Build the lines
+        if: steps.lines.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install
+          ./test/on-windows/sound/build.ps1 C:\sound-lines
+      - run: ./test/on-windows/prepare.ps1
+      - run: ./test/on-windows/sound/install.ps1 C:\sound-lines
+      - run: node test/on-windows/sound/prove.ts
+      - name: What Windows says about the driver
+        if: failure()
+        run: |
+          Get-PnpDevice -Class MEDIA, AudioEndpoint -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName, InstanceId
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 150
+          Get-WinEvent -LogName Microsoft-Windows-CodeIntegrity/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          exit 0
