@@ -8,11 +8,12 @@ use windows::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Foundation::{CloseHandle, HANDLE, PROPERTYKEY, WAIT_OBJECT_0},
         Media::Audio::{
-            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Other, AudioClientProperties, DEVICE_STATE_ACTIVE, EDataFlow,
-            ERole, IAudioCaptureClient, IAudioClient2, IAudioClock, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-            MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, eCapture, eCommunications, eConsole, eMultimedia,
-            eRender,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+            AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS_RAW,
+            AudioCategory_Other, AudioClientProperties, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IAudioCaptureClient,
+            IAudioClient2, IAudioClock, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+            PKEY_AudioEndpoint_FormFactor, WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture, eCommunications, eConsole,
+            eMultimedia, eRender,
         },
         Storage::EnhancedStorage::PKEY_Devices_AudioDevice_RawProcessingSupported,
         System::{
@@ -29,7 +30,7 @@ use windows::{
     core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR, interface, w},
 };
 
-use crate::{sound::RATE, tape::ticks};
+use crate::{sound::RATE, tape::SECOND};
 
 pub type Res<T> = Result<T, String>;
 
@@ -178,7 +179,23 @@ pub fn make_standard(flow: EDataFlow, words: &str) -> Res<()> {
     Ok(())
 }
 
-/// Two channels of 32 bit floats, as the sound engine of Windows has them inside.
+/// How a program gives its sound to Windows.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// Two channels of 32 bit floats, as the sound engine of Windows has them inside.
+    Own,
+    /// The same, without the effects that Windows or the driver could add.
+    Raw,
+    /// One channel of 16 bits, with half as many samples, which Windows converts. The app plays like this.
+    Converted,
+}
+
+impl Kind {
+    pub fn rate(self) -> usize {
+        if self == Self::Converted { RATE / 2 } else { RATE }
+    }
+}
+
 struct Stream {
     client: IAudioClient2,
     /// Windows signals it after every round of its sound engine, about every 10 ms.
@@ -186,11 +203,12 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(device: &IMMDevice, raw: bool) -> Res<Self> {
-        // SAFETY: the device is a live object, and the format stays valid until the end. The event lives as long as the stream.
+    fn open(device: &IMMDevice, kind: Kind) -> Res<Self> {
+        // SAFETY: the device is a live object, and both formats stay valid until the end of the calls. The event lives as long
+        // as the stream.
         unsafe {
             let client: IAudioClient2 = device.Activate(CLSCTX_ALL, None).map_err(said("the device"))?;
-            if raw {
+            if kind == Kind::Raw {
                 let properties = AudioClientProperties {
                     cbSize: size_of::<AudioClientProperties>() as u32,
                     eCategory: AudioCategory_Other,
@@ -199,13 +217,26 @@ impl Stream {
                 };
                 client.SetClientProperties(&properties).map_err(said("asking for a raw stream"))?;
             }
-            let format = client.GetMixFormat().map_err(said("the format of the device"))?;
-            let (rate, channels, bits) = ((*format).nSamplesPerSec, (*format).nChannels, (*format).wBitsPerSample);
+            let own = client.GetMixFormat().map_err(said("the format of the device"))?;
+            let (rate, channels, bits) = ((*own).nSamplesPerSec, (*own).nChannels, (*own).wBitsPerSample);
             if (rate as usize, channels, bits) != (RATE, 2, 32) {
                 return Err(format!("the device has {channels} channels of {bits} bits at {rate} Hz"));
             }
+            let one = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_PCM as u16,
+                nChannels: 1,
+                nSamplesPerSec: kind.rate() as u32,
+                nAvgBytesPerSec: kind.rate() as u32 * 2,
+                nBlockAlign: 2,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            };
+            let convert = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            let (format, more) =
+                if kind == Kind::Converted { (&raw const one, convert) } else { (own.cast_const(), 0) };
+            let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | more;
             client
-                .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 1_000_000, 0, format, None)
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, format, None)
                 .map_err(said("opening the device"))?;
             let event = CreateEventW(None, false, false, None).map_err(said("an event"))?;
             let stream = Self { client, event };
@@ -252,8 +283,8 @@ pub struct Ear {
 }
 
 impl Ear {
-    pub fn open(device: &IMMDevice, raw: bool) -> Res<Self> {
-        let stream = Stream::open(device, raw)?;
+    pub fn open(device: &IMMDevice, kind: Kind) -> Res<Self> {
+        let stream = Stream::open(device, kind)?;
         // SAFETY: the client is initialised.
         let packets = unsafe { stream.client.GetService() }.map_err(said("listening"))?;
         stream.start()?;
@@ -286,42 +317,48 @@ impl Ear {
     }
 }
 
-/// How much the mouth writes in advance: two rounds of the sound engine. With less, the sound would have gaps.
-const AHEAD: u32 = RATE as u32 * 2 / 100;
-
 pub struct Mouth {
+    kind: Kind,
     room: IAudioRenderClient,
     clock: IAudioClock,
     /// Steps of the clock in a second.
     pace: u64,
     written: usize,
-    /// The least that was left when something new came, in samples. If it is 0, there may have been a gap.
+    /// How much it writes in advance: two rounds of the sound engine. With less, the sound would have gaps.
+    ahead: u32,
+    /// The least that was left when something new came, in ms. If it is 0, there may have been a gap.
     pub least_left: u32,
     stream: Stream,
 }
 
 impl Mouth {
-    pub fn open(device: &IMMDevice) -> Res<Self> {
-        let stream = Stream::open(device, false)?;
+    pub fn open(device: &IMMDevice, kind: Kind) -> Res<Self> {
+        let stream = Stream::open(device, kind)?;
         // SAFETY: the client is initialised.
         let (room, clock, pace) = unsafe {
             let clock: IAudioClock = stream.client.GetService().map_err(said("speaking"))?;
             let pace = clock.GetFrequency().map_err(said("speaking"))?;
             (stream.client.GetService().map_err(said("speaking"))?, clock, pace.max(1))
         };
-        let mut mouth = Self { room, clock, pace, written: 0, least_left: AHEAD, stream };
-        mouth.write(&vec![0.0; AHEAD as usize])?;
+        let ahead = kind.rate() as u32 / 50;
+        let mut mouth = Self { kind, room, clock, pace, written: 0, ahead, least_left: 20, stream };
+        mouth.write(&vec![0.0; ahead as usize])?;
         mouth.stream.start()?;
         Ok(mouth)
     }
 
     fn write(&mut self, sound: &[f32]) -> Res<()> {
         let frames = sound.len() as u32;
-        // SAFETY: between GetBuffer and ReleaseBuffer, the data has room for `frames` times two floats.
+        // SAFETY: between GetBuffer and ReleaseBuffer, the data has room for `frames` samples of the kind of the stream.
         unsafe {
             let data = self.room.GetBuffer(frames).map_err(said("speaking"))?;
-            let both = slice::from_raw_parts_mut(data.cast::<[f32; 2]>(), sound.len());
-            both.iter_mut().zip(sound).for_each(|(both, s)| *both = [s.clamp(-1.0, 1.0); 2]);
+            if self.kind == Kind::Converted {
+                let one = slice::from_raw_parts_mut(data.cast::<i16>(), sound.len());
+                one.iter_mut().zip(sound).for_each(|(one, s)| *one = (s * 32_767.0).round() as i16);
+            } else {
+                let both = slice::from_raw_parts_mut(data.cast::<[f32; 2]>(), sound.len());
+                both.iter_mut().zip(sound).for_each(|(both, s)| *both = [s.clamp(-1.0, 1.0); 2]);
+            }
             self.room.ReleaseBuffer(frames, 0).map_err(said("speaking"))?;
         }
         self.written += sound.len();
@@ -338,15 +375,16 @@ impl Mouth {
             self.clock.GetPosition(&mut position, Some(&mut looked)).map_err(said("speaking"))?;
             self.stream.client.GetCurrentPadding().map_err(said("speaking"))?
         };
-        let mut new = vec![0.0; AHEAD.saturating_sub(waiting) as usize];
+        let rate = self.kind.rate();
+        let mut new = vec![0.0; self.ahead.saturating_sub(waiting) as usize];
         if new.is_empty() {
             return Ok(());
         }
         // Before the first sample is heard, nobody knows when that will be.
         if position > 0 {
-            self.least_left = self.least_left.min(waiting);
-            let heard = (u128::from(position) * RATE as u128 / u128::from(self.pace)) as usize;
-            give(looked as i64 + ticks(self.written.saturating_sub(heard)), &mut new);
+            self.least_left = self.least_left.min(waiting * 1_000 / rate as u32);
+            let heard = (u128::from(position) * rate as u128 / u128::from(self.pace)) as usize;
+            give(looked as i64 + self.written.saturating_sub(heard) as i64 * SECOND / rate as i64, &mut new);
         }
         self.write(&new)
     }

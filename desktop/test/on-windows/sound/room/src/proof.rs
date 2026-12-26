@@ -9,15 +9,15 @@ use serde_json::{Map, Value, json};
 use windows::Win32::Media::Audio::{AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, eCapture, eRender};
 
 use crate::{
-    devices::{Ear, Mouth, Res, begin, find, now},
-    sound::{RATE, find as find_noise, noise, rms, to_db},
+    devices::{Ear, Kind, Mouth, Res, begin, find, now},
+    sound::{RATE, find as find_noise, noise, rms, to_db, to_room_rate},
     tape::{LINE, SECOND, Tape, ticks},
 };
 
 /// Records for some seconds.
-fn record(name: &str, seconds: usize, raw: bool) -> Res<Tape> {
+fn record(name: &str, seconds: usize, kind: Kind) -> Res<Tape> {
     begin();
-    let ear = Ear::open(&find(eCapture, name)?, raw)?;
+    let ear = Ear::open(&find(eCapture, name)?, kind)?;
     let (end, mut tape) = (now() + seconds as i64 * SECOND, Tape::default());
     while now() < end {
         ear.listen(&mut |packet| {
@@ -29,14 +29,14 @@ fn record(name: &str, seconds: usize, raw: bool) -> Res<Tape> {
 }
 
 /// Plays all of it, and returns when each part was heard and written.
-fn play(name: &str, sound: &[f32]) -> Res<Tape> {
+fn play(name: &str, sound: &[f32], kind: Kind) -> Res<Tape> {
     begin();
-    let mut mouth = Mouth::open(&find(eRender, name)?)?;
-    let mut fed = Tape::default();
+    let mut mouth = Mouth::open(&find(eRender, name)?, kind)?;
+    let (mut fed, step) = (Tape::default(), RATE / kind.rate());
     while fed.sound.len() < sound.len() {
         mouth.speak(&mut |at, room| {
-            let new = &sound[fed.sound.len()..(fed.sound.len() + room.len()).min(sound.len())];
-            room[..new.len()].copy_from_slice(new);
+            let new = &sound[fed.sound.len()..(fed.sound.len() + step * room.len()).min(sound.len())];
+            room.iter_mut().zip(new.iter().step_by(step)).for_each(|(room, new)| *room = *new);
             fed.add(fed.sound.len(), at, now(), new);
         })?;
     }
@@ -109,7 +109,7 @@ fn compare(sound: &[f32], from: usize, fed: &Tape, tape: &Tape) -> Res<Value> {
     let whole_way = tape.parts.iter().filter(inside).map(|part| part.2 - written((part.0 as i64 - offset) as usize));
     Ok(json!({ "level_db": db(gain), "noise_db": db(other), "delay_ms": spread(delays.into_iter()),
         "program_to_program_ms": spread(whole_way), "torn": torn.len(), "torn_at_ms": torn.iter().take(20).collect::<Vec<_>>(),
-        "written_ahead_ms": fed.least_left * 1_000 / RATE as u32, "clock": clock(tape) }))
+        "written_ahead_ms": fed.least_left, "clock": clock(tape) }))
 }
 
 fn joined<T>(threads: Vec<ScopedJoinHandle<Res<T>>>) -> Res<Vec<T>> {
@@ -117,21 +117,27 @@ fn joined<T>(threads: Vec<ScopedJoinHandle<Res<T>>>) -> Res<Vec<T>> {
 }
 
 /// First plays into one line after the other, and then for some seconds into all of them at the same time. "torn" counts the
-/// pieces of 10 ms that did not arrive as they were.
-pub fn check(names: &[&str], seconds: usize, raw: bool) -> Res<Value> {
+/// pieces of 10 ms that did not arrive as they were. `records` and `plays` say how the devices are opened.
+pub fn check(names: &[&str], seconds: usize, records: Kind, plays: Kind) -> Res<Value> {
     let alone = |i: usize| RATE / 2 + i * RATE..RATE / 4 * 5 + i * RATE;
     let together = RATE / 2 + names.len() * RATE;
     let sounds: Vec<Vec<f32>> = (0..names.len())
         .map(|i| {
-            let mut sound = noise(i as u32 + 1, together + seconds * RATE);
+            let (seed, samples) = (i as u32 + 1, together + seconds * RATE);
+            // What Windows converts must not have the high tones that would be lost on the way.
+            let mut sound = match plays {
+                Kind::Converted => to_room_rate(&noise(seed, samples / 3), RATE / 3),
+                _ => noise(seed, samples),
+            };
             (0..together).filter(|k| !alone(i).contains(k)).for_each(|k| sound[k] = 0.0);
             sound
         })
         .collect();
     let (tapes, fed) = thread::scope(|scope| {
         let all = names.len() + seconds + 2;
-        let ears = names.iter().map(|name| scope.spawn(move || record(name, all, raw))).collect();
-        let mouths = names.iter().zip(&sounds).map(|(name, sound)| scope.spawn(move || play(name, sound))).collect();
+        let ears = names.iter().map(|name| scope.spawn(move || record(name, all, records))).collect();
+        let mouths =
+            names.iter().zip(&sounds).map(|(name, sound)| scope.spawn(move || play(name, sound, plays))).collect();
         Ok::<_, String>((joined(ears)?, joined(mouths)?))
     })?;
     let mut found = Map::new();
@@ -149,8 +155,8 @@ pub fn check(names: &[&str], seconds: usize, raw: bool) -> Res<Value> {
 }
 
 /// Opens a microphone as the app does, and tells how loud every half second was.
-pub fn listen(name: &str, seconds: usize, raw: bool) -> Res<Value> {
-    let tape = record(name, seconds, raw)?;
+pub fn listen(name: &str, seconds: usize, kind: Kind) -> Res<Value> {
+    let tape = record(name, seconds, kind)?;
     let levels: Vec<_> = tape.sound.chunks(RATE / 2).map(|part| db(rms(part))).collect();
     Ok(json!({ "level_db": levels, "clock": clock(&tape) }))
 }

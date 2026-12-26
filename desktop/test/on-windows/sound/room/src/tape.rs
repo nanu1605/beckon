@@ -22,7 +22,7 @@ pub struct Tape {
     pub gaps: usize,
     /// How many parts came without a valid time.
     pub unsure: usize,
-    /// For what is played: how many samples were left when it was the closest.
+    /// For what is played: how many ms were left when it was the closest.
     pub least_left: u32,
     /// The number that Windows gave to the first sample.
     first: Option<usize>,

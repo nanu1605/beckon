@@ -74,6 +74,13 @@ await step("while all processors are busy", async () => {
   try { see(await room("check", ...LINES, "--seconds", "20"), 100); } finally { busy.forEach((one) => one.kill()); }
 });
 
+await step("the clock of a loudspeaker for which Windows converts the sound, as for the app's", async () => {
+  const found = (await room("check", LOUDSPEAKER, "--seconds", "10", "--converted"))[LOUDSPEAKER] as Line;
+  show("converted", found);
+  assert.ok(Math.abs(found.level_db) < 4 && found.torn <= 1);
+  assert.ok(found.delay_ms[2]! - found.delay_ms[0]! < 0.5, "always after the same time");
+});
+
 await step("opened and closed again and again", async () => {
   for (let i = 0; i < 8; i += 1) see(await room("check", SPARE, "--seconds", "1"));
 });
@@ -83,9 +90,10 @@ await step("open streams go on when another device becomes the standard one", as
   for (const [records, plays] of [[SPARE, SPARE], [MICROPHONE, LOUDSPEAKER]] as const) {
     await sleep(3_000);
     const began = performance.now();
-    const [first] = [await room("standard", "records", records), await room("standard", "plays", plays)];
+    await room("standard", "records", records);
+    const devices = (await room("standard", "plays", plays)) as Device[];
     show("changed after ms", Math.round(performance.now() - began));
-    assert.ok((first as Device[]).find((device) => device.standard && device.does === "records")!.name.endsWith(`${records})`));
+    assert.deepEqual(devices.filter((device) => device.standard).map((device) => device.name), [`Speakers (Test ${plays})`, `Microphone (Test ${records})`]);
   }
   see(await check, 1);
 });
@@ -117,7 +125,7 @@ await step("a voice of Windows, spoken by the person, and by the app with an ech
   } finally { await Promise.all([person.close(), app.close()]); }
 });
 
-await step("whoever forbids the microphone is obeyed at once", async () => {
+await step("nobody can open a forbidden microphone, but one that is open goes on", async () => {
   const person = new Room();
   try {
     const running = roomOfUser(`listen "${MICROPHONE}" --seconds 6`, 9);
@@ -131,7 +139,11 @@ await step("whoever forbids the microphone is obeyed at once", async () => {
     }
     microphone("Allow");
     // An administrator can forbid it for everybody. Then Windows gives another error.
-    for (const [key, name, type, no] of [["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone", "Value", "REG_SZ", "Deny"], ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", "LetAppsAccessMicrophone", "REG_DWORD", "2"]] as const) {
+    const ways = [
+      ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone", "Value", "REG_SZ", "Deny"],
+      ["HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", "LetAppsAccessMicrophone", "REG_DWORD", "2"],
+    ] as const;
+    for (const [key, name, type, no] of ways) {
       spawnSync("reg", ["add", key, "/v", name, "/t", type, "/d", no, "/f"]);
       const refused = await roomOfUser(`listen "${MICROPHONE}"`);
       show(`${name} is ${no} for the whole machine`, refused);

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use windows::Win32::Media::Audio::{EDataFlow, eCapture, eRender};
 
 use crate::{
-    devices::{self, Ear, Mouth, Res, begin, find, now},
+    devices::{self, Ear, Kind, Mouth, Res, begin, find, now},
     sound::{Dice, Echo, RATE, from_db, rms, silence_in, sound_in, to_db, to_room_rate},
     tape::{LINE, SECOND, Tape, ticks},
     wav,
@@ -75,7 +75,7 @@ impl Room {
 
     /// Writes down what the app's loudspeaker plays, for as long as the program runs.
     fn listen(&self, from: &str) -> Res<()> {
-        let ear = Ear::open(&find(eCapture, from)?, false)?;
+        let ear = Ear::open(&find(eCapture, from)?, Kind::Own)?;
         loop {
             ear.listen(&mut |packet| {
                 lock(&self.speaker).add(packet.place, packet.at - LINE, now(), packet.sound);
@@ -85,7 +85,7 @@ impl Room {
 
     /// Speaks, for as long as the program runs: what the person says, the echo of the loudspeaker, and the noise of the room.
     fn speak(&self, into: &str) -> Res<()> {
-        let mut mouth = Mouth::open(&find(eRender, into)?)?;
+        let mut mouth = Mouth::open(&find(eRender, into)?, Kind::Own)?;
         let (mut dice, mut echo_at) = (Dice::new(42), 0);
         loop {
             mouth.speak(&mut |at, sound| {
