@@ -1,12 +1,12 @@
 # The voice lab
 
-This is the test that chooses Beckon's voice (Phase 0). It compares three voice models: you talk to them, and your recorded commands are played to them. The lab measures how quickly they answer, how often they do the right thing, and what they cost.
+This is the test that chose Beckon's voice (Phase 0). It compares three voice models: you talk to them, and your recorded commands are played to them. The lab measures how quickly they answer, how often they do the right thing, and what they cost.
 
 Nothing really happens on your PC. When a voice says "Chrome is open", the lab has only pretended.
 
-**All of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out, and what you decide, is in the [report for Gate 0](../docs/phase-reports/phase-0.md).
+**All of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out is in the [report for Gate 0](../docs/phase-reports/phase-0.md), and what you decided is in [decision 0004](../docs/decisions/0004-gate-0-the-voice.md).
 
-On your server nothing is left to do until the voice is chosen. Then [step 9](#9-remove-everything) removes the lab. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more.
+**One thing is left on your server:** [step 9](#9-remove-everything) removes the lab. It takes about ten minutes and is not urgent. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more.
 
 Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Your server still has the first C, so give it the newest version first, with `git pull` and the last command of [step 4](#4-start-the-lab). Nobody gets into the lab without your password.
 

@@ -27,6 +27,8 @@ Keys should go into a secure form when I ask for them, never into the chat.
 
 ### Before or at Gate 0
 
+**Decided on 26 December 2026.** What the owner chose is in [decision 0004](decisions/0004-gate-0-the-voice.md). One point is still open: a cheaper model for hard tasks (2). Gate 4 looks at it.
+
 **1. The one-second reply target cannot be met hands-free (6.5, 8.3, 8.8).**
 The app waits for 600 ms of silence before it decides you have finished. Qwen then needs about 0.7 to 1.0 seconds to start speaking, by published figures. That makes about 1.4 to 1.7 seconds from your last word. The spec also does not say which moment the clock starts from.
 *Suggestion:* start the clock at your last word. Keep 1.0 second for push-to-talk, set 1.5 seconds for hands-free, and use the test to find the shortest silence wait that does not cut you off.

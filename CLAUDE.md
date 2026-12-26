@@ -1,14 +1,15 @@
 # Beckon: notes for Claude Code
 
-**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts.
+**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets: read `0004-gate-0-the-voice.md` with the specification.
 
 ## Where we are
 
 | | |
 |---|---|
-| Current phase | **Phase 0: the voice test** (spec section 6) |
-| Gate | **Gate 0.** The owner chooses the voice model, the two voices, the plan limits and the top-up size. The report is written (`docs/phase-reports/phase-0.md`). The owner has rated the voices, and the decision is still to come |
-| Not allowed yet | Any product code. Nothing else is built until Gate 0 is decided |
+| Current phase | **Phase 1: foundations** (spec section 19.1) |
+| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report goes in `docs/phase-reports/phase-1.md` |
+| Not allowed yet | Anything of Phase 2 or later. The voices Bram and Tabitha are provisional until HeyGen has answered in writing (`docs/licences.md`) |
+| Done | Phase 0, the voice test. Gate 0 was decided on 26 December 2026 |
 
 Update this table when a gate is passed. Decisions go in `docs/decisions/`, one short file each. Gate reports go in `docs/phase-reports/`.
 

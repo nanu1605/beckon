@@ -1,7 +1,7 @@
 # Phase 0, the voice test: report for Gate 0
 
 **Date:** 25 December 2026. Your points for the new voices were added on 26 December.
-**Who decides:** the owner. Nothing else is built until then.
+**Decided by the owner on 26 December 2026:** all seven points as suggested, with the voices Bram and Tabitha ([decision 0004](../decisions/0004-gate-0-the-voice.md)).
 
 ## The result in short
 
