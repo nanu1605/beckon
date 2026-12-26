@@ -1,0 +1,24 @@
+{
+  "id": "msg-0007-sample",
+  "type": "action.result",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "request_id": "msg-0100-sample",
+  "result": {
+    "ok": false,
+    "code": "needs_choice",
+    "summary": "Two files match.",
+    "data": {
+      "options": [
+        {
+          "name": "report.docx"
+        },
+        {
+          "name": "report-old.docx"
+        }
+      ],
+      "count": 2
+    },
+    "undo_id": null
+  }
+}

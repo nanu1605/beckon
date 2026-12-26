@@ -1,0 +1,12 @@
+{
+  "id": "msg-0021-sample",
+  "type": "action.request",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "action": "system.volume",
+  "parameters": {
+    "level": 30
+  },
+  "source": "voice",
+  "untrusted_content": false
+}

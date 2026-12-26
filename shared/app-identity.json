@@ -1,0 +1,11 @@
+{
+  "product_name": "Beckon: Voice Assistant",
+  "short_name": "Beckon",
+  "app_id": "in.jainavinfotech.beckon",
+  "company_name": "Jainav Infotech Private Limited",
+  "hosts": {
+    "website": "beckon.jainavinfotech.in",
+    "api": "api.beckon.jainavinfotech.in",
+    "staging_api": "staging.beckon.jainavinfotech.in"
+  }
+}

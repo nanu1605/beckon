@@ -1,0 +1,545 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "app-to-server.json",
+  "title": "What the apps send to the server",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/hello_message"
+    },
+    {
+      "$ref": "#/definitions/session_start_message"
+    },
+    {
+      "$ref": "#/definitions/speech_end_message"
+    },
+    {
+      "$ref": "#/definitions/text_input_message"
+    },
+    {
+      "$ref": "#/definitions/interrupt_message"
+    },
+    {
+      "$ref": "#/definitions/session_end_message"
+    },
+    {
+      "$ref": "#/definitions/action_result_message"
+    },
+    {
+      "$ref": "#/definitions/action_progress_message"
+    },
+    {
+      "$ref": "#/definitions/approval_open_message"
+    },
+    {
+      "$ref": "common.json#/definitions/approval_resolved_message"
+    },
+    {
+      "$ref": "common.json#/definitions/approval_answer_message"
+    },
+    {
+      "$ref": "#/definitions/task_control_message"
+    },
+    {
+      "$ref": "#/definitions/quick_action_message"
+    },
+    {
+      "$ref": "common.json#/definitions/pc_status_message"
+    },
+    {
+      "$ref": "#/definitions/transfer_offer_message"
+    },
+    {
+      "$ref": "#/definitions/ping_message"
+    }
+  ],
+  "definitions": {
+    "hello_message": {
+      "type": "object",
+      "title": "hello",
+      "description": "The first message after connecting. From the PC and the phone.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "hello"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "device_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "app_version": {
+          "type": "string",
+          "description": "Version of the app, such as 0.1.0.",
+          "maxLength": 32
+        },
+        "platform": {
+          "$ref": "common.json#/definitions/platform"
+        },
+        "codecs": {
+          "type": "array",
+          "description": "What the app can send and play.",
+          "items": {
+            "$ref": "common.json#/definitions/codec"
+          },
+          "maxItems": 4
+        },
+        "catalogue_version": {
+          "type": "integer",
+          "description": "Version of the action list that the app knows.",
+          "minimum": 1
+        },
+        "last_message_id": {
+          "$ref": "common.json#/definitions/message_id"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "device_id",
+        "app_version",
+        "platform",
+        "codecs",
+        "catalogue_version"
+      ],
+      "additionalProperties": false
+    },
+    "session_start_message": {
+      "type": "object",
+      "title": "session.start",
+      "description": "A conversation begins.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "session.start"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "trigger": {
+          "type": "string",
+          "description": "What started it.",
+          "enum": [
+            "hotkey",
+            "wake_word",
+            "orb",
+            "typed",
+            "phone"
+          ]
+        },
+        "codec": {
+          "$ref": "common.json#/definitions/codec"
+        },
+        "push_to_talk": {
+          "type": "boolean",
+          "description": "True while the key is held to talk."
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id",
+        "trigger",
+        "codec",
+        "push_to_talk"
+      ],
+      "additionalProperties": false
+    },
+    "speech_end_message": {
+      "type": "object",
+      "title": "speech.end",
+      "description": "The user has stopped speaking.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "speech.end"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "text_input_message": {
+      "type": "object",
+      "title": "text.input",
+      "description": "The user has typed something.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "text.input"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "text": {
+          "type": "string",
+          "description": "What was typed.",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "interrupt_message": {
+      "type": "object",
+      "title": "interrupt",
+      "description": "The user spoke over the assistant.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "interrupt"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "heard_ms": {
+          "type": "integer",
+          "description": "How much of the answer was heard.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id",
+        "heard_ms"
+      ],
+      "additionalProperties": false
+    },
+    "session_end_message": {
+      "type": "object",
+      "title": "session.end",
+      "description": "The user has closed the conversation.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "session.end"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "action_result_message": {
+      "type": "object",
+      "title": "action.result",
+      "description": "What an action did. From the PC.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "action.result"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "request_id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "result": {
+          "$ref": "common.json#/definitions/action_result"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "request_id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "action_progress_message": {
+      "type": "object",
+      "title": "action.progress",
+      "description": "How far a long action is. From the PC.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "action.progress"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "request_id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "done": {
+          "type": "integer",
+          "description": "Done so far.",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "description": "Of how many.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "request_id",
+        "done",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "approval_open_message": {
+      "type": "object",
+      "title": "approval.open",
+      "description": "The PC needs an approval before it acts.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "approval.open"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "approval": {
+          "$ref": "common.json#/definitions/approval_question"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "approval"
+      ],
+      "additionalProperties": false
+    },
+    "task_control_message": {
+      "type": "object",
+      "title": "task.control",
+      "description": "The user pauses, continues or stops a task.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "task.control"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "task_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "command": {
+          "type": "string",
+          "description": "What to do.",
+          "enum": [
+            "pause",
+            "resume",
+            "stop"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "task_id",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "quick_action_message": {
+      "type": "object",
+      "title": "quick.action",
+      "description": "One of the quick controls of the page \"My PC\" on the phone.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "quick.action"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "control": {
+          "type": "string",
+          "description": "Which one.",
+          "enum": [
+            "lock",
+            "mute",
+            "unmute",
+            "play_pause",
+            "screenshot",
+            "sleep",
+            "get_file"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, for get_file.",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "transfer_offer_message": {
+      "type": "object",
+      "title": "transfer.offer",
+      "description": "The PC has uploaded something for the phone.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "transfer.offer"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "transfer": {
+          "$ref": "common.json#/definitions/transfer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "transfer"
+      ],
+      "additionalProperties": false
+    },
+    "ping_message": {
+      "type": "object",
+      "title": "ping",
+      "description": "A sign of life.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "ping"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

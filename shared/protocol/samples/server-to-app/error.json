@@ -1,0 +1,9 @@
+{
+  "id": "msg-0032-sample",
+  "type": "error",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "code": "not_allowed",
+  "message": "This device was signed out. Sign in again.",
+  "about": "msg-0001-sample"
+}

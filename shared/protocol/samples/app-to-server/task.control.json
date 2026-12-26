@@ -1,0 +1,8 @@
+{
+  "id": "msg-0012-sample",
+  "type": "task.control",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "task_id": "task-0001",
+  "command": "pause"
+}

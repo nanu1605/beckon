@@ -1,0 +1,8 @@
+{
+  "id": "msg-0028-sample",
+  "type": "notice",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "kind": "moved_to_phone",
+  "text": "The conversation goes on, on your phone."
+}

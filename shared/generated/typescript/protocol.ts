@@ -1,0 +1,614 @@
+// Generated from shared/protocol by "npm run generate" in shared/. Do not edit.
+
+/** Every message has one of its own. */
+export type MessageId = string;
+
+/** Version of this protocol. */
+export type Version = number;
+
+/** Date and time in UTC, such as 2026-12-26T09:30:00.000Z. */
+export type Time = string;
+
+/** Id of a user, device, conversation, task or other thing. */
+export type Id = string;
+
+/** What the app runs on. */
+export type Platform = "windows" | "android" | "ios";
+
+/** How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms. */
+export type Codec = "pcm16" | "opus";
+
+/** Who the assistant is. */
+export type Character = "sterling" | "vesper";
+
+/** What the orb shows. */
+export type OrbState = "idle" | "listening" | "working" | "speaking";
+
+/** How careful an action has to be (10.4). */
+export type Tier = "everyday" | "risky" | "dangerous";
+
+/** How an action ended (10.1). */
+export type ResultCode = "done" | "not_found" | "needs_choice" | "waiting_for_user" | "cancelled" | "denied" | "needs_admin" | "not_supported" | "out_of_scope" | "offline" | "timeout" | "failed";
+
+/** Id of an action in shared/actions/, such as app.open. */
+export type ActionName = string;
+
+/** Where a request came from. */
+export type Source = "voice" | "typed" | "phone" | "routine" | "task";
+
+/** What an action did (10.1). ok is true only for the code done. */
+export interface ActionResult {
+  /** True only if it is done. */
+  ok: boolean;
+  code: ResultCode;
+  /** One plain sentence for the model. */
+  summary: string;
+  /** What the action found, such as the options to choose from. */
+  data: Record<string, unknown>;
+  /** Set if the action can be undone. */
+  undo_id: string | null;
+}
+
+/** What the user is asked to approve (10.4). */
+export interface ApprovalQuestion {
+  approval_id: Id;
+  request_id: MessageId;
+  action: ActionName;
+  tier: Tier;
+  /** One line in plain words, such as "Move 6 invoices from Downloads into Documents\Invoices?" */
+  question: string;
+  /** The full list behind the question. */
+  details: string[];
+  /** Whether "Always allow" may be offered. */
+  may_always_allow: boolean;
+  /** What "Always allow" would cover, in one line. */
+  always_allow_covers?: string;
+  expires_at: Time;
+}
+
+/** How a question about an approval ended. */
+export type ApprovalOutcome = "once" | "always" | "cancelled" | "timed_out";
+
+/** What the user chose. */
+export type ApprovalAnswerAnswer = "once" | "always" | "cancel";
+
+/** The answer that the user gave on the phone. The proof shows the PC that it really came from the paired phone. */
+export interface ApprovalAnswer {
+  approval_id: Id;
+  /** What the user chose. */
+  answer: ApprovalAnswerAnswer;
+  /** Made with the secret of the pairing, which the server does not know. */
+  proof: string;
+}
+
+/** Only on PCs with a battery. */
+export interface Battery {
+  /** How full it is. */
+  percent: number;
+  /** Whether it is being charged. */
+  charging: boolean;
+}
+
+/** How the PC is doing. */
+export interface PcStatus {
+  /** Whether the PC is connected. */
+  online: boolean;
+  /** Whether Windows is locked. */
+  locked: boolean;
+  /** How busy the processor is. */
+  processor_percent?: number;
+  /** How full the memory is. */
+  memory_percent?: number;
+  /** How full the drive with Windows is. */
+  disk_percent?: number;
+  battery?: Battery;
+  /** Name of the app in front. Sent only when a conversation starts on the PC, never to the phone. */
+  foreground_app?: string;
+  /** Whether text from a file, the screen or the clipboard is in play (10.4). */
+  untrusted_content: boolean;
+}
+
+/** What the plan allows. The numbers are settings on the server. */
+export interface Limits {
+  /** Voice minutes a day. */
+  voice_minutes_a_day: number;
+  /** Typed messages a day. */
+  typed_messages_a_day: number;
+  /** Answers from the web a day. */
+  live_answers_a_day: number;
+  /** Complex tasks a day. */
+  complex_tasks_a_day: number;
+  /** Hard tasks a month. */
+  hard_tasks_a_month: number;
+}
+
+/** Which plan it is. none means that the trial or the plan has ended. */
+export type PlanId = "trial" | "standard" | "premium" | "none";
+
+/** The plan of the account. */
+export interface Plan {
+  /** Which plan it is. none means that the trial or the plan has ended. */
+  id: PlanId;
+  /** The name to show, such as "Trial". */
+  name: string;
+  ends_at?: Time;
+  limits: Limits;
+}
+
+/** Who is signed in. */
+export interface User {
+  id: Id;
+  /** The address of the account. */
+  email: string;
+  /** First name, if known. */
+  name?: string;
+  /** How the assistant addresses the user, such as "sir". Empty means not at all. */
+  address: string;
+  character: Character;
+}
+
+/** What is left of the allowance. */
+export interface Usage {
+  /** Seconds of voice left today. */
+  voice_seconds_left_today: number;
+  /** Seconds left from top-ups. */
+  top_up_seconds_left: number;
+  /** Typed messages left today. */
+  typed_messages_left_today: number;
+}
+
+/** How far the step is. */
+export type TaskStepState = "waiting" | "running" | "needs_approval" | "done" | "skipped" | "failed";
+
+/** One step of a task. */
+export interface TaskStep {
+  /** Counted from 1. */
+  number: number;
+  /** What the step does. */
+  label: string;
+  /** How far the step is. */
+  state: TaskStepState;
+}
+
+/** Where an answer comes from. */
+export interface WebSource {
+  /** Name of the page. */
+  title: string;
+  /** Its address. */
+  url: string;
+}
+
+/** A button under an answer. It may only offer what the launch actions can do. */
+export interface Suggestion {
+  /** Text of the button. */
+  label: string;
+  /** What the app sends as if the user had typed it. */
+  say: string;
+}
+
+/** What it is. */
+export type TransferKind = "screenshot" | "file";
+
+/** A screenshot or a file on its way from the PC to the phone, encrypted with the secret of the pairing. */
+export interface Transfer {
+  transfer_id: Id;
+  /** What it is. */
+  kind: TransferKind;
+  /** Size of the encrypted data. */
+  size_bytes: number;
+  expires_at: Time;
+}
+
+/** How the PC is doing. The PC sends it every now and then, and the server passes it on to the phone. */
+export interface PcStatusMessage {
+  id: MessageId;
+  type: "pc.status";
+  v: Version;
+  ts: Time;
+  status: PcStatus;
+}
+
+/** Which device answered. */
+export type ApprovalResolvedAnsweredOn = "pc" | "phone" | "nobody";
+
+/** A question about an approval is settled. The PC says so, and the card on the phone closes. */
+export interface ApprovalResolvedMessage {
+  id: MessageId;
+  type: "approval.resolved";
+  v: Version;
+  ts: Time;
+  approval_id: Id;
+  outcome: ApprovalOutcome;
+  /** Which device answered. */
+  answered_on: ApprovalResolvedAnsweredOn;
+}
+
+/** The answer that the user gave on the phone. The server passes it on to the PC, which checks the proof. */
+export interface ApprovalAnswerMessage {
+  id: MessageId;
+  type: "approval.answer";
+  v: Version;
+  ts: Time;
+  answer: ApprovalAnswer;
+}
+
+/** The first message after connecting. From the PC and the phone. */
+export interface HelloMessage {
+  id: MessageId;
+  type: "hello";
+  v: Version;
+  ts: Time;
+  device_id: Id;
+  /** Version of the app, such as 0.1.0. */
+  app_version: string;
+  platform: Platform;
+  /** What the app can send and play. */
+  codecs: Codec[];
+  /** Version of the action list that the app knows. */
+  catalogue_version: number;
+  last_message_id?: MessageId;
+}
+
+/** What started it. */
+export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone";
+
+/** A conversation begins. */
+export interface SessionStartMessage {
+  id: MessageId;
+  type: "session.start";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+  /** What started it. */
+  trigger: SessionStartTrigger;
+  codec: Codec;
+  /** True while the key is held to talk. */
+  push_to_talk: boolean;
+}
+
+/** The user has stopped speaking. */
+export interface SpeechEndMessage {
+  id: MessageId;
+  type: "speech.end";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+}
+
+/** The user has typed something. */
+export interface TextInputMessage {
+  id: MessageId;
+  type: "text.input";
+  v: Version;
+  ts: Time;
+  session_id?: Id;
+  /** What was typed. */
+  text: string;
+}
+
+/** The user spoke over the assistant. */
+export interface InterruptMessage {
+  id: MessageId;
+  type: "interrupt";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+  /** How much of the answer was heard. */
+  heard_ms: number;
+}
+
+/** The user has closed the conversation. */
+export interface SessionEndMessage {
+  id: MessageId;
+  type: "session.end";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+}
+
+/** What an action did. From the PC. */
+export interface ActionResultMessage {
+  id: MessageId;
+  type: "action.result";
+  v: Version;
+  ts: Time;
+  request_id: MessageId;
+  result: ActionResult;
+}
+
+/** How far a long action is. From the PC. */
+export interface ActionProgressMessage {
+  id: MessageId;
+  type: "action.progress";
+  v: Version;
+  ts: Time;
+  request_id: MessageId;
+  /** Done so far. */
+  done: number;
+  /** Of how many. */
+  total: number;
+}
+
+/** The PC needs an approval before it acts. */
+export interface ApprovalOpenMessage {
+  id: MessageId;
+  type: "approval.open";
+  v: Version;
+  ts: Time;
+  approval: ApprovalQuestion;
+}
+
+/** What to do. */
+export type TaskControlCommand = "pause" | "resume" | "stop";
+
+/** The user pauses, continues or stops a task. */
+export interface TaskControlMessage {
+  id: MessageId;
+  type: "task.control";
+  v: Version;
+  ts: Time;
+  task_id: Id;
+  /** What to do. */
+  command: TaskControlCommand;
+}
+
+/** Which one. */
+export type QuickActionControl = "lock" | "mute" | "unmute" | "play_pause" | "screenshot" | "sleep" | "get_file";
+
+/** One of the quick controls of the page "My PC" on the phone. */
+export interface QuickActionMessage {
+  id: MessageId;
+  type: "quick.action";
+  v: Version;
+  ts: Time;
+  /** Which one. */
+  control: QuickActionControl;
+  /** The file, for get_file. */
+  path?: string;
+}
+
+/** The PC has uploaded something for the phone. */
+export interface TransferOfferMessage {
+  id: MessageId;
+  type: "transfer.offer";
+  v: Version;
+  ts: Time;
+  transfer: Transfer;
+}
+
+/** A sign of life. */
+export interface PingMessage {
+  id: MessageId;
+  type: "ping";
+  v: Version;
+  ts: Time;
+}
+
+/** What the apps send to the server */
+export type AppToServer =
+  | HelloMessage
+  | SessionStartMessage
+  | SpeechEndMessage
+  | TextInputMessage
+  | InterruptMessage
+  | SessionEndMessage
+  | ActionResultMessage
+  | ActionProgressMessage
+  | ApprovalOpenMessage
+  | ApprovalResolvedMessage
+  | ApprovalAnswerMessage
+  | TaskControlMessage
+  | QuickActionMessage
+  | PcStatusMessage
+  | TransferOfferMessage
+  | PingMessage;
+
+/** The answer to hello. */
+export interface WelcomeMessage {
+  id: MessageId;
+  type: "welcome";
+  v: Version;
+  ts: Time;
+  user: User;
+  plan: Plan;
+  usage: Usage;
+  /** Switches for features, set on the server. */
+  features: Record<string, boolean>;
+  /** Older apps have to update. */
+  min_app_version: string;
+  /** True if the messages missed since last_message_id follow. */
+  resumed: boolean;
+}
+
+/** The voice is connected. */
+export interface SessionReadyMessage {
+  id: MessageId;
+  type: "session.ready";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+  /** True while the replacement speaks. */
+  backup_voice: boolean;
+}
+
+/** Who says it. */
+export type CaptionWho = "user" | "assistant";
+
+/** What is being said, as text. */
+export interface CaptionMessage {
+  id: MessageId;
+  type: "caption";
+  v: Version;
+  ts: Time;
+  session_id: Id;
+  /** Who says it. */
+  who: CaptionWho;
+  /** The words so far. */
+  text: string;
+  /** True when nothing more comes. */
+  final: boolean;
+}
+
+/** What the orb shows. */
+export interface StateMessage {
+  id: MessageId;
+  type: "state";
+  v: Version;
+  ts: Time;
+  session_id?: Id;
+  state: OrbState;
+}
+
+/** Do this action. To the PC. */
+export interface ActionRequestMessage {
+  id: MessageId;
+  type: "action.request";
+  v: Version;
+  ts: Time;
+  action: ActionName;
+  /** As described in shared/actions/. The PC checks them itself. */
+  parameters: Record<string, unknown>;
+  source: Source;
+  task_id?: Id;
+  /** Whether text from a web page is in play (10.4). */
+  untrusted_content: boolean;
+}
+
+/** Show this question. To the phone. */
+export interface ApprovalRequestMessage {
+  id: MessageId;
+  type: "approval.request";
+  v: Version;
+  ts: Time;
+  approval: ApprovalQuestion;
+}
+
+/** How the task is. */
+export type TaskUpdateState = "running" | "paused" | "needs_approval" | "waiting_for_answer" | "done" | "stopped" | "failed";
+
+/** How far a task is. */
+export interface TaskUpdateMessage {
+  id: MessageId;
+  type: "task.update";
+  v: Version;
+  ts: Time;
+  task_id: Id;
+  /** Title of the task. */
+  title: string;
+  /** All steps. */
+  steps: TaskStep[];
+  /** Counted from 1. */
+  current_step?: number;
+  /** How the task is. */
+  state: TaskUpdateState;
+}
+
+/** An answer to read. */
+export interface AnswerPanelMessage {
+  id: MessageId;
+  type: "answer.panel";
+  v: Version;
+  ts: Time;
+  session_id?: Id;
+  /** The answer. */
+  text: string;
+  /** Where it comes from. */
+  sources: WebSource[];
+  /** Up to two buttons. */
+  suggestions: Suggestion[];
+}
+
+/** What is left of the allowance. */
+export interface UsageMessage {
+  id: MessageId;
+  type: "usage";
+  v: Version;
+  ts: Time;
+  usage: Usage;
+}
+
+/** What it is about. */
+export type NoticeKind = "backup_voice" | "minutes_used_up" | "plan_ended" | "moved_to_phone" | "signed_in_elsewhere" | "update_required" | "fair_use_limit";
+
+/** Something the user should know. */
+export interface NoticeMessage {
+  id: MessageId;
+  type: "notice";
+  v: Version;
+  ts: Time;
+  /** What it is about. */
+  kind: NoticeKind;
+  /** One or two plain sentences. */
+  text: string;
+}
+
+/** Which of the two. */
+export type ReminderFireKind = "reminder" | "timer";
+
+/** A reminder or a timer is due. */
+export interface ReminderFireMessage {
+  id: MessageId;
+  type: "reminder.fire";
+  v: Version;
+  ts: Time;
+  reminder_id: Id;
+  /** Which of the two. */
+  kind: ReminderFireKind;
+  /** What to say. */
+  text: string;
+  due_at: Time;
+}
+
+/** Something is ready to be fetched. To the phone. */
+export interface TransferReadyMessage {
+  id: MessageId;
+  type: "transfer.ready";
+  v: Version;
+  ts: Time;
+  transfer: Transfer;
+}
+
+/** Something went wrong. */
+export interface ErrorMessage {
+  id: MessageId;
+  type: "error";
+  v: Version;
+  ts: Time;
+  /** For programs. */
+  code: string;
+  /** For people: what went wrong, and what to do. */
+  message: string;
+  about?: MessageId;
+}
+
+/** The answer to ping. */
+export interface PongMessage {
+  id: MessageId;
+  type: "pong";
+  v: Version;
+  ts: Time;
+  about: MessageId;
+}
+
+/** What the server sends to the apps */
+export type ServerToApp =
+  | WelcomeMessage
+  | SessionReadyMessage
+  | CaptionMessage
+  | StateMessage
+  | ActionRequestMessage
+  | ApprovalRequestMessage
+  | ApprovalResolvedMessage
+  | ApprovalAnswerMessage
+  | TaskUpdateMessage
+  | AnswerPanelMessage
+  | UsageMessage
+  | NoticeMessage
+  | ReminderFireMessage
+  | PcStatusMessage
+  | TransferReadyMessage
+  | ErrorMessage
+  | PongMessage;
+
+/** Version of the protocol. It goes up when an older app would misunderstand a message. */
+export const PROTOCOL_VERSION = 1;

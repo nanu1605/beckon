@@ -1,0 +1,13 @@
+{
+  "id": "msg-0044-sample",
+  "type": "action.result",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "request_id": "msg-0100-sample",
+  "result": {
+    "ok": true,
+    "summary": "Done.",
+    "data": {},
+    "undo_id": null
+  }
+}

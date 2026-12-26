@@ -1,0 +1,9 @@
+{
+  "id": "msg-0035-sample",
+  "type": "notice",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "kind": "backup_voice",
+  "text": "The replacement speaks.",
+  "colour": "jade"
+}

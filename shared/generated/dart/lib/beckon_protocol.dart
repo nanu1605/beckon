@@ -1,0 +1,1774 @@
+// Generated from shared/protocol by "npm run generate" in shared/. Do not edit.
+
+/// What the app runs on.
+enum Platform {
+  windows('windows'),
+  android('android'),
+  ios('ios'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Platform(this.wire);
+
+  final String wire;
+
+  static Platform fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.
+enum Codec {
+  pcm16('pcm16'),
+  opus('opus'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Codec(this.wire);
+
+  final String wire;
+
+  static Codec fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// Who the assistant is.
+enum Character {
+  sterling('sterling'),
+  vesper('vesper'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Character(this.wire);
+
+  final String wire;
+
+  static Character fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// What the orb shows.
+enum OrbState {
+  idle('idle'),
+  listening('listening'),
+  working('working'),
+  speaking('speaking'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const OrbState(this.wire);
+
+  final String wire;
+
+  static OrbState fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How careful an action has to be (10.4).
+enum Tier {
+  everyday('everyday'),
+  risky('risky'),
+  dangerous('dangerous'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Tier(this.wire);
+
+  final String wire;
+
+  static Tier fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How an action ended (10.1).
+enum ResultCode {
+  done('done'),
+  notFound('not_found'),
+  needsChoice('needs_choice'),
+  waitingForUser('waiting_for_user'),
+  cancelled('cancelled'),
+  denied('denied'),
+  needsAdmin('needs_admin'),
+  notSupported('not_supported'),
+  outOfScope('out_of_scope'),
+  offline('offline'),
+  timeout('timeout'),
+  failed('failed'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ResultCode(this.wire);
+
+  final String wire;
+
+  static ResultCode fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// Where a request came from.
+enum Source {
+  voice('voice'),
+  typed('typed'),
+  phone('phone'),
+  routine('routine'),
+  task('task'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Source(this.wire);
+
+  final String wire;
+
+  static Source fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// What an action did (10.1). ok is true only for the code done.
+final class ActionResult {
+  const ActionResult({required this.ok, required this.code, required this.summary, required this.data, required this.undoId});
+
+  factory ActionResult.fromJson(Map<String, Object?> json) => ActionResult(
+        ok: json['ok'] as bool,
+        code: ResultCode.fromWire(json['code'] as String),
+        summary: json['summary'] as String,
+        data: json['data'] as Map<String, Object?>,
+        undoId: json['undo_id'] == null ? null : json['undo_id'] as String,
+      );
+
+  /// True only if it is done.
+  final bool ok;
+  final ResultCode code;
+  /// One plain sentence for the model.
+  final String summary;
+  /// What the action found, such as the options to choose from.
+  final Map<String, Object?> data;
+  /// Set if the action can be undone.
+  final String? undoId;
+
+  Map<String, Object?> toJson() => {
+        'ok': ok,
+        'code': code.wire,
+        'summary': summary,
+        'data': data,
+        'undo_id': undoId,
+      };
+}
+
+/// What the user is asked to approve (10.4).
+final class ApprovalQuestion {
+  const ApprovalQuestion({required this.approvalId, required this.requestId, required this.action, required this.tier, required this.question, required this.details, required this.mayAlwaysAllow, this.alwaysAllowCovers, required this.expiresAt});
+
+  factory ApprovalQuestion.fromJson(Map<String, Object?> json) => ApprovalQuestion(
+        approvalId: json['approval_id'] as String,
+        requestId: json['request_id'] as String,
+        action: json['action'] as String,
+        tier: Tier.fromWire(json['tier'] as String),
+        question: json['question'] as String,
+        details: [for (final e in json['details'] as List<Object?>) e as String],
+        mayAlwaysAllow: json['may_always_allow'] as bool,
+        alwaysAllowCovers: json['always_allow_covers'] == null ? null : json['always_allow_covers'] as String,
+        expiresAt: json['expires_at'] as String,
+      );
+
+  final String approvalId;
+  final String requestId;
+  final String action;
+  final Tier tier;
+  /// One line in plain words, such as "Move 6 invoices from Downloads into Documents\Invoices?"
+  final String question;
+  /// The full list behind the question.
+  final List<String> details;
+  /// Whether "Always allow" may be offered.
+  final bool mayAlwaysAllow;
+  /// What "Always allow" would cover, in one line.
+  final String? alwaysAllowCovers;
+  final String expiresAt;
+
+  Map<String, Object?> toJson() => {
+        'approval_id': approvalId,
+        'request_id': requestId,
+        'action': action,
+        'tier': tier.wire,
+        'question': question,
+        'details': details,
+        'may_always_allow': mayAlwaysAllow,
+        if (alwaysAllowCovers != null) 'always_allow_covers': alwaysAllowCovers,
+        'expires_at': expiresAt,
+      };
+}
+
+/// How a question about an approval ended.
+enum ApprovalOutcome {
+  once('once'),
+  always('always'),
+  cancelled('cancelled'),
+  timedOut('timed_out'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ApprovalOutcome(this.wire);
+
+  final String wire;
+
+  static ApprovalOutcome fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// What the user chose.
+enum ApprovalAnswerAnswer {
+  once('once'),
+  always('always'),
+  cancel('cancel'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ApprovalAnswerAnswer(this.wire);
+
+  final String wire;
+
+  static ApprovalAnswerAnswer fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// The answer that the user gave on the phone. The proof shows the PC that it really came from the paired phone.
+final class ApprovalAnswer {
+  const ApprovalAnswer({required this.approvalId, required this.answer, required this.proof});
+
+  factory ApprovalAnswer.fromJson(Map<String, Object?> json) => ApprovalAnswer(
+        approvalId: json['approval_id'] as String,
+        answer: ApprovalAnswerAnswer.fromWire(json['answer'] as String),
+        proof: json['proof'] as String,
+      );
+
+  final String approvalId;
+  /// What the user chose.
+  final ApprovalAnswerAnswer answer;
+  /// Made with the secret of the pairing, which the server does not know.
+  final String proof;
+
+  Map<String, Object?> toJson() => {
+        'approval_id': approvalId,
+        'answer': answer.wire,
+        'proof': proof,
+      };
+}
+
+/// Only on PCs with a battery.
+final class Battery {
+  const Battery({required this.percent, required this.charging});
+
+  factory Battery.fromJson(Map<String, Object?> json) => Battery(
+        percent: (json['percent'] as num).toInt(),
+        charging: json['charging'] as bool,
+      );
+
+  /// How full it is.
+  final int percent;
+  /// Whether it is being charged.
+  final bool charging;
+
+  Map<String, Object?> toJson() => {
+        'percent': percent,
+        'charging': charging,
+      };
+}
+
+/// How the PC is doing.
+final class PcStatus {
+  const PcStatus({required this.online, required this.locked, this.processorPercent, this.memoryPercent, this.diskPercent, this.battery, this.foregroundApp, required this.untrustedContent});
+
+  factory PcStatus.fromJson(Map<String, Object?> json) => PcStatus(
+        online: json['online'] as bool,
+        locked: json['locked'] as bool,
+        processorPercent: json['processor_percent'] == null ? null : (json['processor_percent'] as num).toInt(),
+        memoryPercent: json['memory_percent'] == null ? null : (json['memory_percent'] as num).toInt(),
+        diskPercent: json['disk_percent'] == null ? null : (json['disk_percent'] as num).toInt(),
+        battery: json['battery'] == null ? null : Battery.fromJson(json['battery'] as Map<String, Object?>),
+        foregroundApp: json['foreground_app'] == null ? null : json['foreground_app'] as String,
+        untrustedContent: json['untrusted_content'] as bool,
+      );
+
+  /// Whether the PC is connected.
+  final bool online;
+  /// Whether Windows is locked.
+  final bool locked;
+  /// How busy the processor is.
+  final int? processorPercent;
+  /// How full the memory is.
+  final int? memoryPercent;
+  /// How full the drive with Windows is.
+  final int? diskPercent;
+  final Battery? battery;
+  /// Name of the app in front. Sent only when a conversation starts on the PC, never to the phone.
+  final String? foregroundApp;
+  /// Whether text from a file, the screen or the clipboard is in play (10.4).
+  final bool untrustedContent;
+
+  Map<String, Object?> toJson() => {
+        'online': online,
+        'locked': locked,
+        if (processorPercent != null) 'processor_percent': processorPercent,
+        if (memoryPercent != null) 'memory_percent': memoryPercent,
+        if (diskPercent != null) 'disk_percent': diskPercent,
+        if (battery != null) 'battery': battery!.toJson(),
+        if (foregroundApp != null) 'foreground_app': foregroundApp,
+        'untrusted_content': untrustedContent,
+      };
+}
+
+/// What the plan allows. The numbers are settings on the server.
+final class Limits {
+  const Limits({required this.voiceMinutesADay, required this.typedMessagesADay, required this.liveAnswersADay, required this.complexTasksADay, required this.hardTasksAMonth});
+
+  factory Limits.fromJson(Map<String, Object?> json) => Limits(
+        voiceMinutesADay: (json['voice_minutes_a_day'] as num).toInt(),
+        typedMessagesADay: (json['typed_messages_a_day'] as num).toInt(),
+        liveAnswersADay: (json['live_answers_a_day'] as num).toInt(),
+        complexTasksADay: (json['complex_tasks_a_day'] as num).toInt(),
+        hardTasksAMonth: (json['hard_tasks_a_month'] as num).toInt(),
+      );
+
+  /// Voice minutes a day.
+  final int voiceMinutesADay;
+  /// Typed messages a day.
+  final int typedMessagesADay;
+  /// Answers from the web a day.
+  final int liveAnswersADay;
+  /// Complex tasks a day.
+  final int complexTasksADay;
+  /// Hard tasks a month.
+  final int hardTasksAMonth;
+
+  Map<String, Object?> toJson() => {
+        'voice_minutes_a_day': voiceMinutesADay,
+        'typed_messages_a_day': typedMessagesADay,
+        'live_answers_a_day': liveAnswersADay,
+        'complex_tasks_a_day': complexTasksADay,
+        'hard_tasks_a_month': hardTasksAMonth,
+      };
+}
+
+/// Which plan it is. none means that the trial or the plan has ended.
+enum PlanId {
+  trial('trial'),
+  standard('standard'),
+  premium('premium'),
+  none('none'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const PlanId(this.wire);
+
+  final String wire;
+
+  static PlanId fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// The plan of the account.
+final class Plan {
+  const Plan({required this.id, required this.name_, this.endsAt, required this.limits});
+
+  factory Plan.fromJson(Map<String, Object?> json) => Plan(
+        id: PlanId.fromWire(json['id'] as String),
+        name_: json['name'] as String,
+        endsAt: json['ends_at'] == null ? null : json['ends_at'] as String,
+        limits: Limits.fromJson(json['limits'] as Map<String, Object?>),
+      );
+
+  /// Which plan it is. none means that the trial or the plan has ended.
+  final PlanId id;
+  /// The name to show, such as "Trial".
+  final String name_;
+  final String? endsAt;
+  final Limits limits;
+
+  Map<String, Object?> toJson() => {
+        'id': id.wire,
+        'name': name_,
+        if (endsAt != null) 'ends_at': endsAt,
+        'limits': limits.toJson(),
+      };
+}
+
+/// Who is signed in.
+final class User {
+  const User({required this.id, required this.email, this.name_, required this.address, required this.character});
+
+  factory User.fromJson(Map<String, Object?> json) => User(
+        id: json['id'] as String,
+        email: json['email'] as String,
+        name_: json['name'] == null ? null : json['name'] as String,
+        address: json['address'] as String,
+        character: Character.fromWire(json['character'] as String),
+      );
+
+  final String id;
+  /// The address of the account.
+  final String email;
+  /// First name, if known.
+  final String? name_;
+  /// How the assistant addresses the user, such as "sir". Empty means not at all.
+  final String address;
+  final Character character;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'email': email,
+        if (name_ != null) 'name': name_,
+        'address': address,
+        'character': character.wire,
+      };
+}
+
+/// What is left of the allowance.
+final class Usage {
+  const Usage({required this.voiceSecondsLeftToday, required this.topUpSecondsLeft, required this.typedMessagesLeftToday});
+
+  factory Usage.fromJson(Map<String, Object?> json) => Usage(
+        voiceSecondsLeftToday: (json['voice_seconds_left_today'] as num).toInt(),
+        topUpSecondsLeft: (json['top_up_seconds_left'] as num).toInt(),
+        typedMessagesLeftToday: (json['typed_messages_left_today'] as num).toInt(),
+      );
+
+  /// Seconds of voice left today.
+  final int voiceSecondsLeftToday;
+  /// Seconds left from top-ups.
+  final int topUpSecondsLeft;
+  /// Typed messages left today.
+  final int typedMessagesLeftToday;
+
+  Map<String, Object?> toJson() => {
+        'voice_seconds_left_today': voiceSecondsLeftToday,
+        'top_up_seconds_left': topUpSecondsLeft,
+        'typed_messages_left_today': typedMessagesLeftToday,
+      };
+}
+
+/// How far the step is.
+enum TaskStepState {
+  waiting('waiting'),
+  running('running'),
+  needsApproval('needs_approval'),
+  done('done'),
+  skipped('skipped'),
+  failed('failed'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const TaskStepState(this.wire);
+
+  final String wire;
+
+  static TaskStepState fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// One step of a task.
+final class TaskStep {
+  const TaskStep({required this.number, required this.label, required this.state});
+
+  factory TaskStep.fromJson(Map<String, Object?> json) => TaskStep(
+        number: (json['number'] as num).toInt(),
+        label: json['label'] as String,
+        state: TaskStepState.fromWire(json['state'] as String),
+      );
+
+  /// Counted from 1.
+  final int number;
+  /// What the step does.
+  final String label;
+  /// How far the step is.
+  final TaskStepState state;
+
+  Map<String, Object?> toJson() => {
+        'number': number,
+        'label': label,
+        'state': state.wire,
+      };
+}
+
+/// Where an answer comes from.
+final class WebSource {
+  const WebSource({required this.title, required this.url});
+
+  factory WebSource.fromJson(Map<String, Object?> json) => WebSource(
+        title: json['title'] as String,
+        url: json['url'] as String,
+      );
+
+  /// Name of the page.
+  final String title;
+  /// Its address.
+  final String url;
+
+  Map<String, Object?> toJson() => {
+        'title': title,
+        'url': url,
+      };
+}
+
+/// A button under an answer. It may only offer what the launch actions can do.
+final class Suggestion {
+  const Suggestion({required this.label, required this.say});
+
+  factory Suggestion.fromJson(Map<String, Object?> json) => Suggestion(
+        label: json['label'] as String,
+        say: json['say'] as String,
+      );
+
+  /// Text of the button.
+  final String label;
+  /// What the app sends as if the user had typed it.
+  final String say;
+
+  Map<String, Object?> toJson() => {
+        'label': label,
+        'say': say,
+      };
+}
+
+/// What it is.
+enum TransferKind {
+  screenshot('screenshot'),
+  file('file'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const TransferKind(this.wire);
+
+  final String wire;
+
+  static TransferKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A screenshot or a file on its way from the PC to the phone, encrypted with the secret of the pairing.
+final class Transfer {
+  const Transfer({required this.transferId, required this.kind, required this.sizeBytes, required this.expiresAt});
+
+  factory Transfer.fromJson(Map<String, Object?> json) => Transfer(
+        transferId: json['transfer_id'] as String,
+        kind: TransferKind.fromWire(json['kind'] as String),
+        sizeBytes: (json['size_bytes'] as num).toInt(),
+        expiresAt: json['expires_at'] as String,
+      );
+
+  final String transferId;
+  /// What it is.
+  final TransferKind kind;
+  /// Size of the encrypted data.
+  final int sizeBytes;
+  final String expiresAt;
+
+  Map<String, Object?> toJson() => {
+        'transfer_id': transferId,
+        'kind': kind.wire,
+        'size_bytes': sizeBytes,
+        'expires_at': expiresAt,
+      };
+}
+
+/// How the PC is doing. The PC sends it every now and then, and the server passes it on to the phone.
+final class PcStatusMessage implements AppToServer, ServerToApp {
+  const PcStatusMessage({required this.id, required this.v, required this.ts, required this.status});
+
+  factory PcStatusMessage.fromJson(Map<String, Object?> json) => PcStatusMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        status: PcStatus.fromJson(json['status'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final PcStatus status;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'pc.status',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'status': status.toJson(),
+      };
+}
+
+/// Which device answered.
+enum ApprovalResolvedAnsweredOn {
+  pc('pc'),
+  phone('phone'),
+  nobody('nobody'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ApprovalResolvedAnsweredOn(this.wire);
+
+  final String wire;
+
+  static ApprovalResolvedAnsweredOn fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A question about an approval is settled. The PC says so, and the card on the phone closes.
+final class ApprovalResolvedMessage implements AppToServer, ServerToApp {
+  const ApprovalResolvedMessage({required this.id, required this.v, required this.ts, required this.approvalId, required this.outcome, required this.answeredOn});
+
+  factory ApprovalResolvedMessage.fromJson(Map<String, Object?> json) => ApprovalResolvedMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        approvalId: json['approval_id'] as String,
+        outcome: ApprovalOutcome.fromWire(json['outcome'] as String),
+        answeredOn: ApprovalResolvedAnsweredOn.fromWire(json['answered_on'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String approvalId;
+  final ApprovalOutcome outcome;
+  /// Which device answered.
+  final ApprovalResolvedAnsweredOn answeredOn;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'approval.resolved',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'approval_id': approvalId,
+        'outcome': outcome.wire,
+        'answered_on': answeredOn.wire,
+      };
+}
+
+/// The answer that the user gave on the phone. The server passes it on to the PC, which checks the proof.
+final class ApprovalAnswerMessage implements AppToServer, ServerToApp {
+  const ApprovalAnswerMessage({required this.id, required this.v, required this.ts, required this.answer});
+
+  factory ApprovalAnswerMessage.fromJson(Map<String, Object?> json) => ApprovalAnswerMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        answer: ApprovalAnswer.fromJson(json['answer'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final ApprovalAnswer answer;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'approval.answer',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'answer': answer.toJson(),
+      };
+}
+
+/// The first message after connecting. From the PC and the phone.
+final class HelloMessage implements AppToServer {
+  const HelloMessage({required this.id, required this.v, required this.ts, required this.deviceId, required this.appVersion, required this.platform, required this.codecs, required this.catalogueVersion, this.lastMessageId});
+
+  factory HelloMessage.fromJson(Map<String, Object?> json) => HelloMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        deviceId: json['device_id'] as String,
+        appVersion: json['app_version'] as String,
+        platform: Platform.fromWire(json['platform'] as String),
+        codecs: [for (final e in json['codecs'] as List<Object?>) Codec.fromWire(e as String)],
+        catalogueVersion: (json['catalogue_version'] as num).toInt(),
+        lastMessageId: json['last_message_id'] == null ? null : json['last_message_id'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String deviceId;
+  /// Version of the app, such as 0.1.0.
+  final String appVersion;
+  final Platform platform;
+  /// What the app can send and play.
+  final List<Codec> codecs;
+  /// Version of the action list that the app knows.
+  final int catalogueVersion;
+  final String? lastMessageId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'hello',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'device_id': deviceId,
+        'app_version': appVersion,
+        'platform': platform.wire,
+        'codecs': [for (final e in codecs) e.wire],
+        'catalogue_version': catalogueVersion,
+        if (lastMessageId != null) 'last_message_id': lastMessageId,
+      };
+}
+
+/// What started it.
+enum SessionStartTrigger {
+  hotkey('hotkey'),
+  wakeWord('wake_word'),
+  orb('orb'),
+  typed('typed'),
+  phone('phone'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const SessionStartTrigger(this.wire);
+
+  final String wire;
+
+  static SessionStartTrigger fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A conversation begins.
+final class SessionStartMessage implements AppToServer {
+  const SessionStartMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.trigger, required this.codec, required this.pushToTalk});
+
+  factory SessionStartMessage.fromJson(Map<String, Object?> json) => SessionStartMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+        trigger: SessionStartTrigger.fromWire(json['trigger'] as String),
+        codec: Codec.fromWire(json['codec'] as String),
+        pushToTalk: json['push_to_talk'] as bool,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+  /// What started it.
+  final SessionStartTrigger trigger;
+  final Codec codec;
+  /// True while the key is held to talk.
+  final bool pushToTalk;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'session.start',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+        'trigger': trigger.wire,
+        'codec': codec.wire,
+        'push_to_talk': pushToTalk,
+      };
+}
+
+/// The user has stopped speaking.
+final class SpeechEndMessage implements AppToServer {
+  const SpeechEndMessage({required this.id, required this.v, required this.ts, required this.sessionId});
+
+  factory SpeechEndMessage.fromJson(Map<String, Object?> json) => SpeechEndMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'speech.end',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+      };
+}
+
+/// The user has typed something.
+final class TextInputMessage implements AppToServer {
+  const TextInputMessage({required this.id, required this.v, required this.ts, this.sessionId, required this.text});
+
+  factory TextInputMessage.fromJson(Map<String, Object?> json) => TextInputMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] == null ? null : json['session_id'] as String,
+        text: json['text'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String? sessionId;
+  /// What was typed.
+  final String text;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'text.input',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        if (sessionId != null) 'session_id': sessionId,
+        'text': text,
+      };
+}
+
+/// The user spoke over the assistant.
+final class InterruptMessage implements AppToServer {
+  const InterruptMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.heardMs});
+
+  factory InterruptMessage.fromJson(Map<String, Object?> json) => InterruptMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+        heardMs: (json['heard_ms'] as num).toInt(),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+  /// How much of the answer was heard.
+  final int heardMs;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'interrupt',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+        'heard_ms': heardMs,
+      };
+}
+
+/// The user has closed the conversation.
+final class SessionEndMessage implements AppToServer {
+  const SessionEndMessage({required this.id, required this.v, required this.ts, required this.sessionId});
+
+  factory SessionEndMessage.fromJson(Map<String, Object?> json) => SessionEndMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'session.end',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+      };
+}
+
+/// What an action did. From the PC.
+final class ActionResultMessage implements AppToServer {
+  const ActionResultMessage({required this.id, required this.v, required this.ts, required this.requestId, required this.result});
+
+  factory ActionResultMessage.fromJson(Map<String, Object?> json) => ActionResultMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        requestId: json['request_id'] as String,
+        result: ActionResult.fromJson(json['result'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String requestId;
+  final ActionResult result;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'action.result',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'request_id': requestId,
+        'result': result.toJson(),
+      };
+}
+
+/// How far a long action is. From the PC.
+final class ActionProgressMessage implements AppToServer {
+  const ActionProgressMessage({required this.id, required this.v, required this.ts, required this.requestId, required this.done, required this.total});
+
+  factory ActionProgressMessage.fromJson(Map<String, Object?> json) => ActionProgressMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        requestId: json['request_id'] as String,
+        done: (json['done'] as num).toInt(),
+        total: (json['total'] as num).toInt(),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String requestId;
+  /// Done so far.
+  final int done;
+  /// Of how many.
+  final int total;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'action.progress',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'request_id': requestId,
+        'done': done,
+        'total': total,
+      };
+}
+
+/// The PC needs an approval before it acts.
+final class ApprovalOpenMessage implements AppToServer {
+  const ApprovalOpenMessage({required this.id, required this.v, required this.ts, required this.approval});
+
+  factory ApprovalOpenMessage.fromJson(Map<String, Object?> json) => ApprovalOpenMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        approval: ApprovalQuestion.fromJson(json['approval'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final ApprovalQuestion approval;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'approval.open',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'approval': approval.toJson(),
+      };
+}
+
+/// What to do.
+enum TaskControlCommand {
+  pause('pause'),
+  resume('resume'),
+  stop('stop'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const TaskControlCommand(this.wire);
+
+  final String wire;
+
+  static TaskControlCommand fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// The user pauses, continues or stops a task.
+final class TaskControlMessage implements AppToServer {
+  const TaskControlMessage({required this.id, required this.v, required this.ts, required this.taskId, required this.command});
+
+  factory TaskControlMessage.fromJson(Map<String, Object?> json) => TaskControlMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        taskId: json['task_id'] as String,
+        command: TaskControlCommand.fromWire(json['command'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String taskId;
+  /// What to do.
+  final TaskControlCommand command;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'task.control',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'task_id': taskId,
+        'command': command.wire,
+      };
+}
+
+/// Which one.
+enum QuickActionControl {
+  lock('lock'),
+  mute('mute'),
+  unmute('unmute'),
+  playPause('play_pause'),
+  screenshot('screenshot'),
+  sleep('sleep'),
+  getFile('get_file'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const QuickActionControl(this.wire);
+
+  final String wire;
+
+  static QuickActionControl fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// One of the quick controls of the page "My PC" on the phone.
+final class QuickActionMessage implements AppToServer {
+  const QuickActionMessage({required this.id, required this.v, required this.ts, required this.control, this.path});
+
+  factory QuickActionMessage.fromJson(Map<String, Object?> json) => QuickActionMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        control: QuickActionControl.fromWire(json['control'] as String),
+        path: json['path'] == null ? null : json['path'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  /// Which one.
+  final QuickActionControl control;
+  /// The file, for get_file.
+  final String? path;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'quick.action',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'control': control.wire,
+        if (path != null) 'path': path,
+      };
+}
+
+/// The PC has uploaded something for the phone.
+final class TransferOfferMessage implements AppToServer {
+  const TransferOfferMessage({required this.id, required this.v, required this.ts, required this.transfer});
+
+  factory TransferOfferMessage.fromJson(Map<String, Object?> json) => TransferOfferMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        transfer: Transfer.fromJson(json['transfer'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final Transfer transfer;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'transfer.offer',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'transfer': transfer.toJson(),
+      };
+}
+
+/// A sign of life.
+final class PingMessage implements AppToServer {
+  const PingMessage({required this.id, required this.v, required this.ts});
+
+  factory PingMessage.fromJson(Map<String, Object?> json) => PingMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'ping',
+        'id': id,
+        'v': v,
+        'ts': ts,
+      };
+}
+
+/// What the apps send to the server
+sealed class AppToServer {
+  static AppToServer fromJson(Map<String, Object?> json) => switch (json['type']) {
+        'hello' => HelloMessage.fromJson(json),
+        'session.start' => SessionStartMessage.fromJson(json),
+        'speech.end' => SpeechEndMessage.fromJson(json),
+        'text.input' => TextInputMessage.fromJson(json),
+        'interrupt' => InterruptMessage.fromJson(json),
+        'session.end' => SessionEndMessage.fromJson(json),
+        'action.result' => ActionResultMessage.fromJson(json),
+        'action.progress' => ActionProgressMessage.fromJson(json),
+        'approval.open' => ApprovalOpenMessage.fromJson(json),
+        'approval.resolved' => ApprovalResolvedMessage.fromJson(json),
+        'approval.answer' => ApprovalAnswerMessage.fromJson(json),
+        'task.control' => TaskControlMessage.fromJson(json),
+        'quick.action' => QuickActionMessage.fromJson(json),
+        'pc.status' => PcStatusMessage.fromJson(json),
+        'transfer.offer' => TransferOfferMessage.fromJson(json),
+        'ping' => PingMessage.fromJson(json),
+        _ => UnknownAppToServer(json),
+      };
+
+  Map<String, Object?> toJson();
+}
+
+/// A kind of message that this version does not know yet.
+final class UnknownAppToServer implements AppToServer {
+  const UnknownAppToServer(this.json);
+
+  final Map<String, Object?> json;
+
+  @override
+  Map<String, Object?> toJson() => json;
+}
+
+/// The answer to hello.
+final class WelcomeMessage implements ServerToApp {
+  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.plan, required this.usage, required this.features, required this.minAppVersion, required this.resumed});
+
+  factory WelcomeMessage.fromJson(Map<String, Object?> json) => WelcomeMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        user: User.fromJson(json['user'] as Map<String, Object?>),
+        plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
+        usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
+        features: {for (final e in (json['features'] as Map<String, Object?>).entries) e.key: e.value as bool},
+        minAppVersion: json['min_app_version'] as String,
+        resumed: json['resumed'] as bool,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final User user;
+  final Plan plan;
+  final Usage usage;
+  /// Switches for features, set on the server.
+  final Map<String, bool> features;
+  /// Older apps have to update.
+  final String minAppVersion;
+  /// True if the messages missed since last_message_id follow.
+  final bool resumed;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'welcome',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'user': user.toJson(),
+        'plan': plan.toJson(),
+        'usage': usage.toJson(),
+        'features': features,
+        'min_app_version': minAppVersion,
+        'resumed': resumed,
+      };
+}
+
+/// The voice is connected.
+final class SessionReadyMessage implements ServerToApp {
+  const SessionReadyMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.backupVoice});
+
+  factory SessionReadyMessage.fromJson(Map<String, Object?> json) => SessionReadyMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+        backupVoice: json['backup_voice'] as bool,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+  /// True while the replacement speaks.
+  final bool backupVoice;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'session.ready',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+        'backup_voice': backupVoice,
+      };
+}
+
+/// Who says it.
+enum CaptionWho {
+  user('user'),
+  assistant('assistant'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const CaptionWho(this.wire);
+
+  final String wire;
+
+  static CaptionWho fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// What is being said, as text.
+final class CaptionMessage implements ServerToApp {
+  const CaptionMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.who, required this.text, required this.final_});
+
+  factory CaptionMessage.fromJson(Map<String, Object?> json) => CaptionMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+        who: CaptionWho.fromWire(json['who'] as String),
+        text: json['text'] as String,
+        final_: json['final'] as bool,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+  /// Who says it.
+  final CaptionWho who;
+  /// The words so far.
+  final String text;
+  /// True when nothing more comes.
+  final bool final_;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'caption',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+        'who': who.wire,
+        'text': text,
+        'final': final_,
+      };
+}
+
+/// What the orb shows.
+final class StateMessage implements ServerToApp {
+  const StateMessage({required this.id, required this.v, required this.ts, this.sessionId, required this.state});
+
+  factory StateMessage.fromJson(Map<String, Object?> json) => StateMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] == null ? null : json['session_id'] as String,
+        state: OrbState.fromWire(json['state'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String? sessionId;
+  final OrbState state;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'state',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        if (sessionId != null) 'session_id': sessionId,
+        'state': state.wire,
+      };
+}
+
+/// Do this action. To the PC.
+final class ActionRequestMessage implements ServerToApp {
+  const ActionRequestMessage({required this.id, required this.v, required this.ts, required this.action, required this.parameters, required this.source, this.taskId, required this.untrustedContent});
+
+  factory ActionRequestMessage.fromJson(Map<String, Object?> json) => ActionRequestMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        action: json['action'] as String,
+        parameters: json['parameters'] as Map<String, Object?>,
+        source: Source.fromWire(json['source'] as String),
+        taskId: json['task_id'] == null ? null : json['task_id'] as String,
+        untrustedContent: json['untrusted_content'] as bool,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String action;
+  /// As described in shared/actions/. The PC checks them itself.
+  final Map<String, Object?> parameters;
+  final Source source;
+  final String? taskId;
+  /// Whether text from a web page is in play (10.4).
+  final bool untrustedContent;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'action.request',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'action': action,
+        'parameters': parameters,
+        'source': source.wire,
+        if (taskId != null) 'task_id': taskId,
+        'untrusted_content': untrustedContent,
+      };
+}
+
+/// Show this question. To the phone.
+final class ApprovalRequestMessage implements ServerToApp {
+  const ApprovalRequestMessage({required this.id, required this.v, required this.ts, required this.approval});
+
+  factory ApprovalRequestMessage.fromJson(Map<String, Object?> json) => ApprovalRequestMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        approval: ApprovalQuestion.fromJson(json['approval'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final ApprovalQuestion approval;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'approval.request',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'approval': approval.toJson(),
+      };
+}
+
+/// How the task is.
+enum TaskUpdateState {
+  running('running'),
+  paused('paused'),
+  needsApproval('needs_approval'),
+  waitingForAnswer('waiting_for_answer'),
+  done('done'),
+  stopped('stopped'),
+  failed('failed'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const TaskUpdateState(this.wire);
+
+  final String wire;
+
+  static TaskUpdateState fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How far a task is.
+final class TaskUpdateMessage implements ServerToApp {
+  const TaskUpdateMessage({required this.id, required this.v, required this.ts, required this.taskId, required this.title, required this.steps, this.currentStep, required this.state});
+
+  factory TaskUpdateMessage.fromJson(Map<String, Object?> json) => TaskUpdateMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        taskId: json['task_id'] as String,
+        title: json['title'] as String,
+        steps: [for (final e in json['steps'] as List<Object?>) TaskStep.fromJson(e as Map<String, Object?>)],
+        currentStep: json['current_step'] == null ? null : (json['current_step'] as num).toInt(),
+        state: TaskUpdateState.fromWire(json['state'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String taskId;
+  /// Title of the task.
+  final String title;
+  /// All steps.
+  final List<TaskStep> steps;
+  /// Counted from 1.
+  final int? currentStep;
+  /// How the task is.
+  final TaskUpdateState state;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'task.update',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'task_id': taskId,
+        'title': title,
+        'steps': [for (final e in steps) e.toJson()],
+        if (currentStep != null) 'current_step': currentStep,
+        'state': state.wire,
+      };
+}
+
+/// An answer to read.
+final class AnswerPanelMessage implements ServerToApp {
+  const AnswerPanelMessage({required this.id, required this.v, required this.ts, this.sessionId, required this.text, required this.sources, required this.suggestions});
+
+  factory AnswerPanelMessage.fromJson(Map<String, Object?> json) => AnswerPanelMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] == null ? null : json['session_id'] as String,
+        text: json['text'] as String,
+        sources: [for (final e in json['sources'] as List<Object?>) WebSource.fromJson(e as Map<String, Object?>)],
+        suggestions: [for (final e in json['suggestions'] as List<Object?>) Suggestion.fromJson(e as Map<String, Object?>)],
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String? sessionId;
+  /// The answer.
+  final String text;
+  /// Where it comes from.
+  final List<WebSource> sources;
+  /// Up to two buttons.
+  final List<Suggestion> suggestions;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'answer.panel',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        if (sessionId != null) 'session_id': sessionId,
+        'text': text,
+        'sources': [for (final e in sources) e.toJson()],
+        'suggestions': [for (final e in suggestions) e.toJson()],
+      };
+}
+
+/// What is left of the allowance.
+final class UsageMessage implements ServerToApp {
+  const UsageMessage({required this.id, required this.v, required this.ts, required this.usage});
+
+  factory UsageMessage.fromJson(Map<String, Object?> json) => UsageMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final Usage usage;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'usage',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'usage': usage.toJson(),
+      };
+}
+
+/// What it is about.
+enum NoticeKind {
+  backupVoice('backup_voice'),
+  minutesUsedUp('minutes_used_up'),
+  planEnded('plan_ended'),
+  movedToPhone('moved_to_phone'),
+  signedInElsewhere('signed_in_elsewhere'),
+  updateRequired('update_required'),
+  fairUseLimit('fair_use_limit'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const NoticeKind(this.wire);
+
+  final String wire;
+
+  static NoticeKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// Something the user should know.
+final class NoticeMessage implements ServerToApp {
+  const NoticeMessage({required this.id, required this.v, required this.ts, required this.kind, required this.text});
+
+  factory NoticeMessage.fromJson(Map<String, Object?> json) => NoticeMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        kind: NoticeKind.fromWire(json['kind'] as String),
+        text: json['text'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  /// What it is about.
+  final NoticeKind kind;
+  /// One or two plain sentences.
+  final String text;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'notice',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'kind': kind.wire,
+        'text': text,
+      };
+}
+
+/// Which of the two.
+enum ReminderFireKind {
+  reminder('reminder'),
+  timer('timer'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ReminderFireKind(this.wire);
+
+  final String wire;
+
+  static ReminderFireKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A reminder or a timer is due.
+final class ReminderFireMessage implements ServerToApp {
+  const ReminderFireMessage({required this.id, required this.v, required this.ts, required this.reminderId, required this.kind, required this.text, required this.dueAt});
+
+  factory ReminderFireMessage.fromJson(Map<String, Object?> json) => ReminderFireMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        reminderId: json['reminder_id'] as String,
+        kind: ReminderFireKind.fromWire(json['kind'] as String),
+        text: json['text'] as String,
+        dueAt: json['due_at'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String reminderId;
+  /// Which of the two.
+  final ReminderFireKind kind;
+  /// What to say.
+  final String text;
+  final String dueAt;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'reminder.fire',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'reminder_id': reminderId,
+        'kind': kind.wire,
+        'text': text,
+        'due_at': dueAt,
+      };
+}
+
+/// Something is ready to be fetched. To the phone.
+final class TransferReadyMessage implements ServerToApp {
+  const TransferReadyMessage({required this.id, required this.v, required this.ts, required this.transfer});
+
+  factory TransferReadyMessage.fromJson(Map<String, Object?> json) => TransferReadyMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        transfer: Transfer.fromJson(json['transfer'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final Transfer transfer;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'transfer.ready',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'transfer': transfer.toJson(),
+      };
+}
+
+/// Something went wrong.
+final class ErrorMessage implements ServerToApp {
+  const ErrorMessage({required this.id, required this.v, required this.ts, required this.code, required this.message, this.about});
+
+  factory ErrorMessage.fromJson(Map<String, Object?> json) => ErrorMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        code: json['code'] as String,
+        message: json['message'] as String,
+        about: json['about'] == null ? null : json['about'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  /// For programs.
+  final String code;
+  /// For people: what went wrong, and what to do.
+  final String message;
+  final String? about;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'error',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'code': code,
+        'message': message,
+        if (about != null) 'about': about,
+      };
+}
+
+/// The answer to ping.
+final class PongMessage implements ServerToApp {
+  const PongMessage({required this.id, required this.v, required this.ts, required this.about});
+
+  factory PongMessage.fromJson(Map<String, Object?> json) => PongMessage(
+        id: json['id'] as String,
+        v: (json['v'] as num).toInt(),
+        ts: json['ts'] as String,
+        about: json['about'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String about;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'pong',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'about': about,
+      };
+}
+
+/// What the server sends to the apps
+sealed class ServerToApp {
+  static ServerToApp fromJson(Map<String, Object?> json) => switch (json['type']) {
+        'welcome' => WelcomeMessage.fromJson(json),
+        'session.ready' => SessionReadyMessage.fromJson(json),
+        'caption' => CaptionMessage.fromJson(json),
+        'state' => StateMessage.fromJson(json),
+        'action.request' => ActionRequestMessage.fromJson(json),
+        'approval.request' => ApprovalRequestMessage.fromJson(json),
+        'approval.resolved' => ApprovalResolvedMessage.fromJson(json),
+        'approval.answer' => ApprovalAnswerMessage.fromJson(json),
+        'task.update' => TaskUpdateMessage.fromJson(json),
+        'answer.panel' => AnswerPanelMessage.fromJson(json),
+        'usage' => UsageMessage.fromJson(json),
+        'notice' => NoticeMessage.fromJson(json),
+        'reminder.fire' => ReminderFireMessage.fromJson(json),
+        'pc.status' => PcStatusMessage.fromJson(json),
+        'transfer.ready' => TransferReadyMessage.fromJson(json),
+        'error' => ErrorMessage.fromJson(json),
+        'pong' => PongMessage.fromJson(json),
+        _ => UnknownServerToApp(json),
+      };
+
+  Map<String, Object?> toJson();
+}
+
+/// A kind of message that this version does not know yet.
+final class UnknownServerToApp implements ServerToApp {
+  const UnknownServerToApp(this.json);
+
+  final Map<String, Object?> json;
+
+  @override
+  Map<String, Object?> toJson() => json;
+}
+
+/// Version of the action list, which the app names in its first message.
+const int catalogueVersion = 1;
+
+/// The ids of all actions. The phone never carries one out itself, so it needs no more than this.
+const List<String> actionIds = [
+  'app.open',
+  'app.close',
+  'app.switch',
+  'app.minimise',
+  'system.volume',
+  'system.media',
+  'system.brightness',
+  'system.bluetooth',
+  'system.lock',
+  'system.sleep',
+  'system.power',
+  'system.screenshot',
+  'files.find',
+  'files.open',
+  'files.new_folder',
+  'files.move_rename',
+  'files.delete',
+  'files.read',
+  'create.spreadsheet',
+  'create.document',
+  'create.note',
+  'create.email_draft',
+  'web.open',
+  'web.search_play',
+  'web.live_answer',
+  'web.research_report',
+  'screen.explain',
+  'clipboard',
+  'type_text',
+  'reminders',
+  'memory',
+  'routines',
+  'pc.status',
+  'pc.slow',
+  'phone.send_screenshot',
+  'phone.send_file',
+  'start_task',
+  'task.control',
+  'undo_last',
+  'beckon.control',
+];
+
+/// Version of the protocol. It goes up when an older app would misunderstand a message.
+const int protocolVersion = 1;

@@ -1,0 +1,665 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "common.json",
+  "title": "Parts that several messages share",
+  "definitions": {
+    "message_id": {
+      "type": "string",
+      "description": "Every message has one of its own.",
+      "minLength": 8,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "version": {
+      "type": "integer",
+      "description": "Version of this protocol.",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "time": {
+      "type": "string",
+      "description": "Date and time in UTC, such as 2026-12-26T09:30:00.000Z.",
+      "format": "date-time",
+      "maxLength": 40
+    },
+    "id": {
+      "type": "string",
+      "description": "Id of a user, device, conversation, task or other thing.",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "platform": {
+      "type": "string",
+      "description": "What the app runs on.",
+      "enum": [
+        "windows",
+        "android",
+        "ios"
+      ]
+    },
+    "codec": {
+      "type": "string",
+      "description": "How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.",
+      "enum": [
+        "pcm16",
+        "opus"
+      ]
+    },
+    "character": {
+      "type": "string",
+      "description": "Who the assistant is.",
+      "enum": [
+        "sterling",
+        "vesper"
+      ]
+    },
+    "orb_state": {
+      "type": "string",
+      "description": "What the orb shows.",
+      "enum": [
+        "idle",
+        "listening",
+        "working",
+        "speaking"
+      ]
+    },
+    "tier": {
+      "type": "string",
+      "description": "How careful an action has to be (10.4).",
+      "enum": [
+        "everyday",
+        "risky",
+        "dangerous"
+      ]
+    },
+    "result_code": {
+      "type": "string",
+      "description": "How an action ended (10.1).",
+      "enum": [
+        "done",
+        "not_found",
+        "needs_choice",
+        "waiting_for_user",
+        "cancelled",
+        "denied",
+        "needs_admin",
+        "not_supported",
+        "out_of_scope",
+        "offline",
+        "timeout",
+        "failed"
+      ]
+    },
+    "action_name": {
+      "type": "string",
+      "description": "Id of an action in shared/actions/, such as app.open.",
+      "maxLength": 64,
+      "pattern": "^[a-z_]+([.][a-z_]+)?$"
+    },
+    "source": {
+      "type": "string",
+      "description": "Where a request came from.",
+      "enum": [
+        "voice",
+        "typed",
+        "phone",
+        "routine",
+        "task"
+      ]
+    },
+    "action_result": {
+      "type": "object",
+      "description": "What an action did (10.1). ok is true only for the code done.",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "True only if it is done."
+        },
+        "code": {
+          "$ref": "#/definitions/result_code"
+        },
+        "summary": {
+          "type": "string",
+          "description": "One plain sentence for the model.",
+          "maxLength": 2000
+        },
+        "data": {
+          "type": "object",
+          "description": "What the action found, such as the options to choose from.",
+          "additionalProperties": true
+        },
+        "undo_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Set if the action can be undone.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "ok",
+        "code",
+        "summary",
+        "data",
+        "undo_id"
+      ],
+      "additionalProperties": false
+    },
+    "approval_question": {
+      "type": "object",
+      "description": "What the user is asked to approve (10.4).",
+      "properties": {
+        "approval_id": {
+          "$ref": "#/definitions/id"
+        },
+        "request_id": {
+          "$ref": "#/definitions/message_id"
+        },
+        "action": {
+          "$ref": "#/definitions/action_name"
+        },
+        "tier": {
+          "$ref": "#/definitions/tier"
+        },
+        "question": {
+          "type": "string",
+          "description": "One line in plain words, such as \"Move 6 invoices from Downloads into Documents\\Invoices?\"",
+          "maxLength": 500
+        },
+        "details": {
+          "type": "array",
+          "description": "The full list behind the question.",
+          "items": {
+            "type": "string",
+            "description": "One item, such as a file.",
+            "maxLength": 500
+          },
+          "maxItems": 500
+        },
+        "may_always_allow": {
+          "type": "boolean",
+          "description": "Whether \"Always allow\" may be offered."
+        },
+        "always_allow_covers": {
+          "type": "string",
+          "description": "What \"Always allow\" would cover, in one line.",
+          "maxLength": 300
+        },
+        "expires_at": {
+          "$ref": "#/definitions/time"
+        }
+      },
+      "required": [
+        "approval_id",
+        "request_id",
+        "action",
+        "tier",
+        "question",
+        "details",
+        "may_always_allow",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "approval_outcome": {
+      "type": "string",
+      "description": "How a question about an approval ended.",
+      "enum": [
+        "once",
+        "always",
+        "cancelled",
+        "timed_out"
+      ]
+    },
+    "approval_answer": {
+      "type": "object",
+      "description": "The answer that the user gave on the phone. The proof shows the PC that it really came from the paired phone.",
+      "properties": {
+        "approval_id": {
+          "$ref": "#/definitions/id"
+        },
+        "answer": {
+          "type": "string",
+          "description": "What the user chose.",
+          "enum": [
+            "once",
+            "always",
+            "cancel"
+          ]
+        },
+        "proof": {
+          "type": "string",
+          "description": "Made with the secret of the pairing, which the server does not know.",
+          "minLength": 16,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "approval_id",
+        "answer",
+        "proof"
+      ],
+      "additionalProperties": false
+    },
+    "battery": {
+      "type": "object",
+      "description": "Only on PCs with a battery.",
+      "properties": {
+        "percent": {
+          "type": "integer",
+          "description": "How full it is.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "charging": {
+          "type": "boolean",
+          "description": "Whether it is being charged."
+        }
+      },
+      "required": [
+        "percent",
+        "charging"
+      ],
+      "additionalProperties": false
+    },
+    "pc_status": {
+      "type": "object",
+      "description": "How the PC is doing.",
+      "properties": {
+        "online": {
+          "type": "boolean",
+          "description": "Whether the PC is connected."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether Windows is locked."
+        },
+        "processor_percent": {
+          "type": "integer",
+          "description": "How busy the processor is.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "memory_percent": {
+          "type": "integer",
+          "description": "How full the memory is.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "disk_percent": {
+          "type": "integer",
+          "description": "How full the drive with Windows is.",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "battery": {
+          "$ref": "#/definitions/battery"
+        },
+        "foreground_app": {
+          "type": "string",
+          "description": "Name of the app in front. Sent only when a conversation starts on the PC, never to the phone.",
+          "maxLength": 200
+        },
+        "untrusted_content": {
+          "type": "boolean",
+          "description": "Whether text from a file, the screen or the clipboard is in play (10.4)."
+        }
+      },
+      "required": [
+        "online",
+        "locked",
+        "untrusted_content"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "description": "What the plan allows. The numbers are settings on the server.",
+      "properties": {
+        "voice_minutes_a_day": {
+          "type": "integer",
+          "description": "Voice minutes a day.",
+          "minimum": 0
+        },
+        "typed_messages_a_day": {
+          "type": "integer",
+          "description": "Typed messages a day.",
+          "minimum": 0
+        },
+        "live_answers_a_day": {
+          "type": "integer",
+          "description": "Answers from the web a day.",
+          "minimum": 0
+        },
+        "complex_tasks_a_day": {
+          "type": "integer",
+          "description": "Complex tasks a day.",
+          "minimum": 0
+        },
+        "hard_tasks_a_month": {
+          "type": "integer",
+          "description": "Hard tasks a month.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "voice_minutes_a_day",
+        "typed_messages_a_day",
+        "live_answers_a_day",
+        "complex_tasks_a_day",
+        "hard_tasks_a_month"
+      ],
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "description": "The plan of the account.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Which plan it is. none means that the trial or the plan has ended.",
+          "enum": [
+            "trial",
+            "standard",
+            "premium",
+            "none"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "The name to show, such as \"Trial\".",
+          "maxLength": 60
+        },
+        "ends_at": {
+          "$ref": "#/definitions/time"
+        },
+        "limits": {
+          "$ref": "#/definitions/limits"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "user": {
+      "type": "object",
+      "description": "Who is signed in.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "email": {
+          "type": "string",
+          "description": "The address of the account.",
+          "maxLength": 254
+        },
+        "name": {
+          "type": "string",
+          "description": "First name, if known.",
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "description": "How the assistant addresses the user, such as \"sir\". Empty means not at all.",
+          "maxLength": 40
+        },
+        "character": {
+          "$ref": "#/definitions/character"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "address",
+        "character"
+      ],
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "description": "What is left of the allowance.",
+      "properties": {
+        "voice_seconds_left_today": {
+          "type": "integer",
+          "description": "Seconds of voice left today.",
+          "minimum": 0
+        },
+        "top_up_seconds_left": {
+          "type": "integer",
+          "description": "Seconds left from top-ups.",
+          "minimum": 0
+        },
+        "typed_messages_left_today": {
+          "type": "integer",
+          "description": "Typed messages left today.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "voice_seconds_left_today",
+        "top_up_seconds_left",
+        "typed_messages_left_today"
+      ],
+      "additionalProperties": false
+    },
+    "task_step": {
+      "type": "object",
+      "description": "One step of a task.",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "description": "Counted from 1.",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "label": {
+          "type": "string",
+          "description": "What the step does.",
+          "maxLength": 200
+        },
+        "state": {
+          "type": "string",
+          "description": "How far the step is.",
+          "enum": [
+            "waiting",
+            "running",
+            "needs_approval",
+            "done",
+            "skipped",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "label",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "web_source": {
+      "type": "object",
+      "description": "Where an answer comes from.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Name of the page.",
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "description": "Its address.",
+          "maxLength": 2000,
+          "format": "uri"
+        }
+      },
+      "required": [
+        "title",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "suggestion": {
+      "type": "object",
+      "description": "A button under an answer. It may only offer what the launch actions can do.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Text of the button.",
+          "maxLength": 60
+        },
+        "say": {
+          "type": "string",
+          "description": "What the app sends as if the user had typed it.",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "label",
+        "say"
+      ],
+      "additionalProperties": false
+    },
+    "transfer": {
+      "type": "object",
+      "description": "A screenshot or a file on its way from the PC to the phone, encrypted with the secret of the pairing.",
+      "properties": {
+        "transfer_id": {
+          "$ref": "#/definitions/id"
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it is.",
+          "enum": [
+            "screenshot",
+            "file"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "description": "Size of the encrypted data.",
+          "minimum": 1
+        },
+        "expires_at": {
+          "$ref": "#/definitions/time"
+        }
+      },
+      "required": [
+        "transfer_id",
+        "kind",
+        "size_bytes",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "pc_status_message": {
+      "type": "object",
+      "title": "pc.status",
+      "description": "How the PC is doing. The PC sends it every now and then, and the server passes it on to the phone.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/message_id"
+        },
+        "type": {
+          "const": "pc.status"
+        },
+        "v": {
+          "$ref": "#/definitions/version"
+        },
+        "ts": {
+          "$ref": "#/definitions/time"
+        },
+        "status": {
+          "$ref": "#/definitions/pc_status"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "approval_resolved_message": {
+      "type": "object",
+      "title": "approval.resolved",
+      "description": "A question about an approval is settled. The PC says so, and the card on the phone closes.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/message_id"
+        },
+        "type": {
+          "const": "approval.resolved"
+        },
+        "v": {
+          "$ref": "#/definitions/version"
+        },
+        "ts": {
+          "$ref": "#/definitions/time"
+        },
+        "approval_id": {
+          "$ref": "#/definitions/id"
+        },
+        "outcome": {
+          "$ref": "#/definitions/approval_outcome"
+        },
+        "answered_on": {
+          "type": "string",
+          "description": "Which device answered.",
+          "enum": [
+            "pc",
+            "phone",
+            "nobody"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "approval_id",
+        "outcome",
+        "answered_on"
+      ],
+      "additionalProperties": false
+    },
+    "approval_answer_message": {
+      "type": "object",
+      "title": "approval.answer",
+      "description": "The answer that the user gave on the phone. The server passes it on to the PC, which checks the proof.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/message_id"
+        },
+        "type": {
+          "const": "approval.answer"
+        },
+        "v": {
+          "$ref": "#/definitions/version"
+        },
+        "ts": {
+          "$ref": "#/definitions/time"
+        },
+        "answer": {
+          "$ref": "#/definitions/approval_answer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "answer"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

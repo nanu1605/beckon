@@ -1,0 +1,10 @@
+{
+  "id": "msg-0029-sample",
+  "type": "reminder.fire",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "reminder_id": "rem-0001",
+  "kind": "reminder",
+  "text": "Call the bank.",
+  "due_at": "2026-12-26T10:30:00.000Z"
+}

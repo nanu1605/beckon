@@ -20,6 +20,7 @@ target/
 build/
 coverage/
 *.tsbuildinfo
+.dart_tool/
 
 # Editors and systems
 .DS_Store

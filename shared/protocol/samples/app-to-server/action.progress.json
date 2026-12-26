@@ -1,0 +1,9 @@
+{
+  "id": "msg-0008-sample",
+  "type": "action.progress",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "request_id": "msg-0100-sample",
+  "done": 3,
+  "total": 14
+}

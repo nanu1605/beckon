@@ -1,0 +1,658 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "server-to-app.json",
+  "title": "What the server sends to the apps",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/welcome_message"
+    },
+    {
+      "$ref": "#/definitions/session_ready_message"
+    },
+    {
+      "$ref": "#/definitions/caption_message"
+    },
+    {
+      "$ref": "#/definitions/state_message"
+    },
+    {
+      "$ref": "#/definitions/action_request_message"
+    },
+    {
+      "$ref": "#/definitions/approval_request_message"
+    },
+    {
+      "$ref": "common.json#/definitions/approval_resolved_message"
+    },
+    {
+      "$ref": "common.json#/definitions/approval_answer_message"
+    },
+    {
+      "$ref": "#/definitions/task_update_message"
+    },
+    {
+      "$ref": "#/definitions/answer_panel_message"
+    },
+    {
+      "$ref": "#/definitions/usage_message"
+    },
+    {
+      "$ref": "#/definitions/notice_message"
+    },
+    {
+      "$ref": "#/definitions/reminder_fire_message"
+    },
+    {
+      "$ref": "common.json#/definitions/pc_status_message"
+    },
+    {
+      "$ref": "#/definitions/transfer_ready_message"
+    },
+    {
+      "$ref": "#/definitions/error_message"
+    },
+    {
+      "$ref": "#/definitions/pong_message"
+    }
+  ],
+  "definitions": {
+    "welcome_message": {
+      "type": "object",
+      "title": "welcome",
+      "description": "The answer to hello.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "welcome"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "user": {
+          "$ref": "common.json#/definitions/user"
+        },
+        "plan": {
+          "$ref": "common.json#/definitions/plan"
+        },
+        "usage": {
+          "$ref": "common.json#/definitions/usage"
+        },
+        "features": {
+          "type": "object",
+          "description": "Switches for features, set on the server.",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "min_app_version": {
+          "type": "string",
+          "description": "Older apps have to update.",
+          "maxLength": 32
+        },
+        "resumed": {
+          "type": "boolean",
+          "description": "True if the messages missed since last_message_id follow."
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "user",
+        "plan",
+        "usage",
+        "features",
+        "min_app_version",
+        "resumed"
+      ],
+      "additionalProperties": false
+    },
+    "session_ready_message": {
+      "type": "object",
+      "title": "session.ready",
+      "description": "The voice is connected.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "session.ready"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "backup_voice": {
+          "type": "boolean",
+          "description": "True while the replacement speaks."
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id",
+        "backup_voice"
+      ],
+      "additionalProperties": false
+    },
+    "caption_message": {
+      "type": "object",
+      "title": "caption",
+      "description": "What is being said, as text.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "caption"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "who": {
+          "type": "string",
+          "description": "Who says it.",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "The words so far.",
+          "maxLength": 8000
+        },
+        "final": {
+          "type": "boolean",
+          "description": "True when nothing more comes."
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id",
+        "who",
+        "text",
+        "final"
+      ],
+      "additionalProperties": false
+    },
+    "state_message": {
+      "type": "object",
+      "title": "state",
+      "description": "What the orb shows.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "state"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "state": {
+          "$ref": "common.json#/definitions/orb_state"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "action_request_message": {
+      "type": "object",
+      "title": "action.request",
+      "description": "Do this action. To the PC.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "action.request"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "action": {
+          "$ref": "common.json#/definitions/action_name"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "As described in shared/actions/. The PC checks them itself.",
+          "additionalProperties": true
+        },
+        "source": {
+          "$ref": "common.json#/definitions/source"
+        },
+        "task_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "untrusted_content": {
+          "type": "boolean",
+          "description": "Whether text from a web page is in play (10.4)."
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "action",
+        "parameters",
+        "source",
+        "untrusted_content"
+      ],
+      "additionalProperties": false
+    },
+    "approval_request_message": {
+      "type": "object",
+      "title": "approval.request",
+      "description": "Show this question. To the phone.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "approval.request"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "approval": {
+          "$ref": "common.json#/definitions/approval_question"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "approval"
+      ],
+      "additionalProperties": false
+    },
+    "task_update_message": {
+      "type": "object",
+      "title": "task.update",
+      "description": "How far a task is.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "task.update"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "task_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the task.",
+          "maxLength": 200
+        },
+        "steps": {
+          "type": "array",
+          "description": "All steps.",
+          "items": {
+            "$ref": "common.json#/definitions/task_step"
+          },
+          "maxItems": 100
+        },
+        "current_step": {
+          "type": "integer",
+          "description": "Counted from 1.",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "state": {
+          "type": "string",
+          "description": "How the task is.",
+          "enum": [
+            "running",
+            "paused",
+            "needs_approval",
+            "waiting_for_answer",
+            "done",
+            "stopped",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "task_id",
+        "title",
+        "steps",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "answer_panel_message": {
+      "type": "object",
+      "title": "answer.panel",
+      "description": "An answer to read.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "answer.panel"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "text": {
+          "type": "string",
+          "description": "The answer.",
+          "maxLength": 20000
+        },
+        "sources": {
+          "type": "array",
+          "description": "Where it comes from.",
+          "items": {
+            "$ref": "common.json#/definitions/web_source"
+          },
+          "maxItems": 10
+        },
+        "suggestions": {
+          "type": "array",
+          "description": "Up to two buttons.",
+          "items": {
+            "$ref": "common.json#/definitions/suggestion"
+          },
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "text",
+        "sources",
+        "suggestions"
+      ],
+      "additionalProperties": false
+    },
+    "usage_message": {
+      "type": "object",
+      "title": "usage",
+      "description": "What is left of the allowance.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "usage"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "usage": {
+          "$ref": "common.json#/definitions/usage"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "usage"
+      ],
+      "additionalProperties": false
+    },
+    "notice_message": {
+      "type": "object",
+      "title": "notice",
+      "description": "Something the user should know.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "notice"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it is about.",
+          "enum": [
+            "backup_voice",
+            "minutes_used_up",
+            "plan_ended",
+            "moved_to_phone",
+            "signed_in_elsewhere",
+            "update_required",
+            "fair_use_limit"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "One or two plain sentences.",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "kind",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "reminder_fire_message": {
+      "type": "object",
+      "title": "reminder.fire",
+      "description": "A reminder or a timer is due.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "reminder.fire"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Which of the two.",
+          "enum": [
+            "reminder",
+            "timer"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "What to say.",
+          "maxLength": 500
+        },
+        "due_at": {
+          "$ref": "common.json#/definitions/time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "reminder_id",
+        "kind",
+        "text",
+        "due_at"
+      ],
+      "additionalProperties": false
+    },
+    "transfer_ready_message": {
+      "type": "object",
+      "title": "transfer.ready",
+      "description": "Something is ready to be fetched. To the phone.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "transfer.ready"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "transfer": {
+          "$ref": "common.json#/definitions/transfer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "transfer"
+      ],
+      "additionalProperties": false
+    },
+    "error_message": {
+      "type": "object",
+      "title": "error",
+      "description": "Something went wrong.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "error"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "code": {
+          "type": "string",
+          "description": "For programs.",
+          "maxLength": 64,
+          "pattern": "^[a-z_]+$"
+        },
+        "message": {
+          "type": "string",
+          "description": "For people: what went wrong, and what to do.",
+          "maxLength": 500
+        },
+        "about": {
+          "$ref": "common.json#/definitions/message_id"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "pong_message": {
+      "type": "object",
+      "title": "pong",
+      "description": "The answer to ping.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "pong"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "about": {
+          "$ref": "common.json#/definitions/message_id"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "about"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

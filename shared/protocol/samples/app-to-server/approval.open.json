@@ -1,0 +1,20 @@
+{
+  "id": "msg-0009-sample",
+  "type": "approval.open",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "approval": {
+    "approval_id": "appr-0001",
+    "request_id": "msg-0100-sample",
+    "action": "files.move_rename",
+    "tier": "risky",
+    "question": "Move 2 invoices from Downloads into Documents\\Invoices?",
+    "details": [
+      "invoice-1.pdf",
+      "invoice-2.pdf"
+    ],
+    "may_always_allow": true,
+    "always_allow_covers": "Moving and renaming files. You can change this in Settings.",
+    "expires_at": "2026-12-26T09:32:00.000Z"
+  }
+}

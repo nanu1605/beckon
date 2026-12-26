@@ -1,0 +1,22 @@
+{
+  "id": "msg-0025-sample",
+  "type": "task.update",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "task_id": "task-0001",
+  "title": "File the invoices",
+  "steps": [
+    {
+      "number": 1,
+      "label": "Finding the invoices",
+      "state": "done"
+    },
+    {
+      "number": 2,
+      "label": "Moving them",
+      "state": "needs_approval"
+    }
+  ],
+  "current_step": 2,
+  "state": "needs_approval"
+}

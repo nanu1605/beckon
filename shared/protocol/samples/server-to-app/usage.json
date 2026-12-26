@@ -1,0 +1,11 @@
+{
+  "id": "msg-0027-sample",
+  "type": "usage",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "usage": {
+    "voice_seconds_left_today": 540,
+    "top_up_seconds_left": 0,
+    "typed_messages_left_today": 14
+  }
+}

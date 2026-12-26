@@ -1,0 +1,10 @@
+{
+  "id": "msg-0019-sample",
+  "type": "caption",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "session_id": "conv-0001",
+  "who": "assistant",
+  "text": "Reminder set for five.",
+  "final": true
+}

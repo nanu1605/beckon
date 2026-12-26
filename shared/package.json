@@ -1,0 +1,20 @@
+{
+  "name": "beckon-shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The messages between the apps and the server, the action list, and the types made from them",
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "generate": "node tools/generate.ts",
+    "check": "node tools/generate.ts --check",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "7.1.2"
+  }
+}

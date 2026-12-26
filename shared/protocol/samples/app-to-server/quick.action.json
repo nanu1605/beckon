@@ -1,0 +1,8 @@
+{
+  "id": "msg-0013-sample",
+  "type": "quick.action",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "control": "get_file",
+  "path": "C:\\Users\\sample\\Documents\\notes.txt"
+}

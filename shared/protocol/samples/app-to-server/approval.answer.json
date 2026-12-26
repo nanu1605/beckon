@@ -1,0 +1,11 @@
+{
+  "id": "msg-0011-sample",
+  "type": "approval.answer",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "answer": {
+    "approval_id": "appr-0001",
+    "answer": "once",
+    "proof": "c2FtcGxlLXByb29mLW5vdC1yZWFs"
+  }
+}

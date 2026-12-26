@@ -1,0 +1,19 @@
+{
+  "id": "msg-0014-sample",
+  "type": "pc.status",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "status": {
+    "online": true,
+    "locked": false,
+    "processor_percent": 12,
+    "memory_percent": 48,
+    "disk_percent": 91,
+    "battery": {
+      "percent": 76,
+      "charging": false
+    },
+    "foreground_app": "Excel",
+    "untrusted_content": false
+  }
+}

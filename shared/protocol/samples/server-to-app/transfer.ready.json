@@ -1,0 +1,12 @@
+{
+  "id": "msg-0031-sample",
+  "type": "transfer.ready",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "transfer": {
+    "transfer_id": "tran-0001",
+    "kind": "screenshot",
+    "size_bytes": 482133,
+    "expires_at": "2026-12-27T09:30:00.000Z"
+  }
+}

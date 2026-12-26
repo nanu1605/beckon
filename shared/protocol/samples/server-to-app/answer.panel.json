@@ -1,0 +1,20 @@
+{
+  "id": "msg-0026-sample",
+  "type": "answer.panel",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "session_id": "conv-0001",
+  "text": "It is 24 degrees and clear.",
+  "sources": [
+    {
+      "title": "Sample weather",
+      "url": "https://example.com/weather"
+    }
+  ],
+  "suggestions": [
+    {
+      "label": "Remind me to take a jacket",
+      "say": "Remind me to take a jacket"
+    }
+  ]
+}

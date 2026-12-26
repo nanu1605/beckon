@@ -1,0 +1,14 @@
+{
+  "id": "msg-0001-sample",
+  "type": "hello",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "device_id": "dev-0001",
+  "app_version": "0.1.0",
+  "platform": "windows",
+  "codecs": [
+    "pcm16"
+  ],
+  "catalogue_version": 1,
+  "last_message_id": "msg-0042-sample"
+}

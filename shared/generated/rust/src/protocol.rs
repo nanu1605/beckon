@@ -1,0 +1,1334 @@
+// Generated from shared/protocol by "npm run generate" in shared/. Do not edit.
+
+use serde::{Deserialize, Serialize};
+
+/// Every message has one of its own.
+pub type MessageId = String;
+
+/// Version of this protocol.
+pub type Version = i64;
+
+/// Date and time in UTC, such as 2026-12-26T09:30:00.000Z.
+pub type Time = String;
+
+/// Id of a user, device, conversation, task or other thing.
+pub type Id = String;
+
+/// What the app runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Platform {
+    #[serde(rename = "windows")]
+    Windows,
+    #[serde(rename = "android")]
+    Android,
+    #[serde(rename = "ios")]
+    Ios,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Codec {
+    #[serde(rename = "pcm16")]
+    Pcm16,
+    #[serde(rename = "opus")]
+    Opus,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Who the assistant is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Character {
+    #[serde(rename = "sterling")]
+    Sterling,
+    #[serde(rename = "vesper")]
+    Vesper,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the orb shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OrbState {
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "listening")]
+    Listening,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "speaking")]
+    Speaking,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How careful an action has to be (10.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tier {
+    #[serde(rename = "everyday")]
+    Everyday,
+    #[serde(rename = "risky")]
+    Risky,
+    #[serde(rename = "dangerous")]
+    Dangerous,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How an action ended (10.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ResultCode {
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "not_found")]
+    NotFound,
+    #[serde(rename = "needs_choice")]
+    NeedsChoice,
+    #[serde(rename = "waiting_for_user")]
+    WaitingForUser,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "denied")]
+    Denied,
+    #[serde(rename = "needs_admin")]
+    NeedsAdmin,
+    #[serde(rename = "not_supported")]
+    NotSupported,
+    #[serde(rename = "out_of_scope")]
+    OutOfScope,
+    #[serde(rename = "offline")]
+    Offline,
+    #[serde(rename = "timeout")]
+    Timeout,
+    #[serde(rename = "failed")]
+    Failed,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Id of an action in shared/actions/, such as app.open.
+pub type ActionName = String;
+
+/// Where a request came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Source {
+    #[serde(rename = "voice")]
+    Voice,
+    #[serde(rename = "typed")]
+    Typed,
+    #[serde(rename = "phone")]
+    Phone,
+    #[serde(rename = "routine")]
+    Routine,
+    #[serde(rename = "task")]
+    Task,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What an action did (10.1). ok is true only for the code done.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionResult {
+    /// True only if it is done.
+    pub ok: bool,
+    pub code: ResultCode,
+    /// One plain sentence for the model.
+    pub summary: String,
+    /// What the action found, such as the options to choose from.
+    pub data: serde_json::Map<String, serde_json::Value>,
+    /// Set if the action can be undone.
+    pub undo_id: Option<String>,
+}
+
+impl std::fmt::Debug for ActionResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActionResult")
+    }
+}
+
+/// What the user is asked to approve (10.4).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalQuestion {
+    pub approval_id: Id,
+    pub request_id: MessageId,
+    pub action: ActionName,
+    pub tier: Tier,
+    /// One line in plain words, such as "Move 6 invoices from Downloads into Documents\Invoices?"
+    pub question: String,
+    /// The full list behind the question.
+    pub details: Vec<String>,
+    /// Whether "Always allow" may be offered.
+    pub may_always_allow: bool,
+    /// What "Always allow" would cover, in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always_allow_covers: Option<String>,
+    pub expires_at: Time,
+}
+
+impl std::fmt::Debug for ApprovalQuestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalQuestion")
+    }
+}
+
+/// How a question about an approval ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ApprovalOutcome {
+    #[serde(rename = "once")]
+    Once,
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "timed_out")]
+    TimedOut,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the user chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ApprovalAnswerAnswer {
+    #[serde(rename = "once")]
+    Once,
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "cancel")]
+    Cancel,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The answer that the user gave on the phone. The proof shows the PC that it really came from the paired phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalAnswer {
+    pub approval_id: Id,
+    /// What the user chose.
+    pub answer: ApprovalAnswerAnswer,
+    /// Made with the secret of the pairing, which the server does not know.
+    pub proof: String,
+}
+
+impl std::fmt::Debug for ApprovalAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalAnswer")
+    }
+}
+
+/// Only on PCs with a battery.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Battery {
+    /// How full it is.
+    pub percent: i64,
+    /// Whether it is being charged.
+    pub charging: bool,
+}
+
+impl std::fmt::Debug for Battery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Battery")
+    }
+}
+
+/// How the PC is doing.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PcStatus {
+    /// Whether the PC is connected.
+    pub online: bool,
+    /// Whether Windows is locked.
+    pub locked: bool,
+    /// How busy the processor is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processor_percent: Option<i64>,
+    /// How full the memory is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_percent: Option<i64>,
+    /// How full the drive with Windows is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_percent: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Battery>,
+    /// Name of the app in front. Sent only when a conversation starts on the PC, never to the phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground_app: Option<String>,
+    /// Whether text from a file, the screen or the clipboard is in play (10.4).
+    pub untrusted_content: bool,
+}
+
+impl std::fmt::Debug for PcStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PcStatus")
+    }
+}
+
+/// What the plan allows. The numbers are settings on the server.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    /// Voice minutes a day.
+    pub voice_minutes_a_day: i64,
+    /// Typed messages a day.
+    pub typed_messages_a_day: i64,
+    /// Answers from the web a day.
+    pub live_answers_a_day: i64,
+    /// Complex tasks a day.
+    pub complex_tasks_a_day: i64,
+    /// Hard tasks a month.
+    pub hard_tasks_a_month: i64,
+}
+
+impl std::fmt::Debug for Limits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Limits")
+    }
+}
+
+/// Which plan it is. none means that the trial or the plan has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PlanId {
+    #[serde(rename = "trial")]
+    Trial,
+    #[serde(rename = "standard")]
+    Standard,
+    #[serde(rename = "premium")]
+    Premium,
+    #[serde(rename = "none")]
+    None,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The plan of the account.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    /// Which plan it is. none means that the trial or the plan has ended.
+    pub id: PlanId,
+    /// The name to show, such as "Trial".
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<Time>,
+    pub limits: Limits,
+}
+
+impl std::fmt::Debug for Plan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Plan")
+    }
+}
+
+/// Who is signed in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct User {
+    pub id: Id,
+    /// The address of the account.
+    pub email: String,
+    /// First name, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How the assistant addresses the user, such as "sir". Empty means not at all.
+    pub address: String,
+    pub character: Character,
+}
+
+impl std::fmt::Debug for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("User")
+    }
+}
+
+/// What is left of the allowance.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Seconds of voice left today.
+    pub voice_seconds_left_today: i64,
+    /// Seconds left from top-ups.
+    pub top_up_seconds_left: i64,
+    /// Typed messages left today.
+    pub typed_messages_left_today: i64,
+}
+
+impl std::fmt::Debug for Usage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Usage")
+    }
+}
+
+/// How far the step is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TaskStepState {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "skipped")]
+    Skipped,
+    #[serde(rename = "failed")]
+    Failed,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One step of a task.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskStep {
+    /// Counted from 1.
+    pub number: i64,
+    /// What the step does.
+    pub label: String,
+    /// How far the step is.
+    pub state: TaskStepState,
+}
+
+impl std::fmt::Debug for TaskStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TaskStep")
+    }
+}
+
+/// Where an answer comes from.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct WebSource {
+    /// Name of the page.
+    pub title: String,
+    /// Its address.
+    pub url: String,
+}
+
+impl std::fmt::Debug for WebSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebSource")
+    }
+}
+
+/// A button under an answer. It may only offer what the launch actions can do.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// Text of the button.
+    pub label: String,
+    /// What the app sends as if the user had typed it.
+    pub say: String,
+}
+
+impl std::fmt::Debug for Suggestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Suggestion")
+    }
+}
+
+/// What it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TransferKind {
+    #[serde(rename = "screenshot")]
+    Screenshot,
+    #[serde(rename = "file")]
+    File,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A screenshot or a file on its way from the PC to the phone, encrypted with the secret of the pairing.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Transfer {
+    pub transfer_id: Id,
+    /// What it is.
+    pub kind: TransferKind,
+    /// Size of the encrypted data.
+    pub size_bytes: i64,
+    pub expires_at: Time,
+}
+
+impl std::fmt::Debug for Transfer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Transfer")
+    }
+}
+
+/// How the PC is doing. The PC sends it every now and then, and the server passes it on to the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PcStatusMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub status: PcStatus,
+}
+
+impl std::fmt::Debug for PcStatusMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PcStatusMessage")
+    }
+}
+
+/// Which device answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ApprovalResolvedAnsweredOn {
+    #[serde(rename = "pc")]
+    Pc,
+    #[serde(rename = "phone")]
+    Phone,
+    #[serde(rename = "nobody")]
+    Nobody,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A question about an approval is settled. The PC says so, and the card on the phone closes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalResolvedMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub approval_id: Id,
+    pub outcome: ApprovalOutcome,
+    /// Which device answered.
+    pub answered_on: ApprovalResolvedAnsweredOn,
+}
+
+impl std::fmt::Debug for ApprovalResolvedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalResolvedMessage")
+    }
+}
+
+/// The answer that the user gave on the phone. The server passes it on to the PC, which checks the proof.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalAnswerMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub answer: ApprovalAnswer,
+}
+
+impl std::fmt::Debug for ApprovalAnswerMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalAnswerMessage")
+    }
+}
+
+/// The first message after connecting. From the PC and the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct HelloMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub device_id: Id,
+    /// Version of the app, such as 0.1.0.
+    pub app_version: String,
+    pub platform: Platform,
+    /// What the app can send and play.
+    pub codecs: Vec<Codec>,
+    /// Version of the action list that the app knows.
+    pub catalogue_version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_id: Option<MessageId>,
+}
+
+impl std::fmt::Debug for HelloMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HelloMessage")
+    }
+}
+
+/// What started it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionStartTrigger {
+    #[serde(rename = "hotkey")]
+    Hotkey,
+    #[serde(rename = "wake_word")]
+    WakeWord,
+    #[serde(rename = "orb")]
+    Orb,
+    #[serde(rename = "typed")]
+    Typed,
+    #[serde(rename = "phone")]
+    Phone,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A conversation begins.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionStartMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+    /// What started it.
+    pub trigger: SessionStartTrigger,
+    pub codec: Codec,
+    /// True while the key is held to talk.
+    pub push_to_talk: bool,
+}
+
+impl std::fmt::Debug for SessionStartMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionStartMessage")
+    }
+}
+
+/// The user has stopped speaking.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpeechEndMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+}
+
+impl std::fmt::Debug for SpeechEndMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SpeechEndMessage")
+    }
+}
+
+/// The user has typed something.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextInputMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<Id>,
+    /// What was typed.
+    pub text: String,
+}
+
+impl std::fmt::Debug for TextInputMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextInputMessage")
+    }
+}
+
+/// The user spoke over the assistant.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct InterruptMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+    /// How much of the answer was heard.
+    pub heard_ms: i64,
+}
+
+impl std::fmt::Debug for InterruptMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InterruptMessage")
+    }
+}
+
+/// The user has closed the conversation.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionEndMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+}
+
+impl std::fmt::Debug for SessionEndMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionEndMessage")
+    }
+}
+
+/// What an action did. From the PC.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionResultMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub request_id: MessageId,
+    pub result: ActionResult,
+}
+
+impl std::fmt::Debug for ActionResultMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActionResultMessage")
+    }
+}
+
+/// How far a long action is. From the PC.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionProgressMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub request_id: MessageId,
+    /// Done so far.
+    pub done: i64,
+    /// Of how many.
+    pub total: i64,
+}
+
+impl std::fmt::Debug for ActionProgressMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActionProgressMessage")
+    }
+}
+
+/// The PC needs an approval before it acts.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalOpenMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub approval: ApprovalQuestion,
+}
+
+impl std::fmt::Debug for ApprovalOpenMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalOpenMessage")
+    }
+}
+
+/// What to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TaskControlCommand {
+    #[serde(rename = "pause")]
+    Pause,
+    #[serde(rename = "resume")]
+    Resume,
+    #[serde(rename = "stop")]
+    Stop,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The user pauses, continues or stops a task.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskControlMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub task_id: Id,
+    /// What to do.
+    pub command: TaskControlCommand,
+}
+
+impl std::fmt::Debug for TaskControlMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TaskControlMessage")
+    }
+}
+
+/// Which one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QuickActionControl {
+    #[serde(rename = "lock")]
+    Lock,
+    #[serde(rename = "mute")]
+    Mute,
+    #[serde(rename = "unmute")]
+    Unmute,
+    #[serde(rename = "play_pause")]
+    PlayPause,
+    #[serde(rename = "screenshot")]
+    Screenshot,
+    #[serde(rename = "sleep")]
+    Sleep,
+    #[serde(rename = "get_file")]
+    GetFile,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One of the quick controls of the page "My PC" on the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuickActionMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    /// Which one.
+    pub control: QuickActionControl,
+    /// The file, for get_file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl std::fmt::Debug for QuickActionMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("QuickActionMessage")
+    }
+}
+
+/// The PC has uploaded something for the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransferOfferMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub transfer: Transfer,
+}
+
+impl std::fmt::Debug for TransferOfferMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TransferOfferMessage")
+    }
+}
+
+/// A sign of life.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PingMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+}
+
+impl std::fmt::Debug for PingMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PingMessage")
+    }
+}
+
+/// What the apps send to the server
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[allow(clippy::large_enum_variant)]
+pub enum AppToServer {
+    #[serde(rename = "hello")]
+    Hello(HelloMessage),
+    #[serde(rename = "session.start")]
+    SessionStart(SessionStartMessage),
+    #[serde(rename = "speech.end")]
+    SpeechEnd(SpeechEndMessage),
+    #[serde(rename = "text.input")]
+    TextInput(TextInputMessage),
+    #[serde(rename = "interrupt")]
+    Interrupt(InterruptMessage),
+    #[serde(rename = "session.end")]
+    SessionEnd(SessionEndMessage),
+    #[serde(rename = "action.result")]
+    ActionResult(ActionResultMessage),
+    #[serde(rename = "action.progress")]
+    ActionProgress(ActionProgressMessage),
+    #[serde(rename = "approval.open")]
+    ApprovalOpen(ApprovalOpenMessage),
+    #[serde(rename = "approval.resolved")]
+    ApprovalResolved(ApprovalResolvedMessage),
+    #[serde(rename = "approval.answer")]
+    ApprovalAnswer(ApprovalAnswerMessage),
+    #[serde(rename = "task.control")]
+    TaskControl(TaskControlMessage),
+    #[serde(rename = "quick.action")]
+    QuickAction(QuickActionMessage),
+    #[serde(rename = "pc.status")]
+    PcStatus(PcStatusMessage),
+    #[serde(rename = "transfer.offer")]
+    TransferOffer(TransferOfferMessage),
+    #[serde(rename = "ping")]
+    Ping(PingMessage),
+    /// A kind of message that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+impl AppToServer {
+    /// The "type" of the message.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Hello(_) => "hello",
+            Self::SessionStart(_) => "session.start",
+            Self::SpeechEnd(_) => "speech.end",
+            Self::TextInput(_) => "text.input",
+            Self::Interrupt(_) => "interrupt",
+            Self::SessionEnd(_) => "session.end",
+            Self::ActionResult(_) => "action.result",
+            Self::ActionProgress(_) => "action.progress",
+            Self::ApprovalOpen(_) => "approval.open",
+            Self::ApprovalResolved(_) => "approval.resolved",
+            Self::ApprovalAnswer(_) => "approval.answer",
+            Self::TaskControl(_) => "task.control",
+            Self::QuickAction(_) => "quick.action",
+            Self::PcStatus(_) => "pc.status",
+            Self::TransferOffer(_) => "transfer.offer",
+            Self::Ping(_) => "ping",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The id of the message.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Hello(m) => Some(&m.id),
+            Self::SessionStart(m) => Some(&m.id),
+            Self::SpeechEnd(m) => Some(&m.id),
+            Self::TextInput(m) => Some(&m.id),
+            Self::Interrupt(m) => Some(&m.id),
+            Self::SessionEnd(m) => Some(&m.id),
+            Self::ActionResult(m) => Some(&m.id),
+            Self::ActionProgress(m) => Some(&m.id),
+            Self::ApprovalOpen(m) => Some(&m.id),
+            Self::ApprovalResolved(m) => Some(&m.id),
+            Self::ApprovalAnswer(m) => Some(&m.id),
+            Self::TaskControl(m) => Some(&m.id),
+            Self::QuickAction(m) => Some(&m.id),
+            Self::PcStatus(m) => Some(&m.id),
+            Self::TransferOffer(m) => Some(&m.id),
+            Self::Ping(m) => Some(&m.id),
+            Self::Unknown => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for AppToServer {
+    /// Shows the kind and the id, and never the content (5.5).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}({})", self.kind(), self.id().unwrap_or("?"))
+    }
+}
+
+/// The answer to hello.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct WelcomeMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub user: User,
+    pub plan: Plan,
+    pub usage: Usage,
+    /// Switches for features, set on the server.
+    pub features: std::collections::BTreeMap<String, bool>,
+    /// Older apps have to update.
+    pub min_app_version: String,
+    /// True if the messages missed since last_message_id follow.
+    pub resumed: bool,
+}
+
+impl std::fmt::Debug for WelcomeMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WelcomeMessage")
+    }
+}
+
+/// The voice is connected.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionReadyMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+    /// True while the replacement speaks.
+    pub backup_voice: bool,
+}
+
+impl std::fmt::Debug for SessionReadyMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionReadyMessage")
+    }
+}
+
+/// Who says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CaptionWho {
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "assistant")]
+    Assistant,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What is being said, as text.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptionMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: Id,
+    /// Who says it.
+    pub who: CaptionWho,
+    /// The words so far.
+    pub text: String,
+    /// True when nothing more comes.
+    pub r#final: bool,
+}
+
+impl std::fmt::Debug for CaptionMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CaptionMessage")
+    }
+}
+
+/// What the orb shows.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<Id>,
+    pub state: OrbState,
+}
+
+impl std::fmt::Debug for StateMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StateMessage")
+    }
+}
+
+/// Do this action. To the PC.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionRequestMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub action: ActionName,
+    /// As described in shared/actions/. The PC checks them itself.
+    pub parameters: serde_json::Map<String, serde_json::Value>,
+    pub source: Source,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<Id>,
+    /// Whether text from a web page is in play (10.4).
+    pub untrusted_content: bool,
+}
+
+impl std::fmt::Debug for ActionRequestMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActionRequestMessage")
+    }
+}
+
+/// Show this question. To the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalRequestMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub approval: ApprovalQuestion,
+}
+
+impl std::fmt::Debug for ApprovalRequestMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApprovalRequestMessage")
+    }
+}
+
+/// How the task is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TaskUpdateState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
+    #[serde(rename = "waiting_for_answer")]
+    WaitingForAnswer,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "failed")]
+    Failed,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How far a task is.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskUpdateMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub task_id: Id,
+    /// Title of the task.
+    pub title: String,
+    /// All steps.
+    pub steps: Vec<TaskStep>,
+    /// Counted from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<i64>,
+    /// How the task is.
+    pub state: TaskUpdateState,
+}
+
+impl std::fmt::Debug for TaskUpdateMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TaskUpdateMessage")
+    }
+}
+
+/// An answer to read.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerPanelMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<Id>,
+    /// The answer.
+    pub text: String,
+    /// Where it comes from.
+    pub sources: Vec<WebSource>,
+    /// Up to two buttons.
+    pub suggestions: Vec<Suggestion>,
+}
+
+impl std::fmt::Debug for AnswerPanelMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AnswerPanelMessage")
+    }
+}
+
+/// What is left of the allowance.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub usage: Usage,
+}
+
+impl std::fmt::Debug for UsageMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UsageMessage")
+    }
+}
+
+/// What it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NoticeKind {
+    #[serde(rename = "backup_voice")]
+    BackupVoice,
+    #[serde(rename = "minutes_used_up")]
+    MinutesUsedUp,
+    #[serde(rename = "plan_ended")]
+    PlanEnded,
+    #[serde(rename = "moved_to_phone")]
+    MovedToPhone,
+    #[serde(rename = "signed_in_elsewhere")]
+    SignedInElsewhere,
+    #[serde(rename = "update_required")]
+    UpdateRequired,
+    #[serde(rename = "fair_use_limit")]
+    FairUseLimit,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Something the user should know.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoticeMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    /// What it is about.
+    pub kind: NoticeKind,
+    /// One or two plain sentences.
+    pub text: String,
+}
+
+impl std::fmt::Debug for NoticeMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NoticeMessage")
+    }
+}
+
+/// Which of the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReminderFireKind {
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "timer")]
+    Timer,
+    /// A value that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A reminder or a timer is due.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReminderFireMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub reminder_id: Id,
+    /// Which of the two.
+    pub kind: ReminderFireKind,
+    /// What to say.
+    pub text: String,
+    pub due_at: Time,
+}
+
+impl std::fmt::Debug for ReminderFireMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReminderFireMessage")
+    }
+}
+
+/// Something is ready to be fetched. To the phone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TransferReadyMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub transfer: Transfer,
+}
+
+impl std::fmt::Debug for TransferReadyMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TransferReadyMessage")
+    }
+}
+
+/// Something went wrong.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    /// For programs.
+    pub code: String,
+    /// For people: what went wrong, and what to do.
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<MessageId>,
+}
+
+impl std::fmt::Debug for ErrorMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ErrorMessage")
+    }
+}
+
+/// The answer to ping.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PongMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub about: MessageId,
+}
+
+impl std::fmt::Debug for PongMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PongMessage")
+    }
+}
+
+/// What the server sends to the apps
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[allow(clippy::large_enum_variant)]
+pub enum ServerToApp {
+    #[serde(rename = "welcome")]
+    Welcome(WelcomeMessage),
+    #[serde(rename = "session.ready")]
+    SessionReady(SessionReadyMessage),
+    #[serde(rename = "caption")]
+    Caption(CaptionMessage),
+    #[serde(rename = "state")]
+    State(StateMessage),
+    #[serde(rename = "action.request")]
+    ActionRequest(ActionRequestMessage),
+    #[serde(rename = "approval.request")]
+    ApprovalRequest(ApprovalRequestMessage),
+    #[serde(rename = "approval.resolved")]
+    ApprovalResolved(ApprovalResolvedMessage),
+    #[serde(rename = "approval.answer")]
+    ApprovalAnswer(ApprovalAnswerMessage),
+    #[serde(rename = "task.update")]
+    TaskUpdate(TaskUpdateMessage),
+    #[serde(rename = "answer.panel")]
+    AnswerPanel(AnswerPanelMessage),
+    #[serde(rename = "usage")]
+    Usage(UsageMessage),
+    #[serde(rename = "notice")]
+    Notice(NoticeMessage),
+    #[serde(rename = "reminder.fire")]
+    ReminderFire(ReminderFireMessage),
+    #[serde(rename = "pc.status")]
+    PcStatus(PcStatusMessage),
+    #[serde(rename = "transfer.ready")]
+    TransferReady(TransferReadyMessage),
+    #[serde(rename = "error")]
+    Error(ErrorMessage),
+    #[serde(rename = "pong")]
+    Pong(PongMessage),
+    /// A kind of message that this version does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ServerToApp {
+    /// The "type" of the message.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Welcome(_) => "welcome",
+            Self::SessionReady(_) => "session.ready",
+            Self::Caption(_) => "caption",
+            Self::State(_) => "state",
+            Self::ActionRequest(_) => "action.request",
+            Self::ApprovalRequest(_) => "approval.request",
+            Self::ApprovalResolved(_) => "approval.resolved",
+            Self::ApprovalAnswer(_) => "approval.answer",
+            Self::TaskUpdate(_) => "task.update",
+            Self::AnswerPanel(_) => "answer.panel",
+            Self::Usage(_) => "usage",
+            Self::Notice(_) => "notice",
+            Self::ReminderFire(_) => "reminder.fire",
+            Self::PcStatus(_) => "pc.status",
+            Self::TransferReady(_) => "transfer.ready",
+            Self::Error(_) => "error",
+            Self::Pong(_) => "pong",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The id of the message.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Welcome(m) => Some(&m.id),
+            Self::SessionReady(m) => Some(&m.id),
+            Self::Caption(m) => Some(&m.id),
+            Self::State(m) => Some(&m.id),
+            Self::ActionRequest(m) => Some(&m.id),
+            Self::ApprovalRequest(m) => Some(&m.id),
+            Self::ApprovalResolved(m) => Some(&m.id),
+            Self::ApprovalAnswer(m) => Some(&m.id),
+            Self::TaskUpdate(m) => Some(&m.id),
+            Self::AnswerPanel(m) => Some(&m.id),
+            Self::Usage(m) => Some(&m.id),
+            Self::Notice(m) => Some(&m.id),
+            Self::ReminderFire(m) => Some(&m.id),
+            Self::PcStatus(m) => Some(&m.id),
+            Self::TransferReady(m) => Some(&m.id),
+            Self::Error(m) => Some(&m.id),
+            Self::Pong(m) => Some(&m.id),
+            Self::Unknown => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ServerToApp {
+    /// Shows the kind and the id, and never the content (5.5).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}({})", self.kind(), self.id().unwrap_or("?"))
+    }
+}
+
+/// Version of the protocol. It goes up when an older app would misunderstand a message.
+pub const PROTOCOL_VERSION: i64 = 1;

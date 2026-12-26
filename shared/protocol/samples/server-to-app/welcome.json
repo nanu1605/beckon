@@ -1,0 +1,35 @@
+{
+  "id": "msg-0017-sample",
+  "type": "welcome",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "user": {
+    "id": "user-0001",
+    "email": "someone@example.com",
+    "name": "Asha",
+    "address": "ma'am",
+    "character": "vesper"
+  },
+  "plan": {
+    "id": "trial",
+    "name": "Trial",
+    "ends_at": "2027-01-02T09:30:00.000Z",
+    "limits": {
+      "voice_minutes_a_day": 10,
+      "typed_messages_a_day": 15,
+      "live_answers_a_day": 1,
+      "complex_tasks_a_day": 1,
+      "hard_tasks_a_month": 0
+    }
+  },
+  "usage": {
+    "voice_seconds_left_today": 540,
+    "top_up_seconds_left": 0,
+    "typed_messages_left_today": 14
+  },
+  "features": {
+    "typed_chat": false
+  },
+  "min_app_version": "0.1.0",
+  "resumed": false
+}
