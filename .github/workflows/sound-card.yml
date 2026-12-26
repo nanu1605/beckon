@@ -1,4 +1,4 @@
-# Gives a Windows machine two sound lines, so that the tests can speak into the microphone of the app and hear its loudspeaker,
+# Gives a Windows machine sound lines, so that the tests can speak into the microphone of the app and hear its loudspeaker,
 # and proves that they work. The driver is built here from Microsoft's own example.
 name: sound-card
 
@@ -18,7 +18,7 @@ concurrency:
 jobs:
   lines:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: desktop
@@ -50,6 +50,7 @@ jobs:
       - run: ./test/on-windows/prepare.ps1
       - run: ./test/on-windows/sound/install.ps1 C:\sound-lines
       - run: node test/on-windows/sound/prove.ts
+        timeout-minutes: 10
       - name: What Windows says about the driver
         if: failure()
         run: |

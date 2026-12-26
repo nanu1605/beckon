@@ -1,6 +1,6 @@
 //! The sound devices of Windows: their names, which of them programs use when nobody chose one, and reading and playing.
 
-use std::{slice, sync::mpsc::Sender};
+use std::slice;
 
 use serde_json::{Value, json};
 use windows::{
@@ -9,10 +9,9 @@ use windows::{
         Foundation::{CloseHandle, HANDLE, PROPERTYKEY, WAIT_OBJECT_0},
         Media::Audio::{
             AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Other, AudioClientProperties, DEVICE_STATE, DEVICE_STATE_ACTIVE,
-            EDataFlow, ERole, IAudioCaptureClient, IAudioClient2, IAudioClock, IAudioRenderClient, IMMDevice,
-            IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, eCapture,
-            eCommunications, eConsole, eMultimedia, eRender,
+            AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Other, AudioClientProperties, DEVICE_STATE_ACTIVE, EDataFlow,
+            ERole, IAudioCaptureClient, IAudioClient2, IAudioClock, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+            MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
         },
         Storage::EnhancedStorage::PKEY_Devices_AudioDevice_RawProcessingSupported,
         System::{
@@ -26,7 +25,7 @@ use windows::{
             },
         },
     },
-    core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR, implement, interface, w},
+    core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR, interface, w},
 };
 
 use crate::{sound::RATE, tape::ticks};
@@ -345,48 +344,4 @@ impl Mouth {
         }
         self.write(&new)
     }
-}
-
-/// Tells when Windows says that something about the devices has changed.
-#[implement(IMMNotificationClient)]
-struct Listener(Sender<(i64, String)>);
-
-impl Listener_Impl {
-    fn note(&self, what: String) -> windows::core::Result<()> {
-        let _ = self.0.send((now(), what));
-        Ok(())
-    }
-}
-
-impl IMMNotificationClient_Impl for Listener_Impl {
-    fn OnDeviceStateChanged(&self, _: &PCWSTR, state: DEVICE_STATE) -> windows::core::Result<()> {
-        self.note(format!("a device has the state {}", state.0))
-    }
-
-    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> {
-        self.note("a new device".to_owned())
-    }
-
-    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
-        self.note("a device is gone".to_owned())
-    }
-
-    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> windows::core::Result<()> {
-        let does = if flow == eRender { "plays" } else { "records" };
-        self.note(format!("another standard device that {does}, for role {}", role.0))
-    }
-
-    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
-        Ok(())
-    }
-}
-
-/// Sends what Windows says about the devices from now on. It goes on until the program ends.
-pub fn follow(to: Sender<(i64, String)>) -> Res<()> {
-    let all = enumerator()?;
-    let listener: IMMNotificationClient = Listener(to).into();
-    // SAFETY: Windows does not count these references, so both are never freed.
-    unsafe { all.RegisterEndpointNotificationCallback(&listener) }.map_err(said("following the devices"))?;
-    std::mem::forget((all, listener));
-    Ok(())
 }

@@ -53,6 +53,13 @@ struct Person {
     noise: f32,
 }
 
+/// A quiet room, in dB. No real microphone gives perfect silence, and the app would take that for a broken one.
+const QUIET: f64 = -70.0;
+
+fn noise(db: f64) -> f32 {
+    from_db(db as f32) * 3f32.sqrt()
+}
+
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|broken| broken.into_inner())
 }
@@ -86,8 +93,10 @@ impl Room {
                 let to = from + ticks(sound.len());
                 let person = &mut *lock(&self.person);
                 let speaker = lock(&self.speaker);
-                person.least_delay =
-                    (to - speaker.time(speaker.sound.len())).max(person.least_delay - SECOND / 100_000);
+                if !speaker.sound.is_empty() {
+                    let newest = speaker.time(speaker.sound.len());
+                    person.least_delay = (to - newest).max(person.least_delay - SECOND / 100_000);
+                }
                 if let Some(echo) = &mut person.echo {
                     // The times are not exact to the sample. Only a real difference may tear the echo.
                     let wanted = speaker.place(from - person.delay);
@@ -182,7 +191,7 @@ impl Room {
                 person.delay = delay;
                 person.echo =
                     number("echo_db").map(|db| Echo::new(db as f32, number("tail_ms").unwrap_or(200.0) as usize));
-                person.noise = number("noise_db").map_or(0.0, |db| from_db(db as f32) * 3f32.sqrt());
+                person.noise = noise(number("noise_db").unwrap_or(QUIET));
                 json!({ "least_delay_ms": person.least_delay / 10_000 + 1 })
             }
             "heard" => {
@@ -212,7 +221,7 @@ pub fn serve(into: &str, from: &str) -> Res<Value> {
     let day = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64() * 1_000.0);
     let room = Arc::new(Room {
         speaker: Mutex::default(),
-        person: Mutex::default(),
+        person: Mutex::new(Person { noise: noise(QUIET), ..Person::default() }),
         broken: Mutex::default(),
         midnight: day - now() as f64 / 10_000.0,
     });

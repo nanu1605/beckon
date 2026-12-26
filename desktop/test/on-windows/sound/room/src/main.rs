@@ -5,9 +5,7 @@
 //!   room devices                           all sound devices
 //!   room standard plays|records "line B"   what programs use when nobody chose a device
 //!   room check "line A" ["line B"]         whether the lines work, alone and together, with all numbers. --seconds 60 --raw
-//!   room sing "line A"                     noise, for the next one
-//!   room listen "line A"                   whether a microphone can be opened, and what it gives. --raw
-//!   room change "line A" "line B"          what happens to open streams when another device becomes the standard one
+//!   room listen "line A"                   whether a microphone can be opened, and how loud it is. --seconds 5 --raw
 //!
 //! A device is named by a part of its name, or "standard". All results are JSON. "--answer FILE" also writes the result into a
 //! file, for a user whose window nobody sees.
@@ -45,10 +43,8 @@ fn main() {
             room::flow(does).and_then(|flow| devices::make_standard(flow, name)).and_then(|()| devices::list())
         }
         ["check", ref lines @ ..] if !lines.is_empty() => proof::check(lines, seconds, raw),
-        ["sing", name] => proof::sing(name, seconds),
         ["listen", name] => proof::listen(name, seconds, raw),
-        ["change", one, two] => proof::change([one, two]),
-        _ => Err("serve, devices, standard, check, sing, listen or change, see src/main.rs".to_owned()),
+        _ => Err("serve, devices, standard, check or listen, see src/main.rs".to_owned()),
     };
     let (text, code) = match done {
         Ok(serde_json::Value::Null) => devices::end(0),

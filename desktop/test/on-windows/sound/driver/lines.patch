@@ -96,7 +96,7 @@ index 7c19130..2cf0418 100644
 -    IF_FAILED_JUMP(ntStatus, Done);
  Done:
 diff --git a/audio/simpleaudiosample/Source/Main/minwavertstream.cpp b/audio/simpleaudiosample/Source/Main/minwavertstream.cpp
-index c189c93..2aed1da 100644
+index c189c93..08a03b6 100644
 --- a/audio/simpleaudiosample/Source/Main/minwavertstream.cpp
 +++ b/audio/simpleaudiosample/Source/Main/minwavertstream.cpp
 @@ -6,2 +6,3 @@
@@ -108,11 +108,22 @@ index c189c93..2aed1da 100644
 +    m_ullFirstFrame = 0;
 +    m_ullPassedOn = 0;
      m_ulContentId = 0;
-@@ -1190,2 +1193,3 @@ NTSTATUS CMiniportWaveRTStream::SetState
+@@ -882,3 +885,4 @@ NTSTATUS CMiniportWaveRTStream::GetReadPacket
+     // 1 from the packet counter to compute the time at the start of that last completed packet.
+-    ULONGLONG linearPositionOfAvailablePacket = packetCounter * (m_ulDmaBufferSize / m_ulNotificationsPerBuffer);
++    // Windows takes this for the time of the first frame of the packet, not of the last one.
++    ULONGLONG linearPositionOfAvailablePacket = (packetCounter - 1) * (m_ulDmaBufferSize / m_ulNotificationsPerBuffer);
+     // Need to divide by (1000 * 10000 because m_ulDmaMovementRate is average bytes per sec
+@@ -1065,2 +1069,4 @@ NTSTATUS CMiniportWaveRTStream::GetPositions(
+         UpdatePosition(ilQPC);
++        // The position counts whole milliseconds, so it was reached a little earlier.
++        ilQPC.QuadPart -= m_hnsElapsedTimeCarryForward * m_ullPerformanceCounterFrequency.QuadPart / 10000000;
+     }
+@@ -1190,2 +1196,3 @@ NTSTATUS CMiniportWaveRTStream::SetState
              m_ullPresentationPosition = 0;
 +            m_ullPassedOn = 0;
              
-@@ -1246,2 +1250,8 @@ NTSTATUS CMiniportWaveRTStream::SetState
+@@ -1246,2 +1253,8 @@ NTSTATUS CMiniportWaveRTStream::SetState
              GetPositions(NULL, NULL, NULL);
 +            if (m_KsState == KSSTATE_RUN)
 +            {
@@ -121,13 +132,13 @@ index c189c93..2aed1da 100644
 +                KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 +            }
              break;
-@@ -1253,2 +1263,5 @@ NTSTATUS CMiniportWaveRTStream::SetState
+@@ -1253,2 +1266,5 @@ NTSTATUS CMiniportWaveRTStream::SetState
              m_ullLastDPCTimeStamp = m_ullDmaTimeStamp = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ullPerfCounterTemp);
 +            // The position goes on from where it was, and what it had not counted yet is a little more.
 +            m_ullFirstFrame = Cable::FrameAt(ullPerfCounterTemp, m_ullPerformanceCounterFrequency)
 +                - m_ullLinearPosition / m_pWfExt->Format.nBlockAlign - m_hnsElapsedTimeCarryForward * Cable::RATE / 10000000;
  
-@@ -1332,8 +1345,3 @@ VOID CMiniportWaveRTStream::UpdatePosition
+@@ -1332,8 +1348,3 @@ VOID CMiniportWaveRTStream::UpdatePosition
  
 -    if (m_bCapture)
 -    {
@@ -137,7 +148,7 @@ index c189c93..2aed1da 100644
 -    else
 +    if (!m_bCapture)
      {
-@@ -1365,8 +1373,2 @@ VOID CMiniportWaveRTStream::UpdatePosition
+@@ -1365,8 +1376,2 @@ VOID CMiniportWaveRTStream::UpdatePosition
          }
 -
 -        if (!g_DoNotCreateDataFiles)
@@ -146,7 +157,7 @@ index c189c93..2aed1da 100644
 -            ReadBytes(ByteDisplacement);
 -        }
      }
-@@ -1387,34 +1389,7 @@ VOID CMiniportWaveRTStream::UpdatePosition
+@@ -1387,34 +1392,7 @@ VOID CMiniportWaveRTStream::UpdatePosition
      m_ullDmaTimeStamp = hnsCurrentTime;
 -}
 -
@@ -184,7 +195,7 @@ index c189c93..2aed1da 100644
 -        ByteDisplacement -= runWrite;
 +        PassOn(m_ullLinearPosition);
      }
-@@ -1424,5 +1399,5 @@ ByteDisplacement - # of bytes to process.
+@@ -1424,5 +1402,5 @@ ByteDisplacement - # of bytes to process.
  #pragma code_seg()
 -VOID CMiniportWaveRTStream::ReadBytes
 +VOID CMiniportWaveRTStream::PassOn
@@ -192,7 +203,7 @@ index c189c93..2aed1da 100644
 -    _In_ ULONG ByteDisplacement
 +    _In_ ULONGLONG Position
  )
-@@ -1432,7 +1407,5 @@ Routine Description:
+@@ -1432,7 +1410,5 @@ Routine Description:
  
 -This function reads the audio buffer and saves the data in a file.
 -
@@ -203,7 +214,7 @@ index c189c93..2aed1da 100644
 +empties and the cable. Packets go as a whole when their time is over, so
 +Windows can be almost a packet late before one hears it.
  
-@@ -1440,12 +1413,21 @@ ByteDisplacement - # of bytes to process.
+@@ -1440,12 +1416,21 @@ ByteDisplacement - # of bytes to process.
  {
 -    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
 +    Cable *pCable = m_pMiniport->GetAdapterCommObj()->GetCable();
@@ -233,7 +244,7 @@ index c189c93..2aed1da 100644
 +        }
 +        m_ullPassedOn += bytes;
      }
-@@ -1599,2 +1581,3 @@ TimerNotifyRT
+@@ -1599,2 +1584,3 @@ TimerNotifyRT
          _this->m_llPacketCounter++;
 +        _this->PassOn(_this->m_llPacketCounter * (_this->m_ulDmaBufferSize / _this->m_ulNotificationsPerBuffer));
      }

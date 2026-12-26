@@ -1,114 +1,132 @@
 /**
- * Proves that the two sound lines work, for an administrator and for a user without rights, and measures how exactly.
+ * Proves that the sound lines work, for an administrator and for the user of the app, and measures how exactly.
  *
  *   node test/on-windows/sound/prove.ts
  *
  * prepare.ps1, build.ps1 and install.ps1 have to run first. It is made for the machines of GitHub and changes the PC.
  */
-import { spawn, spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Device, LOUDSPEAKER, MICROPHONE, ROOM, Room } from "./room.ts";
+import { promisify } from "node:util";
+import { type Device, LOUDSPEAKER, MICROPHONE, ROOM, Room, SPARE } from "./room.ts";
 
-const HERE = import.meta.dirname;
 /** The job runs in PowerShell 7, whose modules the older one of Windows cannot load. Without this variable, it takes its own. */
 const { PSModulePath: _, ...env } = process.env;
 const powershell = (file: string, ...given: string[]): number | null =>
-  spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, file), ...given], { stdio: "inherit", env }).status;
-const asUser = (program: string, given: string): number | null => powershell("../as-user.ps1", "-Program", program, "-Arguments", given);
+  spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, file), ...given], { stdio: "inherit", env }).status;
+const asUser = (program: string, given: string, ...more: string[]): number | null => powershell("../as-user.ps1", "-Program", program, "-Arguments", given, ...more);
 
-/** The tool as this administrator. */
-const room = (...given: string[]): any => {
-  const { status, stdout, stderr } = spawnSync(ROOM, given, { encoding: "utf8" });
-  return status === 0 ? JSON.parse(stdout) : stderr.trim();
-};
+/** Starts the tool as this administrator. */
+const room = async (...given: string[]): Promise<any> => JSON.parse((await promisify(execFile)(ROOM, given)).stdout);
 /** The same as the user of the app. Nobody sees what a program of another user writes, so it goes into a file. */
 const ANSWER = "C:\\Users\\Public\\answer.txt";
-const roomOfUser = (...given: string[]): any => {
+const roomOfUser = async (given: string, seconds = 0): Promise<any> => {
   rmSync(ANSWER, { force: true });
-  asUser(ROOM, [...given.map((word) => (word.includes(" ") ? `"${word}"` : word)), "--answer", ANSWER].join(" "));
-  const text = existsSync(ANSWER) ? readFileSync(ANSWER, "utf8") : "no answer";
-  return text.startsWith("room:") || text === "no answer" ? text : JSON.parse(text);
+  asUser(ROOM, `${given} --answer ${ANSWER}`, ...(seconds ? ["-NoWait"] : []));
+  await sleep(seconds * 1_000);
+  const text = existsSync(ANSWER) ? readFileSync(ANSWER, "utf8") : "nothing";
+  return text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text;
 };
-const show = (what: string, found: unknown): void => { console.log(`${what}: ${typeof found === "string" ? found : JSON.stringify(found, null, 1).replace(/\n\s*/g, " ")}`); };
-const part = async (name: string, work: () => unknown): Promise<void> => {
+const microphone = (value: "Allow" | "Deny"): void => { assert.equal(asUser("cmd.exe", `/c C:\\Users\\Public\\microphone.cmd ${value}`), 0); };
+
+const show = (what: string, found: unknown): void => { console.log(`        ${what}: ${JSON.stringify(found)}`); };
+const step = async (name: string, work: () => Promise<void>): Promise<void> => {
   const began = performance.now();
-  console.log(`\n== ${name}`);
-  try { await work(); } catch (error) { console.log(`FAILED: ${(error as Error).stack}`); process.exitCode = 1; }
-  console.log(`   ${((performance.now() - began) / 1000).toFixed(1)} s`);
+  const failed = await work().then(() => undefined, (error: Error) => error);
+  console.log(`${failed ? "FAILED " : "ok     "} ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)${failed ? `: ${failed.stack}` : ""}`);
+  if (failed) process.exitCode = 1;
 };
 
-const KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone";
-const reg = (...given: string[]): string => { const { stdout, stderr } = spawnSync("reg", given, { encoding: "utf8" }); return (stdout + stderr).trim().replace(/\s+/g, " "); };
-const SHORT = [MICROPHONE, "--seconds", "1"];
+/** What the driver and the sound engine of Windows need together (LINE in room/src/tape.rs). */
+const LINE = 21.33;
+const LINES = [MICROPHONE, LOUDSPEAKER, SPARE];
+interface Line { level_db: number; noise_db: number; delay_ms: number[]; torn: number; in_another_line_db: number; clock: { lost: number; without_time: number; off_ms: number[]; arrives_after_ms: number[] } }
+const see = (found: Record<string, Line>, torn = 0): void => {
+  for (const [name, line] of Object.entries(found)) {
+    show(name, line);
+    assert.ok(Math.abs(line.level_db) < 0.1 && line.noise_db < -60, "what comes out is what went in");
+    assert.ok(line.in_another_line_db < -100, "and nothing of it is in another line");
+    assert.ok(line.torn <= torn && line.clock.lost <= torn, `${line.torn} pieces of 10 ms are torn`);
+    assert.ok(line.delay_ms.every((ms) => Math.abs(ms - LINE) < 0.5), "always after the same time");
+    assert.ok(line.clock.without_time === 0 && line.clock.off_ms.every((ms) => Math.abs(ms) < 0.5) && line.clock.arrives_after_ms[0]! > -0.1, "Windows gives right times");
+  }
+};
 
-await part("what the machine has", () => {
-  show("this user", reg("query", `HKCU\\${KEY}`, "/s"));
-  show("the machine", reg("query", `HKLM\\${KEY}`, "/s"));
-  show("untouched", room("listen", ...SHORT));
-  spawnSync("cmd", ["/c", join(HERE, "microphone.cmd"), "Allow"], { stdio: "inherit" });
-  show("allowed", room("listen", ...SHORT));
-  show("raw", room("listen", ...SHORT, "--raw"));
+await step("both users have the same standard devices", async () => {
+  const [mine, hers]: Device[][] = [await room("devices"), await roomOfUser("devices")];
+  const standard = (devices: Device[]): string[] => devices.filter((device) => device.standard && device.standard_for_calls).map((device) => device.name);
+  assert.deepEqual(standard(mine!), ["Speakers (Test line B)", "Microphone (Test line A)"]);
+  assert.deepEqual(hers, mine);
+  assert.ok(mine!.every((device) => device.does === "plays" || device.raw), "the microphones can do without the effects of Windows");
 });
 
-await part("both lines, alone and together", () => {
-  show("10 seconds", room("check", MICROPHONE, LOUDSPEAKER, "--seconds", "10"));
-  show("raw", room("check", MICROPHONE, LOUDSPEAKER, "--seconds", "10", "--raw"));
-  show("a minute", room("check", MICROPHONE, LOUDSPEAKER, "--seconds", "60"));
+await step("a minute without a gap, on all lines at the same time", async () => see(await room("check", ...LINES, "--seconds", "60"), 3));
+
+await step("the same for the user of the app, with raw streams", async () => see(await roomOfUser(`check ${LINES.map((name) => `"${name}"`).join(" ")} --seconds 10 --raw`), 1));
+
+await step("while all processors are busy", async () => {
+  const busy = cpus().map(() => spawn(process.execPath, ["-e", "for (;;);"], { stdio: "ignore" }));
+  try { see(await room("check", ...LINES, "--seconds", "20"), 100); } finally { busy.forEach((one) => one.kill()); }
 });
 
-await part("another user", async () => {
-  // Meanwhile something is said, so that silence means something.
-  const see = async (what: string): Promise<void> => {
-    const noise = spawn(ROOM, ["sing", MICROPHONE, "--seconds", "30"], { stdio: "ignore" });
-    await sleep(500);
-    show(what, roomOfUser("listen", ...SHORT));
-    show(`${what}, raw`, roomOfUser("listen", ...SHORT, "--raw"));
-    noise.kill();
-  };
-  const user = (name: string, value: string): void => { asUser("reg.exe", `add HKCU\\${KEY}${name} /v Value /t REG_SZ /d ${value} /f`); };
-  const POLICY = "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy";
-  show("devices", (roomOfUser("devices") as Device[]).filter((device) => device.standard));
-  await see("untouched");
-  asUser("cmd.exe", `/c "reg query HKCU\\${KEY} /s > C:\\Users\\Public\\key.txt 2>&1"`);
-  show("her key", readFileSync("C:\\Users\\Public\\key.txt", "utf8").replace(/\s+/g, " "));
-  user("", "Allow"); await see("allowed for all programs");
-  user("\\NonPackaged", "Allow"); await see("allowed for desktop programs too");
-  user("\\NonPackaged", "Deny"); await see("denied for desktop programs only");
-  user("\\NonPackaged", "Allow"); user("", "Deny"); await see("denied for all programs only");
-  user("\\NonPackaged", "Deny"); await see("denied for both");
-  spawnSync("powershell", ["-NoProfile", "-Command", "Restart-Service audiosrv -Force"], { stdio: "inherit", env });
-  await see("denied for both, and the sound service started again");
-  user("\\NonPackaged", "Allow"); user("", "Allow"); await see("allowed again");
-  const before = reg("query", `HKLM\\${KEY}`, "/v", "Value");
-  reg("add", `HKLM\\${KEY}`, "/v", "Value", "/t", "REG_SZ", "/d", "Deny", "/f"); await see("denied for the whole machine");
-  reg("add", `HKLM\\${KEY}`, "/v", "Value", "/t", "REG_SZ", "/d", /Deny/.test(before) ? "Deny" : "Allow", "/f");
-  reg("add", POLICY, "/v", "LetAppsAccessMicrophone", "/t", "REG_DWORD", "/d", "2", "/f"); await see("denied by a policy");
-  reg("delete", POLICY, "/v", "LetAppsAccessMicrophone", "/f"); await see("without the policy");
-  show("both lines", roomOfUser("check", MICROPHONE, LOUDSPEAKER, "--seconds", "10", "--raw"));
+await step("open streams go on when another device becomes the standard one", async () => {
+  const check = room("check", MICROPHONE, LOUDSPEAKER, "--seconds", "6");
+  for (const [records, plays] of [[SPARE, SPARE], [MICROPHONE, LOUDSPEAKER]] as const) {
+    await sleep(3_000);
+    const began = performance.now();
+    const [first] = [await room("standard", "records", records), await room("standard", "plays", plays)];
+    show("changed after ms", Math.round(performance.now() - began));
+    assert.ok((first as Device[]).find((device) => device.standard && device.does === "records")!.name.endsWith(`${records})`));
+  }
+  see(await check, 1);
 });
 
-await part("another standard device", () => { show("change", room("change", MICROPHONE, LOUDSPEAKER)); show("devices", room("devices")); });
+await step("a voice of Windows, spoken by the person, and by the app with an echo", async () => {
+  const file = "C:\\beckon-test\\sentence.wav";
+  assert.equal(powershell("voice.ps1", "Please open the browser, and then tell me what the weather will be like tomorrow.", file), 0);
+  // The second one plays the app: its loudspeaker is the line that the first one hears, and the other way round.
+  const [person, app] = [new Room(), new Room(LOUDSPEAKER, MICROPHONE)];
+  try {
+    const said = await person.say(file);
+    const heard = await app.heard(said.from_ms - 200, said.to_ms + 200);
+    show("the person said, and the app heard", [said, heard]);
+    // The app hears it when `say` tells. The other side only knows when its loudspeaker would have played it.
+    assert.ok(Math.abs(heard.first_ms! + LINE - said.from_ms) < 1 && Math.abs(heard.last_ms! + LINE - said.to_ms) < 1);
+    const { least_delay_ms } = await person.sounds_like({});
+    show("the least delay of an echo in ms", least_delay_ms);
+    const delay_ms = Math.max(120, least_delay_ms + 5);
+    await person.sounds_like({ echo_db: -12, delay_ms, tail_ms: 0 });
+    const spoken = await app.say(file);
+    const played = await person.heard(spoken.from_ms - 100, spoken.to_ms + 100);
+    const echo = await app.heard(spoken.from_ms, spoken.to_ms + 200);
+    show("the app said, the person heard, and what came back to the app", [spoken, played, echo]);
+    assert.ok(Math.abs(played.first_ms! - (spoken.from_ms - LINE)) < 1, "the person hears it when the loudspeaker plays it");
+    // It is weaker, so its first sound is a little less near to the beginning of the first word.
+    assert.ok(Math.abs(echo.first_ms! + LINE - played.first_ms! - delay_ms) < 30, "the echo comes when it should");
+    assert.ok(Math.abs(echo.level_db - played.level_db + 12) < 2, "and is as loud as it should be");
+    await assert.rejects(person.sounds_like({ echo_db: -12, delay_ms: 10 }), /at least/);
+  } finally { await Promise.all([person.close(), app.close()]); }
+});
 
-await part("a voice of Windows, and the room", async () => {
-  spawnSync("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | ForEach-Object { $_.VoiceInfo | Select-Object Name, Culture, Gender, Enabled | Format-List }"], { stdio: "inherit", env });
-  const began = performance.now();
-  const file = "C:\\beckon-test\\open.wav";
-  if (powershell("voice.ps1", "Open Chrome, please.", file) !== 0) throw new Error("no voice");
-  show("the voice took ms", Math.round(performance.now() - began));
-  const both = new Room();
-  show("no echo", await both.sounds_like({}));
-  show("said", await both.say(file));
-  // The app's part: what is played into the loudspeaker's line arrives as sound of the app.
-  const from = Date.now();
-  const played = spawn(ROOM, ["sing", LOUDSPEAKER, "--seconds", "2"], { stdio: "ignore" });
-  const first = await both.sound_after(from, 5_000);
-  const last = await both.silence_after(first!, 300, 8_000);
-  show("the app was heard for ms", last! - first!);
-  show("heard", await both.heard(first!, last!, "C:\\beckon-test\\heard.wav"));
-  played.kill();
-  show("with an echo", await both.sounds_like({ echo_db: -6, delay_ms: 150 }));
-  show("too early", await both.sounds_like({ echo_db: -6, delay_ms: 20 }).catch(String));
-  await both.close();
+await step("whoever forbids the microphone is obeyed at once", async () => {
+  const person = new Room();
+  try {
+    const running = roomOfUser(`listen "${MICROPHONE}" --seconds 6`, 9);
+    await sleep(2_000);
+    microphone("Deny");
+    show("an open microphone, by half seconds", await running);
+    for (const raw of ["", " --raw"]) {
+      const refused = await roomOfUser(`listen "${MICROPHONE}"${raw}`);
+      show("a new one", refused);
+      assert.match(refused, /0x80070005/);
+    }
+    microphone("Allow");
+    const { level_db } = await roomOfUser(`listen "${MICROPHONE}"`);
+    show("allowed again", level_db);
+    assert.ok(level_db.every((db: number) => Math.abs(db + 70) < 3), "the noise of a quiet room");
+  } finally { await person.close(); }
 });

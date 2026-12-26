@@ -1,4 +1,4 @@
-; Installs the driver of the two lines. A shorter SimpleAudioSample.inx of Microsoft's driver samples (MS-PL), with two devices.
+; Installs the driver of the lines. A shorter SimpleAudioSample.inx of Microsoft's driver samples (MS-PL), with several devices.
 [Version]
 Signature   = "$Windows NT$"
 Class       = MEDIA
@@ -24,6 +24,7 @@ Line.Files = 13
 [Lines.NTamd64.10.0...22000]
 %LineA% = Line,ROOT\TestLineA
 %LineB% = Line,ROOT\TestLineB
+%LineC% = Line,ROOT\TestLineC
 
 [Line.NT]
 Include   = ks.inf,wdmaudio.inf
@@ -97,6 +98,7 @@ KmdfLibraryVersion = 1.15
 Maker = "Test lines"
 LineA = "Test line A"
 LineB = "Test line B"
+LineC = "Test line C"
 Proxy = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_AUDIO    = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER   = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"

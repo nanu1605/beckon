@@ -1,4 +1,4 @@
-# Builds what the two sound lines need, into one folder: the driver, Microsoft's tool that creates devices, and our tool
+# Builds what the sound lines need, into one folder: the driver, Microsoft's tool that creates devices, and our tool
 # "room". Nothing of it is signed yet, so GitHub can keep the folder for the next runs. Needs Visual Studio with C++ and Rust.
 #
 # The driver is Microsoft's own example of a sound card (SimpleAudioSample, licence MS-PL) with our change in driver/.

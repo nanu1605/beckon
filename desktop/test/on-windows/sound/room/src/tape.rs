@@ -5,10 +5,11 @@ use crate::sound::RATE;
 /// A second, in the steps of 100 ns that Windows uses for sound.
 pub const SECOND: i64 = 10_000_000;
 
-/// How long the driver of the lines takes from a loudspeaker to its microphone (DELAY in driver/cable.h).
-pub const LINE: i64 = SECOND / 50;
+/// How long sound needs from a loudspeaker to the microphone of the same line, by the times of Windows: 20 ms in the driver
+/// (DELAY in driver/cable.h), and 64 samples that Windows' own sound engine holds back without saying so.
+pub const LINE: i64 = SECOND / 50 + ticks(64);
 
-pub fn ticks(samples: usize) -> i64 {
+pub const fn ticks(samples: usize) -> i64 {
     samples as i64 * SECOND / RATE as i64
 }
 
