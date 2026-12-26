@@ -34,13 +34,13 @@ pub enum LinkEvent {
     Offline,
     /// This PC is signed out, and the user has to sign in again. The connection has ended for good.
     SignedOut,
-    Message(ServerToApp),
+    Message(Box<ServerToApp>),
 }
 
 /// What the rest of the app tells the connection.
 #[derive(Debug)]
 pub enum LinkCommand {
-    Send(AppToServer),
+    Send(Box<AppToServer>),
     /// The PC has woken up, or the network has changed: do not wait any longer.
     TryNow,
 }
@@ -51,7 +51,7 @@ pub fn envelope() -> (String, i64, String) {
 }
 
 /// The time in UTC, as the messages want it. Worked out here, because nothing else in the app needs a calendar.
-fn now() -> String {
+pub(crate) fn now() -> String {
     written(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())
 }
 
@@ -200,7 +200,7 @@ impl Link {
                         let event = match message {
                             ServerToApp::Welcome(welcome) => { welcomed = true; LinkEvent::Online(Box::new(welcome)) }
                             ServerToApp::Pong(_) | ServerToApp::Unknown => continue,
-                            other => LinkEvent::Message(other),
+                            other => LinkEvent::Message(Box::new(other)),
                         };
                         if self.events.send(event).is_err() { break Ended::Dropped; }
                     }

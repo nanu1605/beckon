@@ -72,7 +72,7 @@ export interface TestServer {
   postgres: TestDatabase;
   google: FakeGoogle;
   mails: Mail[];
-  /** Makes the e-mail service fail. */
+  /** Makes the email service fail. */
   breakMail(broken: boolean): void;
   log: string[];
   stop(): Promise<void>;
@@ -89,7 +89,7 @@ export const startServer = async (limits: Parts["limits"] = {}, mailPerDay = 1_0
   const mails: Mail[] = [];
   let broken = false;
   const mailer = createMailer({ how: { kind: "none" }, from: "", replyTo: undefined, perDay: mailPerDay }, async (mail) => {
-    if (broken) throw new Error("The e-mail service is down");
+    if (broken) throw new Error("The email service is down");
     mails.push(mail);
   });
   const app = await createApp({
@@ -126,7 +126,7 @@ export const phone = (name = "Pixel", installation = randomBytes(12).toString("h
 
 export const codeFor = (server: TestServer, email: string): string => /^(\d{6}) is your/.exec(server.mails.findLast((mail) => mail.to === email && mail.subject.includes("code"))!.subject)![1]!;
 
-/** Signs in with a code by e-mail, as the app does. */
+/** Signs in with a code by email, as the app does. */
 export const signInByMail = async (server: TestServer, email: string, device: DeviceInfo, adult = true): Promise<Answer<SignInResult>> => {
   // The next code for the same address would have to wait for a minute.
   await server.database.query("UPDATE email_codes SET created_at = created_at - interval '2 hours' WHERE lower(email) = lower($1)", [email]);

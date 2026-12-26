@@ -18,7 +18,7 @@ CREATE UNIQUE INDEX users_email ON users (lower(email)) WHERE deleted_at IS NULL
 
 CREATE TABLE identities (
   provider   text NOT NULL CHECK (provider IN ('google', 'email')),
-  subject    text NOT NULL,                               -- Google's "sub", or the e-mail address in small letters
+  subject    text NOT NULL,                               -- Google's "sub", or the email address in small letters
   user_id    uuid NOT NULL REFERENCES users ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (provider, subject)

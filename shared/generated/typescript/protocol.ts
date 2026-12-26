@@ -664,7 +664,7 @@ export interface EmailStarted {
 /** POST /v1/auth/email/verify. */
 export interface EmailVerify {
   code_id: Id;
-  /** The six digits from the e-mail. */
+  /** The six digits from the email. */
   code: string;
   device: DeviceInfo;
   /** The user has confirmed to be 18 or older (decision 0005). The server creates no account without it. */
@@ -778,7 +778,7 @@ export interface AppConfig {
   protocol_version: Version;
   /** Switches for features. */
   features: Record<string, boolean>;
-  /** Whether codes can be sent by e-mail. */
+  /** Whether codes can be sent by email. */
   email_sign_in: boolean;
   /** Missing if signing in with Google is not set up. */
   google_client_id?: string;

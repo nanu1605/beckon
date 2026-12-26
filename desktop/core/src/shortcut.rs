@@ -119,14 +119,16 @@ impl Shortcut {
     pub fn code(&self) -> &str {
         &self.key.0
     }
+
+    /// The keys one by one, as they are written on the keyboard.
+    pub fn labels(&self) -> Vec<String> {
+        self.modifiers().map(|(_, shown)| shown.to_owned()).chain([self.key.label()]).collect()
+    }
 }
 
 impl fmt::Display for Shortcut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (_, shown) in self.modifiers() {
-            write!(f, "{shown} + ")?;
-        }
-        f.write_str(&self.key.label())
+        f.write_str(&self.labels().join(" + "))
     }
 }
 
@@ -185,6 +187,15 @@ impl Pressed {
             win: self.win,
             key: Key::new(letter.as_deref().unwrap_or(&self.code))?,
         })
+    }
+
+    /// Ctrl, Alt and Shift as long as nothing else is pressed.
+    pub fn modifiers(&self) -> Vec<String> {
+        [(self.ctrl || self.alt_graph, "Ctrl"), (self.alt || self.alt_graph, "Alt"), (self.shift, "Shift")]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, shown)| shown.to_owned())
+            .collect()
     }
 }
 
@@ -275,6 +286,7 @@ mod tests {
         assert_eq!(s("shift+ctrl+KeyM").saved(), "ctrl+shift+KeyM");
         assert_eq!(s("ctrl+alt+shift+Digit4").to_string(), "Ctrl + Alt + Shift + 4");
         assert_eq!(s("ctrl+Numpad4").to_string(), "Ctrl + Number pad 4");
+        assert_eq!(talk.labels(), ["Alt", "Shift", "Space"]);
         assert_eq!(serde_json::to_string(&talk).unwrap(), "\"alt+shift+Space\"");
         assert_eq!(serde_json::from_str::<Shortcut>("\"alt+shift+Space\"").unwrap(), talk);
     }
@@ -316,6 +328,7 @@ mod tests {
         assert_eq!(pressed("AltLeft", "Alt").shortcut(), None, "only modifiers so far");
         let right_alt = Pressed { alt: false, alt_graph: true, ..pressed("Space", " ") };
         assert_eq!(right_alt.shortcut(), Some(s("ctrl+alt+shift+Space")));
+        assert_eq!(right_alt.modifiers(), ["Ctrl", "Alt", "Shift"]);
     }
 
     #[test]

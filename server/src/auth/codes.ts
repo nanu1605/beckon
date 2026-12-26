@@ -14,7 +14,7 @@ export interface Codes {
   verify(codeId: string, code: string): Promise<string>;
 }
 
-/** Sign-in codes of six digits, sent by e-mail (spec 12.2). */
+/** Sign-in codes of six digits, sent by email (spec 12.2). */
 export const createCodes = (database: Database, mailer: Mailer, key: Buffer): Codes => {
   const hash = (codeId: string, code: string): Buffer => createHmac("sha256", key).update(`email code ${codeId} ${code}`).digest();
 
@@ -56,7 +56,7 @@ export const createCodes = (database: Database, mailer: Mailer, key: Buffer): Co
           await client.query("UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1", [codeId]);
           return row.attempts + 1 >= ATTEMPTS
             ? new Problem(401, "too_many_tries", "There were too many wrong tries. Ask for a new code.")
-            : new Problem(401, "code_wrong", "This is not the right code. Check the e-mail and try again.");
+            : new Problem(401, "code_wrong", "This is not the right code. Check the email and try again.");
         }
         await client.query("UPDATE email_codes SET used_at = now() WHERE id = $1", [codeId]);
         return row.email;

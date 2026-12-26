@@ -170,7 +170,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
     if (placed.kind === "taken") return { type: "device_taken", ticket: placed.ticket, other_device: placed.otherDevice, moves_left: placed.movesLeft };
     const { tokens, user, isNew, timeZone } = result as Extract<typeof result, { tokens: Tokens }>;
     if (placed.replaced) gateway.signOut(placed.replaced);
-    // An e-mail that fails must not stop the sign-in, which has already happened.
+    // An email that fails must not stop the sign-in, which has already happened.
     if (placed.isNew && !isNew && mailer.works) {
       mailer.sendNewDevice(user.email, device, new Date(), timeZone, placed.deviceId).catch((err: unknown) => log.warn({ err, device: placed.deviceId }, "auth.mail_failed"));
     }
@@ -180,7 +180,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
   const signInAnswer = { response: { 200: body("sign_in_result") } };
 
   http.post<{ Body: GoogleSignIn }>("/v1/auth/google", { config: { open: true }, onRequest: signIns, schema: { body: body("google_sign_in"), ...signInAnswer } }, async ({ body: b }) => {
-    if (!checkGoogle) throw new Problem(503, "no_google", "Signing in with Google is not set up yet. Sign in with a code by e-mail instead.");
+    if (!checkGoogle) throw new Problem(503, "no_google", "Signing in with Google is not set up yet. Sign in with a code by email instead.");
     const { subject, email, ownsAddress, name } = await checkGoogle({ code: b.code, codeVerifier: b.code_verifier, redirectUri: b.redirect_uri, nonce: b.nonce });
     return signIn(byIdentity({ provider: "google", subject, email, ownsAddress, name }, b.adult_confirmed), b.device);
   });

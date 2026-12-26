@@ -1,0 +1,226 @@
+import { type ComponentChildren, render } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import {
+  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, maximiseMain, messageOf, minimiseMain, moveHere, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
+  type SignInStep, signInWithCode, signInWithGoogle, signOut,
+} from "../bridge.ts";
+import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
+import { OrbView } from "../orb/orb.tsx";
+import { useApp } from "../state.ts";
+
+const Note = ({ children }: { children: ComponentChildren }) => <p class="note" role="alert"><WarningIcon /><span>{children}</span></p>;
+
+const Keys = ({ keys }: { keys: string[] }) => (
+  <span class="keys">{keys.flatMap((key, i) => [...(i ? [<span key={`plus-${i}`}>+</span>] : []), <kbd key={key} class="key">{key}</kbd>])}</span>
+);
+
+/** Runs one request at a time, and keeps what went wrong for the user. */
+const useRequest = () => {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const run = async (work: () => Promise<void>): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(undefined);
+    try { await work(); } catch (error) { setProblem(messageOf(error)); } finally { setBusy(false); }
+  };
+  return { busy, problem, run, clear: () => setProblem(undefined) };
+};
+
+/** Counts the seconds down until a new code can be sent. */
+const useCountdown = (): [number, (seconds: number) => void] => {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (left <= 0) return undefined;
+    const timer = setTimeout(() => setLeft(left - 1), 1_000);
+    return () => clearTimeout(timer);
+  }, [left]);
+  return [left, setLeft];
+};
+
+type Step = { at: "start" } | { at: "browser" } | { at: "address" } | { at: "code"; email: string } | { at: "move"; other: string; left: number };
+
+/** Signing in (13.5, step 1). When it is done, the program says so in the state, and this page goes away by itself. */
+const SignIn = ({ signedOut }: { signedOut: string | null }) => {
+  const [step, setStep] = useState<Step>({ at: "start" });
+  const [ways, setWays] = useState<{ google: boolean; email: boolean }>();
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [wait, setWait] = useCountdown();
+  const { busy, problem, run, clear } = useRequest();
+  const field = useRef<HTMLInputElement>(null);
+
+  const load = () => run(async () => setWays(await signInWays()));
+  useEffect(() => void load(), []);
+  useLayoutEffect(() => field.current?.focus(), [step.at]);
+
+  const follow = (result: SignInStep): void => {
+    if (result.step === "device_taken") setStep({ at: "move", other: result.other_device, left: result.moves_left });
+  };
+  const back = (): void => { clear(); setCode(""); setStep({ at: "start" }); };
+  const google = () => run(async () => {
+    setStep({ at: "browser" });
+    try { follow(await signInWithGoogle()); } catch (error) { setStep({ at: "start" }); throw error; }
+  });
+  const askForCode = (address: string) => run(async () => {
+    setWait(await sendCode(address));
+    setCode("");
+    setStep({ at: "code", email: address });
+  });
+
+  const page = (title: string, lead: string, content: ComponentChildren) => (
+    <main class="page">
+      <OrbView character="sterling" size={180} mode={busy && step.at !== "browser" ? "working" : "idle"} />
+      <h1>{title}</h1>
+      <p class="lead">{lead}</p>
+      <div class="stack">{content}{problem && <Note>{problem}</Note>}</div>
+    </main>
+  );
+
+  switch (step.at) {
+    case "start":
+      return page("Welcome to Beckon", "Sign in, and try everything free for 7 days.", ways ? (
+        <>
+          {ways.google && <button type="button" class="button google" disabled={busy} onClick={google}><GoogleIcon />Continue with Google</button>}
+          {ways.email && <button type="button" class="button" disabled={busy} onClick={() => { clear(); setStep({ at: "address" }); }}><MailIcon />Continue with email</button>}
+          {!ways.google && !ways.email && <Note>Signing in is not set up on the server yet.</Note>}
+          <p class="muted small">By continuing, you confirm that you are 18 or older.</p>
+          {signedOut && !problem && <Note>{signedOut}</Note>}
+        </>
+      ) : problem ? <button type="button" class="button main" onClick={load}>Try again</button> : null);
+
+    case "browser":
+      return page("Go on in your browser", "Choose your Google account there, then come back to Beckon.", (
+        <>
+          <button type="button" class="button" onClick={() => void reopenBrowser()}>Open the page again</button>
+          <button type="button" class="link" onClick={() => void cancelSignIn()}>Cancel</button>
+        </>
+      ));
+
+    case "address":
+      return page("What is your email address?", "We send you a code with six digits. You need no password.", (
+        <form class="stack" style={{ marginTop: 0 }} onSubmit={(event) => { event.preventDefault(); void askForCode(email.trim()); }}>
+          <input ref={field} class="field" type="email" required maxLength={254} aria-label="Email address" placeholder="you@example.com" value={email} onInput={(event) => setEmail(event.currentTarget.value)} />
+          <button type="submit" class="button main" disabled={busy || !email.trim()}>Send the code</button>
+          <button type="button" class="link" onClick={back}>Back</button>
+        </form>
+      ));
+
+    case "code":
+      return page("Type the code", `It is in the email that we have just sent to ${step.email}.`, (
+        <form class="stack" style={{ marginTop: 0 }} onSubmit={(event) => { event.preventDefault(); void run(async () => follow(await signInWithCode(code))); }}>
+          <input
+            ref={field} class="field" inputMode="numeric" required maxLength={6} pattern="[0-9]{6}" autocomplete="off" aria-label="Code with six digits" placeholder="123456" value={code}
+            onInput={(event) => { const digits = event.currentTarget.value.replace(/\D/g, "").slice(0, 6); event.currentTarget.value = digits; setCode(digits); }}
+          />
+          <button type="submit" class="button main" disabled={busy || code.length !== 6}>Sign in</button>
+          <button type="button" class="link" disabled={busy || wait > 0} onClick={() => void askForCode(step.email)}>{wait > 0 ? `Send a new code in ${wait} seconds` : "Send a new code"}</button>
+          <button type="button" class="link" onClick={back}>Use another way</button>
+        </form>
+      ));
+
+    case "move":
+      return page("Move Beckon to this PC?", `Your account is in use on ${step.other}. It would be signed out there.`, (
+        <>
+          <button type="button" class="button main" disabled={busy || step.left === 0} onClick={() => void run(async () => follow(await moveHere()))}>Move it to this PC</button>
+          <button type="button" class="button" onClick={back}>Cancel</button>
+          <p class="muted small">{step.left === 0 ? "You have moved Beckon too often in the last 30 days. Wait a few days." : `You can move it ${step.left === 1 ? "once" : `${step.left} times`} in 30 days.`}</p>
+        </>
+      ));
+  }
+};
+
+/** Records a new shortcut (7.9, 13.6). It shows the keys while they are pressed, and says what speaks against them. */
+const Recorder = ({ onDone }: { onDone: () => void }) => {
+  const [checked, setChecked] = useState<CheckedShortcut>();
+  const { busy, problem, run } = useRequest();
+  const box = useRef<HTMLDivElement>(null);
+
+  // Before anything is shown, so that no key gets lost.
+  useLayoutEffect(() => {
+    void recordShortcut(true);
+    box.current?.focus();
+    return () => void recordShortcut(false);
+  }, []);
+
+  const press = (event: KeyboardEvent): void => {
+    // Tab moves on and Escape cancels, as everywhere. With Ctrl or Alt they can be part of a shortcut.
+    if (!event.ctrlKey && !event.altKey && (event.key === "Tab" || event.key === "Escape")) {
+      if (event.key === "Escape") onDone();
+      return;
+    }
+    event.preventDefault();
+    if (event.repeat) return;
+    void checkShortcut({ ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, win: event.metaKey, alt_graph: event.getModifierState("AltGraph"), code: event.code, key: event.key }).then(setChecked);
+  };
+  const verdict = checked?.saved ? checked.verdict : undefined;
+
+  return (
+    <>
+      <div ref={box} class="recorder" tabIndex={0} role="textbox" aria-label="Press the new shortcut" onKeyDown={press}>
+        {checked?.keys.length ? <Keys keys={checked.keys} /> : <span class="muted">Press the new shortcut</span>}
+      </div>
+      {verdict && verdict.kind !== "good" && <Note>{verdict.text}</Note>}
+      {problem && <Note>{problem}</Note>}
+      <div class="actions">
+        <button type="button" class="button" onClick={onDone}>Cancel</button>
+        <button type="button" class="button main" disabled={busy || !verdict || verdict.kind === "refused"} onClick={() => void run(async () => { await saveTalkShortcut(checked!.saved!); onDone(); })}>Use this shortcut</button>
+      </div>
+    </>
+  );
+};
+
+/** What there is to set in this version: the Talk shortcut and the account. The full window comes in Phase 5. */
+const Home = ({ state, first }: { state: AppState; first: boolean }) => {
+  const [recording, setRecording] = useState(false);
+  const { busy, run } = useRequest();
+  const { account, talk } = state;
+  const name = account!.character === "vesper" ? "Vesper" : "Sterling";
+  return (
+    <main class="page">
+      <OrbView character={account!.character} size={180} />
+      <h1>{first ? `How do you want to call ${name}?` : "Beckon is ready"}</h1>
+      <p class="lead">{first ? "Press this shortcut anywhere in Windows. You can also click the orb at the bottom right of your screen." : state.online ? "Press the shortcut anywhere in Windows, or click the orb." : "I'm offline. I'll be back when the connection returns."}</p>
+      <section class="card">
+        {recording ? <Recorder onDone={() => setRecording(false)} /> : (
+          <div class="row">
+            <div><h2>Talk</h2><p>Opens the bar where you can type. Talking comes with the next version.</p></div>
+            <Keys keys={talk.keys} />
+            <button type="button" class="button" onClick={() => setRecording(true)}>Change</button>
+          </div>
+        )}
+        {!recording && talk.problem && <Note>{talk.problem}</Note>}
+        {!first && (
+          <div class="row">
+            <div><h2>Account</h2><p>{account!.email}</p></div>
+            <button type="button" class="button" disabled={busy} onClick={() => void run(signOut)}>Sign out</button>
+          </div>
+        )}
+      </section>
+      {first && !recording && <div class="stack"><button type="button" class="button main" onClick={() => void closeMain()}>Done</button></div>}
+      <p class="footer">{state.version}</p>
+    </main>
+  );
+};
+
+const MainWindow = () => {
+  const state = useApp();
+  // Who has just signed in gets to know the shortcut first.
+  const signedOutBefore = useRef(false);
+  if (state && !state.account) signedOutBefore.current = true;
+  return (
+    <div class="window">
+      <header class="titlebar" data-tauri-drag-region>
+        <img src="wordmark.svg" alt="Beckon" />
+        <div>
+          <button type="button" aria-label="Minimise" onClick={() => void minimiseMain()}><MinimiseIcon /></button>
+          <button type="button" aria-label="Maximise" onClick={() => void maximiseMain()}><MaximiseIcon /></button>
+          <button type="button" aria-label="Close to tray" onClick={() => void closeMain()}><CloseIcon /></button>
+        </div>
+      </header>
+      {state && (state.account ? <Home state={state} first={signedOutBefore.current} /> : <SignIn signedOut={state.signed_out} />)}
+    </div>
+  );
+};
+
+render(<MainWindow />, document.getElementById("root")!);

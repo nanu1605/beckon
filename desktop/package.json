@@ -1,0 +1,24 @@
+{
+  "name": "beckon-desktop",
+  "private": true,
+  "description": "The windows of Beckon for Windows. What is behind them is in core/ and src-tauri/",
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test 'test/*.test.ts'",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@fontsource/outfit": "6.0.0",
+    "@tauri-apps/api": "2.13.0",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

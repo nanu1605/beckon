@@ -1899,7 +1899,7 @@ final class EmailVerify {
       );
 
   final String codeId;
-  /// The six digits from the e-mail.
+  /// The six digits from the email.
   final String code;
   final DeviceInfo device;
   /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
@@ -2186,7 +2186,7 @@ final class AppConfig {
   final int protocolVersion;
   /// Switches for features.
   final Map<String, bool> features;
-  /// Whether codes can be sent by e-mail.
+  /// Whether codes can be sent by email.
   final bool emailSignIn;
   /// Missing if signing in with Google is not set up.
   final String? googleClientId;

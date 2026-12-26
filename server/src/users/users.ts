@@ -8,7 +8,7 @@ export interface Identity {
   provider: "google" | "email";
   subject: string;
   email: string;
-  /** True if this sign-in proves that the user can read e-mail sent to the address. */
+  /** True if this sign-in proves that the user can read email sent to the address. */
   ownsAddress: boolean;
   name: string | undefined;
 }
@@ -32,14 +32,14 @@ export const findOrCreateUser = async (client: Client, identity: Identity, adult
 
   const { rows: same } = await client.query<{ id: string }>("SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL", [email]);
   if (same[0]) {
-    // An address can change hands. Only somebody who can read its e-mail now may enter the account.
-    if (!ownsAddress) throw new Problem(409, "confirm_by_email", "There is already an account with this e-mail address. Sign in with a code by e-mail this time. After that, Google works too.");
+    // An address can change hands. Only somebody who can read its email now may enter the account.
+    if (!ownsAddress) throw new Problem(409, "confirm_by_email", "There is already an account with this email address. Sign in with a code by email this time. After that, Google works too.");
     await client.query("INSERT INTO identities (provider, subject, user_id) VALUES ($1, $2, $3)", [provider, subject, same[0].id]);
     return { userId: same[0].id, isNew: false };
   }
 
   if (!adultConfirmed) throw new Problem(403, "adults_only", "Beckon is only for people of 18 or older. Confirm your age to create an account.");
-  if (isThrowaway(email)) throw new Problem(403, "address_refused", "This kind of e-mail address can't be used for a new account. Use your usual address.");
+  if (isThrowaway(email)) throw new Problem(403, "address_refused", "This kind of email address can't be used for a new account. Use your usual address.");
   const { rows: made } = await client.query<{ id: string }>("INSERT INTO users (email, name, adult_confirmed_at) VALUES ($1, $2, now()) RETURNING id", [email, name ?? null]);
   const userId = made[0]!.id;
   await client.query("INSERT INTO identities (provider, subject, user_id) VALUES ($1, $2, $3)", [provider, subject, userId]);

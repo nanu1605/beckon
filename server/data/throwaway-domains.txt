@@ -1,4 +1,4 @@
-# Domains of e-mail addresses that are thrown away after minutes.
+# Domains of email addresses that are thrown away after minutes.
 # From https://github.com/disposable-email-domains/disposable-email-domains, commit a7b03dbc of 24 December 2026,
 # CC0 1.0 (public domain). To update it, replace the lines below with the file disposable_email_blocklist.conf.
 0-mail.com
@@ -39,10 +39,10 @@
 0wnd.org
 0x207.info
 1-8.biz
-1-mintue-mail.ddnsgeek.com
+1-mintuemail.ddnsgeek.com
 1-second-mail.site
 1-tm.com
-10-minute-mail.com
+10-minutemail.com
 1000acres.co.uk
 1000rebates.stream
 100likers.com
@@ -3191,8 +3191,8 @@ dz17.net
 dz62.help
 dzntn.io.vn
 dztyhd.cn
-e-mail.com
-e-mail.org
+email.com
+email.org
 e-marketstore.ru
 e-pool.co.uk
 e-pool.uk
@@ -3720,9 +3720,9 @@ faizaras.shop
 faizasoft.com
 fake-box.com
 fake-email.pp.ua
-fake-mail.cf
-fake-mail.ga
-fake-mail.ml
+fakemail.cf
+fakemail.ga
+fakemail.ml
 fakedemail.com
 fakeinbox.cf
 fakeinbox.com
@@ -8143,7 +8143,7 @@ omnivex.cfd
 omonomon.shop
 omtecha.com
 onbap.com
-one-mail.top
+onemail.top
 one-ml.com
 one-sec-mail.site
 one-time.email
@@ -9181,7 +9181,7 @@ rejectmail.com
 rejo.technology
 rekaer.com
 relayne.top
-reliable-mail.com
+reliablemail.com
 relicnacrecacaoplanner.lol
 relieve.us.ci
 remahankerupuk.com
@@ -9592,8 +9592,8 @@ seaworld.asia
 sebbcn.net
 secmail.pw
 secretemail.de
-secure-mail.biz
-secure-mail.cc
+securemail.biz
+securemail.cc
 secured-link.net
 securehost.com.es
 securitybot.online
@@ -10671,7 +10671,7 @@ tempail.com
 tempalias.com
 tempbin.sbs
 tempblockchain.com
-tempe-mail.com
+tempemail.com
 tempebossok.my.id
 tempemail.biz
 tempemail.co

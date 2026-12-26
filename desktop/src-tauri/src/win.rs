@@ -1,0 +1,294 @@
+//! What the app asks of Windows directly. No other program is ever started for it (spec 10.1).
+
+use std::{ffi::c_void, mem::size_of};
+
+use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
+        Graphics::Gdi::{
+            CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
+            HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
+        },
+        System::{
+            Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+            SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW},
+        },
+        UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{
+                GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST,
+                IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
+                SW_SHOWNORMAL, SWP_NOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+            },
+        },
+    },
+    core::{BOOL, HSTRING, PWSTR, w},
+};
+
+/// All screens of the desktop.
+pub fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the address of the vector below, which lives until the enumeration returns, and nobody else
+        // uses it meanwhile.
+        let screens = unsafe { &mut *(list.0 as *mut Vec<Screen>) };
+        let mut info =
+            MONITORINFO { cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default(), ..Default::default() };
+        let (mut dpi, mut same) = (96, 96);
+        // SAFETY: the monitor comes from Windows, and both calls write only into the places given to them.
+        unsafe {
+            if !GetMonitorInfoW(monitor, &raw mut info).as_bool() {
+                return TRUE;
+            }
+            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi, &raw mut same);
+        }
+        screens.push(Screen {
+            all: rect(info.rcMonitor),
+            work: rect(info.rcWork),
+            scale: f64::from(dpi) / 96.0,
+            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+        });
+        TRUE
+    }
+    let mut screens = Vec::new();
+    // SAFETY: the function above has the form that Windows wants, and the vector outlives the call.
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut screens as isize)) };
+    screens
+}
+
+fn rect(RECT { left, top, right, bottom }: RECT) -> Rect {
+    Rect { left, top, right, bottom }
+}
+
+/// The screen with the mouse on it, and how far down the mouse is.
+pub fn screen_with_the_mouse() -> Option<(Screen, i32)> {
+    let mut at = POINT::default();
+    // SAFETY: Windows writes only into `at`.
+    let _ = unsafe { GetCursorPos(&raw mut at) };
+    let screens = screens();
+    screens.iter().find(|s| s.all.contains(at.x, at.y)).or(screens.first()).map(|screen| (*screen, at.y))
+}
+
+/// The shape of a small window. What lies outside does not belong to it, so clicks there go to the window below.
+#[derive(Clone, Copy)]
+pub enum Shape {
+    Circle,
+    /// The bar, and the answer under it if there is one.
+    Bar,
+    Bubble,
+}
+
+/// Puts a small window in its place above all others, without giving it the focus.
+pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
+    let Rect { left, top, .. } = place;
+    let (width, height) = (place.width(), place.height());
+    #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
+    let pixels = |size: f64| (size * scale).round() as i32;
+    // SAFETY: all handles are made here. Windows takes over the one that it is given, and the others are freed.
+    unsafe {
+        // A window that comes to a screen with another scale is resized once by the system, so it is put there twice.
+        for _ in 0..2 {
+            let _ = SetWindowPos(window, Some(HWND_TOPMOST), left, top, width, height, SWP_NOACTIVATE);
+        }
+        let region = match shape {
+            Shape::Circle => CreateEllipticRgn(0, 0, width + 1, height + 1),
+            Shape::Bubble => CreateRoundRectRgn(0, 0, width + 1, height + 1, pixels(24.0), pixels(24.0)),
+            Shape::Bar => {
+                let bar = CreateRoundRectRgn(0, 0, width + 1, pixels(BAR) + 1, pixels(BAR), pixels(BAR));
+                let answer_top = pixels(BAR + BAR_GAP);
+                if height > answer_top {
+                    let answer = CreateRoundRectRgn(0, answer_top, width + 1, height + 1, pixels(40.0), pixels(40.0));
+                    CombineRgn(Some(bar), Some(bar), Some(answer), RGN_OR);
+                    let _ = DeleteObject(answer.into());
+                }
+                bar
+            }
+        };
+        SetWindowRgn(window, Some(region), true);
+    }
+}
+
+/// Keeps a small window out of the list that Alt + Tab shows, and out of the taskbar.
+pub fn leave_out_of_alt_tab(window: HWND) {
+    // SAFETY: the handle belongs to a window of this app, and only two bits of its style change.
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        let style = (style & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
+        SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+    }
+}
+
+/// Shows a small window without giving it the focus. Tauri's own way would take the focus from the user's program.
+pub fn show(window: HWND) {
+    // SAFETY: the handle belongs to a window of this app.
+    let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+}
+
+pub fn hide(window: HWND) {
+    // SAFETY: the handle belongs to a window of this app.
+    let _ = unsafe { ShowWindow(window, SW_HIDE) };
+}
+
+/// The window that the user is working in.
+pub fn foreground() -> HWND {
+    // SAFETY: the call takes nothing and returns a handle or nothing.
+    unsafe { GetForegroundWindow() }
+}
+
+/// Gives the focus back to the window that had it.
+pub fn give_back(window: HWND) {
+    // SAFETY: Windows itself checks whether the handle still belongs to a window.
+    unsafe {
+        if IsWindow(Some(window)).as_bool() {
+            let _ = SetForegroundWindow(window);
+        }
+    }
+}
+
+/// Opens a page in the user's browser. Only pages of Google's sign-in come here.
+pub fn open_in_browser(address: &str) -> bool {
+    if !address.starts_with("https://accounts.google.com/") {
+        return false;
+    }
+    // SAFETY: both texts live until the call returns.
+    let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
+    result.0 as usize > 32
+}
+
+/// The name of this PC, as the user sees it in the settings of Windows.
+pub fn computer_name() -> String {
+    let mut size = 0;
+    // SAFETY: the first call only asks for the size, and the second one writes no more than that.
+    let name = unsafe {
+        let _ = GetComputerNameExW(ComputerNamePhysicalDnsHostname, None, &raw mut size);
+        let mut buffer = vec![0; size as usize];
+        GetComputerNameExW(ComputerNamePhysicalDnsHostname, Some(PWSTR(buffer.as_mut_ptr())), &raw mut size).ok().map(
+            |()| {
+                buffer.truncate(size as usize);
+                String::from_utf16_lossy(&buffer)
+            },
+        )
+    };
+    let name: String = name.unwrap_or_default().trim().chars().take(64).collect();
+    if name.is_empty() { "Windows PC".to_owned() } else { name }
+}
+
+fn personal_setting(name: windows::core::PCWSTR) -> Option<u32> {
+    let (mut value, mut size) = (0_u32, u32::try_from(size_of::<u32>()).ok()?);
+    // SAFETY: Windows writes at most `size` bytes into `value`, and only if the setting is a number.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast::<c_void>()),
+            Some(&raw mut size),
+        )
+    };
+    result.is_ok().then_some(value)
+}
+
+/// Whether the taskbar is light. The theme of the apps can be another one.
+pub fn taskbar_is_light() -> bool {
+    personal_setting(w!("SystemUsesLightTheme")) == Some(1)
+}
+
+/// Whether the main window has to be solid, because Windows shows no glass at the moment (13.3).
+pub fn no_glass() -> bool {
+    let mut contrast =
+        HIGHCONTRASTW { cbSize: u32::try_from(size_of::<HIGHCONTRASTW>()).unwrap_or_default(), ..Default::default() };
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: each call writes only into the place given to it, which has the size that it says.
+    let (high_contrast, saver, remote) = unsafe {
+        let asked = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            Some((&raw mut contrast).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        (
+            asked.is_ok() && contrast.dwFlags.contains(HCF_HIGHCONTRASTON),
+            GetSystemPowerStatus(&raw mut power).is_ok() && power.SystemStatusFlag == 1,
+            GetSystemMetrics(SM_REMOTESESSION) != 0,
+        )
+    };
+    high_contrast || saver || remote || personal_setting(w!("EnableTransparency")) == Some(0)
+}
+
+/// What changes in Windows while the app runs.
+pub mod listen {
+    use std::cell::OnceCell;
+
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, RegisterClassW,
+                WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+            },
+        },
+        core::w,
+    };
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Change {
+        /// The screens, the taskbar, the colours or the power saving.
+        Desktop,
+        /// The PC has woken up.
+        Awake,
+    }
+
+    type Hear = Box<dyn Fn(Change)>;
+
+    thread_local! {
+        static HEAR: OnceCell<Hear> = const { OnceCell::new() };
+    }
+
+    /// Calls `hear` on this thread for as long as the app runs. Windows tells such things only to windows, so there is one
+    /// that nobody ever sees.
+    pub fn start(hear: impl Fn(Change) + 'static) -> windows::core::Result<()> {
+        HEAR.with(|cell| {
+            let _ = cell.set(Box::new(hear));
+        });
+        let name = w!("BeckonListener");
+        // SAFETY: the function below has the form that Windows wants, and all texts live as long as the app.
+        unsafe {
+            let app = GetModuleHandleW(None)?;
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(heard),
+                hInstance: app.into(),
+                lpszClassName: name,
+                ..Default::default()
+            };
+            RegisterClassW(&raw const class);
+            CreateWindowExW(WS_EX_TOOLWINDOW, name, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(app.into()), None)?;
+        }
+        Ok(())
+    }
+
+    unsafe extern "system" fn heard(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        let change = match (message, u32::try_from(w.0)) {
+            (WM_DISPLAYCHANGE | WM_SETTINGCHANGE, _) | (WM_POWERBROADCAST, Ok(PBT_APMPOWERSTATUSCHANGE)) => {
+                Some(Change::Desktop)
+            }
+            (WM_POWERBROADCAST, Ok(PBT_APMRESUMEAUTOMATIC)) => Some(Change::Awake),
+            _ => None,
+        };
+        if let Some(change) = change {
+            HEAR.with(|cell| {
+                if let Some(hear) = cell.get() {
+                    hear(change);
+                }
+            });
+        }
+        // SAFETY: Windows gets back exactly what it has sent.
+        unsafe { DefWindowProcW(window, message, w, l) }
+    }
+}

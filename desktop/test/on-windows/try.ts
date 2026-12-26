@@ -1,0 +1,421 @@
+/**
+ * Tries the installed app on a real Windows with real key presses, as a user without administrator rights. It takes a picture
+ * of every step and measures what the specification sets limits for.
+ *
+ *   node test/on-windows/try.ts path/to/setup.exe folder/for/pictures
+ *
+ * prepare.ps1 has to run first. It is made for the machines of GitHub and changes the PC, so do not run it on your own.
+ */
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+
+/** Playwright is installed on the machine and not a package of this project, so its types are not known here. */
+type Page = any;
+const { chromium } = createRequire(import.meta.url)("playwright-core") as Page;
+
+const [setup, pictures] = [resolve(process.argv[2]!), resolve(process.argv[3]!)];
+const HERE = import.meta.dirname;
+const PROFILE = "C:\\Users\\asha";
+const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
+const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
+const [CTRL, ALT, SPACE, ESCAPE, J] = [0x11, 0x12, 0x20, 0x1b, 0x4a];
+const TALK = [CTRL, ALT, SPACE];
+mkdirSync(pictures, { recursive: true });
+
+// Helpers.
+
+interface Seen { handle: number; title: string; process: string; left: number; top: number; right: number; bottom: number; visible: boolean; style: number }
+
+const helper = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "hands.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
+const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+/** Asks the helper to do something. The questions run one after the other. */
+let turn: Promise<unknown> = Promise.resolve();
+const hands = <T = boolean>(what: string, more: Record<string, unknown> = {}): Promise<T> => {
+  const mine = turn.then(async () => {
+    helper.stdin.write(`${JSON.stringify({ do: what, ...more })}\n`);
+    const { value } = await lines.next();
+    const { answer, error } = JSON.parse(value as string) as { answer: T; error?: string };
+    if (error) throw new Error(`hands: ${what}: ${error}`);
+    return answer;
+  });
+  turn = mine.catch(() => undefined);
+  return mine;
+};
+
+const until = async <T>(what: string, look: () => Promise<T | undefined | false>, seconds = 15): Promise<T> => {
+  const end = performance.now() + seconds * 1000;
+  for (;;) {
+    const found = await look();
+    if (found) return found;
+    if (performance.now() > end) throw new Error(`waited ${seconds} s for: ${what}`);
+    await sleep(50);
+  }
+};
+
+const asUser = (program: string, given: string, set = "", wait = true): number | null =>
+  spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(set ? ["-Set", set] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit" }).status;
+
+const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
+const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
+/** The small windows and the main one have the same name for people. They differ in their size. */
+const orb = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 92 && w.bottom - w.top === 92 && w.left > -20_000);
+const mainWindow = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left >= 960);
+const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top < 80 && w.left > -20_000 && w.right - w.left > 100);
+const bar = (visible = true): Promise<Seen | undefined> => windowNamed("Beckon quick bar", visible);
+const middle = (window: Seen): { x: number; y: number } => ({ x: Math.round((window.left + window.right) / 2), y: Math.round((window.top + window.bottom) / 2) });
+
+let number = 0;
+const picture = async (name: string): Promise<void> => {
+  await sleep(350);
+  number += 1;
+  await hands("picture", { file: join(pictures, `${String(number).padStart(2, "0")}-${name}.png`), left: 0, top: 0, width: 1920, height: 1080 });
+};
+
+let browser: Page;
+/** The page in one of the windows, for reading and for clicking on what has a name. */
+const page = (name: string): Promise<Page> => until(`the page ${name}`, async () => {
+  browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
+  return browser?.contexts().flatMap((context: Page) => context.pages()).find((p: Page) => p.url().endsWith(`/${name}.html`));
+});
+
+let server: { process: ChildProcess; url: string; control: string };
+const control = async (path: string, body: unknown = {}): Promise<any> => (await fetch(server.control + path, { method: "POST", body: JSON.stringify(body) })).json();
+const codeFor = async (email: string): Promise<string> => {
+  const mails = (await control("/mails")) as { to: string; subject: string }[];
+  return mails.findLast((mail) => mail.to === email && /^\d{6}/.test(mail.subject))!.subject.slice(0, 6);
+};
+
+const start = async (): Promise<void> => {
+  assert.equal(asUser(APP, "", `BECKON_SERVER=${server.url}`, false), 0);
+};
+const stop = async (): Promise<void> => {
+  await browser?.close().catch(() => undefined);
+  browser = undefined;
+  spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
+  await until("the app to end", async () => (await windows()).length === 0);
+  await sleep(1_000);
+};
+
+const measures: Record<string, unknown> = {};
+let failed = 0;
+const step = async (name: string, work: () => Promise<void>): Promise<void> => {
+  const began = performance.now();
+  try {
+    await work();
+    console.log(`ok      ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAILED  ${name}: ${(error as Error).message}`);
+    await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch(() => undefined);
+  }
+};
+
+// The test.
+
+const EMAIL = "asha@example.com";
+
+await step("the user has no administrator rights", async () => {
+  assert.notEqual(asUser("cmd.exe", "/c mkdir \"C:\\Program Files\\beckon-test\""), 0);
+  assert.ok(!existsSync("C:\\Program Files\\beckon-test"));
+});
+
+await step("the installer needs no administrator", async () => {
+  const installer = readFileSync(setup);
+  assert.ok(installer.includes('level="asInvoker"') && !installer.includes("requireAdministrator"));
+  measures["installer_mb"] = +(statSync(setup).size / 1024 / 1024).toFixed(1);
+  // Somewhere the user can read it.
+  copyFileSync(setup, "C:\\Users\\Public\\setup.exe");
+  const began = performance.now();
+  assert.equal(asUser("C:\\Users\\Public\\setup.exe", "/S"), 0);
+  measures["install_seconds"] = +((performance.now() - began) / 1000).toFixed(1);
+  assert.ok(existsSync(APP), "installed for this user");
+  assert.ok(!existsSync("C:\\Program Files\\Beckon") && !existsSync("C:\\Program Files (x86)\\Beckon"));
+  const machineWide = spawnSync("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall", "/s", "/f", "Beckon", "/d"], { encoding: "utf8" });
+  assert.ok(!/DisplayName\s+REG_SZ\s+Beckon/.test(machineWide.stdout));
+});
+
+await step("the test server starts", async () => {
+  const process_ = spawn("node", [join(HERE, "../../core/tests/server.ts")], { stdio: ["pipe", "pipe", "inherit"] });
+  const { value } = await createInterface({ input: process_.stdout! })[Symbol.asyncIterator]().next();
+  server = { process: process_, ...(JSON.parse(value as string) as { url: string; control: string }) };
+});
+
+await step("the first start shows where one signs in", async () => {
+  const began = performance.now();
+  await start();
+  await until("the main window", mainWindow, 30);
+  measures["first_start_to_window_ms"] = Math.round(performance.now() - began);
+  const main = await page("main");
+  await main.getByRole("heading", { name: "Welcome to Beckon" }).waitFor({ timeout: 15_000 });
+  measures["first_start_to_page_ms"] = Math.round(performance.now() - began);
+  await main.getByText("18 or older").waitFor();
+  assert.equal(await orb(), undefined, "nobody is signed in, so there is no orb yet");
+  await picture("sign-in");
+});
+
+const signIn = async (main: Page): Promise<void> => {
+  await main.getByRole("button", { name: "Continue with email" }).click();
+  await main.getByLabel("Email address").waitFor();
+  // Real keys, so that the test finds out whether the window has the focus.
+  await hands("type", { text: EMAIL });
+  await until("the address in the field", async () => (await main.getByLabel("Email address").inputValue()) === EMAIL, 5);
+  await main.getByRole("button", { name: "Send the code" }).click();
+  await main.getByLabel("Code with six digits").waitFor();
+  await hands("type", { text: await codeFor(EMAIL) });
+  await main.getByRole("button", { name: "Sign in" }).click();
+};
+
+await step("signing in with a code from the email", async () => {
+  const main = await page("main");
+  const { left, top } = (await mainWindow())!;
+  await hands("click", { x: left + 300, y: top + 24, times: 1 });
+  await signIn(main);
+  await main.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor({ timeout: 15_000 });
+  await main.getByText("Ctrl").first().waitFor();
+  await until("the orb", orb);
+  await picture("signed-in");
+});
+
+await step("the orb stands where the design has it, and never in the list of Alt + Tab", async () => {
+  const { left, top, right, bottom, style } = (await orb())!;
+  assert.deepEqual([left + 8, top + 8, right - 8, bottom - 8], [1920 - 28 - 76, 1080 - 72 - 76, 1920 - 28, 1080 - 72]);
+  assert.ok(style & 0x08000000, "it never takes the focus");
+  assert.ok(style & 0x80 && !(style & 0x40000), "a tool window");
+  // Its corners belong to the window below.
+  const [inside, beside] = [await hands<number[]>("pixel", { x: left + 3, y: top + 3 }), await hands<number[]>("pixel", { x: left - 3, y: top - 3 })];
+  assert.ok(inside.every((value, i) => Math.abs(value - beside[i]!) < 30), `${inside} and ${beside}`);
+});
+
+let notepad: Seen;
+const inNotepad = async (): Promise<boolean> => (await hands<Seen>("foreground")).handle === notepad.handle;
+
+await step("the main window closes, and the orb stays", async () => {
+  await (await page("main")).getByRole("button", { name: "Done" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+  assert.ok(await orb());
+  const other = spawn("notepad.exe", { detached: true, stdio: "ignore" });
+  other.unref();
+  notepad = await until("Notepad", async () => ((await hands<Seen[] | null>("windows", { process: "notepad" })) ?? []).concat((await hands<Seen[] | null>("windows", { process: "Notepad" })) ?? []).find((w) => w.visible && w.right - w.left > 200));
+  await hands("front", { handle: notepad.handle });
+  await hands("click", { ...middle(notepad), times: 1 });
+  await until("Notepad in front", inNotepad);
+});
+
+await step("the shortcut opens the quick bar, and one can type at once", async () => {
+  const hidden = (await bar(false))!;
+  await hands("point", { x: 960, y: 700 });
+  const times: number[][] = [];
+  for (let i = 0; i < 6; i += 1) {
+    times.push(await hands<number[]>("time", { keys: TALK, handle: hidden.handle }));
+    await sleep(500);
+    if (i < 5) {
+      await hands("press", { keys: [ESCAPE], hold: 30 });
+      await until("the bar to go", async () => !(await bar()));
+      await until("Notepad in front again", inNotepad);
+      await sleep(300);
+    }
+  }
+  measures["shortcut_to_window_ms"] = times.map((time) => Math.round(time[0]!));
+  measures["shortcut_to_drawn_ms"] = times.map((time) => Math.round(time[1]!));
+  const open = (await bar())!;
+  assert.deepEqual([open.left, open.top, open.right, open.bottom], [580, 302, 1340, 378]);
+  assert.equal((await hands<Seen>("foreground")).title, "Beckon quick bar");
+  await hands("type", { text: "Chrome kholo" });
+  const quickBar = await page("quick-bar");
+  await until("the words in the bar", async () => (await quickBar.getByRole("textbox").inputValue()) === "Chrome kholo", 5);
+  await picture("quick-bar");
+});
+
+await step("the answer of the server comes under the bar", async () => {
+  await hands("press", { keys: [0x0d], hold: 30 });
+  await (await page("quick-bar")).getByRole("status").getByText("can't answer yet").waitFor({ timeout: 10_000 });
+  await until("the window to grow", async () => { const now = await bar(); return now && now.bottom - now.top > 140; });
+  await picture("answer");
+});
+
+await step("Escape closes it and gives the focus back", async () => {
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+  await until("Notepad in front again", inNotepad);
+});
+
+await step("a click elsewhere closes the bar, and what was typed is kept", async () => {
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar", bar);
+  await sleep(300);
+  await hands("type", { text: "half a sentence" });
+  await hands("click", { ...middle(notepad), times: 1 });
+  await until("the bar to go", async () => !(await bar()), 5);
+  assert.ok(await inNotepad());
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar", bar);
+  await until("the words", async () => (await (await page("quick-bar")).getByRole("textbox").inputValue()) === "half a sentence", 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+});
+
+await step("near the top of the screen, the bar gives way", async () => {
+  await hands("point", { x: 960, y: 100 });
+  await hands("press", { keys: TALK, hold: 60 });
+  assert.equal((await until("the bar", bar)).top, 540);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+});
+
+await step("a click on the orb opens the bar", async () => {
+  await until("Notepad in front", inNotepad);
+  await hands("point", middle((await orb())!));
+  await sleep(300);
+  assert.ok(await inNotepad(), "pointing at the orb takes nothing away");
+  await hands("click", { ...middle((await orb())!), times: 1 });
+  await until("the bar", bar);
+  await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+  await until("Notepad in front again", inNotepad, 5);
+});
+
+await step("a double click on the orb opens the main window", async () => {
+  await hands("click", { ...middle((await orb())!), times: 2 });
+  await until("the main window", mainWindow);
+  await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
+  await until("the bar to go", async () => !(await bar()));
+  await picture("main-window");
+});
+
+await step("the recorder takes a new shortcut", async () => {
+  const main = await page("main");
+  await main.getByRole("button", { name: "Change" }).click();
+  await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
+  await hands("press", { keys: TALK, hold: 60 });
+  await main.getByText("Claude").waitFor({ timeout: 5_000 });
+  assert.equal(await bar(), undefined, "the present shortcut sleeps meanwhile");
+  await picture("recorder-warning");
+  await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+  await main.locator("kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });
+  await main.getByRole("button", { name: "Use this shortcut" }).click();
+  await main.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await main.getByRole("button", { name: "Close to tray" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+  await hands("press", { keys: TALK, hold: 60 });
+  await sleep(500);
+  assert.equal(await bar(), undefined, "the old one is free again");
+  await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+  await until("the bar", bar);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+});
+
+await step("the orb can be dragged", async () => {
+  const before = (await orb())!;
+  await hands("drag", { ...middle(before), to_x: 400, to_y: 300 });
+  await sleep(900);
+  const { x, y } = middle((await orb())!);
+  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
+  assert.equal(await bar(), undefined, "dragging is no click");
+});
+
+await step("what the app needs while it does nothing", async () => {
+  await sleep(6_000);
+  interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
+  const first = await hands<Use>("measure", { process: "beckon" });
+  await sleep(20_000);
+  const second = await hands<Use>("measure", { process: "beckon" });
+  measures["idle_private_mb"] = second.private_mb;
+  measures["idle_processes"] = second.processes;
+  measures["idle_cpu_percent_of_pc"] = +((second.cpu_seconds - first.cpu_seconds) / 20 / second.cores * 100).toFixed(2);
+});
+
+await step("after a restart the user is still signed in, and the orb is where it was", async () => {
+  await stop();
+  // Somebody else has the shortcut now.
+  assert.ok(await hands("take", { modifiers: 3, key: J }));
+  const began = performance.now();
+  await start();
+  await until("the orb", orb, 30);
+  measures["start_to_orb_ms"] = Math.round(performance.now() - began);
+  const { x, y } = middle((await orb())!);
+  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
+  await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 15_000 });
+});
+
+await step("a bubble says that another app has the shortcut", async () => {
+  const bubble = await until("the bubble", nudge);
+  const beside = (await orb())!;
+  assert.equal(bubble.left, beside.right + 4, "on the right, because the orb is at the left edge of the free space");
+  await (await page("main")).getByText("Ctrl + Alt + J is used by another app").waitFor();
+  await picture("shortcut-taken");
+  assert.ok(await hands("give_back"));
+});
+
+await step("a second start only brings the first one to the front", async () => {
+  await (await page("main")).getByRole("button", { name: "Close to tray" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+  const count = (await hands<{ processes: number }>("measure", { process: "beckon" })).processes;
+  await start();
+  await until("the main window", mainWindow);
+  await sleep(1_500);
+  const { stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq beckon.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" });
+  assert.equal(stdout.trim().split("\n").length, 1, stdout);
+  assert.ok(count > 0);
+});
+
+const elsewhere = async (path: string, body: unknown): Promise<any> => {
+  const response = await fetch(server.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.ok(response.ok, `${path}: ${response.status}`);
+  return response.json();
+};
+
+await step("when Beckon moves to another PC, this one says so", async () => {
+  await control("/sql", { text: "UPDATE email_codes SET created_at = created_at - interval '2 hours'" });
+  const { code_id } = await elsewhere("/v1/auth/email/start", { email: EMAIL });
+  const device = { installation: "another-installation-1", kind: "pc", platform: "windows", name: "HOME-PC", app_version: "0.1.0" };
+  const { ticket, other_device } = await elsewhere("/v1/auth/email/verify", { code_id, code: await codeFor(EMAIL), device, adult_confirmed: true });
+  measures["computer_name_reached_the_server"] = other_device.length > 0;
+  await elsewhere("/v1/devices", { ticket });
+  const main = await page("main");
+  await main.getByRole("alert").getByText("You were signed out on this PC").waitFor({ timeout: 15_000 });
+  await until("the orb to go", async () => !(await orb()));
+  await picture("signed-out");
+});
+
+await step("moving it back asks first", async () => {
+  await control("/sql", { text: "UPDATE email_codes SET created_at = created_at - interval '2 hours'" });
+  const main = await page("main");
+  const { left, top } = (await mainWindow())!;
+  await hands("click", { x: left + 300, y: top + 24, times: 1 });
+  await signIn(main);
+  await main.getByRole("heading", { name: "Move Beckon to this PC?" }).waitFor({ timeout: 15_000 });
+  await main.getByText("in use on HOME-PC").waitFor();
+  await picture("move");
+  await main.getByRole("button", { name: "Move it to this PC" }).click();
+  await until("the orb", orb);
+});
+
+await step("the log says nothing about the user", async () => {
+  const log = readFileSync(`${DATA}\\beckon.log`, "utf8");
+  assert.ok(log.includes("sign_in.done") && log.includes("link.online") && log.includes("shortcut.taken"));
+  assert.ok(!/asha|example\.com|kholo|half a sentence|HOME-PC/.test(log), "no address, no name and no text");
+  writeFileSync(join(pictures, "beckon.log"), log);
+});
+
+await step("the uninstaller leaves nothing behind if the user wants that", async () => {
+  await browser?.close().catch(() => undefined);
+  const keys = (): string => { asUser("cmd.exe", "/c cmdkey /list > C:\\Users\\Public\\keys.txt"); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
+  assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
+  assert.equal(asUser(`${PROFILE}\\AppData\\Local\\Beckon\\uninstall.exe`, "/S /DELETEAPPDATA"), 0);
+  await until("the files to go", async () => !existsSync(APP) && !existsSync(DATA), 30);
+  assert.ok(!keys().includes("beckon"), "and the sign-in is gone too");
+});
+
+writeFileSync(join(pictures, "measures.json"), JSON.stringify(measures, null, 2));
+console.log(JSON.stringify(measures, null, 2));
+console.log(failed ? `${failed} steps failed` : "everything works");
+helper.kill();
+server!?.process.stdin?.end();
+spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
+process.exit(failed ? 1 : 0);

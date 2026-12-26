@@ -1,0 +1,81 @@
+import { useEffect, useRef } from "preact/hooks";
+import type { Character } from "../../../shared/generated/typescript/protocol.ts";
+import { mix, type Mode, orbAt, type Shape } from "./geometry.ts";
+import { paint } from "./paint.ts";
+
+export const ACCENT: Record<Character, string> = { sterling: "#2FE0A0", vesper: "#FFB48A" };
+const SHAPE: Record<Character, Shape> = { sterling: "ticks", vesper: "petals" };
+const NAME: Record<Mode, string> = { idle: "Ready", listening: "Listening", working: "Working", speaking: "Speaking" };
+
+/** How long one state takes to become the next (15.6). */
+const CHANGE_MS = 250;
+/** At rest the orb moves so slowly that more pictures would only cost power (13.10). */
+const IDLE_FRAME_MS = 1000 / 12;
+
+const ease = (k: number): number => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+
+interface Props {
+  character: Character;
+  mode?: Mode;
+  size: number;
+  mini?: boolean;
+  /** How loud it is, from 0 to 1. Asked for every picture. */
+  level?: () => number;
+}
+
+export const OrbView = ({ character, mode = "idle", size, mini = false, level }: Props) => {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  // The drawing goes on while the properties change, so it reads them from here.
+  const now = useRef({ mode, character, level });
+  now.current = { mode, character, level };
+
+  useEffect(() => {
+    const element = canvas.current!;
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    const started = performance.now();
+    let from: Mode = now.current.mode;
+    let to: Mode = now.current.mode;
+    let changedAt = -Infinity;
+    let drawnAt = -Infinity;
+    let frame = 0;
+
+    const resize = (): boolean => {
+      const pixels = Math.round(size * devicePixelRatio);
+      if (element.width === pixels) return false;
+      element.width = element.height = pixels;
+      return true;
+    };
+
+    const draw = (at: number): void => {
+      frame = requestAnimationFrame(draw);
+      const { mode: wanted, character: who, level: loudness } = now.current;
+      if (wanted !== to) {
+        from = to;
+        to = wanted;
+        changedAt = at;
+      }
+      const progress = Math.min(1, (at - changedAt) / CHANGE_MS);
+      const calm = to === "idle" && progress === 1;
+      if (!resize() && calm && at - drawnAt < IDLE_FRAME_MS) return;
+      drawnAt = at;
+      // Under reduced motion the orb stands still, and only fades from one state to the next (13.12).
+      const moment = { shape: SHAPE[who], mini, time: still.matches ? 1.3 : (at - started) / 1000, level: still.matches ? 0.8 : (loudness?.() ?? 0) };
+      const target = orbAt({ ...moment, mode: to });
+      paint(element, progress < 1 ? mix(orbAt({ ...moment, mode: from }), target, ease(progress)) : target, ACCENT[who]);
+    };
+
+    // Nothing is drawn while the window is hidden.
+    const watch = (): void => {
+      cancelAnimationFrame(frame);
+      if (!document.hidden) frame = requestAnimationFrame(draw);
+    };
+    document.addEventListener("visibilitychange", watch);
+    watch();
+    return () => {
+      document.removeEventListener("visibilitychange", watch);
+      cancelAnimationFrame(frame);
+    };
+  }, [size, mini]);
+
+  return <canvas ref={canvas} class="orb" role="img" aria-label={NAME[mode]} style={{ width: `${size}px`, height: `${size}px` }} />;
+};

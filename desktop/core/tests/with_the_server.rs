@@ -15,6 +15,7 @@ use beckon_core::{
     link::{Link, LinkCommand, LinkEvent, envelope},
     secret::random_text,
     session::{Session, Vault},
+    sign_in::{SignIn, Step, Ways},
 };
 use beckon_protocol::protocol::{
     AppToServer, DeviceInfo, DeviceKind, EmailVerify, GoogleSignIn, Platform, ServerToApp, SignInResult, SignedIn,
@@ -147,9 +148,10 @@ async fn online(events: &mut mpsc::UnboundedReceiver<LinkEvent>) -> bool {
 }
 
 fn text_of(event: LinkEvent) -> String {
-    match event {
-        LinkEvent::Message(ServerToApp::Notice(notice)) => notice.text,
-        LinkEvent::Message(ServerToApp::AnswerPanel(panel)) => panel.text,
+    let LinkEvent::Message(message) = event else { panic!("not a message: {event:?}") };
+    match *message {
+        ServerToApp::Notice(notice) => notice.text,
+        ServerToApp::AnswerPanel(panel) => panel.text,
         other => panic!("not a text: {other:?}"),
     }
 }
@@ -167,7 +169,7 @@ async fn the_app_and_the_server_work_together() {
     let error = api.email_verify(&wrong).await.unwrap_err();
     assert_eq!(
         (error.message(), format!("{error:?}").as_str()),
-        ("This is not the right code. Check the e-mail and try again.", "refused 401 code_wrong")
+        ("This is not the right code. Check the email and try again.", "refused 401 code_wrong")
     );
 
     // Signing in, and what is kept.
@@ -183,15 +185,8 @@ async fn the_app_and_the_server_work_together() {
     let running = tokio::spawn(link.run());
     assert!(!online(&mut events).await);
     let (id, v, ts) = envelope();
-    tell.send(LinkCommand::Send(AppToServer::TextInput(TextInputMessage {
-        id,
-        v,
-        ts,
-        session_id: None,
-        text: "Chrome kholo".into(),
-    })))
-    .await
-    .unwrap();
+    let typed = AppToServer::TextInput(TextInputMessage { id, v, ts, session_id: None, text: "Chrome kholo".into() });
+    tell.send(LinkCommand::Send(Box::new(typed))).await.unwrap();
     assert!(text_of(next(&mut events).await).contains("can't answer yet"));
 
     // The line is cut. What is sent meanwhile arrives afterwards, once and in order.
@@ -279,6 +274,64 @@ async fn google_signs_in_through_the_browser() {
     let signed_in = signed_in(api.google(&body).await.unwrap());
     assert_eq!((signed_in.user.email.as_str(), signed_in.new_account), ("ravi@gmail.com", true));
     assert!(matches!(api.google(&body).await, Err(ApiError::Refused { status: 401, .. })), "a code works once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_signs_in_step_by_step() {
+    let server = TestServer::start();
+    let api = Api::new(&server.url);
+    let office = Session::open(api.clone(), Arc::new(Memory::default()));
+    let steps = Arc::new(SignIn::new(api.clone(), office.clone(), pc("OFFICE-PC")));
+    let google = |steps: Arc<SignIn>| tokio::spawn(async move { steps.google(|_| true).await });
+
+    // Google's button works only after the server has said that it is there.
+    assert_eq!(steps.google(|_| true).await.unwrap_err().code, "no_google");
+    assert_eq!(steps.ways().await, Ok(Ways { google: true, email: true }));
+    assert_eq!(steps.google(|_| false).await.unwrap_err().code, "no_browser");
+
+    // The user opens the page, looks at it again, and changes their mind.
+    let waiting = google(steps.clone());
+    while steps.page().is_none() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(steps.page().unwrap().starts_with("https://accounts.google.com/"));
+    steps.cancel();
+    assert_eq!(waiting.await.unwrap().unwrap_err().message, "Signing in was cancelled.");
+    assert_eq!(steps.page(), None);
+
+    // This time they go through with it.
+    let waiting = google(steps.clone());
+    while steps.page().is_none() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let page = url::Url::parse(&steps.page().unwrap()).unwrap();
+    let parameter = |name: &str| page.query_pairs().find(|(key, _)| key == name).unwrap().1.into_owned();
+    let user = json!({ "sub": "g-7", "email": "mira@gmail.com", "nonce": parameter("nonce") });
+    let answer = server.control("/google", user).await;
+    let mut back = url::Url::parse(&parameter("redirect_uri")).unwrap();
+    back.query_pairs_mut()
+        .append_pair("state", &parameter("state"))
+        .append_pair("code", answer["code"].as_str().unwrap());
+    reqwest::get(back).await.unwrap();
+    assert_eq!(waiting.await.unwrap(), Ok(Step::Done));
+    assert_eq!(office.account().await.unwrap().email, "mira@gmail.com");
+
+    // On another PC, by email. What the user types is checked before it goes anywhere.
+    let home = Session::open(api.clone(), Arc::new(Memory::default()));
+    let steps = SignIn::new(api, home.clone(), pc("HOME-PC"));
+    assert_eq!(steps.code("123456").await.unwrap_err().code, "no_code");
+    assert_eq!(steps.send_code("mira").await.unwrap_err().code, "address");
+    assert_eq!(steps.send_code(" mira@gmail.com ").await, Ok(60));
+    for wrong in ["", "12345", "1234567", "12345a", "१२३४५६"] {
+        assert_eq!(steps.code(wrong).await.unwrap_err().code, "code", "{wrong}");
+    }
+    let taken = steps.code(&server.code_for("mira@gmail.com").await).await.unwrap();
+    assert_eq!(taken, Step::DeviceTaken { other_device: "OFFICE-PC".into(), moves_left: 3 });
+    assert!(home.account().await.is_none());
+    assert_eq!(steps.move_here().await, Ok(Step::Done));
+    assert_eq!(steps.move_here().await.unwrap_err().code, "no_ticket", "a yes counts once");
+    assert!(home.account().await.is_some());
+    assert!(office.access().await.is_ok_and(|_| true), "the token of the other PC is good for a few minutes");
 }
 
 #[tokio::test(flavor = "multi_thread")]

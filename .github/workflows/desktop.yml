@@ -1,0 +1,108 @@
+# Checks the Windows app on every change, builds its installer, and tries it on a real Windows with real key presses. The
+# pictures and the installer are kept with the run.
+name: desktop
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", "shared/**", "server/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", "shared/**", "server/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    services:
+      database:
+        image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+        env:
+          POSTGRES_PASSWORD: only-for-this-run
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci --ignore-scripts
+      - name: No package has a known hole
+        run: npm audit
+      - run: npm run typecheck
+      - run: npm test
+      - run: cargo fmt --check
+      - run: cargo clippy --package beckon-core --all-targets -- --deny warnings
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - name: Everything that does not need Windows, with the real server
+        run: cargo test --package beckon-core
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:only-for-this-run@127.0.0.1:5432/postgres
+      - name: The pages in a browser
+        run: |
+          npm run build
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.66.1
+          npx playwright install --with-deps --only-shell chromium
+          node --test test/windows.e2e.ts
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: cargo clippy --package beckon --release --all-targets -- --deny warnings
+      - name: Build the installer
+        run: npx tauri build --ci
+      - name: Keep the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: desktop/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+      - run: ./test/on-windows/prepare.ps1
+      - name: Install it and try everything
+        run: node test/on-windows/try.ts (Get-Item target/release/bundle/nsis/*-setup.exe).FullName pictures
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:root@127.0.0.1:5432/postgres
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: desktop/pictures

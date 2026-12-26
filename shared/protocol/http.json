@@ -166,7 +166,7 @@
         },
         "code": {
           "type": "string",
-          "description": "The six digits from the e-mail.",
+          "description": "The six digits from the email.",
           "pattern": "^[0-9]{6}$"
         },
         "device": {
@@ -500,7 +500,7 @@
         },
         "email_sign_in": {
           "type": "boolean",
-          "description": "Whether codes can be sent by e-mail."
+          "description": "Whether codes can be sent by email."
         },
         "google_client_id": {
           "type": "string",

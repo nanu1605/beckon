@@ -12,7 +12,7 @@ export interface Config {
 }
 
 export interface MailConfig {
-  /** "folder" writes every e-mail into a folder instead of sending it. Only for local use. */
+  /** "folder" writes every email into a folder instead of sending it. Only for local use. */
   how: { kind: "resend"; key: string } | { kind: "folder"; folder: string } | { kind: "none" };
   from: string;
   replyTo: string | undefined;

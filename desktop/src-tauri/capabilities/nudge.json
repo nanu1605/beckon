@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "nudge",
+  "description": "What the page of the bubble beside the orb may ask for",
+  "windows": [
+    "nudge"
+  ],
+  "permissions": [
+    "allow-watch",
+    "allow-size-nudge",
+    "allow-open-main"
+  ]
+}

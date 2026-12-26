@@ -1,0 +1,32 @@
+//! Lists the commands that a page may ask for. Without this list, every window could use all of them. Which window may use
+//! which command stands in `capabilities/` (spec 17.5).
+
+const COMMANDS: &[&str] = &[
+    "watch",
+    "open_quick_bar",
+    "close_quick_bar",
+    "size_quick_bar",
+    "size_nudge",
+    "ask",
+    "open_main",
+    "minimise_main",
+    "maximise_main",
+    "close_main",
+    "drag_orb",
+    "sign_in_ways",
+    "sign_in_with_google",
+    "reopen_browser",
+    "cancel_sign_in",
+    "send_code",
+    "sign_in_with_code",
+    "move_here",
+    "sign_out",
+    "record_shortcut",
+    "check_shortcut",
+    "save_talk_shortcut",
+];
+
+fn main() {
+    let attributes = tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    tauri_build::try_build(attributes).expect("the settings of the app are right");
+}

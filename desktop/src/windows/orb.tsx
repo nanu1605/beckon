@@ -1,0 +1,44 @@
+import { render } from "preact";
+import { useRef } from "preact/hooks";
+import { dragOrb, openMain, openQuickBar } from "../bridge.ts";
+import { OrbView } from "../orb/orb.tsx";
+import { useApp } from "../state.ts";
+
+/** Moving the mouse this far with the button down means dragging, and not a click. */
+const DRAG_PX = 4;
+const DOUBLE_CLICK_MS = 400;
+
+/** The floating orb (13.1). A click opens the quick bar, a double click the main window, and it can be dragged anywhere. */
+const FloatingOrb = () => {
+  const state = useApp();
+  const pressed = useRef<{ x: number; y: number } | undefined>(undefined);
+  const lastClick = useRef(-Infinity);
+  if (!state) return null;
+
+  return (
+    <button
+      type="button"
+      class={`floating${state.online ? "" : " offline"}`}
+      aria-label={state.online ? "Beckon" : "Beckon is offline"}
+      onPointerDown={(event) => { if (event.button === 0) pressed.current = { x: event.screenX, y: event.screenY }; }}
+      onPointerMove={(event) => {
+        const start = pressed.current;
+        if (!start || Math.hypot(event.screenX - start.x, event.screenY - start.y) < DRAG_PX) return;
+        pressed.current = undefined;
+        void dragOrb();
+      }}
+      onPointerUp={(event) => {
+        if (event.button !== 0 || !pressed.current) return;
+        pressed.current = undefined;
+        const now = performance.now();
+        const double = now - lastClick.current < DOUBLE_CLICK_MS;
+        lastClick.current = double ? -Infinity : now;
+        void (double ? openMain() : openQuickBar());
+      }}
+    >
+      <OrbView character={state.account?.character ?? "sterling"} size={58} mini />
+    </button>
+  );
+};
+
+render(<FloatingOrb />, document.getElementById("root")!);

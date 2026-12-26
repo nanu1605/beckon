@@ -1,0 +1,169 @@
+# The hands and eyes of the test on Windows: presses keys, moves the mouse, looks at windows and takes pictures. It gets one
+# question a line, as JSON, and answers each with one line. try.ts starts it.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class Hands
+{
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    delegate bool Each(IntPtr window, IntPtr more);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr more);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr window, int which);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr more);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint how);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char letter);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, int wheel, UIntPtr more);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
+
+    public class Window { public long handle; public string title, process; public int left, top, right, bottom; public bool visible; public long style; }
+
+    static Window Describe(IntPtr handle)
+    {
+        uint id; GetWindowThreadProcessId(handle, out id);
+        string process = "";
+        try { process = Process.GetProcessById((int)id).ProcessName; } catch (ArgumentException) { }
+        StringBuilder title = new StringBuilder(200); GetWindowText(handle, title, 200);
+        RECT rect; GetWindowRect(handle, out rect);
+        return new Window { handle = handle.ToInt64(), title = title.ToString(), process = process, left = rect.Left, top = rect.Top, right = rect.Right, bottom = rect.Bottom,
+            visible = IsWindowVisible(handle), style = GetWindowLongPtr(handle, -20).ToInt64() };
+    }
+
+    public static List<Window> Windows(string process)
+    {
+        List<Window> all = new List<Window>();
+        EnumWindows(delegate(IntPtr handle, IntPtr more) { Window window = Describe(handle); if (window.process == process) all.Add(window); return true; }, IntPtr.Zero);
+        return all;
+    }
+
+    public static Window Foreground() { return Describe(GetForegroundWindow()); }
+    public static bool Front(long handle) { return SetForegroundWindow(new IntPtr(handle)); }
+
+    static void Key(byte key, bool up) { keybd_event(key, (byte)MapVirtualKey(key, 0), up ? 2u : 0u, UIntPtr.Zero); }
+
+    public static void Press(int[] keys, int hold)
+    {
+        foreach (int key in keys) { Key((byte)key, false); Thread.Sleep(10); }
+        Thread.Sleep(hold);
+        for (int i = keys.Length - 1; i >= 0; i--) Key((byte)keys[i], true);
+    }
+
+    public static void Type(string text)
+    {
+        foreach (char letter in text)
+        {
+            short how = VkKeyScan(letter);
+            bool shift = (how & 0x100) != 0;
+            if (shift) Key(16, false);
+            Key((byte)(how & 0xff), false); Key((byte)(how & 0xff), true);
+            if (shift) Key(16, true);
+            Thread.Sleep(15);
+        }
+    }
+
+    public static void Click(int x, int y, int times)
+    {
+        SetCursorPos(x, y); Thread.Sleep(60);
+        for (int i = 0; i < times; i++) { mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); }
+    }
+
+    public static void Point(int x, int y) { SetCursorPos(x, y); }
+
+    public static void Drag(int x, int y, int toX, int toY)
+    {
+        SetCursorPos(x, y); Thread.Sleep(100);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(100);
+        for (int i = 1; i <= 25; i++) { SetCursorPos(x + (toX - x) * i / 25, y + (toY - y) * i / 25); Thread.Sleep(20); }
+        Thread.Sleep(150);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    static Color Look(int x, int y)
+    {
+        using (Bitmap dot = new Bitmap(1, 1)) using (Graphics graphics = Graphics.FromImage(dot)) { graphics.CopyFromScreen(x, y, 0, 0, new Size(1, 1)); return dot.GetPixel(0, 0); }
+    }
+
+    public static int[] Pixel(int x, int y) { Color color = Look(x, y); return new int[] { color.R, color.G, color.B }; }
+
+    /// Presses the keys and measures how long it takes until the window is there, and until it is drawn: then it is dark green near its upper edge.
+    public static double[] TimeToOpen(int[] keys, long handle)
+    {
+        IntPtr window = new IntPtr(handle);
+        foreach (int key in keys) Key((byte)key, false);
+        Stopwatch watch = Stopwatch.StartNew();
+        while (!IsWindowVisible(window) && watch.ElapsedMilliseconds < 5000) Thread.Sleep(1);
+        double there = watch.Elapsed.TotalMilliseconds;
+        RECT rect; GetWindowRect(window, out rect);
+        Color color;
+        do { color = Look((rect.Left + rect.Right) / 2, rect.Top + 8); } while ((color.R > 40 || color.G > 60 || color.B > 50 || color.G <= color.R) && watch.ElapsedMilliseconds < 5000);
+        double drawn = watch.Elapsed.TotalMilliseconds;
+        for (int i = keys.Length - 1; i >= 0; i--) Key((byte)keys[i], true);
+        return new double[] { there, drawn };
+    }
+
+    public static void Picture(string file, int left, int top, int width, int height)
+    {
+        using (Bitmap picture = new Bitmap(width, height)) using (Graphics graphics = Graphics.FromImage(picture))
+        {
+            graphics.CopyFromScreen(left, top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+            picture.Save(file, ImageFormat.Png);
+        }
+    }
+
+    public static bool Take(int modifiers, int key) { return RegisterHotKey(IntPtr.Zero, 1, (uint)modifiers, (uint)key); }
+    public static bool GiveBack() { return UnregisterHotKey(IntPtr.Zero, 1); }
+}
+'@
+
+# How much memory and time the app and everything that it has started use. "private" is what the Task Manager shows.
+function Measure-App([string]$name) {
+  $all = Get-CimInstance Win32_Process
+  $ids = @($all | Where-Object Name -eq "$name.exe" | ForEach-Object ProcessId)
+  do { $count = $ids.Count; $ids = @($all | Where-Object { $ids -contains $_.ProcessId -or $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) } while ($ids.Count -gt $count)
+  $processes = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
+  $private = (Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum
+  @{ processes = $processes.Count; private_mb = [math]::Round($private / 1MB, 1); cpu_seconds = ($processes | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum; cores = [Environment]::ProcessorCount }
+}
+
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  try {
+    $ask = $line | ConvertFrom-Json
+    $answer = switch ($ask.do) {
+      'windows' { , @([Hands]::Windows($ask.process)) }
+      'foreground' { [Hands]::Foreground() }
+      'front' { [Hands]::Front($ask.handle) }
+      'press' { [Hands]::Press([int[]]$ask.keys, $ask.hold); $true }
+      'type' { [Hands]::Type($ask.text); $true }
+      'click' { [Hands]::Click($ask.x, $ask.y, $ask.times); $true }
+      'point' { [Hands]::Point($ask.x, $ask.y); $true }
+      'drag' { [Hands]::Drag($ask.x, $ask.y, $ask.to_x, $ask.to_y); $true }
+      'pixel' { , @([Hands]::Pixel($ask.x, $ask.y)) }
+      'time' { , @([Hands]::TimeToOpen([int[]]$ask.keys, $ask.handle)) }
+      'picture' { [Hands]::Picture($ask.file, $ask.left, $ask.top, $ask.width, $ask.height); $true }
+      'take' { [Hands]::Take($ask.modifiers, $ask.key) }
+      'give_back' { [Hands]::GiveBack() }
+      'measure' { Measure-App $ask.process }
+      default { throw 'unknown question' }
+    }
+    [Console]::Out.WriteLine((@{ answer = $answer } | ConvertTo-Json -Compress -Depth 5))
+  } catch {
+    [Console]::Out.WriteLine((@{ error = "$_" } | ConvertTo-Json -Compress))
+  }
+  [Console]::Out.Flush()
+}

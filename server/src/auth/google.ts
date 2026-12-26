@@ -10,7 +10,7 @@ export interface GoogleSettings {
 }
 
 export interface GoogleAccount {
-  /** Google's own name for the account. It never changes, unlike the e-mail address. */
+  /** Google's own name for the account. It never changes, unlike the email address. */
   subject: string;
   email: string;
   /** Google itself hands out this address, so whoever has the account has the address too. */
@@ -43,7 +43,7 @@ export const createGoogle = (settings: GoogleSettings): ((signIn: GoogleSignIn) 
         }),
       });
     } catch {
-      throw new Problem(502, "google_unreachable", "Google can't be reached at the moment. Try again in a minute, or sign in by e-mail.");
+      throw new Problem(502, "google_unreachable", "Google can't be reached at the moment. Try again in a minute, or sign in by email.");
     }
     const body = (await answer.json().catch(() => ({}))) as { id_token?: unknown; error?: unknown };
     if (!answer.ok || typeof body.id_token !== "string") throw refuse(typeof body.error === "string" && /^[a-z_]{1,40}$/.test(body.error) ? `google_${body.error}` : "google_refused");
@@ -62,7 +62,7 @@ export const createGoogle = (settings: GoogleSettings): ((signIn: GoogleSignIn) 
     }
     const { sub, nonce, email, email_verified, hd, given_name } = payload;
     if (nonce !== signIn.nonce) throw refuse("google_nonce");
-    if (!sub || typeof email !== "string" || email_verified !== true) throw new Problem(403, "google_address", "Google has not confirmed the e-mail address of this account. Sign in with a code by e-mail instead.");
+    if (!sub || typeof email !== "string" || email_verified !== true) throw new Problem(403, "google_address", "Google has not confirmed the email address of this account. Sign in with a code by email instead.");
     return { subject: sub, email, ownsAddress: /@gmail\.com$/i.test(email) || typeof hd === "string", name: typeof given_name === "string" ? given_name.slice(0, 80) : undefined };
   };
 };

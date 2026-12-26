@@ -1442,7 +1442,7 @@ impl std::fmt::Debug for EmailStarted {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct EmailVerify {
     pub code_id: Id,
-    /// The six digits from the e-mail.
+    /// The six digits from the email.
     pub code: String,
     pub device: DeviceInfo,
     /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
@@ -1640,7 +1640,7 @@ pub struct AppConfig {
     pub protocol_version: Version,
     /// Switches for features.
     pub features: std::collections::BTreeMap<String, bool>,
-    /// Whether codes can be sent by e-mail.
+    /// Whether codes can be sent by email.
     pub email_sign_in: bool,
     /// Missing if signing in with Google is not set up.
     #[serde(default, skip_serializing_if = "Option::is_none")]

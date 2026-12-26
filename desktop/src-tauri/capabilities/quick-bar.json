@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-bar",
+  "description": "What the page of the quick bar may ask for",
+  "windows": [
+    "quick-bar"
+  ],
+  "permissions": [
+    "allow-watch",
+    "allow-ask",
+    "allow-close-quick-bar",
+    "allow-size-quick-bar"
+  ]
+}

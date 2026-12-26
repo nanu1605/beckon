@@ -10,7 +10,7 @@ const start = (email: string) => call<{ code_id: string; expires_in_seconds: num
 const verify = (code_id: string, code: string, more: object = {}) => call(server, "POST", "/v1/auth/email/verify", { code_id, code, device: pc(), adult_confirmed: true, ...more });
 const wrong = (code: string): string => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 
-test("a code by e-mail creates an account with a trial", async () => {
+test("a code by email creates an account with a trial", async () => {
   const { status, body } = await signInByMail(server, "Asha@example.com", pc("ASHA-PC"));
   assert.equal(status, 200);
   assert.ok(body.type === "signed_in");
@@ -81,7 +81,7 @@ test("codes can't be asked for without end", async () => {
   assert.equal((await start("many@example.com")).body.error.code, "too_many_codes");
 });
 
-test("a failed e-mail leaves no code behind, so the user can try again at once", async () => {
+test("a failed email leaves no code behind, so the user can try again at once", async () => {
   server.breakMail(true);
   const failed = await start("broken@example.com");
   server.breakMail(false);
@@ -149,7 +149,7 @@ test("Google gets into an existing account only if the address surely belongs to
   assert.ok(company.body.type === "signed_in");
   assert.equal(company.body.user.id, own.body.user.id);
 
-  // The other way round: who can read the e-mail gets in.
+  // The other way round: who can read the email gets in.
   const google = await signInByGoogle(server, { sub: "google-5", email: "someone@else.example" }, pc());
   const mail = await signInByMail(server, "someone@else.example", phone());
   assert.ok(google.body.type === "signed_in" && mail.body.type === "signed_in");
@@ -164,7 +164,7 @@ test("two first sign-ins at the same moment make one account", async () => {
   assert.equal(rows.length, 1);
 });
 
-test("the daily number of e-mails has an end", async () => {
+test("the daily number of emails has an end", async () => {
   const small = await startServer({}, 2);
   try {
     const ask = (email: string) => call(small, "POST", "/v1/auth/email/start", { email });

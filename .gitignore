@@ -20,6 +20,9 @@ target/
 build/
 coverage/
 *.tsbuildinfo
+/desktop/pictures/
+/desktop/src-tauri/gen/
+/desktop/src-tauri/permissions/
 .dart_tool/
 
 # Editors and systems

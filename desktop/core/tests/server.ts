@@ -1,4 +1,4 @@
-// Starts the real server with a database of its own, for the tests of the app. It plays Google and the e-mail service too.
+// Starts the real server with a database of its own, for the tests of the app. It plays Google and the email service too.
 // A second address lets the test look into the mails and change things that a user can't.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

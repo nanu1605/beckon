@@ -40,7 +40,7 @@ test("a second PC is asked about, and moving signs the first one out at once", a
   assert.equal((await move(asked.ticket)).status, 401, "the ticket works once");
 });
 
-test("the user hears of a new device by e-mail, but not of the first one or of the same one again", async () => {
+test("the user hears of a new device by email, but not of the first one or of the same one again", async () => {
   const email = "told@example.com";
   const office = pc("OFFICE-PC");
   await signedIn(server, email, office);

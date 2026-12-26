@@ -152,7 +152,7 @@ test("the outbox keeps messages for two minutes, and knows when something is mis
   assert.equal(outbox.since(first.id, 200_001).messages.length, 200);
 });
 
-test("e-mails go to the service in its own form, and only once", async () => {
+test("emails go to the service in its own form, and only once", async () => {
   const requests: { headers: Record<string, unknown>; body: Record<string, unknown> }[] = [];
   let status = 200;
   const service = createServer((request, response) => {

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "orb",
+  "description": "What the page of the floating orb may ask for",
+  "windows": [
+    "orb"
+  ],
+  "permissions": [
+    "allow-watch",
+    "allow-open-quick-bar",
+    "allow-open-main",
+    "allow-drag-orb"
+  ]
+}

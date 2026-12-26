@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the page of the main window may ask for",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-watch",
+    "allow-sign-in-ways",
+    "allow-sign-in-with-google",
+    "allow-reopen-browser",
+    "allow-cancel-sign-in",
+    "allow-send-code",
+    "allow-sign-in-with-code",
+    "allow-move-here",
+    "allow-sign-out",
+    "allow-record-shortcut",
+    "allow-check-shortcut",
+    "allow-save-talk-shortcut",
+    "allow-minimise-main",
+    "allow-maximise-main",
+    "allow-close-main",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}
