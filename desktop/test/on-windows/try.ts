@@ -391,6 +391,21 @@ await step("the recorder takes a new shortcut", async () => {
   await hands("press", { keys: [ESCAPE], hold: 30 });
 });
 
+await step("the icon beside the clock opens the main window", async () => {
+  type Spot = { x: number; y: number } | null;
+  // Windows hides new icons behind a little arrow.
+  let icon = await hands<Spot>("find", { name: "Beckon" });
+  if (!icon) {
+    const arrow = await until("the arrow", () => hands<Spot>("find", { name: "Show Hidden Icons" }), 5);
+    await hands("click", { ...arrow, times: 1 });
+    icon = await until("the icon", () => hands<Spot>("find", { name: "Beckon" }), 5);
+  }
+  await picture("tray");
+  await hands("click", { ...icon, times: 1 });
+  await until("the main window", mainWindow, 5);
+  await closeMain();
+});
+
 await step("the orb can be dragged", async () => {
   const before = (await orb())!;
   await hands("drag", { ...middle(before), to_x: 400, to_y: 300 });

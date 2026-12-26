@@ -198,6 +198,7 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
   await page.keyboard.down("Alt");
   await page.keyboard.press("m");
   await page.getByText("Word also uses this shortcut").waitFor();
+  assert.ok(await page.locator(".page").evaluate((element: Element) => element.scrollHeight <= element.clientHeight), "everything fits without scrolling");
   await page.keyboard.up("Alt");
   await page.keyboard.up("Control");
   await picture(fake, "9-recorder");

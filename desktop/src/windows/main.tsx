@@ -192,7 +192,7 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   const name = account!.character === "vesper" ? "Vesper" : "Sterling";
   return (
     <main class="page">
-      <OrbView character={account!.character} size={180} />
+      <OrbView character={account!.character} size={recording ? 120 : 180} />
       <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
       <p class="lead">{first ? "Press this shortcut anywhere in Windows. You can also click the orb at the bottom right of your screen." : state.online ? "Press the shortcut anywhere in Windows, or click the orb." : "I'm offline. I'll be back when the connection returns."}</p>
       <section class="card">

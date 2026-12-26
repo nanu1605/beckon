@@ -1,7 +1,7 @@
 # The hands and eyes of the test on Windows: presses keys, moves the mouse, looks at windows and takes pictures. It gets one
 # question a line, as JSON, and answers each with one line. try.ts starts it.
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -132,6 +132,16 @@ public static class Hands
 }
 '@
 
+# Where something with this name is on the screen, as a screen reader would find it.
+function Find-Named([string]$name) {
+  $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
+  foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+    if ($window.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow') { continue }
+    $found = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($found -and -not $found.Current.IsOffscreen) { $r = $found.Current.BoundingRectangle; return @{ x = [int]($r.X + $r.Width / 2); y = [int]($r.Y + $r.Height / 2) } }
+  }
+}
+
 # How much memory and time the app and everything that it has started use. "private" is what the Task Manager shows.
 function Measure-App([string]$name) {
   $all = Get-CimInstance Win32_Process
@@ -161,6 +171,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'picture' { [Hands]::Picture($ask.file, $ask.left, $ask.top, $ask.width, $ask.height); $true }
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }
+      'find' { Find-Named $ask.name }
       'measure' { Measure-App $ask.process }
       default { throw 'unknown question' }
     }
