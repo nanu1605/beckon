@@ -1,5 +1,5 @@
-//! The person, the room and the measuring tool for the tests on GitHub's Windows machine. It knows the two lines of
-//! driver/lines.inf: "line A" is the app's microphone, and "line B" its loudspeaker.
+//! The person, the room and the measuring tool for the tests on GitHub's Windows machine. Its devices are the lines of
+//! driver/lines.inf: "line A" is the app's microphone, "line B" its loudspeaker, and "line C" is a spare one.
 //!
 //!   room serve "line A" "line B"           speaks into the one and hears the other, as the test asks on stdin (src/room.rs)
 //!   room devices                           all sound devices

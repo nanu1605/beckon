@@ -42,11 +42,15 @@ jobs:
         with:
           path: C:\sound-lines
           key: sound-lines-${{ hashFiles('desktop/test/on-windows/sound/build.ps1', 'desktop/test/on-windows/sound/driver/*', 'desktop/test/on-windows/sound/room/**') }}
+      - run: rustup toolchain install
+        if: steps.lines.outputs.cache-hit != 'true'
       - name: Build the lines
         if: steps.lines.outputs.cache-hit != 'true'
-        run: |
-          rustup toolchain install
-          ./test/on-windows/sound/build.ps1 C:\sound-lines
+        run: ./test/on-windows/sound/build.ps1 C:\sound-lines
+      - name: Check the tool that speaks and listens
+        if: steps.lines.outputs.cache-hit != 'true'
+        working-directory: desktop/test/on-windows/sound/room
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- --deny warnings && cargo test --locked
       - run: ./test/on-windows/prepare.ps1
       - run: ./test/on-windows/sound/install.ps1 C:\sound-lines
       - run: node test/on-windows/sound/prove.ts

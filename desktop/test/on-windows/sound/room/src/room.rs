@@ -17,7 +17,7 @@ use windows::Win32::Media::Audio::{EDataFlow, eCapture, eRender};
 
 use crate::{
     devices::{self, Ear, Mouth, Res, begin, find, now},
-    sound::{Dice, Echo, RATE, from_db, rms, sound_in, to_db, to_room_rate},
+    sound::{Dice, Echo, RATE, from_db, rms, silence_in, sound_in, to_db, to_room_rate},
     tape::{LINE, SECOND, Tape, ticks},
     wav,
 };
@@ -142,22 +142,20 @@ impl Room {
         }
     }
 
-    /// Waits for sound, or for its end: for the first moment after `from` with `quiet` samples of silence behind it.
+    /// Waits for the first sound after `from`, or for the first silence that lasts for `quiet` samples.
     fn wait(&self, from: i64, within_ms: f64, quiet: Option<usize>, over_db: f32) -> Res<Option<i64>> {
         let end = from + (within_ms * 10_000.0) as i64;
         loop {
             let to = now().min(end);
             let (place, sound) = self.heard(from, to)?;
-            let found = match (sound_in(&sound, over_db), quiet) {
-                (Some((first, _)), None) => Some(first),
-                (Some((_, last)), Some(quiet)) => (sound.len() - last >= quiet).then_some(last),
-                (None, Some(quiet)) => (sound.len() >= quiet).then_some(0),
-                (None, None) => None,
+            let found = match quiet {
+                None => sound_in(&sound, over_db).map(|(first, _)| first),
+                Some(samples) => silence_in(&sound, over_db, samples),
             };
             if found.is_some() || to == end {
                 return Ok(found.map(|at| lock(&self.speaker).time(place + at)));
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -183,16 +181,18 @@ impl Room {
                 Value::Null
             }
             "room" => {
-                let mut person = lock(&self.person);
                 let delay = (number("delay_ms").unwrap_or(120.0) * 10_000.0) as i64;
-                if ask["echo_db"].is_number() && delay < person.least_delay {
-                    return Err(format!("the echo needs at least {} ms", person.least_delay / 10_000 + 1));
-                }
-                person.delay = delay;
-                person.echo =
+                // Made before the person has to wait, because it takes longer than the person may be silent.
+                let echo =
                     number("echo_db").map(|db| Echo::new(db as f32, number("tail_ms").unwrap_or(200.0) as usize));
+                let person = &mut *lock(&self.person);
+                let least = person.least_delay / 10_000 + 1;
+                if echo.is_some() && delay < person.least_delay {
+                    return Err(format!("the echo needs at least {least} ms"));
+                }
+                (person.echo, person.delay) = (echo, delay);
                 person.noise = noise(number("noise_db").unwrap_or(QUIET));
-                json!({ "least_delay_ms": person.least_delay / 10_000 + 1 })
+                json!({ "least_delay_ms": least })
             }
             "heard" => {
                 let to = number("to_ms").map_or_else(now, |t| self.clock(t));
@@ -219,8 +219,11 @@ impl Room {
 /// `into` is the line of the app's microphone, and `from` the one of its loudspeaker.
 pub fn serve(into: &str, from: &str) -> Res<Value> {
     let day = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64() * 1_000.0);
+    let mut speaker = Tape::default();
+    // Room for half an hour, because moving a long tape to another place would keep both lines waiting.
+    speaker.sound.reserve(1_800 * RATE);
     let room = Arc::new(Room {
-        speaker: Mutex::default(),
+        speaker: Mutex::new(speaker),
         person: Mutex::new(Person { noise: noise(QUIET), ..Person::default() }),
         broken: Mutex::default(),
         midnight: day - now() as f64 / 10_000.0,

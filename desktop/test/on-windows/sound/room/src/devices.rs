@@ -89,7 +89,7 @@ fn name(device: &IMMDevice) -> Res<String> {
     name.and_then(|value| unsafe { PropVariantToStringAlloc(&value) }).map(text).map_err(said("the name of a device"))
 }
 
-pub fn id(device: &IMMDevice) -> Res<String> {
+fn id(device: &IMMDevice) -> Res<String> {
     // SAFETY: the device is a live object.
     unsafe { device.GetId() }.map(text).map_err(said("the number of a device"))
 }
@@ -339,8 +339,11 @@ impl Mouth {
             self.stream.client.GetCurrentPadding().map_err(said("speaking"))?
         };
         let mut new = vec![0.0; AHEAD.saturating_sub(waiting) as usize];
+        if new.is_empty() {
+            return Ok(());
+        }
         // Before the first sample is heard, nobody knows when that will be.
-        if position > 0 && !new.is_empty() {
+        if position > 0 {
             self.least_left = self.least_left.min(waiting);
             let heard = (u128::from(position) * RATE as u128 / u128::from(self.pace)) as usize;
             give(looked as i64 + ticks(self.written.saturating_sub(heard)), &mut new);

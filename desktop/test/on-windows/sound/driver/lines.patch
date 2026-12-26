@@ -1,3 +1,9 @@
+Our change to SimpleAudioSample, one of Microsoft's examples for drivers (licence.txt):
+- What is played into the loudspeaker of a device comes out of its microphone (cable.h), in place of the tone of the example.
+- There can be several devices. The example allows only one, because of the files that it can write.
+- It is a plain microphone, not an array of them.
+- The times of the packets are exact, and those of their first frame, as Windows expects them.
+
 diff --git a/audio/simpleaudiosample/Source/Filters/micarray1toptable.h b/audio/simpleaudiosample/Source/Filters/micarray1toptable.h
 index 3bbd80f..4481ae1 100644
 --- a/audio/simpleaudiosample/Source/Filters/micarray1toptable.h

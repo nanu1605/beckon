@@ -1,5 +1,6 @@
 # Builds what the sound lines need, into one folder: the driver, Microsoft's tool that creates devices, and our tool
-# "room". Nothing of it is signed yet, so GitHub can keep the folder for the next runs. Needs Visual Studio with C++ and Rust.
+# "room". Nothing of it is signed yet, so GitHub can keep the folder for the next runs. Needs Visual Studio with C++, and Rust.
+# Takes less than a minute.
 #
 # The driver is Microsoft's own example of a sound card (SimpleAudioSample, licence MS-PL) with our change in driver/.
 param([Parameter(Mandatory)][string]$Out)
@@ -36,16 +37,31 @@ function Get-Kit([string]$name, [string]$sha256, [string]$parts) {
   $zip.Dispose()
   Remove-Item $file
 }
-Get-Kit 'microsoft.windows.wdk.x64' '47bba11323e1b3a5e2d3b2f1b055fd3baffb6d9a8f1055c325b714fb0a744666' '^c/(Include/10[^/]+/(km|shared)/|Include/wdf/kmdf/1\.15/|Lib/10[^/]+/km/x64/|Lib/wdf/kmdf/x64/1\.15/|bin/[^/]+/x86/|build/[^/]+/1033/|tools//?[^/]+/x64/devcon\.exe)'
+$needed = 'Include/10[^/]+/(km|shared)/', 'Include/wdf/kmdf/1\.15/', 'Lib/10[^/]+/km/x64/', 'Lib/wdf/kmdf/x64/1\.15/', 'bin/[^/]+/x86/', 'tools//?[^/]+/x64/devcon\.exe'
+Get-Kit 'microsoft.windows.wdk.x64' '47bba11323e1b3a5e2d3b2f1b055fd3baffb6d9a8f1055c325b714fb0a744666' "^c/($($needed -join '|'))"
 Get-Kit 'microsoft.windows.sdk.cpp' 'bd4d044d4ebde9841fcb89572f803ecf617f13740c433a87a5c1bab6e275fece' '^c/Include/10[^/]+/shared/'
+$headers = "$kit\c\Include\10.0.28000.0"
 
 $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $studio) { throw 'no Visual Studio with a C++ compiler on this machine' }
-$compilers = "$studio\VC\Tools\MSVC\$((Get-Content "$studio\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim())\bin\Hostx64\x64"
-$include = "$PSScriptRoot\driver", "$source\Inc", "$source\Main", "$source\Filters", "$source\Utilities", "$kit\c\Include\10.0.28000.0\km", "$kit\c\Include\10.0.28000.0\km\crt", "$kit\c\Include\10.0.28000.0\shared", "$kit\c\Include\wdf\kmdf\1.15"
-$define = '_WIN64', '_AMD64_', 'AMD64', '_WIN32_WINNT=0x0A00', 'WINVER=0x0A00', 'WINNT=1', 'NTDDI_VERSION=0x0A000010', 'NDEBUG', 'KMDF_VERSION_MAJOR=1', 'KMDF_VERSION_MINOR=15', 'UNICODE', '_UNICODE', 'PC_IMPLEMENTATION', '_USE_WAVERT_', '_USE_IPortClsRuntimePower', '_NEW_DELETE_OPERATORS_', 'DEBUG_LEVEL=DEBUGLVL_TERSE'
-& "$compilers\cl.exe" /nologo /c /kernel /X /MP /W3 /O2 /Oi /Gy /GF /GS /Zp8 /GR- /Zc:wchar_t- /Zl "/Fo$work\objects\" ($define | ForEach-Object { "/D$_" }) ($include | ForEach-Object { "/I$_" }) (Get-ChildItem "$source\Main\*.cpp", "$source\Filters\*.cpp", "$source\Utilities\*.cpp").FullName | Out-Host
-& "$compilers\link.exe" /nologo /driver /subsystem:native /entry:FxDriverEntry /nodefaultlib /machine:x64 /release /opt:ref /opt:icf /merge:_TEXT=.text /merge:_PAGE=PAGE "/libpath:$kit\c\Lib\10.0.28000.0\km\x64" "/libpath:$kit\c\Lib\wdf\kmdf\x64\1.15" (Get-ChildItem "$work\objects\*.obj").FullName BufferOverflowFastFailK.lib ntoskrnl.lib hal.lib wmilib.lib WdfLdr.lib WdfDriverEntry.lib portcls.lib stdunk.lib libcntpr.lib ksguid.lib "/out:$Out\lines.sys" | Out-Host
+$version = (Get-Content "$studio\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+$compilers = "$studio\VC\Tools\MSVC\$version\bin\Hostx64\x64"
+
+$compile = @(
+  '/nologo', '/c', '/kernel', '/X', '/MP', '/W3', '/O2', '/Oi', '/Gy', '/GF', '/GS', '/Zp8', '/GR-', '/Zc:wchar_t-', '/Zl', "/Fo$work\objects\"
+  '_WIN64', '_AMD64_', 'AMD64', '_WIN32_WINNT=0x0A00', 'WINVER=0x0A00', 'WINNT=1', 'NTDDI_VERSION=0x0A000010', 'NDEBUG', 'UNICODE', '_UNICODE' | ForEach-Object { "/D$_" }
+  # The same as in the project files of the example.
+  'KMDF_VERSION_MAJOR=1', 'KMDF_VERSION_MINOR=15', 'PC_IMPLEMENTATION', '_USE_WAVERT_', '_USE_IPortClsRuntimePower', '_NEW_DELETE_OPERATORS_', 'DEBUG_LEVEL=DEBUGLVL_TERSE' | ForEach-Object { "/D$_" }
+  "$PSScriptRoot\driver", "$source\Inc", "$source\Main", "$source\Filters", "$source\Utilities", "$headers\km", "$headers\km\crt", "$headers\shared", "$kit\c\Include\wdf\kmdf\1.15" | ForEach-Object { "/I$_" }
+)
+& "$compilers\cl.exe" @compile (Get-ChildItem "$source\Main\*.cpp", "$source\Filters\*.cpp", "$source\Utilities\*.cpp").FullName | Out-Host
+
+$link = @(
+  '/nologo', '/driver', '/subsystem:native', '/entry:FxDriverEntry', '/nodefaultlib', '/machine:x64', '/release', '/opt:ref', '/opt:icf', '/merge:_TEXT=.text', '/merge:_PAGE=PAGE'
+  "/libpath:$kit\c\Lib\10.0.28000.0\km\x64", "/libpath:$kit\c\Lib\wdf\kmdf\x64\1.15", "/out:$Out\lines.sys"
+  'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib', 'wmilib.lib', 'WdfLdr.lib', 'WdfDriverEntry.lib', 'portcls.lib', 'stdunk.lib', 'libcntpr.lib', 'ksguid.lib'
+)
+& "$compilers\link.exe" @link (Get-ChildItem "$work\objects\*.obj").FullName | Out-Host
 
 # Windows installs a driver only with a list of its files.
 Copy-Item "$PSScriptRoot\driver\lines.inf" $Out

@@ -80,15 +80,16 @@ impl Echo {
     }
 }
 
-/// Noise that is as high and as loud as a voice: most of it lies between 100 and 1000 Hz.
+/// Noise that is as loud and as low as a voice. The small loudspeaker of `Echo` takes away nearly 3 dB of it, as it does with
+/// recorded speech.
 fn voice(samples: usize) -> Vec<f32> {
     let mut dice = Dice::new(3);
     let (mut low, mut deep) = (0.0, 0.0);
     (0..samples)
         .map(|_| {
-            low += 0.08 * (dice.roll() - low);
-            deep += 0.013 * (low - deep);
-            0.9 * (low - deep)
+            low += 0.02 * (dice.roll() - low);
+            deep += 0.01 * (low - deep);
+            1.9 * (low - deep)
         })
         .collect()
 }
@@ -119,9 +120,11 @@ pub fn to_room_rate(sound: &[f32], from: usize) -> Vec<f32> {
         .collect()
 }
 
-/// The first and the last sample with sound. A click does not count: for 20 ms it has to be loud.
+/// Sound has to be loud for two of these pieces, one after the other. So a click does not count.
+const PIECE: usize = RATE / 100;
+
+/// The first and the last sample with sound.
 pub fn sound_in(recording: &[f32], over_db: f32) -> Option<(usize, usize)> {
-    const PIECE: usize = RATE / 100;
     let limit = f64::from(from_db(over_db));
     let mut sums = vec![0.0];
     sums.extend(recording.iter().scan(0.0, |sum, s| {
@@ -134,6 +137,19 @@ pub fn sound_in(recording: &[f32], over_db: f32) -> Option<(usize, usize)> {
     let first = (0..end).find(|i| heard(i) && loud(*i) && loud(i + PIECE))?;
     let last = (0..end).rev().find(|i| heard(&(i + 2 * PIECE - 1)) && loud(*i) && loud(i + PIECE))?;
     Some((first, last + 2 * PIECE))
+}
+
+/// Where the first silence begins that lasts at least for so many samples.
+pub fn silence_in(recording: &[f32], over_db: f32, samples: usize) -> Option<usize> {
+    let mut at = 0usize;
+    loop {
+        // What is still heard at the beginning belongs to the sound before.
+        let from = at.saturating_sub(2 * PIECE);
+        match sound_in(recording.get(from..at + samples)?, over_db) {
+            Some((_, end)) if from + end > at => at = from + end,
+            _ => return Some(at),
+        }
+    }
 }
 
 /// Where a part of the noise begins in a recording, how loud it is there compared with the original, and how much of what is
@@ -210,5 +226,11 @@ mod tests {
         assert_eq!(sound_in(&recording[..9_800], -45.0), None);
         assert_eq!(sound_in(&vec![0.0; RATE], -45.0), None);
         assert_eq!(sound_in(&[], -45.0), None);
+        // It falls silent for a moment at 14,000, and for good at 19,300.
+        recording[14_000..16_000].fill(0.0);
+        assert_eq!(silence_in(&recording[9_700..], -45.0, 1_900), Some(4_300));
+        assert_eq!(silence_in(&recording[9_700..], -45.0, 4_800), Some(9_600));
+        assert_eq!(silence_in(&recording, -45.0, 4_800), Some(0));
+        assert_eq!(silence_in(&recording[9_700..22_000], -45.0, 4_800), None, "it could still go on");
     }
 }

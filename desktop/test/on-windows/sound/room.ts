@@ -2,6 +2,8 @@
  * The ears and the mouth of the test on Windows, beside hands.ps1, its hands and eyes. It starts the tool "room" (room/), which
  * speaks into the app's microphone, brings the echo of the app's loudspeaker there too, and records what the app plays.
  *
+ * It has to run before the app listens. Without it, the microphone gives perfect silence, which no real one does.
+ *
  * All times are the time of day in ms, as Date.now() gives it, but exact to a fraction. They are those of the app: when its
  * microphone hears something, and when its loudspeaker plays something.
  */

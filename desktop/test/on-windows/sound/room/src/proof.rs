@@ -2,36 +2,28 @@
 
 use std::{
     iter,
-    sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
-        mpsc::{Sender, channel},
-    },
-    thread,
-    time::Duration,
+    thread::{self, ScopedJoinHandle},
 };
 
 use serde_json::{Map, Value, json};
 use windows::Win32::Media::Audio::{AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, eCapture, eRender};
 
 use crate::{
-    devices::{Ear, Mouth, Packet, Res, begin, find, now},
+    devices::{Ear, Mouth, Res, begin, find, now},
     sound::{RATE, find as find_noise, noise, rms, to_db},
     tape::{LINE, SECOND, Tape, ticks},
 };
 
-fn keep(tape: &mut Tape, packet: Packet) {
-    tape.unsure += usize::from(packet.flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0);
-    tape.add(packet.place, packet.at, now(), packet.sound);
-}
-
-/// Records until `stop`. Says first whether the microphone could be opened.
-fn record(name: &str, raw: bool, stop: &AtomicBool, ready: Sender<Res<()>>) -> Res<Tape> {
+/// Records for some seconds.
+fn record(name: &str, seconds: usize, raw: bool) -> Res<Tape> {
     begin();
-    let ear = find(eCapture, name).and_then(|device| Ear::open(&device, raw));
-    let _ = ready.send(ear.as_ref().map(|_| ()).map_err(|error| format!("{name}: {error}")));
-    let (ear, mut tape) = (ear?, Tape::default());
-    while !stop.load(Relaxed) {
-        ear.listen(&mut |packet| keep(&mut tape, packet))?;
+    let ear = Ear::open(&find(eCapture, name)?, raw)?;
+    let (end, mut tape) = (now() + seconds as i64 * SECOND, Tape::default());
+    while now() < end {
+        ear.listen(&mut |packet| {
+            tape.unsure += usize::from(packet.flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0);
+            tape.add(packet.place, packet.at, now(), packet.sound);
+        })?;
     }
     Ok(tape)
 }
@@ -120,6 +112,10 @@ fn compare(sound: &[f32], from: usize, fed: &Tape, tape: &Tape) -> Res<Value> {
         "written_ahead_ms": fed.least_left * 1_000 / RATE as u32, "clock": clock(tape) }))
 }
 
+fn joined<T>(threads: Vec<ScopedJoinHandle<Res<T>>>) -> Res<Vec<T>> {
+    threads.into_iter().map(|thread| thread.join().map_err(|_| "a part of the tool has broken")?).collect()
+}
+
 /// First plays into one line after the other, and then for some seconds into all of them at the same time. "torn" counts the
 /// pieces of 10 ms that did not arrive as they were.
 pub fn check(names: &[&str], seconds: usize, raw: bool) -> Res<Value> {
@@ -132,30 +128,11 @@ pub fn check(names: &[&str], seconds: usize, raw: bool) -> Res<Value> {
             sound
         })
         .collect();
-    let stop = AtomicBool::new(false);
     let (tapes, fed) = thread::scope(|scope| {
-        let (ready, opened) = channel();
-        let ear = |name| {
-            let (stop, ready) = (&stop, ready.clone());
-            scope.spawn(move || record(name, raw, stop, ready))
-        };
-        let ears: Vec<_> = names.iter().map(|name| ear(*name)).collect();
-        let open = names.iter().try_for_each(|_| opened.recv().map_err(|_| "a microphone did not open")?);
-        let mouths = open.map(|()| {
-            let mouth = |(name, sound): (&&str, _)| {
-                let (name, sound): (String, &Vec<f32>) = ((*name).to_owned(), sound);
-                scope.spawn(move || play(&name, sound).map_err(|error| format!("{name}: {error}")))
-            };
-            names.iter().zip(&sounds).map(mouth).collect::<Vec<_>>()
-        });
-        let fed = mouths.map(|mouths| {
-            mouths.into_iter().map(|mouth| mouth.join().map_err(|_| "a loudspeaker broke")?).collect::<Vec<_>>()
-        });
-        thread::sleep(Duration::from_millis(200));
-        stop.store(true, Relaxed);
-        let tapes: Vec<_> = ears.into_iter().map(|ear| ear.join().map_err(|_| "a microphone broke")?).collect();
-        let fed = fed?.into_iter().collect::<Res<Vec<Tape>>>()?;
-        Ok::<_, String>((tapes.into_iter().collect::<Res<Vec<Tape>>>()?, fed))
+        let all = names.len() + seconds + 2;
+        let ears = names.iter().map(|name| scope.spawn(move || record(name, all, raw))).collect();
+        let mouths = names.iter().zip(&sounds).map(|(name, sound)| scope.spawn(move || play(name, sound))).collect();
+        Ok::<_, String>((joined(ears)?, joined(mouths)?))
     })?;
     let mut found = Map::new();
     for (i, name) in names.iter().enumerate() {
@@ -173,12 +150,7 @@ pub fn check(names: &[&str], seconds: usize, raw: bool) -> Res<Value> {
 
 /// Opens a microphone as the app does, and tells how loud every half second was.
 pub fn listen(name: &str, seconds: usize, raw: bool) -> Res<Value> {
-    let asked = now();
-    let ear = Ear::open(&find(eCapture, name)?, raw)?;
-    let (opened, mut tape) = (now(), Tape::default());
-    while now() < opened + seconds as i64 * SECOND {
-        ear.listen(&mut |packet| keep(&mut tape, packet))?;
-    }
+    let tape = record(name, seconds, raw)?;
     let levels: Vec<_> = tape.sound.chunks(RATE / 2).map(|part| db(rms(part))).collect();
-    Ok(json!({ "opened_after_ms": (opened - asked) / 10_000, "level_db": levels, "clock": clock(&tape) }))
+    Ok(json!({ "level_db": levels, "clock": clock(&tape) }))
 }
