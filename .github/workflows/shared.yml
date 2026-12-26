@@ -1,0 +1,48 @@
+# Checks the messages between the apps and the server, and the types made from them, in all three languages (18.1).
+name: shared
+
+on:
+  push:
+    branches: [main]
+    paths: ["shared/**", "rustfmt.toml", ".github/workflows/shared.yml"]
+  pull_request:
+    paths: ["shared/**", "rustfmt.toml", ".github/workflows/shared.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  types:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: 3.14.5
+      - run: npm ci --ignore-scripts
+      - run: npm audit
+      - name: The generated files are up to date
+        run: npm run check
+      - run: npm run typecheck
+      - run: npm test
+      - name: Rust
+        working-directory: shared/generated/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Dart
+        working-directory: shared/generated/dart
+        run: |
+          dart pub get --enforce-lockfile
+          dart analyze --fatal-infos
+          dart test

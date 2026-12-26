@@ -30,11 +30,11 @@ const debug = (name: string): string =>
 
 const choice = (d: Extract<Definition, { kind: "choice" }>, strict: boolean): string => {
   const variants = d.values.map((v) => `    #[serde(rename = "${v}")]\n    ${pascal(v)},\n`).join("");
-  const unknown = strict ? "" : "    /// A value that this version does not know yet.\n    #[serde(other)]\n    Unknown,\n";
+  const unknown = strict ? "" : "    /// A value that this version does not know yet. It can be read, but never sent.\n    #[serde(other, skip_serializing)]\n    Unknown,\n";
   return `${doc(d.doc)}#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]\npub enum ${d.name} {\n${variants}${unknown}}\n`;
 };
 
-const definition = (d: Definition, strict: boolean): string => {
+const definition = (d: Definition, strict: boolean, withId: (record: string) => boolean): string => {
   switch (d.kind) {
     case "alias": return `${doc(d.doc)}pub type ${d.name} = ${type(d.type)};\n`;
     case "choice": return choice(d, strict);
@@ -45,8 +45,9 @@ const definition = (d: Definition, strict: boolean): string => {
     }
     case "union": {
       const name = (record: string): string => record.replace(/Message$/, "");
+      const ids = d.members.every((m) => withId(m.record));
       const members = d.members.map((m) => `    #[serde(rename = "${m.value}")]\n    ${name(m.record)}(${m.record}),\n`).join("");
-      return `${doc(d.doc)}#[derive(Clone, PartialEq, Serialize, Deserialize)]\n#[serde(tag = "${d.tag}")]\n#[allow(clippy::large_enum_variant)]\npub enum ${d.name} {\n${members}    /// A kind of message that this version does not know yet.\n    #[serde(other)]\n    Unknown,\n}\n
+      return `${doc(d.doc)}#[derive(Clone, PartialEq, Serialize, Deserialize)]\n#[serde(tag = "${d.tag}")]\n#[allow(clippy::large_enum_variant)]\npub enum ${d.name} {\n${members}    /// A kind of message that this version does not know yet. It can be read, but never sent.\n    #[serde(other, skip_serializing)]\n    Unknown,\n}\n
 impl ${d.name} {
     /// The "${d.tag}" of the message.
     pub fn kind(&self) -> &'static str {
@@ -54,19 +55,19 @@ impl ${d.name} {
 ${d.members.map((m) => `            Self::${name(m.record)}(_) => "${m.value}",\n`).join("")}            Self::Unknown => "unknown",
         }
     }
-
+${ids ? `
     /// The id of the message.
     pub fn id(&self) -> Option<&str> {
         match self {
 ${d.members.map((m) => `            Self::${name(m.record)}(m) => Some(&m.id),\n`).join("")}            Self::Unknown => None,
         }
     }
-}
+` : ""}}
 
 impl std::fmt::Debug for ${d.name} {
-    /// Shows the kind and the id, and never the content (5.5).
+    /// Shows the kind${ids ? " and the id" : ""}, and never the content (5.5).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}({})", self.kind(), self.id().unwrap_or("?"))
+        ${ids ? 'write!(f, "{}({})", self.kind(), self.id().unwrap_or("?"))' : "f.write_str(self.kind())"}
     }
 }
 `;
@@ -75,7 +76,7 @@ impl std::fmt::Debug for ${d.name} {
 };
 
 export const rust = (intro: string, model: Model, strict = false): string =>
-  `// ${intro}\n\nuse serde::{Deserialize, Serialize};\n\n${model.definitions.map((d) => definition(d, strict)).join("\n")}`;
+  `// ${intro}\n\nuse serde::{Deserialize, Serialize};\n\n${model.definitions.map((d) => definition(d, strict, (name) => model.definitions.some((r) => r.kind === "record" && r.name === name && r.fields.some((f) => f.name === "id")))).join("\n")}`;
 
 export const rustActions = (intro: string, model: Model, actions: Action[], version: number): string =>
   `${rust(intro, model, true)}

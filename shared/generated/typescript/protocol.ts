@@ -610,5 +610,197 @@ export type ServerToApp =
   | ErrorMessage
   | PongMessage;
 
+/** How much of it. */
+export type Humour = "serious" | "light" | "playful";
+
+/** How Hindi is shown. */
+export type HindiScript = "roman" | "devanagari";
+
+/** An account has one PC and one phone. */
+export type DeviceKind = "pc" | "phone";
+
+/** The device that signs in. */
+export interface DeviceInfo {
+  /** Made by the app when it is installed, so that the server knows the same device again. */
+  installation: string;
+  kind: DeviceKind;
+  platform: Platform;
+  /** Name of the device, such as OFFICE-PC. */
+  name: string;
+  /** Version of the app, such as 0.1.0. */
+  app_version: string;
+}
+
+/** POST /v1/auth/google. The app got the code from Google through the browser, and the server exchanges it. */
+export interface GoogleSignIn {
+  /** The code from Google. */
+  code: string;
+  /** The secret half of PKCE. */
+  code_verifier: string;
+  /** The address on which the app waited for the browser. */
+  redirect_uri: string;
+  /** Google puts it into its answer, which ties the answer to this sign-in. */
+  nonce: string;
+  device: DeviceInfo;
+  /** The user has confirmed to be 18 or older (decision 0005). The server creates no account without it. */
+  adult_confirmed: boolean;
+}
+
+/** POST /v1/auth/email/start. Sends a code to the address. */
+export interface EmailStart {
+  /** The address. */
+  email: string;
+}
+
+/** The code is on its way. The answer is the same whether the address has an account or not. */
+export interface EmailStarted {
+  code_id: Id;
+  /** How long the code can be used. */
+  expires_in_seconds: number;
+  /** When a new code can be asked for. */
+  resend_after_seconds: number;
+}
+
+/** POST /v1/auth/email/verify. */
+export interface EmailVerify {
+  code_id: Id;
+  /** The six digits from the e-mail. */
+  code: string;
+  device: DeviceInfo;
+  /** The user has confirmed to be 18 or older (decision 0005). The server creates no account without it. */
+  adult_confirmed: boolean;
+}
+
+/** What the app needs to stay signed in. */
+export interface Tokens {
+  /** Proves who asks. Valid for a few minutes. */
+  access_token: string;
+  /** How long the access token is valid. */
+  expires_in_seconds: number;
+  /** Good for one new pair of tokens. The app keeps it in the safe place of the system. */
+  refresh_token: string;
+}
+
+/** The device is signed in. */
+export interface SignedIn {
+  type: "signed_in";
+  tokens: Tokens;
+  device_id: Id;
+  user: User;
+  /** True if the account was just created. */
+  new_account: boolean;
+}
+
+/** The account already has another PC, or another phone. The app asks whether to move Beckon to this one (12.3). */
+export interface DeviceTaken {
+  type: "device_taken";
+  /** Goes back with POST /v1/devices if the user says yes. */
+  ticket: string;
+  /** Name of the device that would be signed out. */
+  other_device: string;
+  /** How often Beckon can still be moved in these 30 days. */
+  moves_left: number;
+}
+
+/** POST /v1/devices. Moves Beckon to this device and signs the other one out. */
+export interface MoveDevice {
+  /** From the answer "device_taken". */
+  ticket: string;
+}
+
+/** POST /v1/auth/refresh. */
+export interface Refresh {
+  /** The last one that the app got. */
+  refresh_token: string;
+}
+
+/** Settings of the user that are the same on all devices (13.6). */
+export interface Settings {
+  character: Character;
+  /** How the assistant addresses the user. Empty means not at all. */
+  address: string;
+  /** First name. */
+  name?: string;
+  /** Such as Asia/Kolkata. */
+  time_zone: string;
+  /** For the weather. */
+  city?: string;
+  humour: Humour;
+  hindi_script: HindiScript;
+}
+
+/** PATCH /v1/me. Only what changes. */
+export interface ChangeSettings {
+  character?: Character;
+  /** How the assistant addresses the user. Empty means not at all. */
+  address?: string;
+  /** First name. */
+  name?: string;
+  /** Such as Asia/Kolkata. */
+  time_zone?: string;
+  /** For the weather. */
+  city?: string;
+  humour?: Humour;
+  hindi_script?: HindiScript;
+}
+
+/** GET /v1/me. */
+export interface Me {
+  user: User;
+  plan: Plan;
+  settings: Settings;
+}
+
+/** A device of the account. */
+export interface Device {
+  id: Id;
+  kind: DeviceKind;
+  platform: Platform;
+  /** Name of the device. */
+  name: string;
+  /** Version of the app on it. */
+  app_version: string;
+  last_seen_at: Time;
+  /** True for the one that asks. */
+  this_device: boolean;
+}
+
+/** GET /v1/devices. */
+export interface Devices {
+  /** At most one PC and one phone. */
+  devices: Device[];
+}
+
+/** GET /v1/app/config. What an app has to know before anybody has signed in. */
+export interface AppConfig {
+  /** Older apps have to update. */
+  min_app_version: string;
+  protocol_version: Version;
+  /** Switches for features. */
+  features: Record<string, boolean>;
+  /** Whether codes can be sent by e-mail. */
+  email_sign_in: boolean;
+  /** Missing if signing in with Google is not set up. */
+  google_client_id?: string;
+}
+
+/** What went wrong. */
+export interface Problem {
+  /** For programs. */
+  code: string;
+  /** For people: what went wrong, and what to do. */
+  message: string;
+}
+
+/** The body of every answer that is not a success. */
+export interface ErrorAnswer {
+  error: Problem;
+}
+
+/** The answer to a sign-in. */
+export type SignInResult =
+  | SignedIn
+  | DeviceTaken;
+
 /** Version of the protocol. It goes up when an older app would misunderstand a message. */
 export const PROTOCOL_VERSION = 1;

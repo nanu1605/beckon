@@ -45,6 +45,13 @@ void main() {
     expect(all, hasLength(3));
   });
 
+  test('a message whose content does not fit is a FormatException, and no crash', () {
+    final json = samples('app-to-server')['interrupt']!;
+    for (final wrong in <Object?>[1.5, '12', null]) {
+      expect(() => AppToServer.fromJson({...json, 'heard_ms': wrong}), throwsFormatException);
+    }
+  });
+
   test('a printed message never shows its content', () {
     for (final json in samples('app-to-server').values) {
       expect(AppToServer.fromJson(json).toString(), startsWith("Instance of '"));

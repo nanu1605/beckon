@@ -257,7 +257,7 @@ final class Battery {
   const Battery({required this.percent, required this.charging});
 
   factory Battery.fromJson(Map<String, Object?> json) => Battery(
-        percent: (json['percent'] as num).toInt(),
+        percent: json['percent'] as int,
         charging: json['charging'] as bool,
       );
 
@@ -279,9 +279,9 @@ final class PcStatus {
   factory PcStatus.fromJson(Map<String, Object?> json) => PcStatus(
         online: json['online'] as bool,
         locked: json['locked'] as bool,
-        processorPercent: json['processor_percent'] == null ? null : (json['processor_percent'] as num).toInt(),
-        memoryPercent: json['memory_percent'] == null ? null : (json['memory_percent'] as num).toInt(),
-        diskPercent: json['disk_percent'] == null ? null : (json['disk_percent'] as num).toInt(),
+        processorPercent: json['processor_percent'] == null ? null : json['processor_percent'] as int,
+        memoryPercent: json['memory_percent'] == null ? null : json['memory_percent'] as int,
+        diskPercent: json['disk_percent'] == null ? null : json['disk_percent'] as int,
         battery: json['battery'] == null ? null : Battery.fromJson(json['battery'] as Map<String, Object?>),
         foregroundApp: json['foreground_app'] == null ? null : json['foreground_app'] as String,
         untrustedContent: json['untrusted_content'] as bool,
@@ -320,11 +320,11 @@ final class Limits {
   const Limits({required this.voiceMinutesADay, required this.typedMessagesADay, required this.liveAnswersADay, required this.complexTasksADay, required this.hardTasksAMonth});
 
   factory Limits.fromJson(Map<String, Object?> json) => Limits(
-        voiceMinutesADay: (json['voice_minutes_a_day'] as num).toInt(),
-        typedMessagesADay: (json['typed_messages_a_day'] as num).toInt(),
-        liveAnswersADay: (json['live_answers_a_day'] as num).toInt(),
-        complexTasksADay: (json['complex_tasks_a_day'] as num).toInt(),
-        hardTasksAMonth: (json['hard_tasks_a_month'] as num).toInt(),
+        voiceMinutesADay: json['voice_minutes_a_day'] as int,
+        typedMessagesADay: json['typed_messages_a_day'] as int,
+        liveAnswersADay: json['live_answers_a_day'] as int,
+        complexTasksADay: json['complex_tasks_a_day'] as int,
+        hardTasksAMonth: json['hard_tasks_a_month'] as int,
       );
 
   /// Voice minutes a day.
@@ -425,9 +425,9 @@ final class Usage {
   const Usage({required this.voiceSecondsLeftToday, required this.topUpSecondsLeft, required this.typedMessagesLeftToday});
 
   factory Usage.fromJson(Map<String, Object?> json) => Usage(
-        voiceSecondsLeftToday: (json['voice_seconds_left_today'] as num).toInt(),
-        topUpSecondsLeft: (json['top_up_seconds_left'] as num).toInt(),
-        typedMessagesLeftToday: (json['typed_messages_left_today'] as num).toInt(),
+        voiceSecondsLeftToday: json['voice_seconds_left_today'] as int,
+        topUpSecondsLeft: json['top_up_seconds_left'] as int,
+        typedMessagesLeftToday: json['typed_messages_left_today'] as int,
       );
 
   /// Seconds of voice left today.
@@ -468,7 +468,7 @@ final class TaskStep {
   const TaskStep({required this.number, required this.label, required this.state});
 
   factory TaskStep.fromJson(Map<String, Object?> json) => TaskStep(
-        number: (json['number'] as num).toInt(),
+        number: json['number'] as int,
         label: json['label'] as String,
         state: TaskStepState.fromWire(json['state'] as String),
       );
@@ -549,7 +549,7 @@ final class Transfer {
   factory Transfer.fromJson(Map<String, Object?> json) => Transfer(
         transferId: json['transfer_id'] as String,
         kind: TransferKind.fromWire(json['kind'] as String),
-        sizeBytes: (json['size_bytes'] as num).toInt(),
+        sizeBytes: json['size_bytes'] as int,
         expiresAt: json['expires_at'] as String,
       );
 
@@ -574,7 +574,7 @@ final class PcStatusMessage implements AppToServer, ServerToApp {
 
   factory PcStatusMessage.fromJson(Map<String, Object?> json) => PcStatusMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         status: PcStatus.fromJson(json['status'] as Map<String, Object?>),
       );
@@ -616,7 +616,7 @@ final class ApprovalResolvedMessage implements AppToServer, ServerToApp {
 
   factory ApprovalResolvedMessage.fromJson(Map<String, Object?> json) => ApprovalResolvedMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         approvalId: json['approval_id'] as String,
         outcome: ApprovalOutcome.fromWire(json['outcome'] as String),
@@ -649,7 +649,7 @@ final class ApprovalAnswerMessage implements AppToServer, ServerToApp {
 
   factory ApprovalAnswerMessage.fromJson(Map<String, Object?> json) => ApprovalAnswerMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         answer: ApprovalAnswer.fromJson(json['answer'] as Map<String, Object?>),
       );
@@ -675,13 +675,13 @@ final class HelloMessage implements AppToServer {
 
   factory HelloMessage.fromJson(Map<String, Object?> json) => HelloMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         deviceId: json['device_id'] as String,
         appVersion: json['app_version'] as String,
         platform: Platform.fromWire(json['platform'] as String),
         codecs: [for (final e in json['codecs'] as List<Object?>) Codec.fromWire(e as String)],
-        catalogueVersion: (json['catalogue_version'] as num).toInt(),
+        catalogueVersion: json['catalogue_version'] as int,
         lastMessageId: json['last_message_id'] == null ? null : json['last_message_id'] as String,
       );
 
@@ -737,7 +737,7 @@ final class SessionStartMessage implements AppToServer {
 
   factory SessionStartMessage.fromJson(Map<String, Object?> json) => SessionStartMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
         trigger: SessionStartTrigger.fromWire(json['trigger'] as String),
@@ -774,7 +774,7 @@ final class SpeechEndMessage implements AppToServer {
 
   factory SpeechEndMessage.fromJson(Map<String, Object?> json) => SpeechEndMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
       );
@@ -800,7 +800,7 @@ final class TextInputMessage implements AppToServer {
 
   factory TextInputMessage.fromJson(Map<String, Object?> json) => TextInputMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] == null ? null : json['session_id'] as String,
         text: json['text'] as String,
@@ -830,10 +830,10 @@ final class InterruptMessage implements AppToServer {
 
   factory InterruptMessage.fromJson(Map<String, Object?> json) => InterruptMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
-        heardMs: (json['heard_ms'] as num).toInt(),
+        heardMs: json['heard_ms'] as int,
       );
 
   final String id;
@@ -860,7 +860,7 @@ final class SessionEndMessage implements AppToServer {
 
   factory SessionEndMessage.fromJson(Map<String, Object?> json) => SessionEndMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
       );
@@ -886,7 +886,7 @@ final class ActionResultMessage implements AppToServer {
 
   factory ActionResultMessage.fromJson(Map<String, Object?> json) => ActionResultMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         requestId: json['request_id'] as String,
         result: ActionResult.fromJson(json['result'] as Map<String, Object?>),
@@ -915,11 +915,11 @@ final class ActionProgressMessage implements AppToServer {
 
   factory ActionProgressMessage.fromJson(Map<String, Object?> json) => ActionProgressMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         requestId: json['request_id'] as String,
-        done: (json['done'] as num).toInt(),
-        total: (json['total'] as num).toInt(),
+        done: json['done'] as int,
+        total: json['total'] as int,
       );
 
   final String id;
@@ -949,7 +949,7 @@ final class ApprovalOpenMessage implements AppToServer {
 
   factory ApprovalOpenMessage.fromJson(Map<String, Object?> json) => ApprovalOpenMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         approval: ApprovalQuestion.fromJson(json['approval'] as Map<String, Object?>),
       );
@@ -991,7 +991,7 @@ final class TaskControlMessage implements AppToServer {
 
   factory TaskControlMessage.fromJson(Map<String, Object?> json) => TaskControlMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         taskId: json['task_id'] as String,
         command: TaskControlCommand.fromWire(json['command'] as String),
@@ -1041,7 +1041,7 @@ final class QuickActionMessage implements AppToServer {
 
   factory QuickActionMessage.fromJson(Map<String, Object?> json) => QuickActionMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         control: QuickActionControl.fromWire(json['control'] as String),
         path: json['path'] == null ? null : json['path'] as String,
@@ -1072,7 +1072,7 @@ final class TransferOfferMessage implements AppToServer {
 
   factory TransferOfferMessage.fromJson(Map<String, Object?> json) => TransferOfferMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         transfer: Transfer.fromJson(json['transfer'] as Map<String, Object?>),
       );
@@ -1098,7 +1098,7 @@ final class PingMessage implements AppToServer {
 
   factory PingMessage.fromJson(Map<String, Object?> json) => PingMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
       );
 
@@ -1117,7 +1117,10 @@ final class PingMessage implements AppToServer {
 
 /// What the apps send to the server
 sealed class AppToServer {
-  static AppToServer fromJson(Map<String, Object?> json) => switch (json['type']) {
+  /// Throws a [FormatException] if the content does not fit the kind of message.
+  static AppToServer fromJson(Map<String, Object?> json) {
+    try {
+      return switch (json['type']) {
         'hello' => HelloMessage.fromJson(json),
         'session.start' => SessionStartMessage.fromJson(json),
         'speech.end' => SpeechEndMessage.fromJson(json),
@@ -1136,6 +1139,10 @@ sealed class AppToServer {
         'ping' => PingMessage.fromJson(json),
         _ => UnknownAppToServer(json),
       };
+    } on TypeError {
+      throw const FormatException('The content of this message does not fit its kind');
+    }
+  }
 
   Map<String, Object?> toJson();
 }
@@ -1156,7 +1163,7 @@ final class WelcomeMessage implements ServerToApp {
 
   factory WelcomeMessage.fromJson(Map<String, Object?> json) => WelcomeMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         user: User.fromJson(json['user'] as Map<String, Object?>),
         plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
@@ -1200,7 +1207,7 @@ final class SessionReadyMessage implements ServerToApp {
 
   factory SessionReadyMessage.fromJson(Map<String, Object?> json) => SessionReadyMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
         backupVoice: json['backup_voice'] as bool,
@@ -1245,7 +1252,7 @@ final class CaptionMessage implements ServerToApp {
 
   factory CaptionMessage.fromJson(Map<String, Object?> json) => CaptionMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
         who: CaptionWho.fromWire(json['who'] as String),
@@ -1283,7 +1290,7 @@ final class StateMessage implements ServerToApp {
 
   factory StateMessage.fromJson(Map<String, Object?> json) => StateMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] == null ? null : json['session_id'] as String,
         state: OrbState.fromWire(json['state'] as String),
@@ -1312,7 +1319,7 @@ final class ActionRequestMessage implements ServerToApp {
 
   factory ActionRequestMessage.fromJson(Map<String, Object?> json) => ActionRequestMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         action: json['action'] as String,
         parameters: json['parameters'] as Map<String, Object?>,
@@ -1352,7 +1359,7 @@ final class ApprovalRequestMessage implements ServerToApp {
 
   factory ApprovalRequestMessage.fromJson(Map<String, Object?> json) => ApprovalRequestMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         approval: ApprovalQuestion.fromJson(json['approval'] as Map<String, Object?>),
       );
@@ -1398,12 +1405,12 @@ final class TaskUpdateMessage implements ServerToApp {
 
   factory TaskUpdateMessage.fromJson(Map<String, Object?> json) => TaskUpdateMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         taskId: json['task_id'] as String,
         title: json['title'] as String,
         steps: [for (final e in json['steps'] as List<Object?>) TaskStep.fromJson(e as Map<String, Object?>)],
-        currentStep: json['current_step'] == null ? null : (json['current_step'] as num).toInt(),
+        currentStep: json['current_step'] == null ? null : json['current_step'] as int,
         state: TaskUpdateState.fromWire(json['state'] as String),
       );
 
@@ -1440,7 +1447,7 @@ final class AnswerPanelMessage implements ServerToApp {
 
   factory AnswerPanelMessage.fromJson(Map<String, Object?> json) => AnswerPanelMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] == null ? null : json['session_id'] as String,
         text: json['text'] as String,
@@ -1478,7 +1485,7 @@ final class UsageMessage implements ServerToApp {
 
   factory UsageMessage.fromJson(Map<String, Object?> json) => UsageMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
       );
@@ -1524,7 +1531,7 @@ final class NoticeMessage implements ServerToApp {
 
   factory NoticeMessage.fromJson(Map<String, Object?> json) => NoticeMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         kind: NoticeKind.fromWire(json['kind'] as String),
         text: json['text'] as String,
@@ -1570,7 +1577,7 @@ final class ReminderFireMessage implements ServerToApp {
 
   factory ReminderFireMessage.fromJson(Map<String, Object?> json) => ReminderFireMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         reminderId: json['reminder_id'] as String,
         kind: ReminderFireKind.fromWire(json['kind'] as String),
@@ -1607,7 +1614,7 @@ final class TransferReadyMessage implements ServerToApp {
 
   factory TransferReadyMessage.fromJson(Map<String, Object?> json) => TransferReadyMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         transfer: Transfer.fromJson(json['transfer'] as Map<String, Object?>),
       );
@@ -1633,7 +1640,7 @@ final class ErrorMessage implements ServerToApp {
 
   factory ErrorMessage.fromJson(Map<String, Object?> json) => ErrorMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         code: json['code'] as String,
         message: json['message'] as String,
@@ -1667,7 +1674,7 @@ final class PongMessage implements ServerToApp {
 
   factory PongMessage.fromJson(Map<String, Object?> json) => PongMessage(
         id: json['id'] as String,
-        v: (json['v'] as num).toInt(),
+        v: json['v'] as int,
         ts: json['ts'] as String,
         about: json['about'] as String,
       );
@@ -1689,7 +1696,10 @@ final class PongMessage implements ServerToApp {
 
 /// What the server sends to the apps
 sealed class ServerToApp {
-  static ServerToApp fromJson(Map<String, Object?> json) => switch (json['type']) {
+  /// Throws a [FormatException] if the content does not fit the kind of message.
+  static ServerToApp fromJson(Map<String, Object?> json) {
+    try {
+      return switch (json['type']) {
         'welcome' => WelcomeMessage.fromJson(json),
         'session.ready' => SessionReadyMessage.fromJson(json),
         'caption' => CaptionMessage.fromJson(json),
@@ -1709,6 +1719,10 @@ sealed class ServerToApp {
         'pong' => PongMessage.fromJson(json),
         _ => UnknownServerToApp(json),
       };
+    } on TypeError {
+      throw const FormatException('The content of this message does not fit its kind');
+    }
+  }
 
   Map<String, Object?> toJson();
 }
@@ -1716,6 +1730,532 @@ sealed class ServerToApp {
 /// A kind of message that this version does not know yet.
 final class UnknownServerToApp implements ServerToApp {
   const UnknownServerToApp(this.json);
+
+  final Map<String, Object?> json;
+
+  @override
+  Map<String, Object?> toJson() => json;
+}
+
+/// How much of it.
+enum Humour {
+  serious('serious'),
+  light('light'),
+  playful('playful'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Humour(this.wire);
+
+  final String wire;
+
+  static Humour fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How Hindi is shown.
+enum HindiScript {
+  roman('roman'),
+  devanagari('devanagari'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const HindiScript(this.wire);
+
+  final String wire;
+
+  static HindiScript fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// An account has one PC and one phone.
+enum DeviceKind {
+  pc('pc'),
+  phone('phone'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const DeviceKind(this.wire);
+
+  final String wire;
+
+  static DeviceKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// The device that signs in.
+final class DeviceInfo {
+  const DeviceInfo({required this.installation, required this.kind, required this.platform, required this.name_, required this.appVersion});
+
+  factory DeviceInfo.fromJson(Map<String, Object?> json) => DeviceInfo(
+        installation: json['installation'] as String,
+        kind: DeviceKind.fromWire(json['kind'] as String),
+        platform: Platform.fromWire(json['platform'] as String),
+        name_: json['name'] as String,
+        appVersion: json['app_version'] as String,
+      );
+
+  /// Made by the app when it is installed, so that the server knows the same device again.
+  final String installation;
+  final DeviceKind kind;
+  final Platform platform;
+  /// Name of the device, such as OFFICE-PC.
+  final String name_;
+  /// Version of the app, such as 0.1.0.
+  final String appVersion;
+
+  Map<String, Object?> toJson() => {
+        'installation': installation,
+        'kind': kind.wire,
+        'platform': platform.wire,
+        'name': name_,
+        'app_version': appVersion,
+      };
+}
+
+/// POST /v1/auth/google. The app got the code from Google through the browser, and the server exchanges it.
+final class GoogleSignIn {
+  const GoogleSignIn({required this.code, required this.codeVerifier, required this.redirectUri, required this.nonce, required this.device, required this.adultConfirmed});
+
+  factory GoogleSignIn.fromJson(Map<String, Object?> json) => GoogleSignIn(
+        code: json['code'] as String,
+        codeVerifier: json['code_verifier'] as String,
+        redirectUri: json['redirect_uri'] as String,
+        nonce: json['nonce'] as String,
+        device: DeviceInfo.fromJson(json['device'] as Map<String, Object?>),
+        adultConfirmed: json['adult_confirmed'] as bool,
+      );
+
+  /// The code from Google.
+  final String code;
+  /// The secret half of PKCE.
+  final String codeVerifier;
+  /// The address on which the app waited for the browser.
+  final String redirectUri;
+  /// Google puts it into its answer, which ties the answer to this sign-in.
+  final String nonce;
+  final DeviceInfo device;
+  /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
+  final bool adultConfirmed;
+
+  Map<String, Object?> toJson() => {
+        'code': code,
+        'code_verifier': codeVerifier,
+        'redirect_uri': redirectUri,
+        'nonce': nonce,
+        'device': device.toJson(),
+        'adult_confirmed': adultConfirmed,
+      };
+}
+
+/// POST /v1/auth/email/start. Sends a code to the address.
+final class EmailStart {
+  const EmailStart({required this.email});
+
+  factory EmailStart.fromJson(Map<String, Object?> json) => EmailStart(
+        email: json['email'] as String,
+      );
+
+  /// The address.
+  final String email;
+
+  Map<String, Object?> toJson() => {
+        'email': email,
+      };
+}
+
+/// The code is on its way. The answer is the same whether the address has an account or not.
+final class EmailStarted {
+  const EmailStarted({required this.codeId, required this.expiresInSeconds, required this.resendAfterSeconds});
+
+  factory EmailStarted.fromJson(Map<String, Object?> json) => EmailStarted(
+        codeId: json['code_id'] as String,
+        expiresInSeconds: json['expires_in_seconds'] as int,
+        resendAfterSeconds: json['resend_after_seconds'] as int,
+      );
+
+  final String codeId;
+  /// How long the code can be used.
+  final int expiresInSeconds;
+  /// When a new code can be asked for.
+  final int resendAfterSeconds;
+
+  Map<String, Object?> toJson() => {
+        'code_id': codeId,
+        'expires_in_seconds': expiresInSeconds,
+        'resend_after_seconds': resendAfterSeconds,
+      };
+}
+
+/// POST /v1/auth/email/verify.
+final class EmailVerify {
+  const EmailVerify({required this.codeId, required this.code, required this.device, required this.adultConfirmed});
+
+  factory EmailVerify.fromJson(Map<String, Object?> json) => EmailVerify(
+        codeId: json['code_id'] as String,
+        code: json['code'] as String,
+        device: DeviceInfo.fromJson(json['device'] as Map<String, Object?>),
+        adultConfirmed: json['adult_confirmed'] as bool,
+      );
+
+  final String codeId;
+  /// The six digits from the e-mail.
+  final String code;
+  final DeviceInfo device;
+  /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
+  final bool adultConfirmed;
+
+  Map<String, Object?> toJson() => {
+        'code_id': codeId,
+        'code': code,
+        'device': device.toJson(),
+        'adult_confirmed': adultConfirmed,
+      };
+}
+
+/// What the app needs to stay signed in.
+final class Tokens {
+  const Tokens({required this.accessToken, required this.expiresInSeconds, required this.refreshToken});
+
+  factory Tokens.fromJson(Map<String, Object?> json) => Tokens(
+        accessToken: json['access_token'] as String,
+        expiresInSeconds: json['expires_in_seconds'] as int,
+        refreshToken: json['refresh_token'] as String,
+      );
+
+  /// Proves who asks. Valid for a few minutes.
+  final String accessToken;
+  /// How long the access token is valid.
+  final int expiresInSeconds;
+  /// Good for one new pair of tokens. The app keeps it in the safe place of the system.
+  final String refreshToken;
+
+  Map<String, Object?> toJson() => {
+        'access_token': accessToken,
+        'expires_in_seconds': expiresInSeconds,
+        'refresh_token': refreshToken,
+      };
+}
+
+/// The device is signed in.
+final class SignedIn implements SignInResult {
+  const SignedIn({required this.tokens, required this.deviceId, required this.user, required this.newAccount});
+
+  factory SignedIn.fromJson(Map<String, Object?> json) => SignedIn(
+        tokens: Tokens.fromJson(json['tokens'] as Map<String, Object?>),
+        deviceId: json['device_id'] as String,
+        user: User.fromJson(json['user'] as Map<String, Object?>),
+        newAccount: json['new_account'] as bool,
+      );
+
+  final Tokens tokens;
+  final String deviceId;
+  final User user;
+  /// True if the account was just created.
+  final bool newAccount;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'signed_in',
+        'tokens': tokens.toJson(),
+        'device_id': deviceId,
+        'user': user.toJson(),
+        'new_account': newAccount,
+      };
+}
+
+/// The account already has another PC, or another phone. The app asks whether to move Beckon to this one (12.3).
+final class DeviceTaken implements SignInResult {
+  const DeviceTaken({required this.ticket, required this.otherDevice, required this.movesLeft});
+
+  factory DeviceTaken.fromJson(Map<String, Object?> json) => DeviceTaken(
+        ticket: json['ticket'] as String,
+        otherDevice: json['other_device'] as String,
+        movesLeft: json['moves_left'] as int,
+      );
+
+  /// Goes back with POST /v1/devices if the user says yes.
+  final String ticket;
+  /// Name of the device that would be signed out.
+  final String otherDevice;
+  /// How often Beckon can still be moved in these 30 days.
+  final int movesLeft;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'device_taken',
+        'ticket': ticket,
+        'other_device': otherDevice,
+        'moves_left': movesLeft,
+      };
+}
+
+/// POST /v1/devices. Moves Beckon to this device and signs the other one out.
+final class MoveDevice {
+  const MoveDevice({required this.ticket});
+
+  factory MoveDevice.fromJson(Map<String, Object?> json) => MoveDevice(
+        ticket: json['ticket'] as String,
+      );
+
+  /// From the answer "device_taken".
+  final String ticket;
+
+  Map<String, Object?> toJson() => {
+        'ticket': ticket,
+      };
+}
+
+/// POST /v1/auth/refresh.
+final class Refresh {
+  const Refresh({required this.refreshToken});
+
+  factory Refresh.fromJson(Map<String, Object?> json) => Refresh(
+        refreshToken: json['refresh_token'] as String,
+      );
+
+  /// The last one that the app got.
+  final String refreshToken;
+
+  Map<String, Object?> toJson() => {
+        'refresh_token': refreshToken,
+      };
+}
+
+/// Settings of the user that are the same on all devices (13.6).
+final class Settings {
+  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript});
+
+  factory Settings.fromJson(Map<String, Object?> json) => Settings(
+        character: Character.fromWire(json['character'] as String),
+        address: json['address'] as String,
+        name_: json['name'] == null ? null : json['name'] as String,
+        timeZone: json['time_zone'] as String,
+        city: json['city'] == null ? null : json['city'] as String,
+        humour: Humour.fromWire(json['humour'] as String),
+        hindiScript: HindiScript.fromWire(json['hindi_script'] as String),
+      );
+
+  final Character character;
+  /// How the assistant addresses the user. Empty means not at all.
+  final String address;
+  /// First name.
+  final String? name_;
+  /// Such as Asia/Kolkata.
+  final String timeZone;
+  /// For the weather.
+  final String? city;
+  final Humour humour;
+  final HindiScript hindiScript;
+
+  Map<String, Object?> toJson() => {
+        'character': character.wire,
+        'address': address,
+        if (name_ != null) 'name': name_,
+        'time_zone': timeZone,
+        if (city != null) 'city': city,
+        'humour': humour.wire,
+        'hindi_script': hindiScript.wire,
+      };
+}
+
+/// PATCH /v1/me. Only what changes.
+final class ChangeSettings {
+  const ChangeSettings({this.character, this.address, this.name_, this.timeZone, this.city, this.humour, this.hindiScript});
+
+  factory ChangeSettings.fromJson(Map<String, Object?> json) => ChangeSettings(
+        character: json['character'] == null ? null : Character.fromWire(json['character'] as String),
+        address: json['address'] == null ? null : json['address'] as String,
+        name_: json['name'] == null ? null : json['name'] as String,
+        timeZone: json['time_zone'] == null ? null : json['time_zone'] as String,
+        city: json['city'] == null ? null : json['city'] as String,
+        humour: json['humour'] == null ? null : Humour.fromWire(json['humour'] as String),
+        hindiScript: json['hindi_script'] == null ? null : HindiScript.fromWire(json['hindi_script'] as String),
+      );
+
+  final Character? character;
+  /// How the assistant addresses the user. Empty means not at all.
+  final String? address;
+  /// First name.
+  final String? name_;
+  /// Such as Asia/Kolkata.
+  final String? timeZone;
+  /// For the weather.
+  final String? city;
+  final Humour? humour;
+  final HindiScript? hindiScript;
+
+  Map<String, Object?> toJson() => {
+        if (character != null) 'character': character!.wire,
+        if (address != null) 'address': address,
+        if (name_ != null) 'name': name_,
+        if (timeZone != null) 'time_zone': timeZone,
+        if (city != null) 'city': city,
+        if (humour != null) 'humour': humour!.wire,
+        if (hindiScript != null) 'hindi_script': hindiScript!.wire,
+      };
+}
+
+/// GET /v1/me.
+final class Me {
+  const Me({required this.user, required this.plan, required this.settings});
+
+  factory Me.fromJson(Map<String, Object?> json) => Me(
+        user: User.fromJson(json['user'] as Map<String, Object?>),
+        plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
+        settings: Settings.fromJson(json['settings'] as Map<String, Object?>),
+      );
+
+  final User user;
+  final Plan plan;
+  final Settings settings;
+
+  Map<String, Object?> toJson() => {
+        'user': user.toJson(),
+        'plan': plan.toJson(),
+        'settings': settings.toJson(),
+      };
+}
+
+/// A device of the account.
+final class Device {
+  const Device({required this.id, required this.kind, required this.platform, required this.name_, required this.appVersion, required this.lastSeenAt, required this.thisDevice});
+
+  factory Device.fromJson(Map<String, Object?> json) => Device(
+        id: json['id'] as String,
+        kind: DeviceKind.fromWire(json['kind'] as String),
+        platform: Platform.fromWire(json['platform'] as String),
+        name_: json['name'] as String,
+        appVersion: json['app_version'] as String,
+        lastSeenAt: json['last_seen_at'] as String,
+        thisDevice: json['this_device'] as bool,
+      );
+
+  final String id;
+  final DeviceKind kind;
+  final Platform platform;
+  /// Name of the device.
+  final String name_;
+  /// Version of the app on it.
+  final String appVersion;
+  final String lastSeenAt;
+  /// True for the one that asks.
+  final bool thisDevice;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'kind': kind.wire,
+        'platform': platform.wire,
+        'name': name_,
+        'app_version': appVersion,
+        'last_seen_at': lastSeenAt,
+        'this_device': thisDevice,
+      };
+}
+
+/// GET /v1/devices.
+final class Devices {
+  const Devices({required this.devices});
+
+  factory Devices.fromJson(Map<String, Object?> json) => Devices(
+        devices: [for (final e in json['devices'] as List<Object?>) Device.fromJson(e as Map<String, Object?>)],
+      );
+
+  /// At most one PC and one phone.
+  final List<Device> devices;
+
+  Map<String, Object?> toJson() => {
+        'devices': [for (final e in devices) e.toJson()],
+      };
+}
+
+/// GET /v1/app/config. What an app has to know before anybody has signed in.
+final class AppConfig {
+  const AppConfig({required this.minAppVersion, required this.protocolVersion, required this.features, required this.emailSignIn, this.googleClientId});
+
+  factory AppConfig.fromJson(Map<String, Object?> json) => AppConfig(
+        minAppVersion: json['min_app_version'] as String,
+        protocolVersion: json['protocol_version'] as int,
+        features: {for (final e in (json['features'] as Map<String, Object?>).entries) e.key: e.value as bool},
+        emailSignIn: json['email_sign_in'] as bool,
+        googleClientId: json['google_client_id'] == null ? null : json['google_client_id'] as String,
+      );
+
+  /// Older apps have to update.
+  final String minAppVersion;
+  final int protocolVersion;
+  /// Switches for features.
+  final Map<String, bool> features;
+  /// Whether codes can be sent by e-mail.
+  final bool emailSignIn;
+  /// Missing if signing in with Google is not set up.
+  final String? googleClientId;
+
+  Map<String, Object?> toJson() => {
+        'min_app_version': minAppVersion,
+        'protocol_version': protocolVersion,
+        'features': features,
+        'email_sign_in': emailSignIn,
+        if (googleClientId != null) 'google_client_id': googleClientId,
+      };
+}
+
+/// What went wrong.
+final class Problem {
+  const Problem({required this.code, required this.message});
+
+  factory Problem.fromJson(Map<String, Object?> json) => Problem(
+        code: json['code'] as String,
+        message: json['message'] as String,
+      );
+
+  /// For programs.
+  final String code;
+  /// For people: what went wrong, and what to do.
+  final String message;
+
+  Map<String, Object?> toJson() => {
+        'code': code,
+        'message': message,
+      };
+}
+
+/// The body of every answer that is not a success.
+final class ErrorAnswer {
+  const ErrorAnswer({required this.error});
+
+  factory ErrorAnswer.fromJson(Map<String, Object?> json) => ErrorAnswer(
+        error: Problem.fromJson(json['error'] as Map<String, Object?>),
+      );
+
+  final Problem error;
+
+  Map<String, Object?> toJson() => {
+        'error': error.toJson(),
+      };
+}
+
+/// The answer to a sign-in.
+sealed class SignInResult {
+  /// Throws a [FormatException] if the content does not fit the kind of message.
+  static SignInResult fromJson(Map<String, Object?> json) {
+    try {
+      return switch (json['type']) {
+        'signed_in' => SignedIn.fromJson(json),
+        'device_taken' => DeviceTaken.fromJson(json),
+        _ => UnknownSignInResult(json),
+      };
+    } on TypeError {
+      throw const FormatException('The content of this message does not fit its kind');
+    }
+  }
+
+  Map<String, Object?> toJson();
+}
+
+/// A kind of message that this version does not know yet.
+final class UnknownSignInResult implements SignInResult {
+  const UnknownSignInResult(this.json);
 
   final Map<String, Object?> json;
 

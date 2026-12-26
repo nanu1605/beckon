@@ -1,0 +1,88 @@
+# Checks the server on every change, builds its image, and publishes it from main. The test server in Mumbai fetches the
+# published image by itself (infra/staging).
+name: server
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "shared/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", "shared/**", ".github/workflows/server.yml"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/nanu1605/beckon-server
+  DATABASE_IMAGE: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    services:
+      database:
+        image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+        env:
+          POSTGRES_PASSWORD: only-for-this-run
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # No package here needs to run a program of its own while it is installed, so none may.
+      - run: npm ci --ignore-scripts
+      - name: No package has a known hole
+        run: npm audit
+      - run: npm run typecheck
+      - name: Tests with the same database version as on the server
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:only-for-this-run@127.0.0.1:5432/postgres
+      - name: Tests that stop and start a database of their own
+        run: node --test test/server.test.ts
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --file server/Dockerfile --build-arg BECKON_BUILD=${GITHUB_SHA::12} --tag "$IMAGE:${GITHUB_SHA::12}" --tag "$IMAGE:staging" .
+      - name: It starts, answers and stops as on the server
+        run: |
+          docker network create try
+          docker run --detach --name database --network try --env POSTGRES_PASSWORD=only-for-this-run "$DATABASE_IMAGE"
+          docker run --detach --name server --network try --publish 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --env BECKON_ENV=staging --env DATABASE_URL=postgresql://postgres:only-for-this-run@database/postgres --env TOKEN_KEY="$(openssl rand -base64 32)" --restart on-failure:10 "$IMAGE:staging"
+          for try in $(seq 1 40); do curl --fail --silent http://127.0.0.1:8080/health && break; sleep 1; done
+          curl --fail --silent --show-error http://127.0.0.1:8080/health | grep "\"build\":\"${GITHUB_SHA::12}\""
+          curl --fail --silent --show-error http://127.0.0.1:8080/v1/app/config
+          test "$(docker inspect --format '{{.Config.User}}' server)" = node
+          docker stop --time 25 server
+          test "$(docker inspect --format '{{.State.ExitCode}}' server)" = 0
+      - name: What the server said
+        if: always()
+        run: docker logs server
+      - name: Publish it
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${GITHUB_SHA::12}"
+          docker push "$IMAGE:staging"
+          docker logout ghcr.io

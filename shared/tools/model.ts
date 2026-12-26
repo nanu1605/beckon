@@ -111,20 +111,23 @@ class Reader {
   file(path: string): void {
     const schema = readJson(path) as Schema;
     const file = basename(path);
+    const unions: [name: string, doc: string, members: Schema[]][] = [];
     for (const [key, definition] of Object.entries(schema.definitions ?? {})) {
       const name = pascal(key);
       const where = `${file}#${key}`;
       if (definition.properties) this.record(definition, name, where);
+      else if (definition.oneOf) unions.push([name, definition.description ?? "", definition.oneOf]);
       else if (definition.enum) this.add({ kind: "choice", name, doc: definition.description ?? "", values: definition.enum });
       else this.add({ kind: "alias", name, doc: definition.description ?? "", type: this.type(definition, name, where) });
     }
-    if (schema.oneOf) {
-      const members = schema.oneOf.map((m) => {
+    if (schema.oneOf) unions.push([pascal(file.replace(/\.json$/, "")), schema.title ?? "", schema.oneOf]);
+    for (const [name, doc, list] of unions) {
+      const members = list.map((m) => {
         const type = this.type(m, "", file);
         if (type.kind !== "name") throw new Error(`${file}: "oneOf" may only list definitions`);
-        return type.name;
+        return { value: this.tagOf(type.name), record: type.name };
       });
-      this.add({ kind: "union", name: pascal(file.replace(/\.json$/, "")), doc: schema.title ?? "", tag: "type", members: members.map((record) => ({ value: this.tagOf(record), record })) });
+      this.add({ kind: "union", name, doc, tag: "type", members });
     }
   }
 
@@ -148,7 +151,7 @@ class Reader {
 
 export const readProtocol = (folder: string): Model => {
   const reader = new Reader();
-  for (const file of ["common.json", "app-to-server.json", "server-to-app.json"]) reader.file(join(folder, file));
+  for (const file of ["common.json", "app-to-server.json", "server-to-app.json", "http.json"]) reader.file(join(folder, file));
   return reader.check();
 };
 

@@ -1,0 +1,243 @@
+import { randomUUID } from "node:crypto";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import websocket from "@fastify/websocket";
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, LogController } from "fastify";
+import type { AppConfig, ChangeSettings, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
+import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts";
+import { createCodes } from "./auth/codes.ts";
+import { createGoogle, type GoogleSettings } from "./auth/google.ts";
+import { type Caller, createSessions } from "./auth/sessions.ts";
+import { type Client, type Database, inTransaction } from "./db/database.ts";
+import { listDevices, placeDevice, removeDevice, takeTicket } from "./devices/devices.ts";
+import { Gateway, LONGEST_MESSAGE } from "./gateway/gateway.ts";
+import { type Log } from "./lib/log.ts";
+import { Problem } from "./lib/problem.ts";
+import { body, lenient, schemas, strict } from "./lib/schemas.ts";
+import { createSettings } from "./lib/settings.ts";
+import type { Mailer } from "./mail/mail.ts";
+import { planOf, usageOf } from "./plans/plans.ts";
+import { changeSettings, findOrCreateUser, type Identity, readUser } from "./users/users.ts";
+
+declare module "fastify" {
+  interface FastifyRequest { caller: Caller | undefined }
+  /** `open` routes answer without a sign-in. */
+  interface FastifyContextConfig { open?: boolean }
+}
+
+export interface Parts {
+  database: Database;
+  log: Log;
+  mailer: Mailer;
+  tokenKey: Buffer;
+  google: GoogleSettings | undefined;
+  build: string;
+  /** Only the tests change these. */
+  limits?: { perAddress?: number; signIns?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number };
+}
+
+export interface App {
+  http: FastifyInstance;
+  gateway: Gateway;
+  /** From now on the health check says "stopping", so that nobody sends new requests. */
+  beginStopping(): void;
+}
+
+const MINUTE = 60_000;
+
+export const createApp = async ({ database, log, mailer, tokenKey, google, build, limits = {} }: Parts): Promise<App> => {
+  const http = Fastify({
+    loggerInstance: log,
+    logController: new LogController({ disableRequestLogging: true }), // its own lines hold whole addresses and error texts
+    genReqId: () => randomUUID(),
+    trustProxy: ["loopback", "uniquelocal"], // the proxy in front, on the same machine. Nobody else may say who is asking
+    bodyLimit: LONGEST_MESSAGE,
+    requestTimeout: 30_000,
+    connectionTimeout: 60_000,
+    return503OnClosing: true,
+  });
+  for (const schema of schemas) http.addSchema(schema);
+  http.setValidatorCompiler(({ schema, httpPart }) => (httpPart === "body" ? strict : lenient).compile(schema as object));
+  http.decorateRequest("caller", undefined);
+
+  const settings = createSettings(database, limits.settingsMs);
+  const sessions = createSessions(database, tokenKey, (deviceId) => gateway.signOut(deviceId));
+  const codes = createCodes(database, mailer, tokenKey);
+  const checkGoogle = google ? createGoogle(google) : undefined;
+
+  const gateway = new Gateway({
+    log,
+    ...(limits.silentMs ? { silentMs: limits.silentMs } : {}),
+    async welcome({ userId }) {
+      const [{ user }, plan, { features, min_app_version }] = await Promise.all([readUser(database, userId), planOf(database, userId), settings()]);
+      return { user, plan, usage: usageOf(plan), features, min_app_version };
+    },
+    async onHello({ deviceId }, { app_version }) {
+      await database.query("UPDATE devices SET last_seen_at = now(), app_version = $2 WHERE id = $1", [deviceId, app_version]);
+    },
+    onMessage(_caller, message, send) {
+      // The assistant itself comes in Phase 2. Until then the server says so, and claims nothing else.
+      if (message.type === "text.input") {
+        return send({ type: "answer.panel", ...(message.session_id ? { session_id: message.session_id } : {}), text: "Your message has reached the server. I can't answer yet: that comes with the next version.", sources: [], suggestions: [] });
+      }
+      send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
+    },
+  });
+
+  // Plugins first: they only see routes that are added after them.
+  await http.register(helmet, { contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } });
+  await http.register(rateLimit, { global: false });
+  await http.register(websocket, {
+    options: { maxPayload: LONGEST_MESSAGE, perMessageDeflate: false },
+    errorHandler(err, socket, request) {
+      log.warn({ err, ...(request.caller ? { device: request.caller.deviceId } : {}) }, "gateway.socket_error");
+      socket.terminate();
+    },
+    preClose(done) {
+      const { websocketServer } = http;
+      for (const socket of websocketServer.clients) socket.close(1012, "restart");
+      const late = setTimeout(() => { for (const socket of websocketServer.clients) socket.terminate(); }, limits.closeMs ?? 5_000);
+      websocketServer.close(() => { clearTimeout(late); done(); });
+    },
+  });
+
+  const limit = (max: number, timeWindow: number, keyGenerator?: (request: FastifyRequest) => string) => {
+    const check = http.createRateLimit({ max, timeWindow, ...(keyGenerator ? { keyGenerator } : {}) });
+    return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+      const result = await check(request);
+      if (result.isAllowed || !result.isExceeded) return;
+      reply.header("retry-after", result.ttlInSeconds);
+      throw new Problem(429, "too_many_requests", `Too many tries in a short time. Try again in ${result.ttlInSeconds} seconds.`);
+    };
+  };
+  const signIns = limit(limits.signIns ?? 20, 10 * MINUTE);
+  const refreshes = limit(limits.refreshes ?? 60, 10 * MINUTE);
+  const perUser = limit(limits.perUser ?? 120, MINUTE, (request) => request.caller!.userId);
+
+  http.addHook("onRequest", limit(limits.perAddress ?? 300, MINUTE));
+  http.addHook("onRequest", async (request, reply) => {
+    if (request.routeOptions.config.open || request.is404) return;
+    const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(request.headers.authorization ?? "")?.[1];
+    request.caller = token ? await sessions.who(token) : undefined;
+    if (!request.caller) throw new Problem(401, "sign_in_again", "Please sign in again.");
+    await perUser(request, reply);
+  });
+
+  http.addHook("onResponse", async (request, reply) => {
+    if (request.routeOptions.url === "/health" && reply.statusCode === 200) return;
+    log.info({ reqId: request.id, method: request.method, route: request.routeOptions.url ?? "unknown", status: reply.statusCode, ms: Math.round(reply.elapsedTime), ...(request.caller ? { device: request.caller.deviceId } : {}) }, "http.done");
+  });
+
+  http.setErrorHandler<FastifyError | Problem>((err, request, reply) => {
+    const own = err instanceof Problem;
+    const status = own ? err.statusCode : "validation" in err && err.validation ? 400 : err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status >= 500) log.error({ err, reqId: request.id }, "http.failed");
+    const answer: ErrorAnswer = {
+      error: own ? { code: err.code, message: err.message }
+        : status >= 500 ? { code: "server_error", message: "Something went wrong on our side. Try again in a minute." }
+        : { code: "bad_request", message: "The app sent something the server does not understand. Update the app." },
+    };
+    return reply.code(status).send(answer);
+  });
+  http.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: { code: "not_found", message: "There is nothing here." } } satisfies ErrorAnswer));
+
+  let stopping = false;
+  let checked = { at: 0, ok: false };
+  http.get("/health", { config: { open: true } }, async (_request, reply) => {
+    if (Date.now() - checked.at > 2_000) checked = { at: Date.now(), ok: await database.query({ text: "SELECT 1", query_timeout: 1_500 } as { text: string }).then(() => true, () => false) };
+    const status = stopping ? "stopping" : checked.ok ? "ok" : "database_down";
+    return reply.code(status === "ok" ? 200 : 503).header("cache-control", "no-store").send({ status, build });
+  });
+
+  http.get("/v1/app/config", { config: { open: true }, schema: { response: { 200: body("app_config") } } }, async (): Promise<AppConfig> => {
+    const { min_app_version, features } = await settings();
+    return { min_app_version, protocol_version: PROTOCOL_VERSION, features, email_sign_in: mailer.works, ...(google ? { google_client_id: google.clientId } : {}) };
+  });
+
+  /** The last steps of every sign-in: the account, the device and the tokens. */
+  const signIn = async (find: (client: Client) => Promise<{ userId: string; isNew: boolean }>, device: GoogleSignIn["device"], move = false): Promise<SignInResult> => {
+    const { device_moves_in_30_days } = await settings();
+    const result = await inTransaction(database, async (client) => {
+      const { userId, isNew } = await find(client);
+      const placed = await placeDevice(client, userId, device, device_moves_in_30_days, move);
+      if (placed.kind === "taken") return { placed };
+      const tokens = await sessions.start(client, userId, placed.deviceId);
+      await client.query("INSERT INTO audit_log (event, user_id, device_id) VALUES ($1, $2, $3)", [placed.isNew ? "new_device" : "signed_in", userId, placed.deviceId]);
+      const { user, settings: mine } = await readUser(client, userId);
+      return { placed, tokens, user, isNew, timeZone: mine.time_zone };
+    });
+    const { placed } = result;
+    if (placed.kind === "taken") return { type: "device_taken", ticket: placed.ticket, other_device: placed.otherDevice, moves_left: placed.movesLeft };
+    const { tokens, user, isNew, timeZone } = result as Extract<typeof result, { tokens: Tokens }>;
+    if (placed.replaced) gateway.signOut(placed.replaced);
+    // An e-mail that fails must not stop the sign-in, which has already happened.
+    if (placed.isNew && !isNew && mailer.works) {
+      mailer.sendNewDevice(user.email, device, new Date(), timeZone, placed.deviceId).catch((err: unknown) => log.warn({ err, device: placed.deviceId }, "auth.mail_failed"));
+    }
+    return { type: "signed_in", tokens, device_id: placed.deviceId, user, new_account: isNew };
+  };
+  const byIdentity = (identity: Identity, adult: boolean) => (client: Client) => findOrCreateUser(client, identity, adult);
+  const signInAnswer = { response: { 200: body("sign_in_result") } };
+
+  http.post<{ Body: GoogleSignIn }>("/v1/auth/google", { config: { open: true }, onRequest: signIns, schema: { body: body("google_sign_in"), ...signInAnswer } }, async ({ body: b }) => {
+    if (!checkGoogle) throw new Problem(503, "no_google", "Signing in with Google is not set up yet. Sign in with a code by e-mail instead.");
+    const { subject, email, ownsAddress, name } = await checkGoogle({ code: b.code, codeVerifier: b.code_verifier, redirectUri: b.redirect_uri, nonce: b.nonce });
+    return signIn(byIdentity({ provider: "google", subject, email, ownsAddress, name }, b.adult_confirmed), b.device);
+  });
+
+  http.post<{ Body: EmailStart }>("/v1/auth/email/start", { config: { open: true }, onRequest: signIns, schema: { body: body("email_start"), response: { 200: body("email_started") } } }, async ({ body: b }): Promise<EmailStarted> => {
+    const { codeId, expiresInSeconds, resendAfterSeconds } = await codes.start(b.email);
+    return { code_id: codeId, expires_in_seconds: expiresInSeconds, resend_after_seconds: resendAfterSeconds };
+  });
+
+  http.post<{ Body: EmailVerify }>("/v1/auth/email/verify", { config: { open: true }, onRequest: signIns, schema: { body: body("email_verify"), ...signInAnswer } }, async ({ body: b }) => {
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(b.code_id)) throw new Problem(401, "code_expired", "This code no longer works. Ask for a new one.");
+    const email = await codes.verify(b.code_id, b.code);
+    return signIn(byIdentity({ provider: "email", subject: email.toLowerCase(), email, ownsAddress: true, name: undefined }, b.adult_confirmed), b.device);
+  });
+
+  http.post<{ Body: MoveDevice }>("/v1/devices", { config: { open: true }, onRequest: signIns, schema: { body: body("move_device"), ...signInAnswer } }, async ({ body: b }) => {
+    const pending = await inTransaction(database, (client) => takeTicket(client, b.ticket));
+    if (!pending) throw new Problem(401, "sign_in_again", "This took too long. Please sign in again.");
+    return signIn(async () => ({ userId: pending.userId, isNew: false }), pending.device, true);
+  });
+
+  http.post<{ Body: Refresh }>("/v1/auth/refresh", { config: { open: true }, onRequest: refreshes, schema: { body: body("refresh"), response: { 200: body("tokens") } } }, ({ body: b }) => sessions.refresh(b.refresh_token));
+
+  const leave = async (caller: Caller, deviceId: string, because: "removed" | "signed_out"): Promise<boolean> => {
+    const removed = await removeDevice(database, caller.userId, deviceId, because);
+    if (removed) {
+      gateway.signOut(deviceId);
+      await database.query("INSERT INTO audit_log (event, user_id, device_id) VALUES ($1, $2, $3)", [`device_${because}`, caller.userId, deviceId]);
+    }
+    return removed;
+  };
+
+  http.post("/v1/auth/signout", async ({ caller }, reply) => {
+    await leave(caller!, caller!.deviceId, "signed_out");
+    return reply.code(204).send();
+  });
+
+  http.get("/v1/me", { schema: { response: { 200: body("me") } } }, async ({ caller }): Promise<Me> => {
+    const [{ user, settings: mine }, plan] = await Promise.all([readUser(database, caller!.userId), planOf(database, caller!.userId)]);
+    return { user, plan, settings: mine };
+  });
+
+  http.patch<{ Body: ChangeSettings }>("/v1/me", { schema: { body: body("change_settings"), response: { 200: body("me") } } }, async ({ caller, body: b }): Promise<Me> => {
+    await changeSettings(database, caller!.userId, b);
+    const [{ user, settings: mine }, plan] = await Promise.all([readUser(database, caller!.userId), planOf(database, caller!.userId)]);
+    return { user, plan, settings: mine };
+  });
+
+  http.get("/v1/devices", { schema: { response: { 200: body("devices") } } }, async ({ caller }): Promise<Devices> => ({ devices: await listDevices(database, caller!.userId, caller!.deviceId) }));
+
+  http.delete<{ Params: { id: string } }>("/v1/devices/:id", { schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } } }, async ({ caller, params }, reply) => {
+    if (!(await leave(caller!, params.id, "removed"))) throw new Problem(404, "not_found", "This device is not signed in any more.");
+    return reply.code(204).send();
+  });
+
+  http.get("/v1/connect", { websocket: true }, (socket, { caller }) => gateway.accept(socket, caller!));
+
+  http.addHook("onClose", async () => gateway.stop());
+  return { http, gateway, beginStopping: () => { stopping = true; } };
+};

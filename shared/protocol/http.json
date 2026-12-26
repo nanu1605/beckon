@@ -1,0 +1,554 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "http.json",
+  "title": "The bodies of the HTTP interface",
+  "definitions": {
+    "humour": {
+      "type": "string",
+      "description": "How much of it.",
+      "enum": [
+        "serious",
+        "light",
+        "playful"
+      ]
+    },
+    "hindi_script": {
+      "type": "string",
+      "description": "How Hindi is shown.",
+      "enum": [
+        "roman",
+        "devanagari"
+      ]
+    },
+    "device_kind": {
+      "type": "string",
+      "description": "An account has one PC and one phone.",
+      "enum": [
+        "pc",
+        "phone"
+      ]
+    },
+    "device_info": {
+      "type": "object",
+      "description": "The device that signs in.",
+      "properties": {
+        "installation": {
+          "type": "string",
+          "description": "Made by the app when it is installed, so that the server knows the same device again.",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "kind": {
+          "$ref": "#/definitions/device_kind"
+        },
+        "platform": {
+          "$ref": "common.json#/definitions/platform"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the device, such as OFFICE-PC.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "app_version": {
+          "type": "string",
+          "description": "Version of the app, such as 0.1.0.",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "installation",
+        "kind",
+        "platform",
+        "name",
+        "app_version"
+      ],
+      "additionalProperties": false
+    },
+    "google_sign_in": {
+      "type": "object",
+      "description": "POST /v1/auth/google. The app got the code from Google through the browser, and the server exchanges it.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "The code from Google.",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "code_verifier": {
+          "type": "string",
+          "description": "The secret half of PKCE.",
+          "minLength": 43,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._~-]+$"
+        },
+        "redirect_uri": {
+          "type": "string",
+          "description": "The address on which the app waited for the browser.",
+          "maxLength": 64,
+          "pattern": "^http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/callback$"
+        },
+        "nonce": {
+          "type": "string",
+          "description": "Google puts it into its answer, which ties the answer to this sign-in.",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "device": {
+          "$ref": "#/definitions/device_info"
+        },
+        "adult_confirmed": {
+          "type": "boolean",
+          "description": "The user has confirmed to be 18 or older (decision 0005). The server creates no account without it."
+        }
+      },
+      "required": [
+        "code",
+        "code_verifier",
+        "redirect_uri",
+        "nonce",
+        "device",
+        "adult_confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "email_start": {
+      "type": "object",
+      "description": "POST /v1/auth/email/start. Sends a code to the address.",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "The address.",
+          "minLength": 3,
+          "maxLength": 254,
+          "format": "email"
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "email_started": {
+      "type": "object",
+      "description": "The code is on its way. The answer is the same whether the address has an account or not.",
+      "properties": {
+        "code_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "expires_in_seconds": {
+          "type": "integer",
+          "description": "How long the code can be used.",
+          "minimum": 1
+        },
+        "resend_after_seconds": {
+          "type": "integer",
+          "description": "When a new code can be asked for.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "code_id",
+        "expires_in_seconds",
+        "resend_after_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "email_verify": {
+      "type": "object",
+      "description": "POST /v1/auth/email/verify.",
+      "properties": {
+        "code_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "code": {
+          "type": "string",
+          "description": "The six digits from the e-mail.",
+          "pattern": "^[0-9]{6}$"
+        },
+        "device": {
+          "$ref": "#/definitions/device_info"
+        },
+        "adult_confirmed": {
+          "type": "boolean",
+          "description": "The user has confirmed to be 18 or older (decision 0005). The server creates no account without it."
+        }
+      },
+      "required": [
+        "code_id",
+        "code",
+        "device",
+        "adult_confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "tokens": {
+      "type": "object",
+      "description": "What the app needs to stay signed in.",
+      "properties": {
+        "access_token": {
+          "type": "string",
+          "description": "Proves who asks. Valid for a few minutes.",
+          "maxLength": 2048
+        },
+        "expires_in_seconds": {
+          "type": "integer",
+          "description": "How long the access token is valid.",
+          "minimum": 1
+        },
+        "refresh_token": {
+          "type": "string",
+          "description": "Good for one new pair of tokens. The app keeps it in the safe place of the system.",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "access_token",
+        "expires_in_seconds",
+        "refresh_token"
+      ],
+      "additionalProperties": false
+    },
+    "signed_in": {
+      "type": "object",
+      "description": "The device is signed in.",
+      "properties": {
+        "type": {
+          "const": "signed_in"
+        },
+        "tokens": {
+          "$ref": "#/definitions/tokens"
+        },
+        "device_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "user": {
+          "$ref": "common.json#/definitions/user"
+        },
+        "new_account": {
+          "type": "boolean",
+          "description": "True if the account was just created."
+        }
+      },
+      "required": [
+        "type",
+        "tokens",
+        "device_id",
+        "user",
+        "new_account"
+      ],
+      "additionalProperties": false
+    },
+    "device_taken": {
+      "type": "object",
+      "description": "The account already has another PC, or another phone. The app asks whether to move Beckon to this one (12.3).",
+      "properties": {
+        "type": {
+          "const": "device_taken"
+        },
+        "ticket": {
+          "type": "string",
+          "description": "Goes back with POST /v1/devices if the user says yes.",
+          "maxLength": 128
+        },
+        "other_device": {
+          "type": "string",
+          "description": "Name of the device that would be signed out.",
+          "maxLength": 64
+        },
+        "moves_left": {
+          "type": "integer",
+          "description": "How often Beckon can still be moved in these 30 days.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "ticket",
+        "other_device",
+        "moves_left"
+      ],
+      "additionalProperties": false
+    },
+    "sign_in_result": {
+      "description": "The answer to a sign-in.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/signed_in"
+        },
+        {
+          "$ref": "#/definitions/device_taken"
+        }
+      ]
+    },
+    "move_device": {
+      "type": "object",
+      "description": "POST /v1/devices. Moves Beckon to this device and signs the other one out.",
+      "properties": {
+        "ticket": {
+          "type": "string",
+          "description": "From the answer \"device_taken\".",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      },
+      "required": [
+        "ticket"
+      ],
+      "additionalProperties": false
+    },
+    "refresh": {
+      "type": "object",
+      "description": "POST /v1/auth/refresh.",
+      "properties": {
+        "refresh_token": {
+          "type": "string",
+          "description": "The last one that the app got.",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      },
+      "required": [
+        "refresh_token"
+      ],
+      "additionalProperties": false
+    },
+    "settings": {
+      "type": "object",
+      "description": "Settings of the user that are the same on all devices (13.6).",
+      "properties": {
+        "character": {
+          "$ref": "common.json#/definitions/character"
+        },
+        "address": {
+          "type": "string",
+          "description": "How the assistant addresses the user. Empty means not at all.",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "description": "First name.",
+          "maxLength": 80
+        },
+        "time_zone": {
+          "type": "string",
+          "description": "Such as Asia/Kolkata.",
+          "maxLength": 64
+        },
+        "city": {
+          "type": "string",
+          "description": "For the weather.",
+          "maxLength": 80
+        },
+        "humour": {
+          "$ref": "#/definitions/humour"
+        },
+        "hindi_script": {
+          "$ref": "#/definitions/hindi_script"
+        }
+      },
+      "required": [
+        "character",
+        "address",
+        "humour",
+        "hindi_script",
+        "time_zone"
+      ],
+      "additionalProperties": false
+    },
+    "change_settings": {
+      "type": "object",
+      "description": "PATCH /v1/me. Only what changes.",
+      "properties": {
+        "character": {
+          "$ref": "common.json#/definitions/character"
+        },
+        "address": {
+          "type": "string",
+          "description": "How the assistant addresses the user. Empty means not at all.",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "description": "First name.",
+          "maxLength": 80
+        },
+        "time_zone": {
+          "type": "string",
+          "description": "Such as Asia/Kolkata.",
+          "maxLength": 64
+        },
+        "city": {
+          "type": "string",
+          "description": "For the weather.",
+          "maxLength": 80
+        },
+        "humour": {
+          "$ref": "#/definitions/humour"
+        },
+        "hindi_script": {
+          "$ref": "#/definitions/hindi_script"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "me": {
+      "type": "object",
+      "description": "GET /v1/me.",
+      "properties": {
+        "user": {
+          "$ref": "common.json#/definitions/user"
+        },
+        "plan": {
+          "$ref": "common.json#/definitions/plan"
+        },
+        "settings": {
+          "$ref": "#/definitions/settings"
+        }
+      },
+      "required": [
+        "user",
+        "plan",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "device": {
+      "type": "object",
+      "description": "A device of the account.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "kind": {
+          "$ref": "#/definitions/device_kind"
+        },
+        "platform": {
+          "$ref": "common.json#/definitions/platform"
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the device.",
+          "maxLength": 64
+        },
+        "app_version": {
+          "type": "string",
+          "description": "Version of the app on it.",
+          "maxLength": 32
+        },
+        "last_seen_at": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "this_device": {
+          "type": "boolean",
+          "description": "True for the one that asks."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "platform",
+        "name",
+        "app_version",
+        "last_seen_at",
+        "this_device"
+      ],
+      "additionalProperties": false
+    },
+    "devices": {
+      "type": "object",
+      "description": "GET /v1/devices.",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "description": "At most one PC and one phone.",
+          "items": {
+            "$ref": "#/definitions/device"
+          },
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "additionalProperties": false
+    },
+    "app_config": {
+      "type": "object",
+      "description": "GET /v1/app/config. What an app has to know before anybody has signed in.",
+      "properties": {
+        "min_app_version": {
+          "type": "string",
+          "description": "Older apps have to update.",
+          "maxLength": 32
+        },
+        "protocol_version": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "features": {
+          "type": "object",
+          "description": "Switches for features.",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "email_sign_in": {
+          "type": "boolean",
+          "description": "Whether codes can be sent by e-mail."
+        },
+        "google_client_id": {
+          "type": "string",
+          "description": "Missing if signing in with Google is not set up.",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "min_app_version",
+        "protocol_version",
+        "features",
+        "email_sign_in"
+      ],
+      "additionalProperties": false
+    },
+    "problem": {
+      "type": "object",
+      "description": "What went wrong.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "For programs.",
+          "maxLength": 64
+        },
+        "message": {
+          "type": "string",
+          "description": "For people: what went wrong, and what to do.",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "error_answer": {
+      "type": "object",
+      "description": "The body of every answer that is not a success.",
+      "properties": {
+        "error": {
+          "$ref": "#/definitions/problem"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

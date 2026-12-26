@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { call, connect, Line, pc, phone, signedIn, startServer, type TestServer, wait } from "./helpers/server.ts";
+
+let server: TestServer;
+before(async () => { server = await startServer({ silentMs: 600 }); });
+after(() => server.stop());
+
+let number = 0;
+const account = () => signedIn(server, `line-${(number += 1)}@example.com`, pc());
+
+test("without a valid token there is no connection", async () => {
+  await assert.rejects(new Line(server).opened(), /refused with 401/);
+  await assert.rejects(new Line(server, "a.b.c").opened(), /refused with 401/);
+});
+
+test("hello is answered with who is signed in, the plan and the settings", async () => {
+  const me = await account();
+  const line = await connect(server, me);
+  const { user, plan, usage, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
+  assert.equal(user.id, me.user.id);
+  assert.equal(plan.id, "trial");
+  assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });
+  assert.deepEqual([features, min_app_version, resumed, v], [{ typed_chat: false, voice: false }, "0.1.0", false, 1]);
+  assert.match(id, /^[0-9a-f]{12}-1$/);
+  assert.ok(Math.abs(Date.parse(ts) - Date.now()) < 5_000);
+  const { body } = await call<{ devices: { app_version: string }[] }>(server, "GET", "/v1/devices", undefined, me.tokens.access_token);
+  assert.equal(body.devices[0]!.app_version, "0.2.0", "the version from hello is kept");
+  line.socket.close();
+});
+
+test("a sign of life is answered", async () => {
+  const line = await connect(server, await account());
+  const id = line.send({ type: "ping" });
+  assert.equal((await line.next("pong")).about, id);
+  line.socket.close();
+});
+
+test("a typed message goes all the way, and the server claims nothing that it can't do", async () => {
+  const line = await connect(server, await account());
+  line.send({ type: "text.input", text: "Open Chrome" });
+  const answer = await line.next("answer.panel");
+  assert.match(answer.text, /can't answer yet/);
+  const about = line.send({ type: "session.start", session_id: "conv-1", trigger: "hotkey", codec: "pcm16", push_to_talk: false });
+  const error = await line.next("error");
+  assert.deepEqual([error.code, error.about], ["not_yet", about]);
+  line.socket.close();
+});
+
+test("each device has one connection, and the newer one wins", async () => {
+  const me = await account();
+  const first = await connect(server, me);
+  const second = await connect(server, me);
+  assert.equal(await first.closed, 4409);
+  second.send({ type: "ping" });
+  await second.next("pong");
+  second.socket.close();
+});
+
+test("nobody can say hello as another device", async () => {
+  const [me, other] = [await account(), await account()];
+  const line = new Line(server, me.tokens.access_token);
+  await line.opened();
+  line.hello(other.device_id);
+  assert.equal(await line.closed, 4401);
+  assert.equal(line.received.length, 0);
+});
+
+test("everything else has to wait for hello", async () => {
+  const me = await account();
+  const line = new Line(server, me.tokens.access_token);
+  await line.opened();
+  line.send({ type: "text.input", text: "Hello?" });
+  assert.equal((await line.next("error")).code, "hello_first");
+  line.hello(me.device_id);
+  await line.next("welcome");
+  line.socket.close();
+});
+
+test("what is not a message is refused, and after three the connection ends", async () => {
+  const line = await connect(server, await account());
+  line.socket.send("not json");
+  line.send({ type: "shell.run", command: "whoami" });
+  line.send({ type: "ping", admin: true });
+  assert.equal(await line.closed, 1008);
+  assert.deepEqual(line.received.filter((m) => m.type === "error").map((m) => m.code), ["not_json", "bad_message", "bad_message"]);
+});
+
+test("a message that is too long, and too many messages, end the connection", async () => {
+  const long = await connect(server, await account());
+  long.socket.send(JSON.stringify({ type: "text.input", text: "a".repeat(70_000) }));
+  assert.equal(await long.closed, 1009);
+
+  const flood = await connect(server, await account());
+  for (let i = 0; i < 150; i += 1) flood.send({ type: "ping" });
+  assert.equal(await flood.closed, 1008);
+});
+
+test("sound is refused politely until Phase 2", async () => {
+  const line = await connect(server, await account());
+  line.socket.send(Buffer.alloc(662));
+  assert.equal((await line.next("error")).code, "no_sound_yet");
+  line.socket.close();
+});
+
+test("a device that falls silent is let go, and one that gives signs of life stays", async () => {
+  const [silent, alive] = [await connect(server, await account()), await connect(server, await account())];
+  const beat = setInterval(() => alive.send({ type: "ping" }), 200);
+  assert.equal(await silent.closed, 4410);
+  await wait(400);
+  assert.equal(alive.socket.readyState, alive.socket.OPEN);
+  clearInterval(beat);
+  alive.socket.close();
+});
+
+test("messages that were missed while the line was down come after the new welcome, in order and once", async () => {
+  const me = await account();
+  const { gateway } = server.app;
+  const first = await connect(server, me);
+  gateway.send(me.device_id, { type: "notice", kind: "backup_voice", text: "one" });
+  const seen = await first.next("notice");
+  first.socket.close();
+  await first.closed;
+  for (const text of ["two", "three"]) gateway.send(me.device_id, { type: "notice", kind: "backup_voice", text });
+  gateway.send(me.device_id, { type: "state", state: "speaking" });
+
+  const second = await connect(server, me, seen.id);
+  await wait(50);
+  assert.equal((await second.next("welcome")).resumed, true);
+  assert.deepEqual(second.received.map((m) => (m.type === "notice" ? m.text : m.type)), ["welcome", "two", "three"]);
+
+  // Without the last id, or with one from another time, the app starts fresh.
+  second.socket.close();
+  await second.closed;
+  const third = await connect(server, me, "0123456789ab-7");
+  assert.equal((await third.next("welcome")).resumed, false);
+  await wait(50);
+  assert.equal(third.received.length, 1);
+  third.socket.close();
+});
+
+test("a message for one device never reaches another", async () => {
+  const email = "two-devices@example.com";
+  const office = await signedIn(server, email, pc());
+  const mobile = await signedIn(server, email, phone());
+  const [a, b] = [await connect(server, office), await connect(server, mobile)];
+  server.app.gateway.send(office.device_id, { type: "notice", kind: "moved_to_phone", text: "for the PC" });
+  await a.next("notice");
+  await wait(50);
+  assert.equal(b.received.length, 1);
+  a.socket.close();
+  b.socket.close();
+});
+
+test("when the server stops, the apps are told to come back, and even a stuck one can't hold it up", async () => {
+  const own = await startServer({ closeMs: 200 });
+  const me = await signedIn(own, "last@example.com", pc());
+  const line = await connect(own, me);
+  const stuck = await connect(own, await signedIn(own, "stuck@example.com", pc()));
+  stuck.socket.pause();
+  const from = Date.now();
+  own.app.beginStopping();
+  const health = await fetch(`${own.url}/health`);
+  assert.deepEqual([health.status, ((await health.json()) as { status: string }).status], [503, "stopping"]);
+  await own.stop();
+  assert.equal(await line.closed, 1012);
+  assert.ok(Date.now() - from < 3_000, `${Date.now() - from} ms`);
+});

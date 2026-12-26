@@ -1,0 +1,10 @@
+# Only what the image needs. Everything else, above all settings with keys, stays out of the build.
+*
+!shared/protocol
+shared/protocol/samples
+!shared/generated/typescript
+!server/package.json
+!server/package-lock.json
+!server/data
+!server/migrations
+!server/src

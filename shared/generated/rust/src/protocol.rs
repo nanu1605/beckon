@@ -23,8 +23,8 @@ pub enum Platform {
     Android,
     #[serde(rename = "ios")]
     Ios,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -35,8 +35,8 @@ pub enum Codec {
     Pcm16,
     #[serde(rename = "opus")]
     Opus,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -47,8 +47,8 @@ pub enum Character {
     Sterling,
     #[serde(rename = "vesper")]
     Vesper,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -63,8 +63,8 @@ pub enum OrbState {
     Working,
     #[serde(rename = "speaking")]
     Speaking,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -77,8 +77,8 @@ pub enum Tier {
     Risky,
     #[serde(rename = "dangerous")]
     Dangerous,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -109,8 +109,8 @@ pub enum ResultCode {
     Timeout,
     #[serde(rename = "failed")]
     Failed,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -130,8 +130,8 @@ pub enum Source {
     Routine,
     #[serde(rename = "task")]
     Task,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -191,8 +191,8 @@ pub enum ApprovalOutcome {
     Cancelled,
     #[serde(rename = "timed_out")]
     TimedOut,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -205,8 +205,8 @@ pub enum ApprovalAnswerAnswer {
     Always,
     #[serde(rename = "cancel")]
     Cancel,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -304,8 +304,8 @@ pub enum PlanId {
     Premium,
     #[serde(rename = "none")]
     None,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -379,8 +379,8 @@ pub enum TaskStepState {
     Skipped,
     #[serde(rename = "failed")]
     Failed,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -438,8 +438,8 @@ pub enum TransferKind {
     Screenshot,
     #[serde(rename = "file")]
     File,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -484,8 +484,8 @@ pub enum ApprovalResolvedAnsweredOn {
     Phone,
     #[serde(rename = "nobody")]
     Nobody,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -559,8 +559,8 @@ pub enum SessionStartTrigger {
     Typed,
     #[serde(rename = "phone")]
     Phone,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -708,8 +708,8 @@ pub enum TaskControlCommand {
     Resume,
     #[serde(rename = "stop")]
     Stop,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -747,8 +747,8 @@ pub enum QuickActionControl {
     Sleep,
     #[serde(rename = "get_file")]
     GetFile,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -837,8 +837,8 @@ pub enum AppToServer {
     TransferOffer(TransferOfferMessage),
     #[serde(rename = "ping")]
     Ping(PingMessage),
-    /// A kind of message that this version does not know yet.
-    #[serde(other)]
+    /// A kind of message that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -944,8 +944,8 @@ pub enum CaptionWho {
     User,
     #[serde(rename = "assistant")]
     Assistant,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -1041,8 +1041,8 @@ pub enum TaskUpdateState {
     Stopped,
     #[serde(rename = "failed")]
     Failed,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -1124,8 +1124,8 @@ pub enum NoticeKind {
     UpdateRequired,
     #[serde(rename = "fair_use_limit")]
     FairUseLimit,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -1154,8 +1154,8 @@ pub enum ReminderFireKind {
     Reminder,
     #[serde(rename = "timer")]
     Timer,
-    /// A value that this version does not know yet.
-    #[serde(other)]
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -1268,8 +1268,8 @@ pub enum ServerToApp {
     Error(ErrorMessage),
     #[serde(rename = "pong")]
     Pong(PongMessage),
-    /// A kind of message that this version does not know yet.
-    #[serde(other)]
+    /// A kind of message that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
     Unknown,
 }
 
@@ -1327,6 +1327,388 @@ impl std::fmt::Debug for ServerToApp {
     /// Shows the kind and the id, and never the content (5.5).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}({})", self.kind(), self.id().unwrap_or("?"))
+    }
+}
+
+/// How much of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Humour {
+    #[serde(rename = "serious")]
+    Serious,
+    #[serde(rename = "light")]
+    Light,
+    #[serde(rename = "playful")]
+    Playful,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// How Hindi is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HindiScript {
+    #[serde(rename = "roman")]
+    Roman,
+    #[serde(rename = "devanagari")]
+    Devanagari,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// An account has one PC and one phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeviceKind {
+    #[serde(rename = "pc")]
+    Pc,
+    #[serde(rename = "phone")]
+    Phone,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The device that signs in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    /// Made by the app when it is installed, so that the server knows the same device again.
+    pub installation: String,
+    pub kind: DeviceKind,
+    pub platform: Platform,
+    /// Name of the device, such as OFFICE-PC.
+    pub name: String,
+    /// Version of the app, such as 0.1.0.
+    pub app_version: String,
+}
+
+impl std::fmt::Debug for DeviceInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceInfo")
+    }
+}
+
+/// POST /v1/auth/google. The app got the code from Google through the browser, and the server exchanges it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoogleSignIn {
+    /// The code from Google.
+    pub code: String,
+    /// The secret half of PKCE.
+    pub code_verifier: String,
+    /// The address on which the app waited for the browser.
+    pub redirect_uri: String,
+    /// Google puts it into its answer, which ties the answer to this sign-in.
+    pub nonce: String,
+    pub device: DeviceInfo,
+    /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
+    pub adult_confirmed: bool,
+}
+
+impl std::fmt::Debug for GoogleSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GoogleSignIn")
+    }
+}
+
+/// POST /v1/auth/email/start. Sends a code to the address.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmailStart {
+    /// The address.
+    pub email: String,
+}
+
+impl std::fmt::Debug for EmailStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmailStart")
+    }
+}
+
+/// The code is on its way. The answer is the same whether the address has an account or not.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmailStarted {
+    pub code_id: Id,
+    /// How long the code can be used.
+    pub expires_in_seconds: i64,
+    /// When a new code can be asked for.
+    pub resend_after_seconds: i64,
+}
+
+impl std::fmt::Debug for EmailStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmailStarted")
+    }
+}
+
+/// POST /v1/auth/email/verify.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmailVerify {
+    pub code_id: Id,
+    /// The six digits from the e-mail.
+    pub code: String,
+    pub device: DeviceInfo,
+    /// The user has confirmed to be 18 or older (decision 0005). The server creates no account without it.
+    pub adult_confirmed: bool,
+}
+
+impl std::fmt::Debug for EmailVerify {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EmailVerify")
+    }
+}
+
+/// What the app needs to stay signed in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tokens {
+    /// Proves who asks. Valid for a few minutes.
+    pub access_token: String,
+    /// How long the access token is valid.
+    pub expires_in_seconds: i64,
+    /// Good for one new pair of tokens. The app keeps it in the safe place of the system.
+    pub refresh_token: String,
+}
+
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tokens")
+    }
+}
+
+/// The device is signed in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub tokens: Tokens,
+    pub device_id: Id,
+    pub user: User,
+    /// True if the account was just created.
+    pub new_account: bool,
+}
+
+impl std::fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SignedIn")
+    }
+}
+
+/// The account already has another PC, or another phone. The app asks whether to move Beckon to this one (12.3).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceTaken {
+    /// Goes back with POST /v1/devices if the user says yes.
+    pub ticket: String,
+    /// Name of the device that would be signed out.
+    pub other_device: String,
+    /// How often Beckon can still be moved in these 30 days.
+    pub moves_left: i64,
+}
+
+impl std::fmt::Debug for DeviceTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceTaken")
+    }
+}
+
+/// POST /v1/devices. Moves Beckon to this device and signs the other one out.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveDevice {
+    /// From the answer "device_taken".
+    pub ticket: String,
+}
+
+impl std::fmt::Debug for MoveDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MoveDevice")
+    }
+}
+
+/// POST /v1/auth/refresh.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Refresh {
+    /// The last one that the app got.
+    pub refresh_token: String,
+}
+
+impl std::fmt::Debug for Refresh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Refresh")
+    }
+}
+
+/// Settings of the user that are the same on all devices (13.6).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub character: Character,
+    /// How the assistant addresses the user. Empty means not at all.
+    pub address: String,
+    /// First name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Such as Asia/Kolkata.
+    pub time_zone: String,
+    /// For the weather.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    pub humour: Humour,
+    pub hindi_script: HindiScript,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Settings")
+    }
+}
+
+/// PATCH /v1/me. Only what changes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<Character>,
+    /// How the assistant addresses the user. Empty means not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// First name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Such as Asia/Kolkata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// For the weather.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub humour: Option<Humour>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hindi_script: Option<HindiScript>,
+}
+
+impl std::fmt::Debug for ChangeSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChangeSettings")
+    }
+}
+
+/// GET /v1/me.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Me {
+    pub user: User,
+    pub plan: Plan,
+    pub settings: Settings,
+}
+
+impl std::fmt::Debug for Me {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Me")
+    }
+}
+
+/// A device of the account.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Id,
+    pub kind: DeviceKind,
+    pub platform: Platform,
+    /// Name of the device.
+    pub name: String,
+    /// Version of the app on it.
+    pub app_version: String,
+    pub last_seen_at: Time,
+    /// True for the one that asks.
+    pub this_device: bool,
+}
+
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Device")
+    }
+}
+
+/// GET /v1/devices.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Devices {
+    /// At most one PC and one phone.
+    pub devices: Vec<Device>,
+}
+
+impl std::fmt::Debug for Devices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Devices")
+    }
+}
+
+/// GET /v1/app/config. What an app has to know before anybody has signed in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppConfig {
+    /// Older apps have to update.
+    pub min_app_version: String,
+    pub protocol_version: Version,
+    /// Switches for features.
+    pub features: std::collections::BTreeMap<String, bool>,
+    /// Whether codes can be sent by e-mail.
+    pub email_sign_in: bool,
+    /// Missing if signing in with Google is not set up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_client_id: Option<String>,
+}
+
+impl std::fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AppConfig")
+    }
+}
+
+/// What went wrong.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Problem {
+    /// For programs.
+    pub code: String,
+    /// For people: what went wrong, and what to do.
+    pub message: String,
+}
+
+impl std::fmt::Debug for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Problem")
+    }
+}
+
+/// The body of every answer that is not a success.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ErrorAnswer {
+    pub error: Problem,
+}
+
+impl std::fmt::Debug for ErrorAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ErrorAnswer")
+    }
+}
+
+/// The answer to a sign-in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[allow(clippy::large_enum_variant)]
+pub enum SignInResult {
+    #[serde(rename = "signed_in")]
+    SignedIn(SignedIn),
+    #[serde(rename = "device_taken")]
+    DeviceTaken(DeviceTaken),
+    /// A kind of message that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl SignInResult {
+    /// The "type" of the message.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::SignedIn(_) => "signed_in",
+            Self::DeviceTaken(_) => "device_taken",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl std::fmt::Debug for SignInResult {
+    /// Shows the kind, and never the content (5.5).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.kind())
     }
 }
 

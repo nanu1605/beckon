@@ -36,7 +36,7 @@ export const dart = (intro: string, model: Model, actions: Action[], version: nu
   const read = (t: Type, v: string): string => {
     switch (t.kind) {
       case "string": case "const": return `${v} as String`;
-      case "integer": return `(${v} as num).toInt()`;
+      case "integer": return `${v} as int`;
       case "number": return `(${v} as num).toDouble()`;
       case "boolean": return `${v} as bool`;
       case "anything": return v;
@@ -109,9 +109,16 @@ ${d.values.map((v) => `  ${camel(v)}('${v}'),\n`).join("")}
 `;
       case "record": return record(d);
       case "union": return `${doc(d.doc)}sealed class ${d.name} {
-  static ${d.name} fromJson(Map<String, Object?> json) => switch (json['${d.tag}']) {
+  /// Throws a [FormatException] if the content does not fit the kind of message.
+  static ${d.name} fromJson(Map<String, Object?> json) {
+    try {
+      return switch (json['${d.tag}']) {
 ${d.members.map((m) => `        '${m.value}' => ${m.record}.fromJson(json),\n`).join("")}        _ => Unknown${d.name}(json),
       };
+    } on TypeError {
+      throw const FormatException('The content of this message does not fit its kind');
+    }
+  }
 
   Map<String, Object?> toJson();
 }

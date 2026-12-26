@@ -1,0 +1,149 @@
+import type { WebSocket } from "@fastify/websocket";
+import type { AppToServer, HelloMessage, ServerToApp } from "../../../shared/generated/typescript/protocol.ts";
+import type { Caller } from "../auth/sessions.ts";
+import { isAppMessage } from "../lib/schemas.ts";
+import type { Log } from "../lib/log.ts";
+import { Outbox, type Outgoing } from "./outbox.ts";
+
+/** Codes for a closed connection. The app shows nothing for 1012, and asks to sign in again for the first two. */
+export const CLOSE = { signedOut: 4401, replaced: 4409, noHello: 4408, silent: 4410, tooMuch: 1008, restart: 1012 } as const;
+
+export const LONGEST_MESSAGE = 64 * 1024;
+const HELLO_MS = 10_000;
+/** The app sends a sign of life every 20 seconds (12.4). After two and a half of them without any, it is gone. */
+const SILENT_MS = 50_000;
+const MESSAGES_IN_10_S = 100;
+const BAD_MESSAGES = 3;
+/** A client that has stopped reading. More would only fill the memory. */
+const LONGEST_QUEUE = 1024 * 1024;
+
+export interface GatewayParts {
+  log: Log;
+  /** What the first answer holds: who is signed in, the plan and the settings. */
+  welcome(caller: Caller): Promise<Omit<Extract<Outgoing, { type: "welcome" }>, "type" | "resumed">>;
+  onHello(caller: Caller, hello: HelloMessage): Promise<void>;
+  onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
+  silentMs?: number;
+}
+
+interface Connection {
+  caller: Caller;
+  socket: WebSocket;
+  heardAt: number;
+  greeted: boolean;
+}
+
+/** The connections of all apps. Each device has one (12.4). */
+export class Gateway {
+  readonly #parts: GatewayParts;
+  readonly #connections = new Map<string, Connection>();
+  readonly #outboxes = new Map<string, { outbox: Outbox; usedAt: number }>();
+  readonly #sweep: NodeJS.Timeout;
+
+  constructor(parts: GatewayParts) {
+    this.#parts = parts;
+    const silentMs = parts.silentMs ?? SILENT_MS;
+    this.#sweep = setInterval(() => {
+      const now = Date.now();
+      for (const { socket, heardAt } of this.#connections.values()) if (now - heardAt > silentMs) { socket.close(CLOSE.silent, "silent"); setTimeout(() => socket.terminate(), 2_000).unref(); }
+      for (const [device, { usedAt }] of this.#outboxes) if (now - usedAt > 5 * 60_000 && !this.#connections.has(device)) this.#outboxes.delete(device);
+    }, silentMs / 5);
+    this.#sweep.unref();
+  }
+
+  get size(): number { return this.#connections.size; }
+
+  isConnected(deviceId: string): boolean { return this.#connections.get(deviceId)?.greeted ?? false; }
+
+  /** Sends a message to a device. If it is not connected, the message waits for a short while. */
+  send(deviceId: string, message: Outgoing): void {
+    const full = this.#outbox(deviceId).add(message);
+    const connection = this.#connections.get(deviceId);
+    if (connection?.greeted) this.#write(connection, full);
+  }
+
+  /** Ends the connection of a device that was signed out. */
+  signOut(deviceId: string): void {
+    this.#connections.get(deviceId)?.socket.close(CLOSE.signedOut, "signed out");
+    this.#outboxes.delete(deviceId);
+  }
+
+  stop(): void { clearInterval(this.#sweep); }
+
+  /** Takes over a new connection. Who it is was checked before. */
+  accept(socket: WebSocket, caller: Caller): void {
+    const { log } = this.#parts;
+    const { deviceId } = caller;
+    const connection: Connection = { caller, socket, heardAt: Date.now(), greeted: false };
+    this.#connections.get(deviceId)?.socket.close(CLOSE.replaced, "replaced");
+    this.#connections.set(deviceId, connection);
+    log.info({ device: deviceId }, "gateway.opened");
+
+    const noHello = setTimeout(() => socket.close(CLOSE.noHello, "no hello"), HELLO_MS);
+    let bad = 0;
+    let counted = { from: Date.now(), messages: 0 };
+
+    const answer = (message: Outgoing): void => this.#write(connection, this.#outbox(deviceId).add(message));
+    const refuse = (code: string, text: string, about?: string): void => {
+      answer({ type: "error", code, message: text, ...(about ? { about } : {}) });
+      bad += 1;
+      if (bad >= BAD_MESSAGES) socket.close(CLOSE.tooMuch, "too many bad messages");
+    };
+
+    const take = async (message: AppToServer): Promise<void> => {
+      if (message.type === "ping") return answer({ type: "pong", about: message.id });
+      if (message.type === "hello") return this.#greet(connection, message, answer, () => clearTimeout(noHello));
+      if (!connection.greeted) return refuse("hello_first", "The app has to say hello first.", message.id);
+      await this.#parts.onMessage(caller, message, (reply) => this.send(deviceId, reply));
+    };
+
+    // Messages are worked on one after another, so that an answer never overtakes the one before.
+    let queue = Promise.resolve();
+    socket.on("message", (data, isBinary) => {
+      const now = Date.now();
+      connection.heardAt = now;
+      if (now - counted.from > 10_000) counted = { from: now, messages: 0 };
+      counted.messages += 1;
+      if (counted.messages > MESSAGES_IN_10_S) return socket.close(CLOSE.tooMuch, "too many messages");
+      if (isBinary) return refuse("no_sound_yet", "This version of the server can't take sound yet.");
+      let message: unknown;
+      try { message = JSON.parse((data as Buffer).toString("utf8")); } catch { return refuse("not_json", "The app sent something the server does not understand. Update the app."); }
+      if (!isAppMessage(message)) return refuse("bad_message", "The app sent something the server does not understand. Update the app.");
+      queue = queue.then(() => take(message)).catch((err: unknown) => {
+        log.error({ err, device: deviceId, code: message.type }, "gateway.message_failed");
+        answer({ type: "error", code: "server_error", message: "Something went wrong on our side. Try again in a minute.", about: message.id });
+      });
+    });
+    socket.on("error", (err) => log.warn({ err, device: deviceId }, "gateway.socket_error"));
+    socket.on("close", (code) => {
+      clearTimeout(noHello);
+      if (this.#connections.get(deviceId) === connection) this.#connections.delete(deviceId);
+      log.info({ device: deviceId, code: String(code) }, "gateway.closed");
+    });
+  }
+
+  async #greet(connection: Connection, hello: HelloMessage, answer: (message: Outgoing) => void, onDone: () => void): Promise<void> {
+    const { caller, socket } = connection;
+    if (hello.device_id !== caller.deviceId) return socket.close(CLOSE.signedOut, "another device");
+    await this.#parts.onHello(caller, hello);
+    const welcome = await this.#parts.welcome(caller);
+    const missed = hello.last_message_id ? this.#outbox(caller.deviceId).since(hello.last_message_id) : undefined;
+    onDone();
+    connection.greeted = true;
+    answer({ type: "welcome", ...welcome, resumed: missed?.complete ?? false });
+    for (const message of missed?.messages ?? []) this.#write(connection, message);
+  }
+
+  #outbox(deviceId: string): Outbox {
+    const entry = this.#outboxes.get(deviceId) ?? { outbox: new Outbox(), usedAt: 0 };
+    entry.usedAt = Date.now();
+    this.#outboxes.set(deviceId, entry);
+    return entry.outbox;
+  }
+
+  #write({ socket }: Connection, message: ServerToApp): void {
+    if (socket.readyState !== socket.OPEN) return;
+    if (socket.bufferedAmount > LONGEST_QUEUE) return socket.terminate();
+    socket.send(JSON.stringify(message));
+  }
+}

@@ -50,9 +50,15 @@ fn an_older_app_carries_on_when_the_server_is_newer() {
     for (name, value) in samples("newer-server") {
         let message: ServerToApp = serde_json::from_value(value).unwrap_or_else(|e| panic!("{name}: {e}"));
         match name.as_str() {
-            "unknown-type" => assert_eq!(message, ServerToApp::Unknown),
+            "unknown-type" => {
+                assert_eq!(message, ServerToApp::Unknown);
+                assert!(serde_json::to_value(&message).is_err(), "an unknown message can never be sent on");
+            }
             "unknown-field" => assert_eq!(message.kind(), "notice"),
-            "unknown-value" => assert!(matches!(message, ServerToApp::State(m) if m.state == OrbState::Unknown)),
+            "unknown-value" => {
+                assert!(matches!(&message, ServerToApp::State(m) if m.state == OrbState::Unknown));
+                assert!(serde_json::to_value(&message).is_err(), "an unknown value can never be sent on");
+            }
             other => panic!("no test for {other}"),
         }
     }
