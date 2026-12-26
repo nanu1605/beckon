@@ -19,7 +19,7 @@ use tokio_tungstenite::{
     tungstenite::{self, Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig},
 };
 
-use crate::{secret::new_id, session::Session};
+use crate::{api::USER_AGENT, secret::new_id, session::Session};
 
 const HEARTBEAT: Duration = Duration::from_secs(20);
 /// Without any sign of the server for this long, the connection is dead, even if Windows has not noticed.
@@ -146,6 +146,8 @@ impl Link {
             let mut request = address.into_client_request().map_err(|_| Ended::BeforeWelcome)?;
             let bearer = HeaderValue::from_str(&format!("Bearer {access}")).map_err(|_| Ended::BeforeWelcome)?;
             request.headers_mut().insert("authorization", bearer);
+            // Cloudflare stands in front of the server, and may turn away a caller that does not say what it is.
+            request.headers_mut().insert("user-agent", HeaderValue::from_static(USER_AGENT));
             let config = WebSocketConfig::default()
                 .max_message_size(Some(LONGEST_MESSAGE))
                 .max_frame_size(Some(LONGEST_MESSAGE));

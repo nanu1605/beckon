@@ -237,6 +237,9 @@ async fn the_app_and_the_server_work_together() {
     assert!(home.account().await.is_none());
     assert!(home.access().await.unwrap_err().is_signed_out());
     assert!(api.sign_out(&access).await.unwrap_err().is_signed_out());
+
+    // What stands in front of the server may turn away a caller that does not say what it is.
+    assert_eq!(server.control("/callers", json!({})).await, json!(["request Beckon/0.1.0", "upgrade Beckon/0.1.0"]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

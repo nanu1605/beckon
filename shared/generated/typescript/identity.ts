@@ -13,4 +13,4 @@ export const WEBSITE_HOST = "beckon.jainavinfotech.in";
 /** The server. */
 export const API_HOST = "api.beckon.jainavinfotech.in";
 /** The test server. */
-export const STAGING_API_HOST = "staging.beckon.jainavinfotech.in";
+export const STAGING_API_HOST = "beckon-staging.jainavinfotech.in";

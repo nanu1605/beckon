@@ -21,4 +21,4 @@ pub const WEBSITE_HOST: &str = "beckon.jainavinfotech.in";
 /// The server.
 pub const API_HOST: &str = "api.beckon.jainavinfotech.in";
 /// The test server.
-pub const STAGING_API_HOST: &str = "staging.beckon.jainavinfotech.in";
+pub const STAGING_API_HOST: &str = "beckon-staging.jainavinfotech.in";

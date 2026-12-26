@@ -121,6 +121,18 @@ test("the proxy says who is asking, and nobody else can", async () => {
   } finally { await server.stop(); }
 });
 
+test("behind Cloudflare, each visitor is counted, and nobody else can name another address", async () => {
+  const server = await startServer({ signIns: 1 });
+  try {
+    let number = 0;
+    const ask = async (near: string, named: string) => (await fetch(`${server.url}/v1/auth/email/start`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": near, "cf-connecting-ip": named }, body: JSON.stringify({ email: `c${number += 1}@example.com` }) })).status;
+    assert.deepEqual([await ask("172.70.1.1", "203.0.113.3"), await ask("162.158.2.2", "203.0.113.3"), await ask("172.70.1.1", "203.0.113.4")], [200, 429, 200]);
+    assert.deepEqual([await ask("203.0.113.9", "203.0.113.5"), await ask("203.0.113.9", "203.0.113.6")], [200, 429], "somebody who is not Cloudflare");
+    assert.deepEqual([await ask("2606:4700:10::1", "2001:db8:1:2::1"), await ask("2606:4700:10::1", "2001:db8:1:2:3:4:5:6"), await ask("2606:4700:10::1", "2001:db8:1:3::1")], [200, 429, 200], "the many addresses of one home");
+    assert.deepEqual([await ask("172.70.1.1", "nonsense"), await ask("172.70.1.1", "nonsense, too")], [200, 429]);
+  } finally { await server.stop(); }
+});
+
 test("the clean-up deletes what is no longer needed, and nothing else", async () => {
   const server = await startServer();
   try {

@@ -1,10 +1,14 @@
 // Starts the real server with a database of its own, for the tests of the app. It plays Google and the email service too.
 // A second address lets the test look into the mails and change things that a user can't.
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { startServer } from "../../../server/test/helpers/server.ts";
 
 const server = await startServer();
+
+/** What the callers say that they are, in requests and in live connections. */
+const callers = new Set<string>();
+for (const event of ["request", "upgrade"]) server.app.http.server.prependListener(event, ({ headers }: IncomingMessage) => callers.add(`${event} ${headers["user-agent"]}`));
 
 const control = createServer((request, response) => {
   void (async () => {
@@ -14,6 +18,7 @@ const control = createServer((request, response) => {
     const answer = async (): Promise<unknown> => {
       switch (request.url) {
         case "/mails": return server.mails;
+        case "/callers": return [...callers].sort();
         case "/google": return { code: server.google.willSay(body) };
         case "/send": return server.app.gateway.send(body.device_id, body.message);
         case "/sql": return (await server.database.query(body.text, body.values)).rows;

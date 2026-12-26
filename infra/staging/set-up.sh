@@ -53,18 +53,52 @@ line "Web server" "Caddy, in the container \"$PROXY\", with its settings in $CAD
 # By number, because with IPv6 the name "localhost" can lead past it.
 in_use() { docker exec "$PROXY" wget -qO- http://127.0.0.1:2019/config/ 2> /dev/null; }
 in_file() { docker exec "$PROXY" caddy adapt --config "$CONFIG" --adapter caddyfile 2> /dev/null; }
-connected() { in_use | grep -F "\"$HOST\"" > /dev/null; }
-# Adding Beckon means that Caddy reads its whole file again. For the other projects that must change nothing, so the file has
-# to say exactly what is in use now. Both come through pipes, because they can hold secrets.
+
+# Cloudflare speaks with the web server in encrypted form too. Mostly the other web sites already have a certificate for that,
+# which is good for every name of the domain. Caddy then uses it for Beckon by itself.
+covered() {
+  local file
+  while IFS= read -r file; do
+    if docker exec "$PROXY" cat "$file" 2> /dev/null | openssl x509 -noout -checkhost "$HOST" 2> /dev/null | grep "does match" > /dev/null; then return; fi
+  done < <(in_use | python3 -I -c 'import json, sys
+tls = ((json.load(sys.stdin) or {}).get("apps") or {}).get("tls") or {}
+for one in (tls.get("certificates") or {}).get("load_files") or []: print(one["certificate"])' 2> /dev/null)
+  return 1
+}
+
+# Beckon's lines, and the whole file with them: in the place of former ones, or at the end.
+MARK="# Beckon's test server. Added by infra/staging/set-up.sh in github.com/nanu1605/beckon"
+own="" # without such a certificate, Caddy makes one for Beckon alone
+covered || own=$'\ttls internal\n'
+SITE="$MARK
+$HOST {
+$own	reverse_proxy beckon-staging:8080
+}"
+with_beckon() {
+  MARK=$MARK SITE=$SITE awk '
+    $0 == ENVIRON["MARK"] { if (!done) print ENVIRON["SITE"]; done = inside = 1; next }
+    inside { if ($0 == "}") inside = 0; next }
+    { print }
+    END { if (inside) exit 1; if (!done) print "\n" ENVIRON["SITE"] }' "$CADDYFILE"
+}
+with_beckon > /dev/null || stop "somebody has changed Beckon's lines in $CADDYFILE, and I cannot tell any more where they end. Please send me this message."
+connected() { [ "$(with_beckon)" = "$(cat "$CADDYFILE")" ] && in_use | grep -F "\"$HOST\"" > /dev/null; }
+# A change means that Caddy reads its whole file again. For the other projects that must change nothing, so the file has to
+# say exactly what is in use now. Both come through pipes, because they can hold secrets.
 same() { python3 -I -c 'import json, sys; one, two = (json.load(open(path)) for path in sys.argv[1:]); sys.exit(one != two)' <(in_file) <(in_use) 2> /dev/null; }
 connected || same || stop "\"$PROXY\" uses other settings than its file $CADDYFILE says, or does not tell. If it read the file again now, other web sites could go offline. So this has to be looked at first."
 
-# Whether the web address leads here. Without that, there is no certificate.
-address=$(getent ahostsv4 "$HOST" | awk '{ print $1; exit }' || true)
-if [ -z "$address" ]; then WHERE="does not exist yet"
-elif hostname -I | tr ' ' '\n' | grep -Fx "$address" > /dev/null; then WHERE="leads to this machine"
-else WHERE="leads somewhere else, as far as this machine can tell. If your domain is at Cloudflare, the cloud beside the record has to be grey"; fi
-line "Web address" "$HOST $WHERE"
+# Where the web address leads. Strangers do not get in on this machine, only Cloudflare does, so the way has to lead through it.
+where() {
+  local address
+  address=$(getent ahostsv4 "$HOST" | awk '{ print $1; exit }' || true)
+  if [ -z "$address" ]; then echo "does not exist yet"
+  # Cloudflare itself answers here, whatever stands behind it.
+  elif curl --silent --max-time 10 "https://$HOST/cdn-cgi/trace" | grep "^colo=" > /dev/null; then echo "leads to Cloudflare"
+  elif hostname -I | tr ' ' '\n' | grep -Fx "$address" > /dev/null; then echo "leads straight to this machine, where nobody gets in. In Cloudflare, the cloud beside it has to be orange"
+  else echo "leads somewhere else, and not to Cloudflare"; fi
+}
+line "Web address" "$HOST $(where)"
 
 if [ -f "$FOLDER/.env" ]; then line "Beckon" "is already here"
 else
@@ -128,11 +162,6 @@ fi
 
 # 3. The plan.
 
-SITE="
-# Beckon's test server. Added by infra/staging/set-up.sh in github.com/nanu1605/beckon
-$HOST {
-	reverse_proxy beckon-staging:8080
-}"
 title "3. WHAT WILL CHANGE"
 echo "  - The folder $FOLDER with the settings. Only root can read them."
 echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
@@ -140,8 +169,9 @@ echo "  - A network of their own, \"$NETWORK\". Your web server \"$PROXY\" joins
 if connected; then
   echo "  - Your web server already knows Beckon and stays as it is."
 else
-  echo "  - These lines at the end of $CADDYFILE. A copy of the old file goes to $FOLDER, and \"$PROXY\" reads the new one while it keeps running. Open live connections of your other projects, such as chats, are cut once and connect again:"
-  printf '%s\n' "$SITE" | sed '1d; s/^/        /'
+  if grep -Fx "$MARK" "$CADDYFILE" > /dev/null; then echo "  - These lines in $CADDYFILE, in the place of Beckon's former ones. \"$PROXY\" reads the file again while it keeps running. Open live connections of your other projects, such as chats, are cut once and connect again:"
+  else echo "  - These lines at the end of $CADDYFILE. A copy of the old file goes to $FOLDER, and \"$PROXY\" reads the new one while it keeps running. Open live connections of your other projects, such as chats, are cut once and connect again:"; fi
+  printf '%s\n' "$SITE" | sed 's/^/        /'
 fi
 echo "  - Two timers: one fetches the newest tested version every three minutes, and one copies the database every night."
 echo "  Nothing else is changed, and none of your other programs is stopped."
@@ -224,20 +254,25 @@ fi
 line "" "Beckon's server and its database are running."
 
 if ! connected; then
+  # The oldest copy is the one without Beckon, and it stays.
+  before=Caddyfile.before-beckon
+  if grep -Fx "$MARK" "$CADDYFILE" > /dev/null; then before=Caddyfile.before; fi
+  install -m 600 "$CADDYFILE" "$before"
+  (umask 077 && with_beckon > Caddyfile.new)
   # Not even a lost connection may stop this half-way.
   trap '' HUP INT TERM
-  install -m 600 "$CADDYFILE" Caddyfile.before-beckon
   # The file is written in place. A new file with the same name would not be seen inside the container.
-  printf '%s\n' "$SITE" >> "$CADDYFILE"
+  cat Caddyfile.new > "$CADDYFILE"
   if docker exec "$PROXY" caddy validate --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1 &&
     docker exec "$PROXY" caddy reload --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1; then
-    line "" "Your web server now passes Beckon's address on. Its old settings are in $FOLDER/Caddyfile.before-beckon."
+    line "" "Your web server now passes Beckon's address on. Its old settings are in $FOLDER/$before."
   else
-    cat Caddyfile.before-beckon > "$CADDYFILE"
+    cat "$before" > "$CADDYFILE"
     echo "Your web server did not accept the new lines, so its old settings are back and in use as before."
     exit 1
   fi
   trap - HUP INT TERM
+  rm -f Caddyfile.new
 fi
 
 if [ -d /run/systemd/system ]; then
@@ -262,19 +297,47 @@ line "" "Checking your keys ..."
 CHECKED=$(docker compose exec --no-TTY beckon-staging node src/check-keys.ts < /dev/null 2> /dev/null || true)
 checked() { sed -n "s/^$1 //p" <<< "$CHECKED" | grep . || echo "could not be checked"; }
 
-# The certificate can take a minute.
+# What the address answers from outside. From 520 on, the numbers are Cloudflare's own.
+answer() {
+  local said
+  said=$(curl --silent --max-time 30 --write-out '\n%{http_code}' "https://$HOST/health" || true)
+  case ${said##*$'\n'} in
+    200) if grep -F '"build"' <<< "$said" > /dev/null; then echo works; else echo "another web site answers there"; fi ;;
+    521 | 522 | 523) echo "Cloudflare does not get through to this machine (${said##*$'\n'})" ;;
+    525 | 526) echo "Cloudflare does not accept the certificate of your web server (${said##*$'\n'})" ;;
+    530) echo "Cloudflare does not know the way to this machine (530)" ;;
+    403) echo "Cloudflare turns programs away (403)" ;;
+    000) echo "there is no answer" ;;
+    *) echo "it answers with the error ${said##*$'\n'}" ;;
+  esac
+}
+# What helps to find the reason: what the web server answers from inside, whose certificate it shows, how many rules of the
+# firewall let only certain addresses in, and where the visitors of the other web sites come from.
+details() {
+  local inside issuer rules peers
+  inside=$(curl --noproxy '*' --silent --insecure --max-time 5 --resolve "$HOST:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$HOST/health" || true)
+  issuer=$(openssl s_client -connect 127.0.0.1:443 -servername "$HOST" < /dev/null 2> /dev/null | openssl x509 -noout -issuer -nameopt multiline 2> /dev/null | sed -nE 's/^ *(organization|common)Name *= //p' | head -n 1 || true)
+  rules=$( (nft list ruleset 2> /dev/null || iptables-save 2> /dev/null) | grep -E "dport.*443" | grep -cE "saddr|match-set|-s " || true)
+  peers=$(docker exec "$PROXY" netstat -tn 2> /dev/null | awk '$4 ~ /:443$/ { if ($5 ~ /^(::ffff:)?(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\./) near++; else far++ } END { printf "%d from outside and %d from this machine", far, near }' || true)
+  echo "inside $inside, certificate of ${issuer:-nobody}, $rules rules for port 443, visitors: $peers"
+}
 line "" "Looking whether the web address answers ..."
-WEB="does not answer yet"
-for _ in $(seq 1 30); do
-  if curl --fail --silent --max-time 5 --output /dev/null "https://$HOST/health"; then WEB="works, with its certificate"; break; fi
-  [ -n "$address" ] || break
-  sleep 3
-done
-[ "$WEB" = "works, with its certificate" ] || WEB="$WEB. The address $WHERE"
+WEB=$(where)
+if [ "$WEB" = "leads to Cloudflare" ]; then
+  end=$((SECONDS + ${PATIENCE:-30})) # a new address can take a moment
+  WEB=$(answer)
+  while [ "$WEB" != works ] && [ "$SECONDS" -lt "$end" ]; do sleep 3; WEB=$(answer); done
+else
+  WEB="$HOST $WEB"
+fi
 
 title "RESULT (you can paste this into the chat)"
 line "Server" "runs, version $(docker compose exec --no-TTY beckon-staging printenv BECKON_BUILD)"
-line "Web address" "$WEB"
+if [ "$WEB" = works ]; then line "Web address" "works, through Cloudflare"
+else
+  line "Web address" "does not work yet: $WEB"
+  line "Details" "$(details)"
+fi
 line "Google" "$(checked google)"
 line "Emails" "$(checked mail)"
 line "Backup" "$BACKUP"

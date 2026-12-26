@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# Tries everything in infra/staging on a machine that plays the owner's: a Caddy that already serves another project, a
-# storage that checks signatures, and a registry with three versions of the server, of which the last one does not start.
+# Tries everything in infra/staging on a machine that plays the owner's: a Caddy that already serves another project, Cloudflare
+# in front of it, a storage that checks signatures, and a registry with several versions of the server, of which some do not
+# start.
 #
 #   sudo bash infra/staging/test/try.sh
 #
-# It needs Docker and age, and uses /opt/beckon-staging, so do not run it where Beckon really runs. With BASE_IMAGE it takes a
-# server that is already built.
+# It needs Docker and age, uses /opt/beckon-staging and adds a line to /etc/hosts for a while, so do not run it where Beckon
+# really runs. With BASE_IMAGE it takes a server that is already built.
 
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +19,8 @@ HOST=$(sed -nE 's/.*"staging_api": "([^"]+)".*/\1/p' "$ROOT/shared/app-identity.
 [ ! -e "$FOLDER" ] || { echo "Beckon is already on this machine. This test would change it."; exit 1; }
 
 clean() {
-  docker rm --force try-caddy try-storage try-registry try-neighbour try-neighbour-data > /dev/null 2>&1 || true
+  leads_to ""
+  docker rm --force try-caddy try-cloudflare try-storage try-registry try-neighbour try-neighbour-data > /dev/null 2>&1 || true
   if [ -f "$FOLDER/compose.yml" ]; then (cd "$FOLDER" && docker compose --profile jobs down --volumes --remove-orphans > /dev/null 2>&1) || true; fi
   docker network rm try-web beckon-staging-web > /dev/null 2>&1 || true
   if [ -d /run/systemd/system ]; then
@@ -29,6 +31,15 @@ clean() {
   rm -rf "$FOLDER" "$WORK"
 }
 trap clean EXIT
+
+# Where the address of the server leads on this machine. The real one is never asked from here.
+leads_to() {
+  sed '/ # for try.sh$/d' /etc/hosts > "$WORK/hosts"
+  [ -z "$1" ] || echo "$1 $HOST # for try.sh" >> "$WORK/hosts"
+  cat "$WORK/hosts" > /etc/hosts
+}
+CLOUDFLARE=127.0.0.2
+set_up() { NO_PROXY=$HOST no_proxy=$HOST CURL_CA_BUNDLE=$WORK/caddy/authority.pem PATIENCE=${PATIENCE:-10} bash "$STAGING/set-up.sh" 2>&1; }
 
 ok() { printf 'ok      %s\n' "$1"; }
 bad() { printf 'FAILED  %s\n' "$1"; exit 1; }
@@ -63,34 +74,67 @@ docker network create try-web > /dev/null
 docker run --detach --name try-neighbour --network try-web --network-alias server caddy:2 caddy respond --listen :8080 "another project" > /dev/null
 docker run --detach --name try-neighbour-data --network try-web --network-alias database --env POSTGRES_PASSWORD=theirs postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 > /dev/null
 mkdir "$WORK/caddy"
+# Like the certificates that Cloudflare gives for the way between itself and a server: only Cloudflare trusts them, and they
+# are good for all names of a domain.
+certificate() { openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout "$WORK/caddy/$1.key" -out "$WORK/caddy/$1.pem" "${@:2}" 2> /dev/null; }
+certificate authority -subj "/O=The Authority"
+certificate origin -subj "/O=Another Project" -addext "subjectAltName=DNS:*.${HOST#*.},DNS:${HOST#*.}" -CA "$WORK/caddy/authority.pem" -CAkey "$WORK/caddy/authority.key"
+certificate edge -subj "/O=Cloudflare" -addext "subjectAltName=DNS:$HOST" -CA "$WORK/caddy/authority.pem" -CAkey "$WORK/caddy/authority.key"
 printf '{\n\tlocal_certs\n}\nimport Caddyfile.*\n' > "$WORK/caddy/Caddyfile"
-printf 'other.example {\n\treverse_proxy server:8080\n}\n' > "$WORK/caddy/Caddyfile.other"
+printf 'other.example {\n\ttls /etc/caddy/origin.pem /etc/caddy/origin.key\n\treverse_proxy server:8080\n}\n' > "$WORK/caddy/Caddyfile.other"
 docker run --detach --name try-caddy --network try-web --publish 127.0.0.1:443:443 --volume "$WORK/caddy:/etc/caddy" caddy:2 > /dev/null
+# Cloudflare in the mode "Full (strict)". It says who the visitor is, and answers with a number of its own if something is wrong.
+cat > "$WORK/caddy/Cloudflare" << END
+{
+	admin off
+	auto_https off
+}
+https://$HOST {
+	bind $CLOUDFLARE
+	tls /etc/caddy/edge.pem /etc/caddy/edge.key
+	respond /cdn-cgi/trace "colo=BOM"
+	reverse_proxy https://127.0.0.1:443 {
+		header_up Host {host}
+		header_up CF-Connecting-IP 203.0.113.7
+		transport http {
+			tls_server_name $HOST
+			tls_trust_pool file /etc/caddy/authority.pem
+		}
+	}
+	handle_errors {
+		respond "error code: 526" 526
+	}
+}
+END
+docker run --detach --name try-cloudflare --network host --volume "$WORK/caddy:/etc/caddy" caddy:2 caddy run --config /etc/caddy/Cloudflare --adapter caddyfile > /dev/null
 for _ in $(seq 1 20); do [ "$(web other.example / || true)" = "another project" ] && break; sleep 0.5; done
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
 
 # Without a yes, nothing happens.
-said=$(printf '\n\n\n\nno\n' | bash "$STAGING/set-up.sh" 2>&1 || true)
+said=$(printf '\n\n\n\nno\n' | set_up || true)
 has "$said" "you did not say yes" "it stops without a yes"
 { [ ! -e "$FOLDER" ] && [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ]; } || bad "it changed something without a yes"
 ok "without a yes, nothing is changed"
 
 # If the very first version does not start, it says so, and the next try takes a newer one.
 publish try-server:broken
-said=$(printf '\n\n\n\nyes\n' | bash "$STAGING/set-up.sh" 2>&1) && bad "a first version that does not start"
+said=$(printf '\n\n\n\nyes\n' | set_up) && bad "a first version that does not start"
 has "$said" "The server does not start" "it says that the first version does not start"
 has "$said" "It is not finished yet" "it says how to go on"
 [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] || bad "the web server was changed for a server that does not run"
 publish try-server:first
 ok "a first version that does not start is no dead end"
 
-# With what the owner has on the first day: only the key for the emails, and first a wrong one.
-said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' 'what?' Yes | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up"; }
+# With what the owner has on the first day: only the key for the emails, and first a wrong one. The web address leads past
+# Cloudflare, straight to this machine.
+leads_to "$(hostname -I | cut -d ' ' -f 1)"
+said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' 'what?' Yes | set_up) || { printf '%s\n' "$said"; bad "set-up"; }
 has "$said" "It is a word that starts with re_" "a wrong key is noticed"
 has "$said" "Server         runs, version first" "the server runs"
 has "$said" "Emails         does not work: the domain is not verified" "the key is checked"
 grep -F "MAIL_FROM='Beckon <login@" "$FOLDER/.env" > /dev/null || bad "the sender of the emails"
 has "$said" "Google         missing" "and what is missing is said"
+has "$said" "Web address    does not work yet: $HOST leads straight to this machine" "it says how the address has to be changed"
 ! grep -F re_test_123 <<< "$said" > /dev/null || bad "a key was printed"
 rights=$(stat -c %a "$FOLDER/.env" "$FOLDER" "$FOLDER/Caddyfile.before-beckon" | tr '\n' ' ')
 [ "$rights" = "600 700 600 " ] || bad "others can read the settings: $rights"
@@ -103,6 +147,28 @@ if docker exec beckon-staging node -e "require('node:dns').lookup('database', (e
 web "$HOST" /v1/app/config | grep -F '"email_sign_in":true' > /dev/null || bad "signing in by email is off"
 ok "the server runs beside the other project, and is reached through its web server"
 
+# Now the address leads through Cloudflare, and the web server still has the lines of a former address.
+reload() { docker exec try-caddy caddy reload --config /etc/caddy/Caddyfile > /dev/null 2>&1; }
+leads_to "$CLOUDFLARE"
+sed -i "s/^$HOST {/former.example {/" "$WORK/caddy/Caddyfile"
+printf 'third.example {\n\trespond third\n}\n' >> "$WORK/caddy/Caddyfile"
+reload
+said=$(printf '\n\n\n\nyes\n' | set_up) || { printf '%s\n' "$said"; bad "set-up with a former address"; }
+has "$said" "in the place of Beckon's former ones" "it says that the former lines go"
+has "$said" "Web address    works, through Cloudflare" "the address works through Cloudflare"
+{ ! grep former.example "$WORK/caddy/Caddyfile" && [ "$(web third.example /)" = third ] && [ "$(web other.example /)" = "another project" ]; } > /dev/null || bad "the lines of the web server"
+# Without a certificate for all names of the domain, Caddy makes one. This Cloudflare is strict and does not take it.
+cp "$WORK/caddy/Caddyfile.other" "$WORK/other"
+printf 'other.example {\n\treverse_proxy server:8080\n}\n' > "$WORK/caddy/Caddyfile.other"
+reload
+said=$(printf '\n\n\n\nyes\n' | PATIENCE=1 set_up)
+has "$said" "Cloudflare does not accept the certificate of your web server (526)" "it says what Cloudflare does not like"
+has "$said" "Details        inside 200, certificate of Caddy Local Authority" "it says what helps to find the reason"
+cat "$WORK/other" > "$WORK/caddy/Caddyfile.other"
+reload
+has "$(printf '\n\n\n\nyes\n' | set_up)" "Web address    works, through Cloudflare" "the address works again"
+ok "the address works through Cloudflare, and if not, the reason is said"
+
 # Once more, with everything: it asks only for what is missing and changes nothing else. The storage in this answer is played
 # by one that speaks no HTTPS, so the first copy cannot work, and it has to say so.
 docker run --detach --name try-storage --network beckon-staging_outside --network-alias s3.eu-central-003.backblazeb2.com \
@@ -110,8 +176,9 @@ docker run --detach --name try-storage --network beckon-staging_outside --networ
 docker exec try-storage mkdir -p /data/copies
 password=$(grep DATABASE_PASSWORD "$FOLDER/.env")
 said=$(printf '%s\n' 123-abc.apps.googleusercontent.com GOCSPX-abcdefghijklmnop beckon-copies s3.eu-central-003.backblazeb2.com/ \
-  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes '' Saved | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up, second time"; }
+  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes '' Saved | set_up) || { printf '%s\n' "$said"; bad "set-up, second time"; }
 has "$said" "Google         works" "the second time, Google is added"
+has "$said" "already knows Beckon and stays as it is" "the web server needs no change any more"
 has "$said" "Backup         did not work: " "it says that the storage does not work"
 has "$said" "AGE-SECRET-KEY-1" "the key for the backups is shown"
 ! grep -rE "AGE-SECRET-KEY-1[A-Z0-9]{20}" "$FOLDER" > /dev/null || bad "the secret key stayed on the machine"
@@ -227,7 +294,7 @@ sed -i "/Beckon's test server/,\$d" "$WORK/caddy/Caddyfile"
 docker exec try-caddy caddy reload --config /etc/caddy/Caddyfile > /dev/null 2>&1
 printf 'new.example {\n\trespond "not in use yet"\n}\n' >> "$WORK/caddy/Caddyfile"
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
-said=$(printf 'yes\n' | bash "$STAGING/set-up.sh" 2>&1 || true)
+said=$(printf 'yes\n' | set_up || true)
 has "$said" "uses other settings than its file" "a file that is not in use is noticed"
 { [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] && [ "$(web other.example /)" = "another project" ]; } || bad "something was touched"
 ok "a web server with other settings than its file is left alone"

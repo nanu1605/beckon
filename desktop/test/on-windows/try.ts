@@ -25,7 +25,7 @@ const HERE = import.meta.dirname;
 const PROFILE = "C:\\Users\\asha";
 const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
-const [SHIFT, CTRL, ALT, SPACE, ESCAPE, J, F4] = [0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a, 0x73];
+const [ENTER, SHIFT, CTRL, ALT, SPACE, ESCAPE, J, F4] = [0x0d, 0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a, 0x73];
 const TALK = [ALT, SHIFT, SPACE];
 mkdirSync(pictures, { recursive: true });
 
@@ -654,6 +654,24 @@ await step("signing in with Google goes through the browser, and moving back ask
   await picture("move");
   await main.getByRole("button", { name: "Move it to this PC" }).click();
   await until("the orb", orb);
+});
+
+await step("a newer installer goes over the running app, and the user is still signed in", async () => {
+  await letGo();
+  const installer = async (): Promise<Seen | undefined> => ((await hands<Seen[] | null>("windows", { process: "setup" })) ?? []).find((w) => w.visible && w.right - w.left > 200);
+  assert.equal(asUser("C:\\Users\\Public\\setup.exe", "", false), 0);
+  const { left, right, top } = await until("the installer", installer, 30);
+  await hands("click", { x: Math.round((left + right) / 2), y: top + 12, times: 1 });
+  // As somebody does who changes nothing: Enter on every page, and also when it asks whether it may end the app.
+  for (let page = 1; await installer(); page += 1) {
+    assert.ok(page < 15, "the installer comes to an end");
+    await picture(`installer-page-${page}`);
+    if (await installer()) await hands("press", { keys: [ENTER], hold: 30 });
+    await sleep(1_500);
+  }
+  await stop();
+  await start();
+  await until("the orb", orb, 60);
 });
 
 await step("the log says nothing about the user", async () => {

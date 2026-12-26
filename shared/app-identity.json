@@ -6,6 +6,6 @@
   "hosts": {
     "website": "beckon.jainavinfotech.in",
     "api": "api.beckon.jainavinfotech.in",
-    "staging_api": "staging.beckon.jainavinfotech.in"
+    "staging_api": "beckon-staging.jainavinfotech.in"
   }
 }

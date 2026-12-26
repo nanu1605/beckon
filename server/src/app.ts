@@ -15,6 +15,7 @@ import { type Log } from "./lib/log.ts";
 import { Problem } from "./lib/problem.ts";
 import { body, lenient, schemas, strict } from "./lib/schemas.ts";
 import { createSettings } from "./lib/settings.ts";
+import { visitor } from "./lib/visitor.ts";
 import type { Mailer } from "./mail/mail.ts";
 import { planOf, usageOf } from "./plans/plans.ts";
 import { changeSettings, findOrCreateUser, type Identity, readUser } from "./users/users.ts";
@@ -105,8 +106,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
     },
   });
 
-  const limit = (max: number, timeWindow: number, keyGenerator?: (request: FastifyRequest) => string) => {
-    const check = http.createRateLimit({ max, timeWindow, ...(keyGenerator ? { keyGenerator } : {}) });
+  const limit = (max: number, timeWindow: number, keyGenerator: (request: FastifyRequest) => string = visitor) => {
+    const check = http.createRateLimit({ max, timeWindow, keyGenerator });
     return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
       const result = await check(request);
       if (result.isAllowed || !result.isExceeded) return;

@@ -12,6 +12,9 @@ use beckon_protocol::{
 use reqwest::{Client, Method, RequestBuilder, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 
+/// What the app calls itself towards the server.
+pub(crate) const USER_AGENT: &str = concat!(short_name!(), "/", env!("CARGO_PKG_VERSION"));
+
 /// Why a request did not work. The text is for the user.
 #[derive(Clone, PartialEq, Eq)]
 pub enum ApiError {
@@ -26,7 +29,7 @@ pub enum ApiError {
 impl ApiError {
     pub fn message(&self) -> &str {
         match self {
-            Self::Offline => "The server can't be reached. Check your internet connection and try again.",
+            Self::Offline => "The server doesn't answer. Check your internet connection, or try again in a few minutes.",
             Self::Refused { message, .. } => message,
             Self::Broken => "The server gave an answer that this app does not understand. Try again in a minute.",
         }
@@ -59,7 +62,7 @@ pub struct Api {
 impl Api {
     pub fn new(server: &str) -> Self {
         let http = Client::builder()
-            .user_agent(concat!(short_name!(), "/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .https_only(!server.starts_with("http://127.0.0.1:"))
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
