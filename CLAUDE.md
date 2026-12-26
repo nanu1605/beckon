@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Current phase | **Phase 1: foundations** (spec section 19.1), built and tested, waiting for the owner at Gate 1 |
-| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report is `docs/phase-reports/phase-1.md`. The owner also has to answer its two questions, about Windows 10 and the limits of the server |
+| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report is `docs/phase-reports/phase-1.md`. The first try stopped at the web address, which now leads through Cloudflare (`docs/decisions/0008-through-cloudflare.md`). The owner also has to say whether Windows 10 is supported |
 | Not allowed yet | Anything of Phase 2 or later. The voices Bram and Tabitha are provisional until HeyGen has answered in writing (`docs/licences.md`) |
 | Done | Phase 0, the voice test. Gate 0 was decided on 26 December 2026 |
 
@@ -67,5 +67,7 @@ No test needs a key. Outside services are played by stand-ins that turn down wha
 | `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects. Needs Docker, `age` and the internet for the images, about a minute |
 | `voice-lab/` | `npm run typecheck`, `npm run check:content`, `npm test` | The test tool of Phase 0 |
 | `voice-lab/` | `node --test test/page.e2e.ts` | Its page in a real browser, in about a minute. GitHub does not run this one |
+
+The owner's server answers nobody but Cloudflare on port 443. So a web address of Beckon on it has to go through Cloudflare, and may stand only one level below the domain.
 
 What is easy to break: on Windows, never call Tauri's `show()` or `hide()` for the small windows, because they would take the focus (`desktop/src-tauri/src/surfaces.rs`). A small window shows its last picture for a moment when it comes back, so its page has to empty itself before it goes. A database change only adds what the version before can do without. No text spells out the product's name (`shared/app-identity.json`).

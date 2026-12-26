@@ -21,19 +21,23 @@ Keep the keys from steps 2 to 5 in your password manager until step 6. **Never p
 
 ## 1. A web address
 
-Open the place where you manage the domain `jainavinfotech.in`, and add one record:
+Your server does not answer strangers. So Beckon comes to it through Cloudflare, most likely like your other websites ([more about this](decisions/0008-through-cloudflare.md)).
 
-| Type | Name | Value |
-|---|---|---|
-| A | `staging.beckon` | The IP address of your server in Mumbai: four numbers with dots. Your hosting company shows it in its control panel, beside the server |
+1. Open [dash.cloudflare.com](https://dash.cloudflare.com), choose your domain `jainavinfotech.in`, and open **DNS**, then **Records**.
+2. Look at the line of your own website first: its name is `jainavinfotech.in`. If its type is `A` and its cloud is orange, go on. **If you see something else, stop and send me a picture of this line.**
+3. Click **Add record**, enter the following, and click **Save**:
 
-If your domain is at Cloudflare, click on the orange cloud beside the record, so that it turns grey ("DNS only"). Otherwise there is no certificate for this address.
+   | Type | Name | IPv4 address | Proxy status |
+   |---|---|---|---|
+   | A | `beckon-staging` | The same four numbers with dots as in the line of your website | On: the cloud is **orange** |
+
+Do this before step 6. Whoever asks for the address too early may be told for half an hour that it does not exist.
 
 ## 2. Emails: Resend
 
 1. Open an account at [resend.com](https://resend.com) with the company's email address.
 2. Open **Domains**, choose **Add domain**, and enter `beckon.jainavinfotech.in`. If you may choose a region, take Tokyo.
-3. Resend shows three or four records. If your domain is at Cloudflare, one button adds them. Otherwise copy them to the same place as in step 1.
+3. Resend shows three or four records. One button adds them to Cloudflare. You can also copy them to the same place as in step 1.
 4. Wait until the domain says **Verified**. That often takes a quarter of an hour.
 5. Open **API keys** and create a key with **Sending access** for this domain only. Save it. It starts with `re_`.
 
@@ -90,13 +94,13 @@ You can paste the line again at any time. It asks only for what is still missing
 ## 7. A look from outside: UptimeRobot
 
 1. Open an account at [uptimerobot.com](https://uptimerobot.com).
-2. Add a monitor of the type **HTTP(s)** with the address `https://staging.beckon.jainavinfotech.in/health`, every 5 minutes, and tick your email address.
+2. Add a monitor of the type **HTTP(s)** with the address `https://beckon-staging.jainavinfotech.in/health`, every 5 minutes, and tick your email address.
 
 ## 8. The app: Gate 1
 
 1. On your PC, open **Windows Security**, then **App & browser control**, then **Smart App Control settings**. If it says **On**, stop and tell me: it would block the installer, because the app is not signed before Phase 9. If it says "Off" or "Evaluation", go on. Windows 10 does not have this setting: go on there too.
 2. Download the installer to your PC. I send it to you in the chat.
-3. Start it. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator.
+3. Start it. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator. If an older Beckon is already there, leave everything as the installer suggests it: click **Next**, and **OK** when it says that Beckon is running.
 4. Sign in, and look around:
 
    - The orb stands at the bottom right. Drag it somewhere else.
@@ -116,8 +120,10 @@ Then tell me what you think. After your go-ahead, Phase 2 begins: the voice.
 | `fatal:` right after you have pasted the line of step 6 | GitHub could not be reached. Wait a minute and paste the line again |
 | "Stopped: ..." | Send it to me. Nothing was changed |
 | "It is not finished yet" | Send me what stands below "4. WORKING", but never a line with `AGE-SECRET-KEY` |
-| Web address: "does not exist yet" or "leads somewhere else" | Correct step 1, wait a quarter of an hour, and do step 6 again |
-| Web address: "leads to this machine", but it does not answer | Step 1 is right, and only the certificate is missing. It mostly comes by itself within half an hour. Then do step 6 again. If it still says the same, send me RESULT |
+| Web address: "does not exist yet" | Do step 1, wait half an hour, and do step 6 again |
+| Web address: "leads straight to this machine" | The cloud in step 1 has to be orange. Then do step 6 again |
+| Web address: "does not work yet", for another reason | Send me RESULT. The line "Details" tells me where it is stuck |
+| The app says that the server doesn't answer | Open `https://beckon-staging.jainavinfotech.in/health` in your browser. If you see `"status":"ok"`, try again in the app. Otherwise do step 6 again and send me RESULT |
 | Emails: "does not work: ... not verified" | In Resend, the domain has to say "Verified" (step 2). Then do step 6 again |
 | Emails: "API key is invalid", or Google: "does not know this client ID" | The key is wrong. Do step 6 again with ` --ask-again` at the end of the line |
 | Emails or Google: "does not work", for another reason | Do step 6 again in a while. If it still says the same, send me RESULT |

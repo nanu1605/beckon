@@ -13,7 +13,7 @@ The specification leaves these open, or asks to check them first. Numbers in bra
 | The nightly copies go to **Backblaze B2** in Amsterdam | Free up to 10 GB. The server's key can only add files, and for 14 days nobody can delete one. B2 has no place in India, but the copies are locked with the owner's key before they leave the server |
 | **UptimeRobot** looks at the server from outside, and **Healthchecks.io** notices a missing copy | Both are free, and a company may use them. One of them alone cannot do both |
 
-None of the four was tried with a real account yet. Each can be replaced in one place.
+On 26 December, the set-up on the owner's server checked the key of Resend and put the first copy into the storage. Each of the four can be replaced in one place.
 
 ## The test server (12.12)
 
@@ -21,7 +21,7 @@ None of the four was tried with a real account yet. Each can be replaced in one 
 |---|---|
 | The server fetches the newest tested version by itself, every three minutes. GitHub does not log in to it | The server can only be reached through the owner's own tunnel, and this way no key for it lies at GitHub. If a new version does not start, the one before comes back by itself. The settings, the limits and the scripts change only when the owner runs the set-up |
 | A database change only ever adds what the version before can do without | Otherwise the way back would not work |
-| The web server that is already there gets one more address, after the owner's yes. Beckon meets it in a network of its own | Beckon shares no network with the other projects and does not find their programs by name. It can still reach what the machine itself has open, such as a port that another project has opened for everybody. If that web server uses other settings than its file says, the script stops before it changes anything |
+| The web server that is already there gets one more address, after the owner's yes. Beckon meets it in a network of its own | Beckon shares no network with the other projects and does not find their programs by name. It can still reach what the machine itself has open, such as a port that another project has opened for everybody. If that web server uses other settings than its file says, the script stops before it changes anything. How the address leads there is in [decision 0008](0008-through-cloudflare.md) |
 | 14 daily and 4 weekly copies, not 8 | Deleted data has to be gone after 30 days (12.10). Already named in the [spec review](../spec-review.md) |
 
 ## The server

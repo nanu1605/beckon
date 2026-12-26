@@ -173,6 +173,7 @@ These have an obvious safe answer, so I would use it and mention it at the gate.
 | 5 | The main window does not fit a full-HD laptop screen at 150% scaling (13.1) | Open it to fit, with a compact layout |
 | 5 | Activity can be cleared only by deleting the account or waiting 30 days (17.7) | Add a "Clear activity" button |
 | 6 | Staging and the live system share one server and one allowance (12.12) | Keep staging small, and ask you for one more web address |
+| 6 | The live address `api.beckon.jainavinfotech.in` has two levels below the domain, and your server lets in only what comes through Cloudflare, whose free certificate covers one level (3.1, 12.12) | Measure in Phase 2 how much time the way through Cloudflare costs. If it is little, call it `beckon-api.jainavinfotech.in`. If it is much, let everybody in on port 443, or give Beckon a server of its own |
 | 6 | Deleting the account from the phone needs no fingerprint | Ask for a fingerprint or a fresh sign-in |
 | 7 | The wake word test needs 10 different people (18.8) | Please line them up early. They can also be beta testers |
 | 8 | A hacked server could slip into phone pairing or change an approval question (12.3, 12.8) | Put a secret in the QR code that the server never sees, and use it to prove each question is genuine |

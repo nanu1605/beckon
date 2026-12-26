@@ -7,7 +7,7 @@
 
 **The app and its server are built, and they work together.** At every change, GitHub installs the app on a Windows machine, as a user without administrator rights. It signs in with a code from an email and with Google's button, presses the shortcut with real keys, drags the orb, changes the shortcut and uninstalls the app again. All of it works.
 
-**Two things are still missing before you can try it:** the server needs its place on your machine in Mumbai, and a few accounts need you. [Your guide](../guide-phase-1.md) has every step. Four of its eight steps are enough for the first try.
+**Your first try stopped at the web address.** The server runs on your machine in Mumbai, and Google, Resend and the storage accept your keys. But the machine does not answer strangers, and my guide had led the address past Cloudflare. That was my mistake. Now the address goes through Cloudflare, and nothing has to be opened on your server ([decision 0008](../decisions/0008-through-cloudflare.md)). [Your guide](../guide-phase-1.md) has the corrected steps.
 
 The app cannot talk or answer yet. Whoever types something gets a fixed sentence back from the server. The assistant itself comes in Phase 2.
 
@@ -45,19 +45,19 @@ The use of the graphics card could not be measured there.
 
 | What | How |
 |---|---|
-| The app on Windows | 35 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
+| The app on Windows | 36 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
 | The pages of the app | 21 tests in a browser, also with the keyboard only, high contrast, still pictures and small windows |
 | The app with the server | Signing in, moving to another PC, a broken connection, and messages that were missed meanwhile |
-| The server | 78 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |
-| The test server | The whole set-up beside another project: new versions, the way back, a copy that is locked, lost, fetched and restored |
+| The server | 77 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |
+| The test server | The whole set-up beside another project and behind a stand-in for Cloudflare: new versions, the way back, a copy that is locked, lost, fetched and restored |
 | Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong: 55 points were real, 15 of them important. Two fresh ones then read everything that had changed since, and found 18 more. All are repaired, except the ones named below. No person from outside has looked at the code |
 
 The most important faults that were found: the way back to an older version would have failed after the first change to the database. A stranger could have used up all emails of a day. The main window grew a little with every opening. And the set-up could have disturbed your other projects: now it stops if anything looks different from what it expects.
 
 ## What is not finished, or different from the specification
 
-1. **Your server, the web address and the accounts.** That is your guide. After the four steps for the first try, nothing is copied at night yet, and nobody looks at the server from outside. The specification wants both from the first day, so please add steps 4, 5 and 7 within a week.
-2. **Nothing was tried with the real Google, Resend, Backblaze, UptimeRobot and Healthchecks.io, or over the internet.** Stand-ins play them in the tests. The first connection from a PC through your web server happens at your gate.
+1. **No PC has reached your server yet.** The first connection happens at your next try. The way through Cloudflare was tried with a stand-in only.
+2. **With your real accounts, only this was tried so far:** Google and Resend know your keys, and the first copy of the database is in the storage. Not yet: signing in, an email that arrives, a copy that comes back from there, and the two alarms.
 3. **Never run on Windows 11 or Windows 10.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: the windows of the installer, the frosted glass of the main window, a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
 4. **The app does not start together with Windows yet** (Phase 5). After a restart of your PC, start it yourself.
 5. **The quick bar has no microphone button yet.** It comes with the voice in Phase 2.
@@ -72,20 +72,16 @@ The most important faults that were found: the way back to an older version woul
 
 Phase 1 has cost nothing: no AI service is used in it, and all accounts in your guide have a free plan that is large enough for now.
 
-## What you decided on 26 December
+## What you decided on 26 December, and what follows from it
 
 1. **The shortcuts.** You left the default to me, and everybody can change it. Talk is **Alt + Shift + Space**, because the Claude app already uses the one of the specification ([decision 0007](../decisions/0007-shortcuts-and-small-windows.md)).
 2. **The small windows** stay nearly solid instead of frosted glass.
+3. **The limits on your server** are 3 processor cores and 5 GB of memory. For a few seconds each night, the copy may use 1 core and 1 GB more. You said yes to this in the set-up. At rest, Beckon needs about 0.2 GB.
 
 ## What I need from you
 
-1. Follow [your guide](../guide-phase-1.md), and send me what the set-up of the server prints after the word RESULT.
+1. Correct the web address (step 1 of [your guide](../guide-phase-1.md)), do step 6 once more, and send me what it prints after the word RESULT.
 2. Try the app, and tell me what you think.
-3. Two answers that the specification wants at this gate:
-
-   | Question | My suggestion |
-   |---|---|
-   | Shall the app also run on Windows 10? | Yes, on its last version, 22H2. All tools still support it, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028 |
-   | May Beckon use up to 3 processor cores and 5 GB of memory on your server? | Yes. These are limits: at rest it needs about 0.2 GB. The nightly copy adds up to 1 core and 1 GB for a few seconds |
+3. One answer that the specification wants at this gate: shall the app also run on Windows 10? I suggest yes, on its last version, 22H2. All tools still support it, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.
 
 After your go-ahead, Phase 2 begins: the voice. It also needs HeyGen's answer to your letter.
