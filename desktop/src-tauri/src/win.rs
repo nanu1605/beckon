@@ -1,33 +1,33 @@
 //! What the app asks of Windows directly. No other program is ever started for it (spec 10.1).
 
-use std::{ffi::c_void, mem::size_of};
+use std::{ffi::c_void, mem::size_of, sync::LazyLock};
 
 use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT, TRUE, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
+        Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1},
         Graphics::Gdi::{
             CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
             HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
         },
         System::{
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+            Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW},
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::{
-                GetAsyncKeyState, INPUT, INPUT_MOUSE, ReleaseCapture, SendInput, VK_LBUTTON, VK_RBUTTON,
-            },
+            Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
-                GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-                HTCAPTION, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, PostMessageW, SM_REMOTESESSION, SM_SWAPBUTTON,
-                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOSIZE,
-                SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, SystemParametersInfoW, WM_NCLBUTTONDOWN, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+                GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+                GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON,
+                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+                WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
             },
         },
     },
@@ -113,15 +113,20 @@ pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
     }
 }
 
-/// Keeps a new small window out of the taskbar and of the list that Alt + Tab shows, and out of sight until it is put in
-/// its place. While a window is being made, Windows does not accept a place that is on no screen.
+/// Makes a new window one of the small ones: without a title bar, which Windows would otherwise draw behind it now and then,
+/// and neither in the taskbar nor in the list that Alt + Tab shows. It stays out of sight until it is put in its place. While
+/// a window is being made, Windows does not accept a place that is on no screen.
 pub fn prepare_small(window: HWND) {
-    // SAFETY: the handle belongs to a window of this app, and only two bits of its style and its place change.
+    let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    // SAFETY: the handle belongs to a window of this app, and only its style and its place change.
     unsafe {
+        let style = GetWindowLongPtrW(window, GWL_STYLE);
+        SetWindowLongPtrW(window, GWL_STYLE, (style & !(frame.0 as isize)) | WS_POPUP.0 as isize);
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
         let style = (style & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
         SetWindowLongPtrW(window, GWL_EXSTYLE, style);
-        let _ = SetWindowPos(window, None, -32_000, -32_000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(window, None, -32_000, -32_000, 0, 0, how);
     }
 }
 
@@ -161,22 +166,6 @@ pub fn follow_the_pointer(window: HWND, grip: (i32, i32)) {
     // SAFETY: the handle belongs to a window of this app, and only its place changes.
     let _ =
         unsafe { SetWindowPos(window, None, x - grip.0, y - grip.1, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
-}
-
-/// Lets Windows move the window as if the user had taken it by an ordinary title bar. Not after the button is up again:
-/// the window would then hang on the pointer until the next click.
-pub fn drag_by_title_bar(window: HWND) {
-    if !main_button_is_down() {
-        return;
-    }
-    let (x, y) = pointer();
-    #[expect(clippy::cast_possible_truncation, reason = "Windows wants the lower 16 bits of both numbers")]
-    let at = LPARAM(isize::from(x as i16) & 0xffff | (isize::from(y as i16) & 0xffff) << 16);
-    // SAFETY: the handle belongs to a window of this app, and the message is the one that Windows sends for a title bar.
-    unsafe {
-        let _ = ReleaseCapture();
-        let _ = PostMessageW(Some(window), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), at);
-    }
 }
 
 /// Asks Windows to let the next window of this app come to the front. A click on the orb goes to the browser part, which is
@@ -242,6 +231,32 @@ pub fn computer_name() -> String {
     if name.is_empty() { "Windows PC".to_owned() } else { name }
 }
 
+/// The build of Windows, such as 26100. 0 if Windows does not say.
+fn build() -> u32 {
+    let mut text = [0_u16; 16];
+    let mut size = u32::try_from(size_of_val(&text)).unwrap_or_default();
+    // SAFETY: Windows writes at most `size` bytes into `text`, and ends the text with a zero.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&raw mut size),
+        )
+    };
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    if result.is_ok() { String::from_utf16_lossy(&text[..end]).parse().unwrap_or(0) } else { 0 }
+}
+
+/// Whether a see-through window can do without a picture of its own in Windows. From Windows 11 22H2 on it can, and then no
+/// old pixels shine through when it grows. Before, the browser part may still need it to draw at all.
+pub fn needs_no_picture_of_its_own() -> bool {
+    build() >= 22_621
+}
+
 fn personal_setting(name: windows::core::PCWSTR) -> Option<u32> {
     let (mut value, mut size) = (0_u32, u32::try_from(size_of::<u32>()).ok()?);
     // SAFETY: Windows writes at most `size` bytes into `value`, and only if the setting is a number.
@@ -264,6 +279,16 @@ pub fn taskbar_is_light() -> bool {
     personal_setting(w!("SystemUsesLightTheme")) == Some(1)
 }
 
+/// Whether Windows draws without a graphics card. It shows white then, where there should be glass.
+static DRAWN_BY_THE_PROCESSOR: LazyLock<bool> = LazyLock::new(|| {
+    // SAFETY: the calls make objects of Windows that free themselves, and return a description by value.
+    let card = unsafe {
+        CreateDXGIFactory1::<IDXGIFactory1>().and_then(|all| all.EnumAdapters1(0)).and_then(|card| card.GetDesc1())
+    };
+    // 0x1414 is Microsoft itself, which makes no graphics cards.
+    card.map_or(true, |card| card.VendorId == 0x1414)
+});
+
 /// Whether the main window has to be solid, because Windows shows no glass at the moment (13.3).
 pub fn no_glass() -> bool {
     let mut contrast =
@@ -283,7 +308,7 @@ pub fn no_glass() -> bool {
             GetSystemMetrics(SM_REMOTESESSION) != 0,
         )
     };
-    high_contrast || saver || remote || personal_setting(w!("EnableTransparency")) == Some(0)
+    high_contrast || saver || remote || *DRAWN_BY_THE_PROCESSOR || personal_setting(w!("EnableTransparency")) == Some(0)
 }
 
 /// What changes in Windows while the app runs.

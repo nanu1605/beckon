@@ -28,6 +28,8 @@ const FloatingOrb = () => {
         pressed.current = { x: event.screenX, y: event.screenY };
       }}
       onPointerMove={(event) => {
+        // Windows may keep a release to itself that happens outside of the orb.
+        if (!(event.buttons & 1)) pressed.current = undefined;
         const start = pressed.current;
         if (!start || Math.hypot(event.screenX - start.x, event.screenY - start.y) < DRAG_PX) return;
         pressed.current = undefined;

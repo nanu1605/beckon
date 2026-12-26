@@ -43,22 +43,29 @@ The full layout is in section 5.2. What exists so far:
 
 | Folder | Contents |
 |---|---|
-| `docs/` | The spec, the design references, the spec review, decisions and gate reports |
+| `docs/` | The spec, the design references, the spec review, decisions and gate reports. `guide-phase-1.md` is the owner's part of this phase |
 | `brand/` | The logo pack, unchanged |
-| `shared/actions/` | The action catalogue as data (section 10) |
+| `shared/` | What the server and the apps have in common: the names of the product, the messages (`protocol/`) and the action list (`actions/`). The types in `generated/` are written by `npm run generate` |
+| `server/` | Accounts, devices and the connection to the apps |
+| `desktop/` | The Windows app. `core/` needs no Windows, `src-tauri/` touches Windows, `src/` holds the pages |
+| `infra/` | `look-and-report.sh` looks at the owner's server and changes nothing (12.12). `staging/` sets up the test server, updates it and makes the nightly copies |
 | `voice-lab/` | The Phase 0 test tool and the command test set. Its `README.md` is the owner's guide |
-| `infra/` | A script that looks at the server and changes nothing (12.12) |
 
 ## Tests
 
-Everything to test is in `voice-lab/`. It needs Node 22.19 or later, and `npm ci` once.
+No test needs a key or the internet. Outside services are played by stand-ins that turn down what the real ones do not allow. GitHub runs all of this on every push.
 
-| In `voice-lab/` | What it checks |
-|---|---|
-| `npm run typecheck` | The types, also those of the page |
-| `npm run check:content` | The commands, the prompts and the action list fit together and follow 6.4 |
-| `npm test` | Everything that needs no browser, in about 15 seconds |
-| `node --test test/page.e2e.ts` | The page in a real browser, in about a minute. Needs Playwright with Chromium |
-| `node scripts/build-web.ts` | The page and the stand-alone recorder can be built |
+| Where | Command | What it checks |
+|---|---|---|
+| `shared/` | `npm test`, `npm run check` | The messages and their samples, and whether the generated types are up to date. In `generated/rust` also `cargo test`, in `generated/dart` also `dart test` |
+| `server/` | `npm run typecheck`, `npm test` | Everything, with a real PostgreSQL that the tests start themselves. About 15 seconds |
+| `desktop/` | `npm run typecheck`, `npm test` | The orb against the design file, names and rights of the windows |
+| `desktop/` | `cargo test -p beckon-core` | Signing in, the connection, shortcuts and places, with the real server. Needs `npm ci` in `server/` |
+| `desktop/` | `npm run build`, then `node --test test/windows.e2e.ts` | The pages in a real browser. Needs Playwright with Chromium |
+| `desktop/` | `cargo clippy --target x86_64-pc-windows-msvc -p beckon` | The Windows part, also on Linux |
+| `desktop/test/on-windows/` | Only on GitHub | Installs the app on a real Windows as a normal user, uses it with real keys and takes pictures. They are kept with the run, under "pictures" |
+| `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects. Needs Docker and `age`, about a minute |
+| `voice-lab/` | `npm run typecheck`, `npm run check:content`, `npm test` | The test tool of Phase 0 |
+| `voice-lab/` | `node --test test/page.e2e.ts` | Its page in a real browser, in about a minute. GitHub does not run this one |
 
-No test needs a key or the internet. The voice services are played by the stand-ins in `test/standins/`, which turn down whatever the documentation of the real service does not allow. GitHub runs all of this on every push except the browser test, and builds and starts the Docker image.
+What is easy to break: on Windows, never call Tauri's `show()` or `hide()` for the small windows, because they would take the focus (`desktop/src-tauri/src/surfaces.rs`). A database change only adds what the version before can do without. No text spells out the product's name (`shared/app-identity.json`).

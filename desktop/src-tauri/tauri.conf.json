@@ -34,6 +34,7 @@
     "copyright": "© 2026 Jainav Infotech Private Limited",
     "shortDescription": "Beckon: Voice Assistant",
     "icon": ["icons/icon.ico"],
+    "resources": { "../dist-licences/licences.txt": "licences.txt" },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
       "allowDowngrades": false,

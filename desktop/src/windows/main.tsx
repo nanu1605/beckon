@@ -2,7 +2,7 @@ import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import {
-  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, dragMain, maximiseMain, messageOf, minimiseMain, moveHere, type Pressed, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
+  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, maximiseMain, messageOf, minimiseMain, moveHere, type Pressed, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
   type SignInStep, signInWithCode, signInWithGoogle, signOut,
 } from "../bridge.ts";
 import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
@@ -224,13 +224,7 @@ const MainWindow = () => {
   if (state && !state.account) signedOutBefore.current = true;
   return (
     <div class="window">
-      <header
-        class="titlebar"
-        onMouseDown={(event) => {
-          if (event.button !== 0 || (event.target as Element).closest("button")) return;
-          void (event.detail === 2 ? maximiseMain() : dragMain());
-        }}
-      >
+      <header class="titlebar">
         <img src="wordmark.svg" alt={SHORT_NAME} />
         <div>
           <button type="button" aria-label="Minimise" onClick={() => void minimiseMain()}><MinimiseIcon /></button>

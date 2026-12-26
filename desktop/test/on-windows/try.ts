@@ -76,6 +76,16 @@ const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) 
 const bar = (visible = true): Promise<Seen | undefined> => windowNamed("Beckon quick bar", visible);
 const middle = (window: Seen): { x: number; y: number } => ({ x: Math.round((window.left + window.right) / 2), y: Math.round((window.top + window.bottom) / 2) });
 
+/** Around the circle of the orb, one sees only the desktop: no frame and no title bar of its window. */
+const orbIsClean = async (): Promise<void> => {
+  const window = (await orb())!;
+  const { x, y } = middle(window);
+  for (const [name, inside, beside] of [["above", [x, window.top + 2], [x, window.top - 3]], ["on the left", [window.left + 2, y], [window.left - 3, y]]] as const) {
+    const [one, other] = [await hands<number[]>("pixel", { x: inside[0], y: inside[1] }), await hands<number[]>("pixel", { x: beside[0], y: beside[1] })];
+    assert.ok(one.every((value, i) => Math.abs(value - other[i]!) < 40), `${name} of the orb: ${one} and beside it ${other}`);
+  }
+};
+
 let number = 0;
 const picture = async (name: string): Promise<void> => {
   await sleep(350);
@@ -200,9 +210,7 @@ await step("the orb stands where the design has it, and never in the list of Alt
   assert.deepEqual([left + 8, top + 8, right - 8, bottom - 8], [1920 - 28 - 76, 1080 - 72 - 76, 1920 - 28, 1080 - 72]);
   assert.ok(style & 0x08000000, "it never takes the focus");
   assert.ok(style & 0x80 && !(style & 0x40000), "a tool window");
-  // Its corners belong to the window below.
-  const [inside, beside] = [await hands<number[]>("pixel", { x: left + 3, y: top + 3 }), await hands<number[]>("pixel", { x: left - 3, y: top - 3 })];
-  assert.ok(inside.every((value, i) => Math.abs(value - beside[i]!) < 30), `${inside} and ${beside}`);
+  await orbIsClean();
 });
 
 let notepad: Seen;
@@ -301,6 +309,9 @@ await step("a double click on the orb opens the main window", async () => {
   await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
   await until("the bar to go", async () => !(await bar()));
   await picture("main-window");
+  await orbIsClean();
+  const { left, top } = (await mainWindow())!;
+  assert.deepEqual(await hands<number[]>("pixel", { x: left + 40, y: top + 600 }), [12, 31, 26], "solid, because this PC has no graphics card and shows no glass");
 });
 
 const closeMain = async (): Promise<void> => {
@@ -388,6 +399,7 @@ await step("the orb can be dragged", async () => {
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
   assert.equal(await bar(), undefined, "dragging is no click");
   await picture("orb-moved");
+  await orbIsClean();
 });
 
 await step("what the app needs while it does nothing", async () => {

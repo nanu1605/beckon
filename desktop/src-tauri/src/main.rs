@@ -35,7 +35,6 @@ fn main() {
             commands::close_main,
             commands::minimise_main,
             commands::maximise_main,
-            commands::drag_main,
             commands::drag_orb,
             commands::sign_in_ways,
             commands::sign_in_with_google,

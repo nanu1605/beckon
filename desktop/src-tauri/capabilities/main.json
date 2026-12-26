@@ -20,7 +20,6 @@
     "allow-save-talk-shortcut",
     "allow-minimise-main",
     "allow-maximise-main",
-    "allow-close-main",
-    "allow-drag-main"
+    "allow-close-main"
   ]
 }

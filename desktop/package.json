@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.19" },
   "scripts": {
-    "build": "node scripts/build.ts",
+    "build": "node scripts/build.ts && node scripts/licences.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test 'test/*.test.ts'",
     "tauri": "tauri"

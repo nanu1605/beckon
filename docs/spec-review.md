@@ -137,7 +137,7 @@ These have an obvious safe answer, so I would use it and mention it at the gate.
 | 1 | Backups are kept 8 weeks, but deletion is promised within 30 days (12.10, 12.12) | Keep 14 daily and 4 weekly copies |
 | 1 | The quick bar must not take focus, yet you should be able to just type in it (7.9, 13.1) | Tapping the shortcut gives it focus, and closing it hands focus back. The wake word never takes focus |
 | 1 | "Only ports 80, 443 and SSH open" could cut off your other services (12.12) | Beckon opens only 80 and 443. Ports already in use stay as they are |
-| 1 | Some messages between phone and PC are missing (Appendix C) | Add undo, open report, quick-control result and a "PC is locked" state |
+| 1 | Some messages between phone and PC are missing (Appendix C) | Add a "PC is locked" state now. Undo, open report and the result of a quick control come with the phone in Phase 8, when it is clear what they have to carry |
 | 2 | A typed message is sent to two different models in two places (8.4, 8.9) | Send it to the low-cost model and answer on screen |
 | 2 | Conversation summaries and task plans have no deletion date (12.10) | Delete them after 30 days, like the text |
 | 2 | The server's daily spending cap stops only voice (12.12) | Make it cover all AI spending |

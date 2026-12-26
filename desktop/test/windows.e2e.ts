@@ -431,17 +431,16 @@ test("the floating orb: click, double click and dragging", async () => {
   assert.deepEqual(fake.complaints, []);
 });
 
-test("the title bar moves the window, and a double click makes it large", async () => {
+test("the title bar is one that Windows knows, except for its buttons", async () => {
   const fake = await open("main", signedIn, MAIN);
   const { page } = fake;
   await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
-  await page.mouse.click(400, 24);
-  assert.deepEqual(commands(fake), ["drag_main"]);
-  await page.mouse.dblclick(400, 24);
-  assert.equal(commands(fake).at(-1), "maximise_main");
-  fake.calls.length = 0;
-  await page.getByRole("button", { name: "Minimise" }).click();
-  assert.deepEqual(commands(fake), ["minimise_main"], "the buttons are no place to take the window by");
+  const region = (selector: string) => page.locator(selector).evaluate((element: Element) => getComputedStyle(element).getPropertyValue("app-region") || getComputedStyle(element).getPropertyValue("-webkit-app-region"));
+  assert.deepEqual([await region(".titlebar"), await region(".titlebar div")], ["drag", "no-drag"]);
+  for (const [name, command] of [["Minimise", "minimise_main"], ["Maximise", "maximise_main"], ["Close to tray", "close_main"]]) {
+    await page.getByRole("button", { name }).click();
+    assert.equal(commands(fake).at(-1), command);
+  }
 });
 
 test("with high contrast, the logo and the lines can be seen", async () => {

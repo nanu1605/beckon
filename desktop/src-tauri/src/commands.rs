@@ -61,11 +61,6 @@ pub fn maximise_main(app: State<'_, App>) {
 }
 
 #[tauri::command]
-pub fn drag_main(app: State<'_, App>) {
-    app.surfaces.drag_main();
-}
-
-#[tauri::command]
 pub fn drag_orb(app: State<'_, App>) {
     app.surfaces.drag_orb();
 }

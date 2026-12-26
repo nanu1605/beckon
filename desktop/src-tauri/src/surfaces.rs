@@ -88,6 +88,7 @@ impl Surfaces {
             .inner_size(92.0, 92.0)
             .decorations(false)
             .transparent(true)
+            .no_redirection_bitmap(win::needs_no_picture_of_its_own())
             .shadow(false)
             .resizable(false)
             .maximizable(false)
@@ -361,13 +362,6 @@ impl Surfaces {
     pub fn maximise_main(&self) {
         if let Some((window, _)) = self.window(MAIN) {
             let _ = if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() };
-        }
-    }
-
-    /// Lets the main window follow the mouse, after the user has taken it by its title bar.
-    pub fn drag_main(&self) {
-        if let Some((_, handle)) = self.window(MAIN) {
-            win::drag_by_title_bar(handle);
         }
     }
 }

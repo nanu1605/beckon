@@ -21,6 +21,7 @@ build/
 coverage/
 *.tsbuildinfo
 /desktop/pictures/
+/desktop/dist-licences/
 /desktop/src-tauri/gen/
 /desktop/src-tauri/permissions/
 .dart_tool/
