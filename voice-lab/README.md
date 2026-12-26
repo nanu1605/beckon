@@ -4,15 +4,13 @@ This is the test that chooses Beckon's voice (Phase 0). It compares three voice 
 
 Nothing really happens on your PC. When a voice says "Chrome is open", the lab has only pretended.
 
-**Nearly all of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out, and what you decide, is in the [report for Gate 0](../docs/phase-reports/phase-0.md).
-
-**One thing is left: listen to a small page** on your phone, for about five minutes. It shows C with new voices and a quicker start. I send you its address in the chat.
+**All of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out, and what you decide, is in the [report for Gate 0](../docs/phase-reports/phase-0.md).
 
 On your server nothing is left to do until the voice is chosen. Then [step 9](#9-remove-everything) removes the lab. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more.
 
 Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Your server still has the first C, so give it the newest version first, with `git pull` and the last command of [step 4](#4-start-the-lab). Nobody gets into the lab without your password.
 
-**It costs** nothing more to listen, less than ₹10 to paste the line, and less than ₹100 to do the long test. Everything comes out of the money that you have already paid in. The server costs nothing extra.
+**It costs** less than ₹10 to paste the line, and less than ₹100 to do the long test. Everything comes out of the money that you have already paid in. The server costs nothing extra.
 
 **You need** the login of your server. For the long test you also need a Windows PC with a microphone, and Chrome or Edge.
 

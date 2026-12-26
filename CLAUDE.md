@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Current phase | **Phase 0: the voice test** (spec section 6) |
-| Gate | **Gate 0.** The owner chooses the voice model, the two voices, the plan limits and the top-up size. The report is written (`docs/phase-reports/phase-0.md`), and the answer is still to come |
+| Gate | **Gate 0.** The owner chooses the voice model, the two voices, the plan limits and the top-up size. The report is written (`docs/phase-reports/phase-0.md`). The owner has rated the voices, and the decision is still to come |
 | Not allowed yet | Any product code. Nothing else is built until Gate 0 is decided |
 
 Update this table when a gate is passed. Decisions go in `docs/decisions/`, one short file each. Gate reports go in `docs/phase-reports/`.

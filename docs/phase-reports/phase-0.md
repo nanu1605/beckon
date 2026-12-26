@@ -1,11 +1,11 @@
 # Phase 0, the voice test: report for Gate 0
 
-**Date:** 25 December 2026
+**Date:** 25 December 2026. Your points for the new voices were added on 26 December.
 **Who decides:** the owner. Nothing else is built until then.
 
 ## The result in short
 
-**As they were tested, none of the three models passes.**
+**I suggest C, the backup chain, in its improved form.** As the three models were first tested, none of them passed:
 
 - **A (Qwen)** often says that it did something and did nothing. You gave its Hinglish 1 of 5 points.
 - **B (Gemini Live)** is quick and sounds best: 5 of 5. But ten minutes a day would cost more each month than Premium brings in.
@@ -13,11 +13,11 @@
 
 **So I improved C on its two weak points.** It has new voices. And after about 1 second it says a short word, such as "जी, sir", while it works out the rest. The answer itself still takes about 3 seconds from Mumbai, as before.
 
-**Two things are still missing, and only you can say them:** do the new voices sound natural, and does the short word make the wait good enough?
+**Then you listened to it.** Six of the seven new voices got 5 points from you, and one got 4. The pause is now quick enough for you. So the improved C is the only one that is good enough in your ears, in the test and in its costs.
 
-| | A: Qwen | B: Gemini Live | C as you heard it | C improved |
+| | A: Qwen | B: Gemini Live | C, first version | C, improved |
 |---|---|---|---|---|
-| Your points for its Hinglish | 1 | 5 | 2 and 2 | your turn |
+| Your points for its Hinglish | 1 | 5 | 2 and 2 | 5, one voice 4 |
 | First sound, from Mumbai | not measured | about 2 s, three answers | 3.0 s, on your server | 1.0 s, with a copied delay |
 | The answer itself, from Mumbai | not measured | the same | the same | about 3 s, with a copied delay |
 | Right action, single commands | 91% | 87% | 94% | 94% |
@@ -26,13 +26,12 @@
 
 ## What is left for you
 
-1. **Listen to a small page** on your phone, for about five minutes. I send its address in the chat. It plays the improved C with four voices for Sterling and three for Vesper.
-2. **Decide the seven points below.** If you agree with all of them, "I agree with your suggestions" is enough.
+**Decide the seven points below.** If you agree with all of them, "I agree with your suggestions" is enough.
 
 ## What you decide
 
-1. **The voice model.** Suggested: the improved C, if each character gets at least one voice with 4 points from you, and if the pause is short enough for you.
-2. **The two voices.** Suggested: the ones with the most points. All seven come from one company, HeyGen. I could not check yet whether its terms allow them in a paid product, so your choice is final only after that. HeyGen also keeps the text that it reads aloud. And its voices cost more than George and Isabella: with those, Standard could have 25 typed messages a day instead of 15.
+1. **The voice model.** Suggested: the improved C. Each character has voices with 5 points from you, and the pause is short enough for you.
+2. **The two voices.** Three men and three women have 5 points: Bram, Soren and Simon (Sterling 1, 2 and 3 on the page), and Tabitha, Felicity and Iona (Vesper 1, 2 and 3). Suggested: Bram and Tabitha, because everything was measured with these two. All of them come from one company, HeyGen. I could not check yet whether its terms allow them in a paid product, so your choice is final only after that. HeyGen also keeps the text that it reads aloud. And its voices cost more than George and Isabella: with those, Standard could have 25 typed messages a day instead of 15.
 3. **The plan limits.** Suggested, with the numbers of the spec in brackets:
 
    | | Voice minutes a day | Typed messages a day | Live answers a day | Complex tasks a day | Hard tasks a month |
@@ -48,10 +47,6 @@
 6. **The speed targets.** From Mumbai, C acts after 1.9 seconds. The spec wants 1.2, and the finished command after 1.5. So I suggest targets that C can reach, for half of the answers and counted from your last word: 1 second to the first sound, 2 seconds to the action, and 4 seconds to the answer itself.
 7. **What takes over when C fails.** C, typed chat and complex tasks all go through one company, OpenRouter. If it fails, everything stops. Suggested: the same three steps at a second company, and typed chat if that fails too ([decision 19](../spec-review.md)). Beckon would then speak with George or Isabella, because only HeyGen has the new voices.
 
-**If Sterling or Vesper gets no voice with 4 points,** choose nothing yet. Then I look for another voice.
-
-**If the pause is too long for you,** a small second server in the USA ([decision 20](../spec-review.md)) would make the answer about half a second quicker. It costs roughly ₹500 to ₹1,000 a month, and Standard would then have only 1 to 9 typed messages a day. B is no way out: Standard with ten minutes a day would have to cost ₹3,800 to ₹6,500 a month.
-
 **If you agree,** I write your decision down, and Phase 1 can begin.
 
 This is all you need for your answer. The rest is for looking things up.
@@ -60,7 +55,7 @@ This is all you need for your answer. The rest is for looking things up.
 
 **How to read it.** "1.0 / 1.8 s" means: half of the answers came within 1.0 seconds, and 95 of 100 within 1.8. The clock starts at your last word. So the 0.6 seconds are included in which the app waits to be sure that you have finished. **Bold** means: on target.
 
-| | Target | A: Qwen | B: Gemini Live | C as you heard it | C improved |
+| | Target | A: Qwen | B: Gemini Live | C, first version | C, improved |
 |---|---|---|---|---|---|
 | First sound, close to the AI services | 1.0 / 1.8 s | 2.9 / 4.9 s | **1.0 / 1.8 s** | 2.1 / 3.1 s | **0.8 / 1.4 s** |
 | First sound, from Mumbai | 1.0 / 1.8 s | not measured | 1.8 to 2.1 s, three answers | 3.0 / 4.4 s, your server | 1.0 / 1.8 s, copied delay |
@@ -74,14 +69,14 @@ This is all you need for your answer. The rest is for looking things up.
 | Ten commands in one conversation | 90% | 60% | **90%** | **94%** | **95%** |
 | Commands with music | none | 18 of 19 | 19 of 19 | 19 of 19 | 19 of 19 |
 | Small talk that started an action | at most 2% | **0 of 20** | 1 of 20 | **0 of 20** | **0 of 20** |
-| Hinglish, your points | 4 | 1 | **5** | 2 and 2 | your turn |
-| Voices, your points: Sterling, Vesper | 4 | not rated | **5, 5** | **4, 4** | your turn. As short samples, the three women had 5 |
+| Hinglish, your points | 4 | 1 | **5** | 2 and 2 | **5**, one voice **4** |
+| Voices, your points: Sterling, Vesper | 4 | not rated | **5, 5** | **4, 4** | **5, 5** |
 | A voice minute, ten commands | none | ₹2.80 | ₹9.25 | ₹0.40 | ₹0.42 |
 | A voice minute, 5-minute chat | none | ₹1.34 | ₹5.28 | ₹0.28 | ₹0.39 |
 | A voice minute, 20-minute talk | none | ₹2.94 | ₹8.36 | ₹0.32, on your server ₹0.26 | ₹0.42 |
 | 30 minutes without a break | none | 160 answers, broke off once | 161 answers, the last two broke off | 128 answers, none lost | not repeated. In 20 minutes, 82 answers and none lost |
 
-- **How it was measured.** Your own recordings were played to the real services: about 100 commands from a quiet room, most of them again in conversations of ten, and 19 with music. In the chat and in the 20-minute talk a computer voice asked, also on your server. You heard three clips of A, three of B and seven of C. After the last measurement I corrected a few rare cases in C, which do not touch these figures.
+- **How it was measured.** Your own recordings were played to the real services: about 100 commands from a quiet room, most of them again in conversations of ten, and 19 with music. In the chat and in the 20-minute talk a computer voice asked, also on your server. You heard three clips of A, three of B and seven of C. After that you heard seven of the improved C, one for each new voice, and gave each voice one number for how natural it sounds, above all in Hinglish. That number stands in both rows. After the last measurement I corrected a few rare cases in C, which do not touch these figures.
 - **The times are from a quiet room.** With music the improved C needs longer: 1.2 / 2.2 s to the first sound. And only for A my test computer in the USA was not close, because its service is in Singapore.
 - **"Copied delay"** means that every request had to wait here as long as the way from Mumbai to the USA and back takes. I checked this copy against your server with the same 20-minute talk of the first C. Its first word came after 2.7 seconds here and 3.0 there, and its first action after 2.0 here and 1.8 there. So the answer of the improved C may come about 0.3 seconds later than this table says.
 - **About 20 of 100 answers can only be judged by a person,** for each model. They count as right until then.
@@ -91,7 +86,7 @@ This is all you need for your answer. The rest is for looking things up.
 ## What I changed in C
 
 - **It says a short word first.** As soon as C knows your words, it plays a ready-made phrase that fits: "जी, sir" for a simple request, "One moment, sir" for a question. When it has to look something up, "I'm checking now" follows. Before something risky, or something that Beckon cannot do, it says "One moment, sir" and not yes. The phrases are spoken once and kept, so they cost nothing after that.
-- **It has new voices.** In your second round, four women from HeyGen got 5 points. The men are new.
+- **It has new voices.** They come from HeyGen. In your second round, four of its women got 5 points as short samples. In real answers, three of them got 5 again, and of the four men Bram, Soren and Simon got 5 and Gareth 4.
 - **It says "done" only together with the action,** and you hear it only if the action has worked.
 - **Its Hindi is better.** It nearly always answers Hindi in Hindi, also when it says no. Vesper speaks of herself as a woman and Sterling as a man. "Sir" comes once in an answer and not three times.
 
@@ -103,7 +98,7 @@ Each step of C is a request to the USA: write down your words, think, speak. The
 
 **A direct connection from the customer's PC would not help.** That PC is in India too, so the way to the USA is just as long. And the key for the AI services may never be inside the app.
 
-**A small second server in the USA** can be added later, without a change in the apps. I would do it only if you or the testers find C too slow.
+**A small second server in the USA** ([decision 20](../spec-review.md)) would make the answer about half a second quicker. It costs roughly ₹500 to ₹1,000 a month, and Standard would then have only 1 to 9 typed messages a day. It can be added later, without a change in the apps. The pause is quick enough for you as it is, so I would do it only if the testers find C too slow.
 
 ## What each model would mean for the plans
 

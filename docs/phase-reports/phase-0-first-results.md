@@ -72,7 +72,7 @@ The owner rated 30 voices in two rounds, without knowing which was which. Four p
 |---|---|---|---|
 | **C with Kokoro, one voice for both languages** | **George 4**, Daniel 3 | **Isabella 4**, Alice 1 | ₹0.08 in English, ₹0.28 in Hindi and Hinglish |
 | C with Kokoro, another person for Hindi | George 4 and 2, Daniel 4 and 1, Fable 2 | Alice 1, Isabella 1, Emma 1 | ₹0.07 |
-| C with HeyGen Voice Turbo | not tried | Tabitha, Felicity, Iona and Elowen **5**, Cecily **4**, Nadine 2 | ₹0.32 in English, ₹0.28 in Hindi and Hinglish |
+| C with HeyGen Voice Turbo | not tried then. On 26 December Bram, Soren and Simon got **5** and Gareth **4** ([gate report](phase-0.md)) | Tabitha, Felicity, Iona and Elowen **5**, Cecily **4**, Nadine 2 | ₹0.32 in English, ₹0.28 in Hindi and Hinglish |
 | C with Google's Gemini 3.8 Flash-Lite | Schedar **5**, Charon **5**, Iapetus 3 | Vindemiatrix **5** and 3, Sulafat **4** | ₹1.67 (from 1 January 2027) |
 | B, Gemini Live 1 | tutor-8 **5**, training-1 **4**, tutor-9 3 | csagent-4 **5**, advisor-4 **4**, tutor-12 3 | part of B |
 
