@@ -13,6 +13,9 @@ use crate::app::App;
 const TALK: &str = "alt+shift+Space";
 /// Windows takes the right Alt key of many keyboards for Ctrl and Alt together. With this one, it opens the bar too.
 const TALK_WITH_THE_RIGHT_ALT: &str = "ctrl+alt+shift+Space";
+/// With these, Windows opens the menu of the window in front, and its page never hears of them. So the recorder holds them
+/// itself: then no menu opens, and the page hears at least that the last key is let go.
+const OPEN_THE_WINDOW_MENU: [&str; 2] = ["alt+Space", "alt+shift+Space"];
 
 struct Hotkeys {
     manager: GlobalHotKeyManager,
@@ -22,6 +25,8 @@ struct Hotkeys {
     wanted: bool,
     /// While the user records a new shortcut, the present one must not open the bar.
     recording: bool,
+    /// What the recorder holds.
+    held: Vec<(Shortcut, HotKey)>,
 }
 
 thread_local! {
@@ -57,6 +62,20 @@ impl Hotkeys {
         let _ = self.manager.unregister_all(&std::mem::take(&mut self.registered));
     }
 
+    fn hold_what_opens_menus(&mut self) {
+        for shortcut in OPEN_THE_WINDOW_MENU.iter().filter_map(|text| Shortcut::parse(text)) {
+            if let Ok(hotkey) = self.take(&shortcut) {
+                self.held.push((shortcut, hotkey));
+            }
+        }
+    }
+
+    fn let_go(&mut self) {
+        for (_, hotkey) in std::mem::take(&mut self.held) {
+            let _ = self.manager.unregister(hotkey);
+        }
+    }
+
     fn listen(&mut self) -> Result<(), String> {
         if !self.wanted || !self.registered.is_empty() {
             return Ok(());
@@ -77,11 +96,19 @@ impl Hotkeys {
 /// somebody is signed in.
 pub fn prepare(app: &AppHandle, talk: Shortcut) {
     let Ok(manager) = GlobalHotKeyManager::new() else { return };
-    HOTKEYS.set(Some(Hotkeys { manager, talk, registered: Vec::new(), wanted: false, recording: false }));
+    HOTKEYS.set(Some(Hotkeys {
+        manager,
+        talk,
+        registered: Vec::new(),
+        wanted: false,
+        recording: false,
+        held: Vec::new(),
+    }));
     let app = app.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         // The bar comes at once, whether this becomes a tap or a hold. Push-to-talk follows in Phase 2.
-        if event.state == HotKeyState::Pressed {
+        let recording = with(|hotkeys| Ok(hotkeys.recording)).unwrap_or(false);
+        if event.state == HotKeyState::Pressed && !recording {
             app.state::<App>().surfaces.open_quick_bar();
         }
     }));
@@ -108,8 +135,10 @@ pub fn rest() {
 pub fn record(on: bool) -> Result<(), String> {
     with(|hotkeys| {
         hotkeys.recording = on;
+        hotkeys.let_go();
         if on {
             hotkeys.release();
+            hotkeys.hold_what_opens_menus();
             return Ok(());
         }
         hotkeys.listen()
@@ -119,7 +148,8 @@ pub fn record(on: bool) -> Result<(), String> {
 /// Finds out whether a shortcut could be used, by taking it for a moment.
 pub fn try_out(shortcut: &Shortcut) -> Result<(), String> {
     with(|hotkeys| {
-        if !hotkeys.registered.is_empty() && hotkeys.talk == *shortcut {
+        let ours = !hotkeys.registered.is_empty() && hotkeys.talk == *shortcut;
+        if ours || hotkeys.held.iter().any(|(held, _)| held == shortcut) {
             return Ok(());
         }
         let hotkey = hotkeys.take(shortcut)?;
@@ -132,10 +162,14 @@ pub fn try_out(shortcut: &Shortcut) -> Result<(), String> {
 pub fn change(talk: Shortcut) -> Result<(), String> {
     with(|hotkeys| {
         hotkeys.release();
+        hotkeys.let_go();
         let old = std::mem::replace(&mut hotkeys.talk, talk);
         hotkeys.listen().inspect_err(|_| {
             hotkeys.talk = old;
-            if !hotkeys.recording {
+            if hotkeys.recording {
+                hotkeys.release();
+                hotkeys.hold_what_opens_menus();
+            } else {
                 let _ = hotkeys.listen();
             }
         })

@@ -133,6 +133,7 @@ const step = async (name: string, work: () => Promise<void>): Promise<void> => {
     say(`ok      ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)`);
   } catch (error) {
     failed += 1;
+    await hands("press", { keys: [ESCAPE], hold: 30 }).catch(() => undefined); // so that an open menu does not spoil the next step
     say(`FAILED  ${name}: ${(error as Error).stack}`);
     await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch((e: unknown) => say(`        no picture: ${String(e)}`));
     // Without the app there is nothing to try.
@@ -424,6 +425,31 @@ await step("the recorder takes a new shortcut", async () => {
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
   await until("the bar", bar);
   await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+
+  // And back to the one that Beckon comes with, which Windows would like to keep for the menu of the window.
+  const again = await openMain();
+  await again.getByRole("button", { name: "Change" }).click();
+  await again.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
+  await hands("press", { keys: TALK, hold: 60 });
+  await again.locator(".recorder kbd", { hasText: "Space" }).waitFor({ timeout: 5_000 });
+  await again.getByRole("button", { name: "Use this shortcut" }).click();
+  await again.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await closeMain();
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar", bar);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+
+  // The other one once more, for the steps that follow.
+  const last = await openMain();
+  await last.getByRole("button", { name: "Change" }).click();
+  await last.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
+  await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+  await last.locator(".recorder kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });
+  await last.getByRole("button", { name: "Use this shortcut" }).click();
+  await last.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await closeMain();
 });
 
 await step("the icon beside the clock opens the main window", async () => {

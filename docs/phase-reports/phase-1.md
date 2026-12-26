@@ -21,12 +21,12 @@ The app cannot talk or answer yet. Whoever types something gets a fixed sentence
 | The shortcut recorder | Warns if another app or Windows has the shortcut, and names the programs that are known to use it |
 | The bubble beside the orb | So far only says that another app has the shortcut |
 | The installer | 4 MB, for one user, without an administrator |
-| The server | Accounts, a 7-day trial, one PC and one phone for each account, three moves in 30 days, and the connection to the apps. It confirms that a customer is 18 or older |
+| The server | Accounts, a 7-day trial, one PC and one phone for each account, three moves in 30 days, and the connection to the apps. It creates an account only for somebody who has confirmed to be 18 or older |
 | The test server | One script sets it up beside your other projects. It fetches new versions by itself and goes back by itself if one does not work. Every night a locked copy of the database goes to a storage elsewhere |
 
 ## Measured
 
-On a Windows machine at GitHub, which has no graphics card and is slower than most PCs. Your own PC still has to confirm it.
+On a Windows machine at GitHub without a graphics card. Your own PC still has to confirm it.
 
 | What | Limit | Result |
 |---|---|---|
