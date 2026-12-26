@@ -42,7 +42,13 @@ CLOUDFLARE=127.0.0.2
 set_up() { NO_PROXY=$HOST no_proxy=$HOST CURL_CA_BUNDLE=$WORK/caddy/authority.pem PATIENCE=${PATIENCE:-10} bash "$STAGING/set-up.sh" 2>&1; }
 
 ok() { printf 'ok      %s\n' "$1"; }
-bad() { printf 'FAILED  %s\n' "$1"; exit 1; }
+bad() {
+  printf 'FAILED  %s\n' "$1"
+  docker ps --all --filter name=try- --format '        {{.Names}}: {{.Status}}'
+  docker logs --tail 5 try-cloudflare 2>&1 | cut -c 1-400 || true
+  echo "        $HOST leads to: $(getent ahosts "$HOST" | awk '{ print $1 }' | sort -u | tr '\n' ' ')"
+  exit 1
+}
 has() { grep -F -- "$2" <<< "$1" > /dev/null || { printf '%s\n' "$1" | tail -n 40; bad "$3"; }; }
 web() { curl --noproxy '*' --silent --insecure --max-time 5 --resolve "$1:443:127.0.0.1" "https://$1$2"; }
 version() { web "$HOST" /health | sed -nE 's/.*"build":"([^"]+)".*/\1/p'; }
@@ -107,6 +113,9 @@ https://$HOST {
 }
 END
 docker run --detach --name try-cloudflare --network host --volume "$WORK/caddy:/etc/caddy" caddy:2 caddy run --config /etc/caddy/Cloudflare --adapter caddyfile > /dev/null
+cloudflare_answers() { curl --noproxy '*' --silent --max-time 5 --cacert "$WORK/caddy/authority.pem" --resolve "$HOST:443:$CLOUDFLARE" "https://$HOST/cdn-cgi/trace" > /dev/null; }
+for _ in $(seq 1 40); do cloudflare_answers && break; sleep 0.25; done
+cloudflare_answers || bad "the stand-in for Cloudflare does not start"
 for _ in $(seq 1 20); do [ "$(web other.example / || true)" = "another project" ] && break; sleep 0.5; done
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
 

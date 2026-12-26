@@ -340,9 +340,10 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   await page.keyboard.type("en it");
   assert.equal(await input.inputValue(), "open it");
 
-  // Escape throws it away.
+  // Escape throws it away. The bar can say its new size right after it.
+  fake.calls.length = 0;
   await page.keyboard.press("Escape");
-  assert.equal(commands(fake).at(-1), "close_quick_bar");
+  assert.ok(commands(fake).includes("close_quick_bar"));
   await fake.tell({ kind: "closed" });
   await fake.tell({ kind: "opened", longest_answer: 220 });
   assert.equal(await input.inputValue(), "");
@@ -379,9 +380,9 @@ test("the quick bar: keys count wherever one has clicked, and a very early quest
   assert.equal(await input.inputValue(), "More");
   for (const place of [page.getByText("Esc to close"), page.getByRole("img", { name: "Ready" })]) {
     await place.click();
-    await page.keyboard.press("Escape");
-    assert.equal(commands(fake).at(-1), "close_quick_bar");
     fake.calls.length = 0;
+    await page.keyboard.press("Escape");
+    assert.ok(commands(fake).includes("close_quick_bar"));
   }
   assert.equal(await input.inputValue(), "");
 });
