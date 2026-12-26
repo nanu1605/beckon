@@ -29,7 +29,9 @@ pub enum ApiError {
 impl ApiError {
     pub fn message(&self) -> &str {
         match self {
-            Self::Offline => "The server doesn't answer. Check your internet connection, or try again in a few minutes.",
+            Self::Offline => {
+                "The server doesn't answer. Check your internet connection, or try again in a few minutes."
+            }
             Self::Refused { message, .. } => message,
             Self::Broken => "The server gave an answer that this app does not understand. Try again in a minute.",
         }
