@@ -6,7 +6,7 @@ Every outside package, model and other work that Beckon uses, with its licence (
 
 ## The Windows app
 
-The installer holds 265 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0: it asks only for changes to their own files, and nothing in them was changed.
+The installer holds 265 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0. Nothing in them was changed, so Beckon's own code can stay closed. But everybody who gets the app has to be told where the source of these five is, so `licences.txt` begins with their addresses.
 
 These are used directly:
 
@@ -25,7 +25,7 @@ These are used directly:
 | Outfit, a font | 6.0.0 of `@fontsource/outfit` | OFL-1.1 | All texts |
 | Lucide, icons | 1.96.0 | ISC | Two icons: the letter and the warning |
 | Shortcut lists of Microsoft PowerToys | commit 22ea44f | MIT | The recorder warns of known shortcuts |
-| Loader of Microsoft WebView2 | 1.0.4443.33 | BSD-3-Clause | Starts the browser part of Windows |
+| Loader of Microsoft WebView2 | 1.0.3800.47, in `webview2-com-sys` 0.39.1 | BSD-3-Clause | Starts the browser part of Windows |
 
 Google's coloured G on the sign-in button is Google's trademark. Its rules allow it for exactly this button. Before Google checks the app (Phase 6), the button has to be replaced by the newest one from Google's own page.
 
@@ -43,7 +43,7 @@ The installer is made with NSIS 3.13 (zlib licence).
 | `age-encryption` | 0.4.0 | BSD-3-Clause | Locks the nightly copies |
 | List of throwaway email addresses | commit a7b03dbc | CC0-1.0 | No trial for these addresses |
 
-The image holds 87 packages: 74 under MIT, 7 under ISC and 6 under BSD-3-Clause. Each brings its own licence text. Node.js (MIT) and the parts of Debian that it needs are the same as in the image of the voice lab below. PostgreSQL 19 runs beside it in an image of its own (PostgreSQL licence).
+The image holds 87 packages: 74 under MIT, 7 under ISC and 6 under BSD-3-Clause. All but one bring their licence text: `abstract-logging` only names its licence, MIT. Node.js (MIT) and the parts of Debian that it needs are the same as in the image of the voice lab below. PostgreSQL 19 runs beside it in an image of its own (PostgreSQL licence).
 
 ## The voice lab
 

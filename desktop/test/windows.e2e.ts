@@ -507,11 +507,11 @@ test("the orb draws little at rest, and nothing while its window is hidden", asy
   });
   const atRest = await drawn();
   const asked = await page.evaluate(() => (window as unknown as { asked: number }).asked) as number;
-  assert.ok(atRest >= 8 && atRest <= 13 && asked <= 14, `${atRest} pictures a second, and asked ${asked} times`);
+  assert.ok(atRest >= 3 && atRest <= 5 && asked <= 6, `${atRest} pictures a second, and asked ${asked} times`);
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
   assert.equal(await drawn(), 0);
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => false }); document.dispatchEvent(new Event("visibilitychange")); });
-  assert.ok((await drawn()) > 5);
+  assert.ok((await drawn()) >= 3);
 });
 
 test("under reduced motion the orb stands still, and yet shows at once what happens", async () => {

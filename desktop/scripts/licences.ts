@@ -10,7 +10,10 @@ import { dirname, join } from "node:path";
 import { SHORT_NAME } from "../../shared/generated/typescript/identity.ts";
 
 const HERE = join(import.meta.dirname, "..");
-/** Licences that allow a paid product without giving away its own source. MPL-2.0 asks for changed files only, and nothing is changed. */
+/**
+ * Licences that allow a paid product without giving away its own source. With MPL-2.0, everybody who gets the product has to be
+ * told where the source of these parts is, and nothing in them may be changed without publishing it.
+ */
 const ALLOWED = new Set(["MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "Unlicense", "CC0-1.0", "BSL-1.0", "Unicode-3.0", "MPL-2.0", "OFL-1.1", "blessing"]);
 
 interface Part { name: string; version: string; licence: string; texts: string[]; source: string }
@@ -68,9 +71,14 @@ for (const part of parts) {
   if (!part.texts.length) without.push(part);
   for (const text of part.texts) byText.set(text, [...(byText.get(text) ?? []), label(part)]);
 }
+const open = parts.filter(({ licence }) => licence.includes("MPL")).map((part) => `${label(part)}: https://crates.io/crates/${part.name}/${part.version}, ${part.source}`);
 const line = "-".repeat(80);
 const text = `${SHORT_NAME} contains the work of many others, who allow everybody to use it. These are their terms.
 The program also contains the standard library of Rust (MIT OR Apache-2.0).
+
+The source of these parts is open under the Mozilla Public License 2.0. They are used unchanged, and anybody can fetch them here:
+
+${open.sort().join("\n")}
 
 ${[...byText].map(([terms, names]) => `${line}\n${names.sort().join("\n")}\n${line}\n\n${terms}\n`).join("\n")}
 ${line}

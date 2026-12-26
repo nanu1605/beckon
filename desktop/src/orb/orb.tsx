@@ -9,8 +9,12 @@ const NAME: Record<Mode, string> = { idle: "Ready", listening: "Listening", work
 
 /** How long one state takes to become the next (15.6). */
 const CHANGE_MS = 250;
-/** At rest the orb moves so slowly that about twelve pictures a second are enough. In between, the page sleeps (13.10). */
-const REST_MS = 76;
+/**
+ * At rest the orb moves so slowly that few pictures are enough. In between, the page sleeps. The small orb is always there and
+ * moves by less than half a pixel from one of its five pictures a second to the next. More of them would need more than 1% of a
+ * processor without a graphics card (13.10).
+ */
+const REST_MS = { small: 200, large: 76 };
 /** Under reduced motion it stands still, and only looks now and then whether the screen has changed. */
 const STILL_MS = 1_000;
 
@@ -58,7 +62,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
       const target = orbAt({ ...moment, mode: to });
       shown = progress < 1 && from?.marks.length === target.marks.length ? mix(from, target, ease(progress)) : target;
       paint(element, shown, ACCENT[who]);
-      if (to === "idle" && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : REST_MS);
+      if (to === "idle" && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : mini ? REST_MS.small : REST_MS.large);
       else next();
     };
 

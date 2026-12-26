@@ -53,7 +53,7 @@ The full layout is in section 5.2. What exists so far:
 
 ## Tests
 
-No test needs a key or the internet. Outside services are played by stand-ins that turn down what the real ones do not allow. GitHub runs all of this on every push.
+No test needs a key. Outside services are played by stand-ins that turn down what the real ones do not allow. GitHub runs a part when its files change, except where the table says otherwise.
 
 | Where | Command | What it checks |
 |---|---|---|
@@ -63,9 +63,9 @@ No test needs a key or the internet. Outside services are played by stand-ins th
 | `desktop/` | `cargo test -p beckon-core` | Signing in, the connection, shortcuts and places, with the real server. Needs `npm ci` in `server/` |
 | `desktop/` | `npm run build`, then `node --test test/windows.e2e.ts` | The pages in a real browser. Needs Playwright with Chromium |
 | `desktop/` | `cargo clippy --target x86_64-pc-windows-msvc -p beckon` | The Windows part, also on Linux |
-| `desktop/test/on-windows/` | Only on GitHub | Installs the app on a real Windows as a normal user, uses it with real keys and takes pictures. They are kept with the run, under "pictures" |
-| `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects. Needs Docker and `age`, about a minute |
+| `desktop/test/on-windows/` | Only on GitHub | Installs the app on Windows Server 2025 as a normal user, uses it with real keys and takes pictures. They are kept with the run, under "pictures". The machine plays the real server, with its name and a certificate |
+| `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects. Needs Docker, `age` and the internet for the images, about a minute |
 | `voice-lab/` | `npm run typecheck`, `npm run check:content`, `npm test` | The test tool of Phase 0 |
 | `voice-lab/` | `node --test test/page.e2e.ts` | Its page in a real browser, in about a minute. GitHub does not run this one |
 
-What is easy to break: on Windows, never call Tauri's `show()` or `hide()` for the small windows, because they would take the focus (`desktop/src-tauri/src/surfaces.rs`). A database change only adds what the version before can do without. No text spells out the product's name (`shared/app-identity.json`).
+What is easy to break: on Windows, never call Tauri's `show()` or `hide()` for the small windows, because they would take the focus (`desktop/src-tauri/src/surfaces.rs`). A small window shows its last picture for a moment when it comes back, so its page has to empty itself before it goes. A database change only adds what the version before can do without. No text spells out the product's name (`shared/app-identity.json`).

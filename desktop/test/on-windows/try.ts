@@ -624,6 +624,12 @@ await step("the uninstaller leaves nothing behind if the user wants that", async
   assert.ok(!keys().includes("beckon"), "and the sign-in is gone too");
 });
 
+await step("the limits of the specification hold (8.8, 13.10)", async () => {
+  const limits: [string, number][] = [["installer_mb", 40], ["shortcut_to_first_sight_ms", 100], ["idle_private_mb", 200], ["idle_cpu_percent_of_pc", 1], ["cold_start_to_icon_ms", 2_000]];
+  const beyond = limits.filter(([name, limit]) => !(Math.max(...[measures[name]].flat() as number[]) <= limit));
+  assert.deepEqual(beyond.map(([name, limit]) => `${name}: ${String(measures[name])}, and the limit is ${limit}`), []);
+});
+
 writeFileSync(join(pictures, "measures.json"), JSON.stringify(measures, null, 2));
 say(JSON.stringify(measures, null, 2));
 say(failed ? `${failed} steps failed` : "everything works");
