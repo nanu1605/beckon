@@ -196,6 +196,8 @@ await step("the first start shows where one signs in", async () => {
   await main.getByText("18 or older").waitFor();
   assert.equal(await main.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), false, "the orb moves, as on most PCs");
   assert.equal(await orb(), undefined, "nobody is signed in, so there is no orb yet");
+  const { left, bottom } = (await mainWindow())!;
+  assert.deepEqual(await hands("pixel", { x: left + 40, y: bottom - 40 }), [12, 31, 26], "the window is solid, so its text can be read in front of everything");
   await picture("sign-in");
 });
 

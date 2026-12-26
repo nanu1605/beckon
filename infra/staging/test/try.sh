@@ -153,6 +153,15 @@ leads_to "$CLOUDFLARE"
 sed -i "s/^$HOST {/former.example {/" "$WORK/caddy/Caddyfile"
 printf 'third.example {\n\trespond third\n}\n' >> "$WORK/caddy/Caddyfile"
 reload
+# As long as somebody else has the new address there, the web server refuses it. Then the old lines come back, and it says why.
+printf '%s {\n\trespond taken\n}\n' "$HOST" > "$WORK/caddy/Caddyfile.taken"
+reload
+before=$(sha256sum < "$WORK/caddy/Caddyfile")
+said=$(printf '\n\n\n\nyes\n' | set_up) && bad "a web server that refuses the new lines"
+has "$said" "ambiguous site definition" "it says why the web server refuses"
+{ [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] && [ "$(web third.example /)" = third ]; } || bad "the old lines are not back"
+rm "$WORK/caddy/Caddyfile.taken"
+reload
 said=$(printf '\n\n\n\nyes\n' | set_up) || { printf '%s\n' "$said"; bad "set-up with a former address"; }
 has "$said" "in the place of Beckon's former ones" "it says that the former lines go"
 has "$said" "Web address    works, through Cloudflare" "the address works through Cloudflare"
@@ -178,6 +187,7 @@ password=$(grep DATABASE_PASSWORD "$FOLDER/.env")
 said=$(printf '%s\n' 123-abc.apps.googleusercontent.com GOCSPX-abcdefghijklmnop beckon-copies s3.eu-central-003.backblazeb2.com/ \
   003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes '' Saved | set_up) || { printf '%s\n' "$said"; bad "set-up, second time"; }
 has "$said" "Google         works" "the second time, Google is added"
+has "$said" "Beckon is already here" "the second time, it does not say that everything is new"
 has "$said" "already knows Beckon and stays as it is" "the web server needs no change any more"
 has "$said" "Backup         did not work: " "it says that the storage does not work"
 has "$said" "AGE-SECRET-KEY-1" "the key for the backups is shown"

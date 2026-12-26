@@ -279,6 +279,11 @@ pub fn taskbar_is_light() -> bool {
     personal_setting(w!("SystemUsesLightTheme")) == Some(1)
 }
 
+/// The frosted glass of the main window belongs to Phase 5, and until then the window is solid. On the owner's Windows 11,
+/// plain white lay behind the tint instead of the blurred desktop, and small text was hard to read. No machine for the tests
+/// can show real glass, so it needs a look at a PC. The spec review says what is known about it.
+pub const GLASS: bool = false;
+
 /// Whether Windows draws without a graphics card. It shows white then, where there should be glass.
 static DRAWN_BY_THE_PROCESSOR: LazyLock<bool> = LazyLock::new(|| {
     // SAFETY: the calls make objects of Windows that free themselves, and return a description by value.
@@ -308,7 +313,12 @@ pub fn no_glass() -> bool {
             GetSystemMetrics(SM_REMOTESESSION) != 0,
         )
     };
-    high_contrast || saver || remote || *DRAWN_BY_THE_PROCESSOR || personal_setting(w!("EnableTransparency")) == Some(0)
+    !GLASS
+        || high_contrast
+        || saver
+        || remote
+        || *DRAWN_BY_THE_PROCESSOR
+        || personal_setting(w!("EnableTransparency")) == Some(0)
 }
 
 /// What changes in Windows while the app runs.

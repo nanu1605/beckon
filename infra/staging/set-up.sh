@@ -134,9 +134,11 @@ ask() {
   done
 }
 
+missing() { for name in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET MAIL_API_KEY BACKUP_BUCKET BACKUP_ENDPOINT BACKUP_KEY_ID BACKUP_SECRET BACKUP_PING_URL; do have "$name" || return 0; done; return 1; }
 title "2. YOUR KEYS"
-echo "  Paste each one and press Enter. If you do not have it yet, press only Enter, and start this again later."
-[ "$ASK_AGAIN" != --ask-again ] || echo "  Where you press only Enter, the present one stays."
+if [ "$ASK_AGAIN" = --ask-again ]; then echo "  Paste each one and press Enter. Where you press only Enter, the present one stays."
+elif missing; then echo "  Paste each one and press Enter. If you do not have it yet, press only Enter, and start this again later."
+else echo "  All of them are here already."; fi
 ask GOOGLE_CLIENT_ID "Google, client ID" '^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$' "a long name that ends with .apps.googleusercontent.com"
 if have GOOGLE_CLIENT_ID; then ask GOOGLE_CLIENT_SECRET "Google, client secret" '^[A-Za-z0-9_-]{20,}$' "a word that starts with GOCSPX-" hidden; fi
 have GOOGLE_CLIENT_SECRET || unset 'NEW[GOOGLE_CLIENT_ID]'
@@ -150,7 +152,7 @@ fi
 if ! have BACKUP_ENDPOINT || ! have BACKUP_KEY_ID || ! have BACKUP_SECRET; then
   unset 'NEW[BACKUP_BUCKET]' 'NEW[BACKUP_ENDPOINT]' 'NEW[BACKUP_KEY_ID]' 'NEW[BACKUP_SECRET]'
 fi
-ask BACKUP_PING_URL "Healthchecks.io, address of the check" '^https://hc-ping\.com/[A-Za-z0-9/_-]+$' "an address that starts with https://hc-ping.com/"
+ask BACKUP_PING_URL "Healthchecks.io, address of the check" '^https://hc-ping\.com/[A-Za-z0-9/_-]+$' "an address that starts with https://hc-ping.com/" hidden
 if [ -n "${NEW[BACKUP_ENDPOINT]:-}" ]; then
   endpoint=${NEW[BACKUP_ENDPOINT]#https://}
   NEW[BACKUP_ENDPOINT]=https://${endpoint%/}
@@ -163,9 +165,15 @@ fi
 # 3. The plan.
 
 title "3. WHAT WILL CHANGE"
-echo "  - The folder $FOLDER with the settings. Only root can read them."
-echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
-echo "  - A network of their own, \"$NETWORK\". Your web server \"$PROXY\" joins it, and nobody else. Its other networks stay as they are."
+already=""
+if [ -f "$FOLDER/.env" ]; then
+  already=yes
+  echo "  - Beckon is already here. Its settings and its programs are brought up to date, and its database stays as it is."
+else
+  echo "  - The folder $FOLDER with the settings. Only root can read them."
+  echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
+  echo "  - A network of their own, \"$NETWORK\". Your web server \"$PROXY\" joins it, and nobody else. Its other networks stay as they are."
+fi
 if connected; then
   echo "  - Your web server already knows Beckon and stays as it is."
 else
@@ -173,7 +181,7 @@ else
   else echo "  - These lines at the end of $CADDYFILE. A copy of the old file goes to $FOLDER, and \"$PROXY\" reads the new one while it keeps running. Open live connections of your other projects, such as chats, are cut once and connect again:"; fi
   printf '%s\n' "$SITE" | sed 's/^/        /'
 fi
-echo "  - Two timers: one fetches the newest tested version every three minutes, and one copies the database every night."
+[ -n "$already" ] || echo "  - Two timers: one fetches the newest tested version every three minutes, and one copies the database every night."
 echo "  Nothing else is changed, and none of your other programs is stopped."
 
 echo
@@ -262,13 +270,14 @@ if ! connected; then
   # Not even a lost connection may stop this half-way.
   trap '' HUP INT TERM
   # The file is written in place. A new file with the same name would not be seen inside the container.
-  cat Caddyfile.new > "$CADDYFILE"
-  if docker exec "$PROXY" caddy validate --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1 &&
-    docker exec "$PROXY" caddy reload --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1; then
+  if told=$({ cat Caddyfile.new > "$CADDYFILE" &&
+    docker exec "$PROXY" caddy validate --config "$CONFIG" --adapter caddyfile &&
+    docker exec "$PROXY" caddy reload --config "$CONFIG" --adapter caddyfile; } 2>&1); then
     line "" "Your web server now passes Beckon's address on. Its old settings are in $FOLDER/$before."
   else
     cat "$before" > "$CADDYFILE"
-    echo "Your web server did not accept the new lines, so its old settings are back and in use as before."
+    echo "Your web server did not accept the new lines, so its old settings are back and in use as before. The reason:"
+    grep -iE "error" <<< "$told" | tail -n 1 || echo "it gave none"
     exit 1
   fi
   trap - HUP INT TERM
@@ -285,9 +294,9 @@ else
 fi
 
 if [ -n "$(get BACKUP_PUBLIC_KEY)" ]; then
-  line "" "Making the first copy of the database ..."
+  line "" "Making a copy of the database ..."
   exec 9>&- # backup.sh wants to be alone too
-  if BACKUP=$(./backup.sh 2>&1); then BACKUP="the first copy is in the storage"; else BACKUP="did not work: $(printf '%s' "$BACKUP" | tail -n 1)"; fi
+  if BACKUP=$(./backup.sh 2>&1); then BACKUP="a copy is in the storage"; else BACKUP="did not work: $(printf '%s' "$BACKUP" | tail -n 1)"; fi
 else
   BACKUP="missing. Start this again when you have the storage"
 fi
@@ -297,18 +306,20 @@ line "" "Checking your keys ..."
 CHECKED=$(docker compose exec --no-TTY beckon-staging node src/check-keys.ts < /dev/null 2> /dev/null || true)
 checked() { sed -n "s/^$1 //p" <<< "$CHECKED" | grep . || echo "could not be checked"; }
 
-# What the address answers from outside. From 520 on, the numbers are Cloudflare's own.
+# What the address answers from outside. From 520 on, the numbers are Cloudflare's own. It can add a second one that says more.
 answer() {
-  local said
-  said=$(curl --silent --max-time 30 --write-out '\n%{http_code}' "https://$HOST/health" || true)
-  case ${said##*$'\n'} in
+  local said code
+  said=$(curl --silent --max-time 30 --user-agent "$NAME/set-up" --write-out '\n%{http_code} %header{cf-mitigated}' "https://$HOST/health" || true)
+  code="${said##*$'\n'} $(sed -nE 's/^error code: ([0-9]+).*/\1/p' <<< "$said")"
+  code=$(xargs --max-args 1 <<< "$code" | uniq | xargs)
+  case $code in
     200) if grep -F '"build"' <<< "$said" > /dev/null; then echo works; else echo "another web site answers there"; fi ;;
-    521 | 522 | 523) echo "Cloudflare does not get through to this machine (${said##*$'\n'})" ;;
-    525 | 526) echo "Cloudflare does not accept the certificate of your web server (${said##*$'\n'})" ;;
-    530) echo "Cloudflare does not know the way to this machine (530)" ;;
-    403) echo "Cloudflare turns programs away (403)" ;;
-    000) echo "there is no answer" ;;
-    *) echo "it answers with the error ${said##*$'\n'}" ;;
+    521* | 522* | 523*) echo "Cloudflare does not get through to this machine ($code)" ;;
+    525* | 526*) echo "Cloudflare does not accept the certificate of your web server ($code)" ;;
+    530*) echo "Cloudflare does not know the way to this machine ($code)" ;;
+    403*) echo "Cloudflare turns programs away ($code)" ;;
+    000*) echo "there is no answer" ;;
+    *) echo "it answers with the error $code" ;;
   esac
 }
 # What helps to find the reason: what the web server answers from inside, whose certificate it shows, how many rules of the
@@ -316,8 +327,8 @@ answer() {
 details() {
   local inside issuer rules peers
   inside=$(curl --noproxy '*' --silent --insecure --max-time 5 --resolve "$HOST:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$HOST/health" || true)
-  issuer=$(openssl s_client -connect 127.0.0.1:443 -servername "$HOST" < /dev/null 2> /dev/null | openssl x509 -noout -issuer -nameopt multiline 2> /dev/null | sed -nE 's/^ *(organization|common)Name *= //p' | head -n 1 || true)
-  rules=$( (nft list ruleset 2> /dev/null || iptables-save 2> /dev/null) | grep -E "dport.*443" | grep -cE "saddr|match-set|-s " || true)
+  issuer=$(timeout 5 openssl s_client -connect 127.0.0.1:443 -servername "$HOST" < /dev/null 2> /dev/null | openssl x509 -noout -issuer -nameopt multiline 2> /dev/null | sed -nE 's/^ *(organization|common)Name *= //p' | head -n 1 || true)
+  rules=$( (nft list ruleset 2> /dev/null || iptables-save 2> /dev/null) | grep -E "(dport|dstport|proto-dst).*443" | grep -cE "saddr|match-set|-s " || true)
   peers=$(docker exec "$PROXY" netstat -tn 2> /dev/null | awk '$4 ~ /:443$/ { if ($5 ~ /^(::ffff:)?(10|127|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\./) near++; else far++ } END { printf "%d from outside and %d from this machine", far, near }' || true)
   echo "inside $inside, certificate of ${issuer:-nobody}, $rules rules for port 443, visitors: $peers"
 }
@@ -343,5 +354,5 @@ line "Emails" "$(checked mail)"
 line "Backup" "$BACKUP"
 line "Watcher" "$([ -n "$(get BACKUP_PING_URL)" ] && echo "set" || echo "missing")"
 line "Updates" "$TIMERS"
-line "To do by hand" "the check from outside, and the two rules that delete old copies (steps 7 and 4 of docs/guide-phase-1.md)"
+line "To do by hand" "if you have not done it yet: the check from outside, which has to ask https://$HOST/health, and the two rules that delete old copies (steps 7 and 4 of docs/guide-phase-1.md)"
 finished=yes

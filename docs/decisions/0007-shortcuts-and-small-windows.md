@@ -23,3 +23,5 @@ Every user can change them. The defaults are:
 ## Small windows (13.1, 13.3)
 
 The orb, the quick bar, the answer and the bubble are nearly solid dark green (94%). Windows draws its glass only for the window that one works in, and these never are. The main window keeps the glass.
+
+*Later the same day:* on the owner's PC, the glass of the main window stayed white, and small text on it was hard to read. The window is solid until Phase 5, which brings the glass (19.1). What is known about it stands in the [spec review](../spec-review.md).

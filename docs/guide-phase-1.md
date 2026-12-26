@@ -24,14 +24,15 @@ Keep the keys from steps 2 to 5 in your password manager until step 6. **Never p
 Your server does not answer strangers. So Beckon comes to it through Cloudflare, most likely like your other websites ([more about this](decisions/0008-through-cloudflare.md)).
 
 1. Open [dash.cloudflare.com](https://dash.cloudflare.com), choose your domain `jainavinfotech.in`, and open **DNS**, then **Records**.
-2. Look at the line of your own website first: its name is `jainavinfotech.in`. If its type is `A` and its cloud is orange, go on. **If you see something else, stop and send me a picture of this line.**
-3. Click **Add record**, enter the following, and click **Save**:
+2. Click **Add record**, enter the following, and click **Save**:
 
    | Type | Name | IPv4 address | Proxy status |
    |---|---|---|---|
-   | A | `beckon-staging` | The same four numbers with dots as in the line of your website | On: the cloud is **orange** |
+   | A | `beckon-staging` | The IP address of your server in Mumbai: four numbers with dots. Your hosting company shows it in its control panel, beside the server | On, so that it says **Proxied** and the cloud is orange |
 
-Do this before step 6. Whoever asks for the address too early may be told for half an hour that it does not exist.
+3. Wait five minutes before you go on with step 6. Whoever asks for the address too early may be told for half an hour that it does not exist.
+
+**If you already have a line `staging.beckon` from the first try, do not add a new one.** Click **Edit** at its right end, change the name to `beckon-staging`, turn on the switch under Proxy status, and click **Save**. This also hides the address of your server again.
 
 ## 2. Emails: Resend
 
@@ -87,20 +88,20 @@ d=$(mktemp -d) && git clone --quiet --depth 1 https://github.com/nanu1605/beckon
 3. If you have the storage from step 4, it now shows the key for the backups. Save it in your password manager, and best also on paper. Only then type `saved`. If it ever shows you another one, that one counts from then on.
 4. Wait until you see the word RESULT. That can take several minutes, and sometimes nothing moves. Leave the window open.
 
-**Then copy everything from RESULT on, and send it to me.** Nothing in it is secret.
+**Then copy everything from RESULT on, and send it to me.** Nothing in it is secret. If the line "Web address" does not say "works, through Cloudflare", stop here and wait for my answer: the app cannot work yet.
 
 You can paste the line again at any time. It asks only for what is still missing. To enter a key once more, put ` --ask-again` at its end: then it asks for all of them, and where you press only Enter, the present one stays.
 
 ## 7. A look from outside: UptimeRobot
 
 1. Open an account at [uptimerobot.com](https://uptimerobot.com).
-2. Add a monitor of the type **HTTP(s)** with the address `https://beckon-staging.jainavinfotech.in/health`, every 5 minutes, and tick your email address.
+2. Add a monitor of the type **HTTP(s)** with the address `https://beckon-staging.jainavinfotech.in/health`, every 5 minutes, and tick your email address. If you already have one with an older address, open it, click **Edit** and change the address.
 
 ## 8. The app: Gate 1
 
 1. On your PC, open **Windows Security**, then **App & browser control**, then **Smart App Control settings**. If it says **On**, stop and tell me: it would block the installer, because the app is not signed before Phase 9. If it says "Off" or "Evaluation", go on. Windows 10 does not have this setting: go on there too.
 2. Download the installer to your PC. I send it to you in the chat.
-3. Start it. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator. If an older Beckon is already there, leave everything as the installer suggests it: click **Next**, and **OK** when it says that Beckon is running.
+3. Start it. Windows says that it has protected your PC, because the app is not signed yet. Click **More info**, then **Run anyway**. It must not ask for an administrator. If an older Beckon is already there, leave everything as the installer suggests it: click **Next** on each page, and **OK** when it says that Beckon is running.
 4. Sign in, and look around:
 
    - The orb stands at the bottom right. Drag it somewhere else.
@@ -121,9 +122,9 @@ Then tell me what you think. After your go-ahead, Phase 2 begins: the voice.
 | "Stopped: ..." | Send it to me. Nothing was changed |
 | "It is not finished yet" | Send me what stands below "4. WORKING", but never a line with `AGE-SECRET-KEY` |
 | Web address: "does not exist yet" | Do step 1, wait half an hour, and do step 6 again |
-| Web address: "leads straight to this machine" | The cloud in step 1 has to be orange. Then do step 6 again |
+| Web address: "leads straight to this machine" | The cloud in step 1 has to be orange. Change it, wait five minutes, and do step 6 again |
 | Web address: "does not work yet", for another reason | Send me RESULT. The line "Details" tells me where it is stuck |
-| The app says that the server doesn't answer | Open `https://beckon-staging.jainavinfotech.in/health` in your browser. If you see `"status":"ok"`, try again in the app. Otherwise do step 6 again and send me RESULT |
+| The app says that the server doesn't answer | Open `https://beckon-staging.jainavinfotech.in/health` in your browser. If you see `"status":"ok"`, you probably have an older app: install the newest one that I sent. Otherwise do step 6 again and send me RESULT |
 | Emails: "does not work: ... not verified" | In Resend, the domain has to say "Verified" (step 2). Then do step 6 again |
 | Emails: "API key is invalid", or Google: "does not know this client ID" | The key is wrong. Do step 6 again with ` --ask-again` at the end of the line |
 | Emails or Google: "does not work", for another reason | Do step 6 again in a while. If it still says the same, send me RESULT |

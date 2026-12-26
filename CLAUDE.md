@@ -64,7 +64,7 @@ No test needs a key. Outside services are played by stand-ins that turn down wha
 | `desktop/` | `npm run build`, then `node --test test/windows.e2e.ts` | The pages in a real browser. Needs Playwright with Chromium |
 | `desktop/` | `cargo clippy --target x86_64-pc-windows-msvc -p beckon` | The Windows part, also on Linux |
 | `desktop/test/on-windows/` | Only on GitHub | Installs the app on Windows Server 2025 as a normal user, uses it with real keys and takes pictures. They are kept with the run, under "pictures". The machine plays the real server, with its name and a certificate |
-| `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects. Needs Docker, `age` and the internet for the images, about a minute |
+| `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects and behind one for Cloudflare. Needs Docker, `age` and the internet for the images, about two minutes |
 | `voice-lab/` | `npm run typecheck`, `npm run check:content`, `npm test` | The test tool of Phase 0 |
 | `voice-lab/` | `node --test test/page.e2e.ts` | Its page in a real browser, in about a minute. GitHub does not run this one |
 

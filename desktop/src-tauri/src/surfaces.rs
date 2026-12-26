@@ -17,7 +17,7 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
     async_runtime::spawn,
-    window::{Effect, EffectsBuilder},
+    window::{Color, Effect, EffectsBuilder},
 };
 use windows::Win32::Foundation::HWND;
 
@@ -340,10 +340,14 @@ impl Surfaces {
             .decorations(false)
             // The glass of Windows follows the colours of the window, and the design is dark.
             .theme(Some(Theme::Dark))
-            .transparent(true)
-            .effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
-            .browser_accelerator_keys(false)
-            .build()?;
+            .browser_accelerator_keys(false);
+        let window = if win::GLASS {
+            window.transparent(true).effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+        } else {
+            // The colour of the page, because the window would be white until the page is there.
+            window.background_color(Color(12, 31, 26, 255))
+        };
+        let window = window.build()?;
         if let Some(place::Main { window: at, at_least }) = place {
             let size = |width, height| PhysicalSize::<i32>::new(width, height);
             let _ = window.set_min_size(Some(size(at_least.0, at_least.1)));

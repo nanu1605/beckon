@@ -170,6 +170,7 @@ These have an obvious safe answer, so I would use it and mention it at the gate.
 | 4 | A web page could steer the server's page reader into the server's own network (11.3) | Open only public addresses, and run the reader in its own container |
 | 4 | With the PC off, a research report has nowhere to be saved (10.3) | Offer an answer now, or a report saved when the PC is back, and say which |
 | 5 | "No setting can hide the orb", but one does (13.2, 17.8) | Keep the setting and correct the promise |
+| 5 | The frosted glass of the main window did not show on your PC: plain white lay behind the green tint, although a dark window stood behind it. And over white, the tint of the design leaves small text with a contrast of 3.8, while the specification asks for 4.5 (13.3, 15.2) | The window is solid until then. In Phase 5, find the reason on your PC. Two are likely: Windows wants its frame to reach into the whole window, or it had taken the glass away because another window was active. A tint of at least 77% is dark enough |
 | 5 | The main window does not fit a full-HD laptop screen at 150% scaling (13.1) | Open it to fit, with a compact layout |
 | 5 | Activity can be cleared only by deleting the account or waiting 30 days (17.7) | Add a "Clear activity" button |
 | 6 | Staging and the live system share one server and one allowance (12.12) | Keep staging small, and ask you for one more web address |

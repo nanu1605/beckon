@@ -33,9 +33,9 @@ On a Windows machine at GitHub without a graphics card, where the processor has 
 |---|---|---|
 | From the shortcut to the quick bar | 0.1 s | 0.05 to 0.08 s until one sees it. Then it fades in for 0.12 s, as the design has it |
 | Memory with only the orb | 200 MB | 86 to 95 MB |
-| Processor at rest, while the orb moves | below 1% | 0.3 to 0.6% |
-| From the start to the icon beside the clock, when everything has to come from the disk | 2 s | 0.1 to 0.3 s |
-| From the start to the orb | none | About 3 s when everything has to come from the disk, otherwise 0.6 to 1.0 s |
+| Processor at rest, while the orb moves | below 1% | 0.1 to 0.6% |
+| From the start to the icon beside the clock, when everything has to come from the disk | 2 s | 0.1 to 0.6 s |
+| From the start to the orb | none | 3 to 4 s when everything has to come from the disk, otherwise 0.6 to 1.0 s |
 | The very first start after the installation | none | 6 to 16 s, probably because Windows prepares its browser part for the first time |
 | Installer | 40 MB | 4 MB |
 
@@ -58,15 +58,16 @@ The most important faults that were found: the way back to an older version woul
 
 1. **No PC has reached your server yet.** The first connection happens at your next try. The way through Cloudflare was tried with a stand-in only.
 2. **With your real accounts, only this was tried so far:** Google and Resend know your keys, and the first copy of the database is in the storage. Not yet: signing in, an email that arrives, a copy that comes back from there, and the two alarms.
-3. **Never run on Windows 11 or Windows 10.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: the windows of the installer, the frosted glass of the main window, a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
+3. **On Windows 11, only the first page was seen so far, on your PC. Windows 10 was never tried.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
 4. **The app does not start together with Windows yet** (Phase 5). After a restart of your PC, start it yourself.
 5. **The quick bar has no microphone button yet.** It comes with the voice in Phase 2.
-6. **The small windows have no soft shadow** as in the pictures. They are cut to their shape, so that a click beside them reaches the program below.
-7. **Four weekly copies of the database are kept, not eight.** Deleted accounts have to be gone after 30 days, and an older copy would still hold them.
-8. **The app is not signed yet** (Phase 9), so Windows warns before the installation.
-9. **The Google button** needs Google's newest logo before Google checks the app in Phase 6. I could not fetch it from here.
-10. **After three moves in 30 days, even the right owner cannot bring the account back to their own PC until the first of these moves is 30 days old.** Before that, only a change in the server's database helps. The website of Phase 6 needs a way for this.
-11. **For Phase 6:** an account that was deleted leaves its email address behind in one table. The deletion has to clear that too, or the same person can never register again.
+6. **The main window is solid dark green, without the frosted glass.** On your PC, plain white lay behind the tint, and small text was hard to read. The glass belongs to Phase 5, and then it gets a test on your PC.
+7. **The small windows have no soft shadow** as in the pictures. They are cut to their shape, so that a click beside them reaches the program below.
+8. **Four weekly copies of the database are kept, not eight.** Deleted accounts have to be gone after 30 days, and an older copy would still hold them.
+9. **The app is not signed yet** (Phase 9), so Windows warns before the installation.
+10. **The Google button** needs Google's newest logo before Google checks the app in Phase 6. I could not fetch it from here.
+11. **After three moves in 30 days, even the right owner cannot bring the account back to their own PC until the first of these moves is 30 days old.** Before that, only a change in the server's database helps. The website of Phase 6 needs a way for this.
+12. **For Phase 6:** an account that was deleted leaves its email address behind in one table. The deletion has to clear that too, or the same person can never register again.
 
 ## Cost so far
 
@@ -80,7 +81,7 @@ Phase 1 has cost nothing: no AI service is used in it, and all accounts in your 
 
 ## What I need from you
 
-1. Correct the web address (step 1 of [your guide](../guide-phase-1.md)), do step 6 once more, and send me what it prints after the word RESULT.
+1. Four steps of [your guide](../guide-phase-1.md) once more, in this order: correct the web address (step 1), do step 6 and send me what it prints after the word RESULT, install the newest app (step 8), and give UptimeRobot the new address (step 7).
 2. Try the app, and tell me what you think.
 3. One answer that the specification wants at this gate: shall the app also run on Windows 10? I suggest yes, on its last version, 22H2. All tools still support it, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.
 
