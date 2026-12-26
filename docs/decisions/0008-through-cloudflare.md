@@ -5,7 +5,7 @@
 
 ## What happened
 
-At the owner's first try, the server ran, but nobody reached it. The guide had led the web address straight to the machine. That machine does not answer strangers on port 443: a look from outside met only silence for 12 seconds, while a refused connection comes back in 0.2 seconds. So the authority that gives out certificates, the app and the outside check all stood before a closed door. Most likely the machine lets in only Cloudflare, for the owner's other web sites.
+At the owner's first try, the server ran, but nobody reached it. The guide had led the web address straight to the machine. That machine does not answer strangers on port 443: a look from outside met only silence for 12 seconds, while a refused connection comes back in 0.2 seconds. So the authority that gives out certificates, the app and the outside check all stood before a closed door. The second try on the same day, through Cloudflare, worked at once. So the machine lets in Cloudflare, but no strangers.
 
 ## The choice
 

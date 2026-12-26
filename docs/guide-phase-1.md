@@ -21,7 +21,7 @@ Keep the keys from steps 2 to 5 in your password manager until step 6. **Never p
 
 ## 1. A web address
 
-Your server does not answer strangers. So Beckon comes to it through Cloudflare, most likely like your other websites ([more about this](decisions/0008-through-cloudflare.md)).
+Your server lets in Cloudflare, but no strangers. So Beckon comes to it through Cloudflare ([more about this](decisions/0008-through-cloudflare.md)).
 
 1. Open [dash.cloudflare.com](https://dash.cloudflare.com), choose your domain `jainavinfotech.in`, and open **DNS**, then **Records**.
 2. Click **Add record**, enter the following, and click **Save**:

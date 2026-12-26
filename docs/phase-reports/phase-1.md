@@ -7,7 +7,7 @@
 
 **The app and its server are built, and they work together.** At every change, GitHub installs the app on a Windows machine, as a user without administrator rights. It signs in with a code from an email and with Google's button, presses the shortcut with real keys, drags the orb, changes the shortcut and uninstalls the app again. All of it works.
 
-**Your first try stopped at the web address.** The server runs on your machine in Mumbai, and Google, Resend and the storage accept your keys. But the machine does not answer strangers, and my guide had led the address past Cloudflare. That was my mistake. Now the address goes through Cloudflare, and nothing has to be opened on your server ([decision 0008](../decisions/0008-through-cloudflare.md)). [Your guide](../guide-phase-1.md) has the corrected steps.
+**Your server runs, and it answers.** It stands on your machine in Mumbai, and Google, Resend and the storage accept your keys. Your first try stopped at the web address, because the machine does not answer strangers and my guide had led the address past Cloudflare. That was my mistake. Since your second try on the same day, the address goes through Cloudflare, and nothing had to be opened on your server ([decision 0008](../decisions/0008-through-cloudflare.md)). A look from outside then got the right answer to everything that was asked without signing in.
 
 The app cannot talk or answer yet. Whoever types something gets a fixed sentence back from the server. The assistant itself comes in Phase 2.
 
@@ -56,7 +56,7 @@ The most important faults that were found: the way back to an older version woul
 
 ## What is not finished, or different from the specification
 
-1. **No PC has reached your server yet.** The first connection happens at your next try. The way through Cloudflare was tried with a stand-in only.
+1. **No PC has signed in to your server yet.** That happens at your next try. Single questions reach it through Cloudflare. The connection that stays open between the app and the server was tried only with a stand-in for Cloudflare.
 2. **With your real accounts, only this was tried so far:** Google and Resend know your keys, and the first copy of the database is in the storage. Not yet: signing in, an email that arrives, a copy that comes back from there, and the two alarms.
 3. **On Windows 11, only the first page was seen so far, on your PC. Windows 10 was never tried.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
 4. **The app does not start together with Windows yet** (Phase 5). After a restart of your PC, start it yourself.
@@ -81,7 +81,7 @@ Phase 1 has cost nothing: no AI service is used in it, and all accounts in your 
 
 ## What I need from you
 
-1. Four steps of [your guide](../guide-phase-1.md) once more, in this order: correct the web address (step 1), do step 6 and send me what it prints after the word RESULT, install the newest app (step 8), and give UptimeRobot the new address (step 7).
+1. Two steps of [your guide](../guide-phase-1.md) once more: install the newest app (step 8), and give UptimeRobot the new address (step 7).
 2. Try the app, and tell me what you think.
 3. One answer that the specification wants at this gate: shall the app also run on Windows 10? I suggest yes, on its last version, 22H2. All tools still support it, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.
 

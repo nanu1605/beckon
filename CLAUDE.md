@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Current phase | **Phase 1: foundations** (spec section 19.1), built and tested, waiting for the owner at Gate 1 |
-| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report is `docs/phase-reports/phase-1.md`. The first try stopped at the web address, which now leads through Cloudflare (`docs/decisions/0008-through-cloudflare.md`). The owner also has to say whether Windows 10 is supported |
+| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report is `docs/phase-reports/phase-1.md`. The owner's test server runs and answers from outside, through Cloudflare (`docs/decisions/0008-through-cloudflare.md`). Next, the owner tries the app, and says whether Windows 10 is supported |
 | Not allowed yet | Anything of Phase 2 or later. The voices Bram and Tabitha are provisional until HeyGen has answered in writing (`docs/licences.md`) |
 | Done | Phase 0, the voice test. Gate 0 was decided on 26 December 2026 |
 
