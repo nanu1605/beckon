@@ -9,13 +9,15 @@ use tauri::{AppHandle, Manager};
 
 use crate::app::App;
 
-/// The shortcut for Talk until the user chooses another one.
-const TALK: &str = "ctrl+alt+Space";
+/// The shortcut for Talk until the user chooses another one (decision 0007).
+const TALK: &str = "alt+shift+Space";
+/// Windows takes the right Alt key of many keyboards for Ctrl and Alt together. With this one, it opens the bar too.
+const TALK_WITH_THE_RIGHT_ALT: &str = "ctrl+alt+shift+Space";
 
 struct Hotkeys {
     manager: GlobalHotKeyManager,
     talk: Shortcut,
-    registered: Option<HotKey>,
+    registered: Vec<HotKey>,
     /// Whether somebody is signed in. Without anybody, the shortcut belongs to the other apps.
     wanted: bool,
     /// While the user records a new shortcut, the present one must not open the bar.
@@ -52,16 +54,22 @@ impl Hotkeys {
     }
 
     fn release(&mut self) {
-        if let Some(hotkey) = self.registered.take() {
-            let _ = self.manager.unregister(hotkey);
-        }
+        let _ = self.manager.unregister_all(&std::mem::take(&mut self.registered));
     }
 
     fn listen(&mut self) -> Result<(), String> {
-        if self.wanted && self.registered.is_none() {
-            self.registered = Some(self.take(&self.talk)?);
+        if !self.wanted || !self.registered.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let result = self.take(&self.talk).map(|hotkey| self.registered.push(hotkey));
+        // If this one is taken, nobody has to know: it was never promised.
+        if self.talk == standard()
+            && let Some(second) = Shortcut::parse(TALK_WITH_THE_RIGHT_ALT)
+            && let Ok(hotkey) = self.take(&second)
+        {
+            self.registered.push(hotkey);
+        }
+        result
     }
 }
 
@@ -69,7 +77,7 @@ impl Hotkeys {
 /// somebody is signed in.
 pub fn prepare(app: &AppHandle, talk: Shortcut) {
     let Ok(manager) = GlobalHotKeyManager::new() else { return };
-    HOTKEYS.set(Some(Hotkeys { manager, talk, registered: None, wanted: false, recording: false }));
+    HOTKEYS.set(Some(Hotkeys { manager, talk, registered: Vec::new(), wanted: false, recording: false }));
     let app = app.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         // The bar comes at once, whether this becomes a tap or a hold. Push-to-talk follows in Phase 2.
@@ -111,7 +119,7 @@ pub fn record(on: bool) -> Result<(), String> {
 /// Finds out whether a shortcut could be used, by taking it for a moment.
 pub fn try_out(shortcut: &Shortcut) -> Result<(), String> {
     with(|hotkeys| {
-        if hotkeys.registered.is_some() && hotkeys.talk == *shortcut {
+        if !hotkeys.registered.is_empty() && hotkeys.talk == *shortcut {
             return Ok(());
         }
         let hotkey = hotkeys.take(shortcut)?;

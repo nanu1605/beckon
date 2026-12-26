@@ -51,7 +51,7 @@ interface Fake {
   complaints: string[];
 }
 
-const STATE: AppState = { account: null, online: true, talk: { keys: ["Ctrl", "Alt", "Space"], problem: null }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.1.0, protocol 1, specification 1.1" };
+const STATE: AppState = { account: null, online: true, talk: { keys: ["Alt", "Shift", "Space"], problem: null }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.1.0, protocol 1, specification 1.1" };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
 const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light" } = {}): Promise<Fake> => {
@@ -251,11 +251,11 @@ test("the recorder says when it does not hear", async () => {
 });
 
 test("Escape leaves the recorder, and a problem with the shortcut is shown", async () => {
-  const fake = await open("main", { ...signedIn, online: false, talk: { keys: ["Ctrl", "Alt", "Space"], problem: "Ctrl + Alt + Space is used by another app. Choose a different shortcut." } }, MAIN);
+  const fake = await open("main", { ...signedIn, online: false, talk: { keys: ["Alt", "Shift", "Space"], problem: "Alt + Shift + Space is used by another app. Choose a different shortcut." } }, MAIN);
   const { page } = fake;
   await page.getByRole("heading", { name: "Beckon is offline" }).waitFor();
   await page.getByText("I'm offline.").waitFor();
-  await page.getByText("Ctrl + Alt + Space is used by another app").waitFor();
+  await page.getByText("Alt + Shift + Space is used by another app").waitFor();
   await page.getByRole("button", { name: "Change" }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Change" }).waitFor();

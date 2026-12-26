@@ -31,6 +31,8 @@ public static class Hands
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, int wheel, UIntPtr more);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string layout, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
 
     public class Window { public long handle; public string title, process; public int left, top, right, bottom; public bool visible; public long style; }
 
@@ -62,6 +64,24 @@ public static class Hands
         foreach (int key in keys) { Key((byte)key, false); Thread.Sleep(10); }
         Thread.Sleep(hold);
         for (int i = keys.Length - 1; i >= 0; i--) Key((byte)keys[i], true);
+    }
+
+    /// Presses the keys in one order and releases them in another.
+    public static void PressAndRelease(int[] down, int[] up, int hold)
+    {
+        foreach (int key in down) { Key((byte)key, false); Thread.Sleep(15); }
+        Thread.Sleep(hold);
+        foreach (int key in up) { Key((byte)key, true); Thread.Sleep(15); }
+    }
+
+    /// Adds a second keyboard language, such as "00000439" for Hindi, so that Alt and Shift switch between the two.
+    public static bool AddLanguage(string layout) { return LoadKeyboardLayout(layout, 0x80) != IntPtr.Zero; }
+
+    /// The keyboard language of the program in front.
+    public static int Language()
+    {
+        uint process; uint thread = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        return (int)(GetKeyboardLayout(thread).ToInt64() & 0xffff);
     }
 
     public static void Type(string text)
@@ -161,6 +181,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'foreground' { [Hands]::Foreground() }
       'front' { [Hands]::Front($ask.handle) }
       'press' { [Hands]::Press([int[]]$ask.keys, $ask.hold); $true }
+      'press_and_release' { [Hands]::PressAndRelease([int[]]$ask.down, [int[]]$ask.up, $ask.hold); $true }
+      'add_language' { [Hands]::AddLanguage($ask.layout) }
+      'language' { [Hands]::Language() }
       'type' { [Hands]::Type($ask.text); $true }
       'click' { [Hands]::Click($ask.x, $ask.y, $ask.times); $true }
       'point' { [Hands]::Point($ask.x, $ask.y); $true }
@@ -175,6 +198,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'measure' { Measure-App $ask.process }
       default { throw 'unknown question' }
     }
+    # "Nothing" from a function would otherwise become an empty object.
+    if ($null -eq $answer) { $answer = $null }
     [Console]::Out.WriteLine((@{ answer = $answer } | ConvertTo-Json -Compress -Depth 5))
   } catch {
     [Console]::Out.WriteLine((@{ error = "$_" } | ConvertTo-Json -Compress))

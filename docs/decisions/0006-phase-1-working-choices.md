@@ -46,6 +46,4 @@ None of the three was tried with a real account yet. Each can be replaced in one
 | The small windows have no soft shadow | They are cut to their shape, so that a click beside them goes to the program below. A shadow would need a wide strip around them that swallows clicks |
 | No text names the product directly | The name can still change (17.9). It stands in `shared/app-identity.json` only (5.4) |
 
-## Not decided here
-
-The default for the Talk shortcut (decision 7 of the spec review) and the glass on the small windows (decision 8) belong to the owner. Until then the app follows the specification with Ctrl + Alt + Space, and the small windows are nearly solid.
+The shortcuts and the look of the small windows were for the owner to decide: [decision 0007](0007-shortcuts-and-small-windows.md).

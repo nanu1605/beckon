@@ -72,10 +72,12 @@ Your server in Mumbai is close to your customers and to Qwen's voice in Singapor
 **7. The Talk shortcut is already taken on many developers' PCs (3.5, 7.9).**
 Ctrl + Alt + Space opens the Claude desktop app from anywhere. JetBrains editors and Visual Studio use it too. Windows gives a shortcut to whichever app claims it first. Ctrl + Alt + M, planned for Mute, adds a comment in Word and Google Docs and is Extract Method in JetBrains editors.
 *Suggestion:* choose a different default for both. I will bring you a short list of free ones.
+**Decided on 26 December 2026:** Alt + Shift + Space for Talk, Ctrl + Alt + Shift + M for Mute and Ctrl + Alt + Shift + Backspace for Stop everything. Everybody can change them ([decision 0007](decisions/0007-shortcuts-and-small-windows.md)).
 
 **8. The frosted glass will not work on the quick bar, the orb or the cards as designed (13.1, 13.3, 15.1).**
 The Windows glass effect turns solid whenever a window is not the active one, and these windows are never active. It also fills a whole rectangle with small 8 px corners, not a pill or a circle, and the blur strength cannot be set.
 *Suggestion:* test this in the first days of Phase 1. The choice is custom Windows 11 code, or a nearly solid tint on the small surfaces with glass kept for the main window.
+**Decided on 26 December 2026:** the nearly solid tint ([decision 0007](decisions/0007-shortcuts-and-small-windows.md)).
 
 ### Phases 2 to 4
 

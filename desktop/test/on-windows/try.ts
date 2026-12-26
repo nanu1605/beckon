@@ -23,8 +23,8 @@ const HERE = import.meta.dirname;
 const PROFILE = "C:\\Users\\asha";
 const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
-const [CTRL, ALT, SPACE, ESCAPE, J] = [0x11, 0x12, 0x20, 0x1b, 0x4a];
-const TALK = [CTRL, ALT, SPACE];
+const [SHIFT, CTRL, ALT, SPACE, ESCAPE, J] = [0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a];
+const TALK = [ALT, SHIFT, SPACE];
 mkdirSync(pictures, { recursive: true });
 
 // Helpers.
@@ -200,7 +200,7 @@ await step("signing in with a code from the email", async () => {
   await hands("click", { x: left + 300, y: top + 24, times: 1 });
   await signIn(main);
   await main.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor({ timeout: 15_000 });
-  await main.getByText("Ctrl").first().waitFor();
+  await main.locator("kbd", { hasText: "Shift" }).waitFor();
   await until("the orb", orb);
   await picture("signed-in");
 });
@@ -289,6 +289,39 @@ await step("near the top of the screen, the bar gives way", async () => {
   await until("the bar to go", async () => !(await bar()));
 });
 
+await step("the right Alt key of other keyboards opens it too", async () => {
+  await hands("point", { x: 960, y: 700 });
+  await hands("press", { keys: [CTRL, ALT, SHIFT, SPACE], hold: 60 });
+  await until("the bar", bar, 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+});
+
+await step("the shortcut does not switch the keyboard language, although Alt and Shift alone do", async () => {
+  await until("Notepad in front", inNotepad);
+  const [ENGLISH, HINDI] = [0x409, 0x439];
+  assert.ok(await hands("add_language", { layout: "00000439" }));
+  const language = () => hands<number>("language");
+  const toggle = () => hands("press_and_release", { down: [ALT, SHIFT], up: [SHIFT, ALT], hold: 40 });
+  assert.equal(await language(), ENGLISH);
+  await toggle();
+  const switches = await until("the other language", async () => (await language()) === HINDI, 3).catch(() => false);
+  measures["alt_and_shift_alone_switch_the_language"] = switches;
+  if (switches) { await toggle(); await until("English again", async () => (await language()) === ENGLISH, 3); }
+  // Tapped and held, and let go in every order that fingers do it.
+  for (const hold of [40, 700]) for (const up of [[SPACE, SHIFT, ALT], [ALT, SHIFT, SPACE], [SHIFT, ALT, SPACE], [SHIFT, SPACE, ALT]]) for (const down of [TALK, [SHIFT, ALT, SPACE]]) {
+    await hands("press_and_release", { down, up, hold });
+    await until("the bar", bar, 5);
+    await sleep(200);
+    assert.equal(await language(), ENGLISH, `in the bar, held for ${hold} ms`);
+    assert.equal(await (await page("quick-bar")).getByRole("textbox").inputValue(), "", "no space was typed");
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await until("the bar to go", async () => !(await bar()));
+    await until("Notepad in front again", inNotepad, 5);
+    assert.equal(await language(), ENGLISH, `in Notepad, held for ${hold} ms`);
+  }
+});
+
 await step("a click on the orb opens the bar", async () => {
   await until("Notepad in front", inNotepad);
   await hands("point", middle((await orb())!));
@@ -375,8 +408,10 @@ await step("the recorder takes a new shortcut", async () => {
   await main.getByRole("button", { name: "Change" }).click();
   await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: TALK, hold: 60 });
-  await main.getByText("Claude").waitFor({ timeout: 5_000 });
+  await main.locator(".recorder kbd", { hasText: "Space" }).waitFor({ timeout: 5_000 });
   assert.equal(await bar(), undefined, "the present shortcut sleeps meanwhile");
+  await hands("press", { keys: [CTRL, ALT, SPACE], hold: 60 });
+  await main.getByText("Claude").waitFor({ timeout: 5_000 });
   await picture("recorder-warning");
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
   await main.locator("kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });

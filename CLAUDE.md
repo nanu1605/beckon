@@ -1,6 +1,6 @@
 # Beckon: notes for Claude Code
 
-**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets: read `0004-gate-0-the-voice.md` with the specification.
+**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets (`0004-gate-0-the-voice.md`), and the default shortcuts are others too (`0007-shortcuts-and-small-windows.md`). Read both with the specification.
 
 ## Where we are
 

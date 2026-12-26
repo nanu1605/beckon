@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn the_suggested_shortcuts_are_good_or_nearly() {
+    fn the_standard_shortcuts_are_good_or_nearly() {
         for good in ["alt+shift+Space", "ctrl+alt+shift+Space", "ctrl+alt+shift+Backspace"] {
             assert_eq!(judge(&s(good)), Verdict::Good, "{good}");
         }
