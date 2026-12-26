@@ -166,7 +166,10 @@ trap at_the_end EXIT
 mkdir -p "$FOLDER"
 chmod 700 "$FOLDER"
 cd "$FOLDER"
-alone --exclusive
+alone --exclusive --nonblock || {
+  line "" "Something else is at work here: an update, a copy, or this script in another window. Waiting for it ..."
+  alone --exclusive
+}
 install -m 644 "$HERE"/{compose.yml,settings.sh} .
 install -m 755 "$HERE"/{update.sh,backup.sh,restore.sh} .
 [ -f .env ] || (umask 077 && : > .env)
@@ -190,7 +193,8 @@ if [ -n "$(get BACKUP_BUCKET)" ] && [ -z "$(get BACKUP_PUBLIC_KEY)" ]; then
 
   ----------------------------------------------------------------------------
   This is the only key that opens the backups. This machine does not keep it.
-  Save it now in your password manager, and never paste it into a chat:
+  Save it now in your password manager, and never paste it into a chat. If you
+  have saved one before, this one takes its place:
 
   $(printf '%s\n' "$keys" | sed -n 2p)
 
@@ -198,7 +202,8 @@ if [ -n "$(get BACKUP_BUCKET)" ] && [ -z "$(get BACKUP_PUBLIC_KEY)" ]; then
 END
   answer=""
   until [ "${answer,,}" = saved ]; do
-    read -rp "  Type saved when it is there: " answer || { printf '\nThis key is not in use. The next time, you will get another one.\n'; exit 1; }
+    # After half an hour without an answer, nobody is there any more, and another window may be waiting.
+    read -t 1800 -rp "  Type saved when it is there: " answer || { printf '\nThis key is not in use. The next time, you will get another one.\n'; exit 1; }
   done
   put BACKUP_PUBLIC_KEY "$(printf '%s\n' "$keys" | sed -n 1p)"
   unset keys

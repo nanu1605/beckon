@@ -36,7 +36,7 @@ On a Windows machine at GitHub without a graphics card, where the processor has 
 | Processor at rest, while the orb moves | below 1% | 0.3% |
 | From the start to the icon beside the clock, when everything has to come from the disk | 2 s | 0.2 to 0.3 s |
 | From the start to the orb | none | About 3 s when everything has to come from the disk, otherwise 0.6 to 1.0 s |
-| The very first start after the installation | none | 7 to 16 s, probably because Windows prepares its browser part for the first time |
+| The very first start after the installation | none | 6 to 16 s, probably because Windows prepares its browser part for the first time |
 | Installer | 40 MB | 4 MB |
 
 The use of the graphics card could not be measured there.
@@ -48,9 +48,9 @@ The use of the graphics card could not be measured there.
 | The app on Windows | 34 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
 | The pages of the app | 21 tests in a browser, also with the keyboard only, high contrast, still pictures and small windows |
 | The app with the server | Signing in, moving to another PC, a broken connection, and messages that were missed meanwhile |
-| The server | 77 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |
+| The server | 78 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |
 | The test server | The whole set-up beside another project: new versions, the way back, a copy that is locked, lost, fetched and restored |
-| Everything again by others | @@REVIEW@@ No person from outside has looked at the code |
+| Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong: 55 points were real, 15 of them important. Two fresh ones then read everything that had changed since, and found 16 more. All are repaired, except the ones named below. No person from outside has looked at the code |
 
 The most important faults that were found: the way back to an older version would have failed after the first change to the database. A stranger could have used up all emails of a day. The main window grew a little with every opening. And the set-up could have disturbed your other projects: now it stops if anything looks different from what it expects.
 

@@ -80,7 +80,7 @@ d=$(mktemp -d) && git clone --quiet --depth 1 https://github.com/nanu1605/beckon
 
 1. It looks at what is there and asks for your keys. A key stays invisible while you paste it.
 2. It says exactly what it would change, and does nothing before you type `yes`. For your other projects it means one thing: their open live connections, such as chats, are cut once and connect again. So choose a quiet moment.
-3. If you have the storage from step 4, it now shows the key for the backups. Save it in your password manager, and best also on paper. Only then type `saved`.
+3. If you have the storage from step 4, it now shows the key for the backups. Save it in your password manager, and best also on paper. Only then type `saved`. If it ever shows you another one, that one counts from then on.
 4. Wait until you see the word RESULT. That can take several minutes, and sometimes nothing moves. Leave the window open.
 
 **Then copy everything from RESULT on, and send it to me.** Nothing in it is secret.

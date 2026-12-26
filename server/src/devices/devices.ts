@@ -26,7 +26,8 @@ export const placeDevice = async (client: Client, userId: string, device: Device
   const { rows: others } = await client.query<{ id: string }>("UPDATE devices SET removed_at = now(), removed_because = 'signed_out' WHERE installation = $1 AND user_id <> $2 AND removed_at IS NULL RETURNING id", [device.installation, userId]);
   const signedOut = others.map(({ id }) => id);
 
-  const { rows } = await client.query<Row>("SELECT id, installation, name, removed_at IS NULL AS active FROM devices WHERE user_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1", [userId, device.kind]);
+  // The one in use, or else the newest one. Two moves at the same moment can leave the one in use with the older date.
+  const { rows } = await client.query<Row>("SELECT id, installation, name, removed_at IS NULL AS active FROM devices WHERE user_id = $1 AND kind = $2 ORDER BY removed_at IS NULL DESC, created_at DESC LIMIT 1", [userId, device.kind]);
   const last = rows[0];
   if (last?.installation === device.installation) {
     await client.query("UPDATE devices SET name = $2, app_version = $3, platform = $4, last_seen_at = now(), removed_at = NULL, removed_because = NULL WHERE id = $1", [last.id, device.name, device.app_version, device.platform]);

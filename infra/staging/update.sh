@@ -10,7 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./settings.sh
-alone --exclusive --nonblock || exit 0
+# The timer comes back anyway, and the owner wants to see something happen.
+if [ "${1:-}" = "--back" ]; then alone --exclusive; else alone --exclusive --nonblock || exit 0; fi
 
 start() { docker compose up --detach --wait --wait-timeout 120 beckon-staging > /dev/null 2>&1; }
 

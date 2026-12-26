@@ -103,6 +103,16 @@ test("the first account is cut off there at once, also while the second one is s
   assert.equal(await line.closed, 4401);
 });
 
+test("two moves at the same moment do not lock the account", async () => {
+  const email = "twice@example.com";
+  await signedIn(server, email, pc("OLD-PC"));
+  const asked = [taken(await signInByMail(server, email, pc("ONE"))), taken(await signInByMail(server, email, pc("TWO")))];
+  for (const { ticket } of asked) assert.equal((await move(ticket)).status, 200);
+  // The database dates a device by the start of its request, so the one in use can be the older one.
+  await server.database.query("UPDATE devices d SET created_at = d.created_at - interval '1 hour' FROM users u WHERE d.user_id = u.id AND u.email = $1 AND d.removed_at IS NULL", [email]);
+  assert.equal(taken(await signInByMail(server, email, pc("THREE"))).other_device, "TWO");
+});
+
 test("a device can be removed from the other one, but never one of somebody else", async () => {
   const email = "owner@example.com";
   const office = await signedIn(server, email, pc());
