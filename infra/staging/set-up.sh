@@ -24,7 +24,7 @@ name_of() { sed -nE "s/.*\"$1\": \"([^\"]+)\".*/\1/p" "$IDENTITY"; }
 HOST=$(name_of staging_api)
 MAIL_HOST=$(name_of website)
 if [ -z "$HOST" ] || [ -z "$MAIL_HOST" ]; then stop "the names of the product could not be read."; fi
-for tool in docker openssl flock curl; do command -v "$tool" > /dev/null || stop "the program \"$tool\" is missing."; done
+for tool in docker openssl flock curl python3; do command -v "$tool" > /dev/null || stop "the program \"$tool\" is missing."; done
 docker compose version > /dev/null 2>&1 || stop "Docker Compose is missing."
 docker info > /dev/null 2>&1 || stop "Docker is not running."
 # shellcheck source=settings.sh
@@ -48,14 +48,20 @@ CADDYFILE=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\t"}}{{
   stop "\"$PROXY\" still works with an older version of $CADDYFILE. It has to be restarted once before I can add anything."
 line "Web server" "Caddy, in the container \"$PROXY\", with its settings in $CADDYFILE"
 
-NETWORK=$(docker inspect --format '{{range $name, $more := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$PROXY" | grep -vx -e bridge -e host -e '' | head -n 1 || true)
-[ -n "$NETWORK" ] || stop "\"$PROXY\" is in no network of its own, so nothing can be connected to it by name."
+# What Caddy uses at this moment, and what its file says.
+in_use() { docker exec "$PROXY" wget -qO- http://localhost:2019/config/ 2> /dev/null; }
+in_file() { docker exec "$PROXY" caddy adapt --config "$CONFIG" --adapter caddyfile 2> /dev/null; }
+connected() { in_use | grep -F "\"$HOST\"" > /dev/null; }
+# Adding Beckon means that Caddy reads its whole file again. For the other projects that must change nothing, so the file has
+# to say exactly what is in use now. Both come through pipes, because they can hold secrets.
+same() { python3 -I -c 'import json, sys; one, two = (json.load(open(path)) for path in sys.argv[1:]); sys.exit(one != two)' <(in_file) <(in_use) 2> /dev/null; }
+connected || same || stop "\"$PROXY\" uses other settings than its file $CADDYFILE says, or does not tell. If it read the file again now, other web sites could go offline. So this has to be looked at first."
 
 # Whether the web address leads here. Without that, there is no certificate.
 address=$(getent ahostsv4 "$HOST" | awk '{ print $1; exit }' || true)
 if [ -z "$address" ]; then WHERE="does not exist yet"
 elif hostname -I | tr ' ' '\n' | grep -Fx "$address" > /dev/null; then WHERE="leads to this machine"
-else WHERE="leads to another machine. In Cloudflare, the cloud beside it has to be grey"; fi
+else WHERE="leads somewhere else, as far as this machine can tell. If your domain is at Cloudflare, the cloud beside the record has to be grey"; fi
 line "Web address" "$HOST $WHERE"
 
 if [ -f "$FOLDER/.env" ]; then line "Beckon" "is already here"
@@ -124,31 +130,18 @@ SITE="
 $HOST {
 	reverse_proxy beckon-staging:8080
 }"
-connected() { grep -F "$HOST" "$CADDYFILE" > /dev/null; }
-
 title "3. WHAT WILL CHANGE"
 echo "  - The folder $FOLDER with the settings. Only root can read them."
-echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together."
+echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
+echo "  - A network of their own, \"$NETWORK\". Your web server \"$PROXY\" joins it, and nobody else. Its other networks stay as they are."
 if connected; then
-  echo "  - $CADDYFILE already knows Beckon and stays as it is."
+  echo "  - Your web server already knows Beckon and stays as it is."
 else
-  echo "  - These lines at the end of $CADDYFILE. A copy of the old file stays beside it, and \"$PROXY\" reads the new one while it keeps running:"
+  echo "  - These lines at the end of $CADDYFILE. A copy of the old file goes to $FOLDER, and \"$PROXY\" reads the new one while it keeps running. Open live connections of your other projects, such as chats, are cut once and connect again:"
   printf '%s\n' "$SITE" | sed '1d; s/^/        /'
 fi
 echo "  - Two timers: one fetches the newest tested version every three minutes, and one copies the database every night."
-echo "  Nothing else is touched, and nothing is stopped."
-
-# Reading the file again would also bring in what somebody has written there and not used yet.
-pending() {
-  command -v python3 > /dev/null || return 1
-  local file running
-  file=$(docker exec "$PROXY" caddy adapt --config "$CONFIG" --adapter caddyfile 2> /dev/null) || return 1
-  running=$(docker exec "$PROXY" wget -qO- http://localhost:2019/config/ 2> /dev/null) || return 1
-  python3 -I -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1]) != json.loads(sys.argv[2]) else 1)' "$file" "$running" 2> /dev/null
-}
-if ! connected && pending; then
-  echo "  ATTENTION: $CADDYFILE has other changes that are not in use yet. They would come into use too."
-fi
+echo "  Nothing else is changed, and none of your other programs is stopped."
 
 echo
 read -rp "Shall I do this? Type yes: " answer || answer=""
@@ -167,7 +160,8 @@ install -m 755 "$HERE"/{update.sh,backup.sh,restore.sh} .
 [ -n "$(get DATABASE_PASSWORD)" ] || put DATABASE_PASSWORD "$(openssl rand -hex 24)"
 [ -n "$(get TOKEN_KEY)" ] || put TOKEN_KEY "$(openssl rand -base64 32)"
 for name in "${!NEW[@]}"; do put "$name" "${NEW[$name]}"; done
-put PROXY_NETWORK "$NETWORK"
+put PROXY "$PROXY"
+join "$PROXY"
 if [ -z "$(get IMAGE)" ]; then
   image=$(newest || true)
   [ -n "$image" ] || { echo "Beckon's server could not be fetched. Check the internet connection of this machine, and start this again."; exit 1; }
@@ -175,7 +169,7 @@ if [ -z "$(get IMAGE)" ]; then
 fi
 
 if [ -n "$(get BACKUP_BUCKET)" ] && [ -z "$(get BACKUP_PUBLIC_KEY)" ]; then
-  keys=$(docker compose run --rm --no-TTY backup node src/backup/main.ts new-key < /dev/null 2> /dev/null)
+  keys=$(docker compose run --rm --no-TTY beckon-staging-backup node src/backup/main.ts new-key < /dev/null 2> /dev/null)
   cat << END
 
   ----------------------------------------------------------------------------
@@ -194,25 +188,28 @@ END
 fi
 
 docker compose up --detach --wait --wait-timeout 180 2>&1 | grep -iE "error|unhealthy|failed" || true
-if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then
+if [ "$(docker compose ps --format '{{.Health}}' beckon-staging)" != healthy ]; then
   echo "The server does not start. Its last words:"
-  docker compose logs --no-log-prefix --tail 15 server
+  docker compose logs --no-log-prefix --tail 15 beckon-staging
   exit 1
 fi
 line "" "Beckon's server and its database are running."
 
 if ! connected; then
-  cp -p "$CADDYFILE" "$CADDYFILE.before-beckon"
+  # Not even a lost connection may stop this half-way.
+  trap '' HUP INT TERM
+  install -m 600 "$CADDYFILE" Caddyfile.before-beckon
   # The file is written in place. A new file with the same name would not be seen inside the container.
   printf '%s\n' "$SITE" >> "$CADDYFILE"
   if docker exec "$PROXY" caddy validate --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1 &&
     docker exec "$PROXY" caddy reload --config "$CONFIG" --adapter caddyfile > /dev/null 2>&1; then
-    line "" "Your web server now passes Beckon's address on. The old settings are in $CADDYFILE.before-beckon."
+    line "" "Your web server now passes Beckon's address on. Its old settings are in $FOLDER/Caddyfile.before-beckon."
   else
-    cat "$CADDYFILE.before-beckon" > "$CADDYFILE"
+    cat Caddyfile.before-beckon > "$CADDYFILE"
     echo "Your web server did not accept the new lines, so its old settings are back and in use as before."
     exit 1
   fi
+  trap - HUP INT TERM
 fi
 
 if [ -d /run/systemd/system ]; then
@@ -235,17 +232,18 @@ fi
 WEB="does not answer yet"
 for _ in $(seq 1 30); do
   if curl --fail --silent --max-time 5 --output /dev/null "https://$HOST/health"; then WEB="works, with its certificate"; break; fi
-  [ "$WHERE" = "leads to this machine" ] || break
+  [ -n "$address" ] || break
   sleep 3
 done
 [ "$WEB" = "works, with its certificate" ] || WEB="$WEB. The address $WHERE"
 
 set_or_missing() { if [ -n "$(get "$1")" ]; then echo "set"; else echo "missing"; fi; }
 title "RESULT (you can paste this into the chat)"
-line "Server" "runs, version $(docker compose exec --no-TTY server printenv BECKON_BUILD)"
+line "Server" "runs, version $(docker compose exec --no-TTY beckon-staging printenv BECKON_BUILD)"
 line "Web address" "$WEB"
 line "Google" "$(set_or_missing GOOGLE_CLIENT_ID)"
 line "Emails" "$(set_or_missing MAIL_API_KEY)"
 line "Backup" "$BACKUP"
 line "Watcher" "$(set_or_missing BACKUP_PING_URL)"
 line "Updates" "$TIMERS"
+line "To do by hand" "the check from outside, and the two rules that delete old copies (steps 7 and 4 of docs/guide-phase-1.md)"

@@ -12,7 +12,9 @@ cd "$(dirname "$0")"
 . ./settings.sh
 alone --exclusive --nonblock || exit 0
 
-start() { docker compose up --detach --wait --wait-timeout 120 server > /dev/null 2>&1; }
+start() { docker compose up --detach --wait --wait-timeout 120 beckon-staging > /dev/null 2>&1; }
+
+join "$(get PROXY)" || echo "The web server \"$(get PROXY)\" cannot be reached. Start set-up.sh again."
 
 now=$(get IMAGE)
 if [ "${1:-}" = "--back" ]; then
@@ -20,8 +22,9 @@ if [ "${1:-}" = "--back" ]; then
   [ -n "$new" ] || { echo "There is no version before this one."; exit 1; }
   put REFUSED_IMAGE "$now"
 else
-  new=$(newest) || { echo "The newest version could not be fetched. The next try is in a few minutes."; exit 0; }
-  if [ -z "$new" ] || [ "$new" = "$now" ] || [ "$new" = "$(get REFUSED_IMAGE)" ]; then exit 0; fi
+  new=$(newest) || { echo "The newest version could not be fetched. The next try is in a few minutes."; new=$now; }
+  # Nothing new. Still, the present version has to run, also if something was cut off the last time.
+  if [ "$new" = "$now" ] || [ "$new" = "$(get REFUSED_IMAGE)" ]; then start || echo "The server does not start."; exit 0; fi
 fi
 
 put IMAGE "$new"
@@ -29,7 +32,7 @@ if start; then
   put PREVIOUS_IMAGE "$now"
   echo "Now running ${new##*:}, before that ${now##*:}."
   # Older ones are not needed any more. Only Beckon's own images are looked at.
-  docker image ls --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_NAME" | sort -u |
+  docker image ls --all --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_NAME" | sort -u |
     grep -vxF -e "$new" -e "$now" -e "$IMAGE_NAME@<none>" | xargs --no-run-if-empty docker image rm > /dev/null 2>&1 || true
 else
   put REFUSED_IMAGE "$new"

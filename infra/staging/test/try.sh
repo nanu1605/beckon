@@ -18,10 +18,11 @@ HOST=$(sed -nE 's/.*"staging_api": "([^"]+)".*/\1/p' "$ROOT/shared/app-identity.
 [ ! -e "$FOLDER" ] || { echo "Beckon is already on this machine. This test would change it."; exit 1; }
 
 clean() {
-  docker rm --force try-caddy try-storage try-registry > /dev/null 2>&1 || true
+  docker rm --force try-caddy try-storage try-registry try-neighbour try-neighbour-data > /dev/null 2>&1 || true
   if [ -f "$FOLDER/compose.yml" ]; then (cd "$FOLDER" && docker compose --profile jobs down --volumes --remove-orphans > /dev/null 2>&1) || true; fi
-  docker network rm try-web > /dev/null 2>&1 || true
+  docker network rm try-web beckon-staging-web > /dev/null 2>&1 || true
   if [ -d /run/systemd/system ]; then
+    systemctl unset-environment IMAGE_NAME
     systemctl disable --quiet --now beckon-staging-update.timer beckon-staging-backup.timer 2> /dev/null || true
     rm -f /etc/systemd/system/beckon-staging-*
   fi
@@ -37,6 +38,8 @@ version() { web "$HOST" /health | sed -nE 's/.*"build":"([^"]+)".*/\1/p'; }
 
 # The machine of the owner.
 export IMAGE_NAME=localhost:5000/beckon-server
+# The timers start the scripts without this shell.
+if [ -d /run/systemd/system ]; then systemctl set-environment IMAGE_NAME="$IMAGE_NAME"; fi
 docker run --detach --name try-registry --publish 127.0.0.1:5000:5000 registry:3 > /dev/null
 publish() { docker tag "$1" "$IMAGE_NAME:staging" && docker push --quiet "$IMAGE_NAME:staging" > /dev/null; }
 [ -n "${BASE_IMAGE:-}" ] || { BASE_IMAGE=try-base && docker build --quiet --file "$ROOT/server/Dockerfile" --tag "$BASE_IMAGE" "$ROOT" > /dev/null; }
@@ -44,11 +47,18 @@ version_of_server() { printf 'FROM %s\nENV %s\n' "$BASE_IMAGE" "$2" | docker bui
 version_of_server first BECKON_BUILD=first
 version_of_server second BECKON_BUILD=second
 version_of_server broken "BECKON_BUILD=broken PORT=nonsense"
+# One that changes the database and then does not start, and one that works with the same change.
+printf 'FROM try-server:broken\nUSER root\nRUN echo "CREATE TABLE only_new (id int);" > migrations/0900_next.sql\nUSER node\n' | docker build --quiet --tag try-server:broken-later - > /dev/null
+printf 'FROM try-server:broken-later\nENV BECKON_BUILD=third PORT=8080\n' | docker build --quiet --tag try-server:third - > /dev/null
 publish try-server:first
 
+# The other project has a program called "server" and a database called "database", as many have.
 docker network create try-web > /dev/null
+docker run --detach --name try-neighbour --network try-web --network-alias server caddy:2 caddy respond --listen :8080 "another project" > /dev/null
+docker run --detach --name try-neighbour-data --network try-web --network-alias database --env POSTGRES_PASSWORD=theirs postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 > /dev/null
 mkdir "$WORK/caddy"
-printf '{\n\tlocal_certs\n}\nother.example {\n\trespond "another project"\n}\n' > "$WORK/caddy/Caddyfile"
+printf '{\n\tlocal_certs\n}\nimport Caddyfile.*\n' > "$WORK/caddy/Caddyfile"
+printf 'other.example {\n\treverse_proxy server:8080\n}\n' > "$WORK/caddy/Caddyfile.other"
 docker run --detach --name try-caddy --network try-web --publish 127.0.0.1:443:443 --volume "$WORK/caddy:/etc/caddy" caddy:2 > /dev/null
 for _ in $(seq 1 20); do [ "$(web other.example / || true)" = "another project" ] && break; sleep 0.5; done
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
@@ -66,9 +76,14 @@ has "$said" "Server         runs, version first" "the server runs"
 has "$said" "Emails         set" "the key is there"
 has "$said" "Google         missing" "and what is missing is said"
 ! grep -F re_test_123 <<< "$said" > /dev/null || bad "a key was printed"
-[ "$(stat -c %a "$FOLDER/.env") $(stat -c %a "$FOLDER")" = "600 700" ] || bad "others can read the settings"
+rights=$(stat -c %a "$FOLDER/.env" "$FOLDER" "$FOLDER/Caddyfile.before-beckon" | tr '\n' ' ')
+[ "$rights" = "600 700 600 " ] || bad "others can read the settings: $rights"
 [ "$(version)" = first ] || bad "the server cannot be reached through Caddy"
-[ "$(web other.example /)" = "another project" ] || bad "the other project is gone"
+for _ in $(seq 1 40); do [ "$(web other.example /)" = "another project" ] || bad "a visitor of the other project landed somewhere else"; done
+docker restart --time 2 try-caddy > /dev/null
+for _ in $(seq 1 20); do [ "$(web other.example / || true)" = "another project" ] && break; sleep 0.5; done
+{ [ "$(web other.example /)" = "another project" ] && [ "$(version)" = first ]; } || bad "after a restart of the web server, something is gone"
+if docker exec beckon-staging node -e "require('node:dns').lookup('database', (error) => process.exit(error ? 1 : 0))"; then bad "Beckon can reach the database of the other project"; fi
 web "$HOST" /v1/app/config | grep -F '"email_sign_in":true' > /dev/null || bad "signing in by email is off"
 ok "the server runs beside the other project, and is reached through its web server"
 
@@ -90,24 +105,25 @@ web "$HOST" /v1/app/config | grep -F '"google_client_id":"123-abc' > /dev/null |
 ok "it can be run again, and only adds what is missing"
 
 # The limits of the specification.
-for expected in "beckon-staging-server-1 2000000000 3221225472 true" "beckon-staging-database-1 1000000000 2147483648 false"; do
+for expected in "beckon-staging 2000000000 3221225472 true" "beckon-staging-database 1000000000 2147483648 false"; do
   [ "$(docker inspect --format '{{slice .Name 1}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.ReadonlyRootfs}}' "${expected%% *}")" = "$expected" ] || bad "limits: $expected"
 done
-[ -z "$(docker port beckon-staging-database-1)$(docker port beckon-staging-server-1)" ] || bad "a port is open"
+[ -z "$(docker port beckon-staging-database)$(docker port beckon-staging)" ] || bad "a port is open"
 ok "the limits hold, and no port is open"
 
 # The nightly copy.
 cd "$FOLDER"
 . ./settings.sh
 put BACKUP_PING_URL ""
-keys=$(docker compose run --rm --no-TTY backup node src/backup/main.ts new-key 2> /dev/null)
+keys=$(docker compose run --rm --no-TTY beckon-staging-backup node src/backup/main.ts new-key 2> /dev/null)
 secret=$(sed -n 2p <<< "$keys")
 put BACKUP_ENDPOINT http://try-storage:9000
 put BACKUP_BUCKET copies
 put BACKUP_KEY_ID the-key
 put BACKUP_SECRET the-secret
 put BACKUP_PUBLIC_KEY "$(sed -n 1p <<< "$keys")"
-sql() { docker compose exec --no-TTY database psql --username beckon --dbname beckon --no-align --tuples-only --quiet --command "$1"; }
+sql() { docker compose exec --no-TTY beckon-staging-database psql --username beckon --dbname beckon --no-align --tuples-only --quiet --command "$1"; }
+echo "left behind" > copy.12345678
 sql "INSERT INTO users (email, adult_confirmed_at) VALUES ('asha@example.com', now())"
 ./backup.sh > "$WORK/said" 2>&1 || { cat "$WORK/said"; bad "the copy"; }
 file=$(docker exec try-storage ls /data/copies/daily)
@@ -115,7 +131,7 @@ docker exec try-storage cat "/data/copies/daily/$file" > "$WORK/$file"
 if grep -a asha "$WORK/$file" > /dev/null; then bad "the copy can be read without the key"; fi
 printf '%s\n' "$secret" > "$WORK/key"
 age --decrypt --identity "$WORK/key" "$WORK/$file" > "$WORK/open.dump"
-docker compose exec --no-TTY database pg_restore --list < "$WORK/open.dump" | grep "TABLE DATA public users" > /dev/null || bad "the copy is not complete"
+docker compose exec --no-TTY beckon-staging-database pg_restore --list < "$WORK/open.dump" | grep "TABLE DATA public users" > /dev/null || bad "the copy is not complete"
 [ -z "$(find . -name 'copy.*')" ] || bad "an open copy was left behind"
 put BACKUP_SECRET wrong
 if ./backup.sh > "$WORK/said" 2>&1; then bad "a copy with a wrong key"; fi
@@ -141,30 +157,45 @@ ok "a copy can be looked at, and can take the place of the database"
 publish try-server:second
 ./update.sh > /dev/null
 [ "$(version)" = second ] || bad "the new version"
-publish try-server:broken
-if ./update.sh > "$WORK/said"; then bad "a version that does not start"; fi
-grep "does not start, so" "$WORK/said" > /dev/null || bad "it does not say that it went back"
-[ "$(version)" = second ] || bad "the way back"
+for broken in broken broken-later; do
+  publish "try-server:$broken"
+  if ./update.sh > "$WORK/said"; then bad "a version that does not start: $broken"; fi
+  grep "does not start, so" "$WORK/said" > /dev/null || bad "it does not say that it went back: $broken"
+  [ "$(version)" = second ] || bad "the way back: $broken"
+done
 ./update.sh > "$WORK/said"
 [ ! -s "$WORK/said" ] || bad "the broken version is tried again and again"
+publish try-server:third
+./update.sh > /dev/null
+[ "$(version)" = third ] || bad "a version that changes the database"
+kept=$(docker image ls --all --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_NAME" | sort -u | grep -c sha256)
+[ "$kept" = 2 ] || bad "$kept versions are kept, and not two"
+docker stop --time 1 try-registry > /dev/null
 ./update.sh --back > /dev/null
-[ "$(version)" = first ] || bad "going back by hand"
-publish try-server:second
+[ "$(version)" = second ] || bad "going back by hand, without the registry"
+docker start try-registry > /dev/null
+sleep 1
 ./update.sh > "$WORK/said"
-[ "$(version)" = first ] || bad "a version that was sent away came back"
+[ "$(version)" = second ] || bad "a version that was sent away came back"
+# Something was cut off, and the web server was made anew.
+docker stop beckon-staging > /dev/null
+docker network disconnect beckon-staging-web try-caddy
+./update.sh > /dev/null
+[ "$(version)" = second ] || bad "the server stays off after something was cut off"
 [ "$(sql "SELECT count(*) FROM users")" = 1 ] || bad "the data is gone"
 ok "new versions come by themselves, and one that does not work goes back by itself"
 
-# Settings of the web server that are broken stay as they are.
-docker exec try-caddy caddy version > /dev/null
+# If the web server does not use exactly what its file says, nothing is touched. Somebody has written something new there, and
+# another site was added while the web server was running.
+rm -rf "$WORK/before"
 sed -i "/Beckon's test server/,\$d" "$WORK/caddy/Caddyfile"
-printf 'broken {\n' >> "$WORK/caddy/Caddyfile"
+docker exec try-caddy caddy reload --config /etc/caddy/Caddyfile > /dev/null 2>&1
+printf 'new.example {\n\trespond "not in use yet"\n}\n' >> "$WORK/caddy/Caddyfile"
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
-said=$(printf '%s\n' '' yes | bash "$STAGING/set-up.sh" 2>&1 || true)
-has "$said" "did not accept the new lines" "a broken file is noticed"
-[ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] || bad "the old settings are not back"
-[ "$(web other.example /)" = "another project" ] || bad "the other project is gone"
-ok "if the web server refuses the new lines, its old settings come back"
+said=$(printf 'yes\n' | bash "$STAGING/set-up.sh" 2>&1 || true)
+has "$said" "uses other settings than its file" "a file that is not in use is noticed"
+{ [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] && [ "$(web other.example /)" = "another project" ]; } || bad "something was touched"
+ok "a web server with other settings than its file is left alone"
 
 if [ -d /run/systemd/system ]; then
   systemctl is-active --quiet beckon-staging-update.timer beckon-staging-backup.timer || bad "the timers"
