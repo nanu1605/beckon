@@ -31,7 +31,11 @@
 ## What you decide
 
 1. **The voice model.** Suggested: the improved C. Each character has voices with 5 points from you, and the pause is short enough for you.
-2. **The two voices.** Three men and three women have 5 points: Bram, Soren and Simon (Sterling 1, 2 and 3 on the page), and Tabitha, Felicity and Iona (Vesper 1, 2 and 3). Suggested: Bram and Tabitha, because everything was measured with these two. All of them come from one company, HeyGen. I could not check yet whether its terms allow them in a paid product, so your choice is final only after that. HeyGen also keeps the text that it reads aloud. And its voices cost more than George and Isabella: with those, Standard could have 25 typed messages a day instead of 15.
+2. **The two voices.** Three men and three women have 5 points: Bram, Soren and Simon (Sterling 1, 2 and 3 on the page), and Tabitha, Felicity and Iona (Vesper 1, 2 and 3). Suggested: Bram and Tabitha, because everything was measured with these two.
+
+   **They are provisional until HeyGen, the company behind them, has answered a letter.** Its rules allow a paid product. But they forbid speech about politics, and allow religion only with a voice of one's own, while customers will ask Beckon about the news, elections and festivals. They also let HeyGen train its models with the texts, unless one objects. You get the letter from me in the chat, and all points are in the [list of licences](../licences.md#heygens-rules).
+
+   Phase 1 does not need the answer, but Phase 2 does. If HeyGen says no, I look for another voice. Those that might be good enough cost almost four times as much, and Standard could then have only about 4 voice minutes a day.
 3. **The plan limits.** Suggested, with the numbers of the spec in brackets:
 
    | | Voice minutes a day | Typed messages a day | Live answers a day | Complex tasks a day | Hard tasks a month |

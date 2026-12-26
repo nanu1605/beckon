@@ -25,7 +25,23 @@ These run at other companies and are not part of Beckon. The spec asks whether t
 |---|---|---|
 | George and Isabella, with the Hindi of Omega and Alpha | Kokoro-82M, at DeepInfra and Together | **Yes.** The maker's own package `kokoro-js` 1.2.1 holds all four voices under the licence Apache-2.0 |
 | Schedar, Charon, Vindemiatrix and Sulafat | Google, Gemini 3.8 Flash-Lite TTS | **Yes, but not for people under 18** ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). See decision 18 in `spec-review.md` |
-| Tabitha, Felicity, Iona, Elowen, Cecily, Bram, Soren, Simon, Gareth and Vincent | HeyGen Voice Turbo | **Not known yet.** From here, HeyGen's pages cannot be opened. By what a web search shows, its paid plans allow commercial use. Its terms, and what OpenRouter has agreed with it, have to be read before a choice is final |
+| Tabitha, Felicity, Iona, Elowen, Cecily, Bram, Soren, Simon, Gareth and Vincent | HeyGen Voice Turbo | **Yes on a paid plan, but some points are open.** See [HeyGen's rules](#heygens-rules) |
+
+### HeyGen's rules
+
+Read on 26 December 2026. Whoever uses a model through OpenRouter also has to keep to the rules of its maker ([OpenRouter's terms](https://openrouter.ai/terms), 5.1). For these voices OpenRouter names HeyGen's own [terms](https://www.heygen.com/terms) of 22 December 2026. The [voice terms](https://www.heygen.com/voice-terms), the [moderation policy](https://www.heygen.com/moderation-policy) and the [privacy policy](https://www.heygen.com/privacy) belong to them.
+
+| Point | What the rules say | For Beckon |
+|---|---|---|
+| Selling | Whoever pays HeyGen for a plan owns the speech and may use it commercially (terms, 3b). HeyGen's [guide](https://www.heygen.com/blog/can-i-use-ai-video-commercially) says the same of its paid API, also inside a product that is sold. The voices that HeyGen supplies may be used without asking the speaker (voice terms, 2) | **Open:** Beckon pays OpenRouter, not HeyGen, and the rules do not say whether that counts. An account of its own at HeyGen would settle it |
+| Politics and religion | "Content related to political matters" is not allowed at all. Religious content is allowed only with a voice of one's own, not with HeyGen's voices. This also covers speech that is made through other services (moderation policy, 1, 3.1 and 3.2). On the other hand, HeyGen itself suggests [daily news](https://developers.heygen.com/docs/automated-broadcast.md) as a use | **Open:** customers will ask Beckon about the news, elections and festivals. A yes to short, neutral answers is likely, but it has to be in writing |
+| Training | HeyGen may train its models with what paying customers send, unless they object by e-mail (terms, 3b). OpenRouter lists HeyGen as not training, but has not verified its policy | **Open:** the specification wants providers that do not train on the texts (12.10). The lab asks OpenRouter with every request to use only such companies |
+| Storage | HeyGen keeps the texts "as long as we need" them (privacy policy, 8). Scheduled deletion is only for large customers with a contract of their own | **Open:** how long that is. It has to be in Beckon's privacy policy |
+| Age | The services are "not intended for minors under the age of 18" (privacy policy, 11) | **Open:** whether this also means Beckon's customers. See decision 18 in `spec-review.md` |
+| Honesty | Nobody may be told that the speech comes from a person. Where the law asks for it, one has to say that it was made by AI (terms, 2) | Fine: Beckon never says that it is human (Appendix A) |
+| Also not allowed | Copying a voice, a product that competes with HeyGen, and content such as hate, violence, sex or fraud (terms, 2, and moderation policy, 3.1) | Fine. Beckon's own terms have to pass this on to its customers |
+
+**Until HeyGen has answered the open points in writing, its voices are provisional.** They are one setting, so others can take their place.
 
 ## In the server image
 

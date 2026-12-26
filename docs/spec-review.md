@@ -116,8 +116,8 @@ Section 1 launches Windows first. Section 19 launches both together, which means
 *Suggestion:* decide before Phase 8.
 
 **18. Some students may be too young for Google's models (1.3, 3.3, 9.1).**
-Google allows them only in products that are not aimed at people under 18, nor likely to be used by them ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). Students are your second group of customers, and the stronger planner is a Google model.
-*Suggestion:* sell Beckon to people of 18 or older, and say so at sign-up and in the terms. The other way is to do without Google's models.
+Google allows them only in products that are not aimed at people under 18, nor likely to be used by them ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). Students are your second group of customers, and the stronger planner is a Google model. HeyGen, which makes the suggested voices, also says that its services are not intended for people under 18.
+*Suggestion:* sell Beckon to people of 18 or older, and say so at sign-up and in the terms. The other way is to do without Google's models, and to get HeyGen's written yes.
 
 ---
 
