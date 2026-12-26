@@ -393,17 +393,22 @@ await step("the recorder takes a new shortcut", async () => {
 
 await step("the icon beside the clock opens the main window", async () => {
   type Spot = { x: number; y: number } | null;
-  // Windows hides new icons behind a little arrow.
-  let icon = await hands<Spot>("find", { name: "Beckon" });
-  if (!icon) {
-    const arrow = await until("the arrow", () => hands<Spot>("find", { name: "Show Hidden Icons" }), 5);
-    await hands("click", { ...arrow, times: 1 });
-    icon = await until("the icon", () => hands<Spot>("find", { name: "Beckon" }), 5);
+  const find = (name: string): Promise<Spot> => hands<Spot>("find", { name });
+  try {
+    // Windows hides new icons behind a little arrow. What is behind it slides in, so the icon is looked for again after that.
+    if (!(await find("Beckon"))) await hands("click", { ...(await until("the arrow", () => find("Show Hidden Icons"), 5)), times: 1 });
+    await until("the icon", () => find("Beckon"), 5);
+    await sleep(800);
+    await picture("tray");
+    const icon = await until("the icon", () => find("Beckon"), 5);
+    say(`        the icon is at ${icon.x}, ${icon.y}`);
+    await hands("click", { ...icon, times: 1 });
+    await until("the main window", mainWindow, 5);
+    await closeMain();
+  } finally {
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await sleep(300);
   }
-  await picture("tray");
-  await hands("click", { ...icon, times: 1 });
-  await until("the main window", mainWindow, 5);
-  await closeMain();
 });
 
 await step("the orb can be dragged", async () => {
