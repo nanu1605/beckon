@@ -392,8 +392,8 @@ await step("the recorder takes a new shortcut", async () => {
 });
 
 await step("the icon beside the clock opens the main window", async () => {
-  type Spot = { x: number; y: number } | null;
-  const find = (name: string): Promise<Spot> => hands<Spot>("find", { name });
+  type Spot = { x: number; y: number };
+  const find = async (name: string): Promise<Spot | undefined> => (await hands<Spot | null>("find", { name })) ?? undefined;
   try {
     // Windows hides new icons behind a little arrow. What is behind it slides in, so the icon is looked for again after that.
     if (!(await find("Beckon"))) await hands("click", { ...(await until("the arrow", () => find("Show Hidden Icons"), 5)), times: 1 });
