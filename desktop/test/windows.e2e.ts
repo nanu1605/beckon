@@ -77,7 +77,7 @@ const open = async (name: string, state: AppState, size: { width: number; height
     w["__TAURI_INTERNALS__"] = {
       transformCallback(callback: (value: unknown) => void) { const id = callbacks.size + 1; callbacks.set(id, callback); return id; },
       async invoke(command: string, given: Record<string, unknown> = {}) {
-        if (command === "watch") { channel = (given["channel"] as { id: number }).id; tell({ kind: "state", state: first }); }
+        if (command === "watch") { channel = (given["channel"] as { id: number }).id; tell({ kind: "state", state: first }); w["listens"] = true; }
         const { refused, value } = (await (w["fakeCommand"] as (c: string, g: unknown) => Promise<{ refused?: string; value: unknown }>)(command, JSON.parse(JSON.stringify(given))));
         if (refused !== undefined) throw refused;
         return value;
@@ -85,6 +85,7 @@ const open = async (name: string, state: AppState, size: { width: number; height
     };
   }, state);
   await page.goto(`${address}/${name}.html`);
+  await page.waitForFunction(() => (window as unknown as { listens?: true }).listens);
   // The desktop behind the glass.
   await page.addStyleTag({ url: `${address}/none.css` }).catch(() => undefined);
   complaints.length = 0;
@@ -498,12 +499,34 @@ test("the orb draws little at rest, and nothing while its window is hidden", asy
     context.clearRect = (...area) => { count += 1; clear(...area); };
     setTimeout(() => { context.clearRect = clear; resolve(count); }, 1_000);
   }));
+  // Being asked for a picture and not drawing one costs power too.
+  await page.evaluate(() => {
+    const request = requestAnimationFrame.bind(window);
+    (window as unknown as { asked: number }).asked = 0;
+    window.requestAnimationFrame = (work) => { (window as unknown as { asked: number }).asked += 1; return request(work); };
+  });
   const atRest = await drawn();
-  assert.ok(atRest >= 8 && atRest <= 13, `${atRest} pictures a second`);
+  const asked = await page.evaluate(() => (window as unknown as { asked: number }).asked) as number;
+  assert.ok(atRest >= 8 && atRest <= 13 && asked <= 14, `${atRest} pictures a second, and asked ${asked} times`);
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
   assert.equal(await drawn(), 0);
   await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => false }); document.dispatchEvent(new Event("visibilitychange")); });
   assert.ok((await drawn()) > 5);
+});
+
+test("under reduced motion the orb stands still, and yet shows at once what happens", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 }, {}, { reducedMotion: "reduce" });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.waitForTimeout(400);
+  const look = () => page.evaluate(() => document.querySelector("canvas")!.toDataURL()) as Promise<string>;
+  const before = await look();
+  await page.waitForTimeout(1_200);
+  assert.equal(await look(), before);
+  await page.getByRole("textbox").fill("Hello");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  assert.notEqual(await look(), before, "it is working");
 });
 
 test("everything can be reached with the keyboard, and every control has a name", async () => {

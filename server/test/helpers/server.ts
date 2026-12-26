@@ -39,8 +39,9 @@ const startGoogle = async (): Promise<FakeGoogle> => {
       let text = "";
       for await (const chunk of request) text += String(chunk);
       last = new URLSearchParams(text);
+      if (last.get("client_id") !== clientId || last.get("client_secret") !== "test-secret") { response.statusCode = 401; return response.end(JSON.stringify({ error: "invalid_client" })); }
       const answer = answers.get(last.get("code") ?? "");
-      if (!answer || last.get("client_secret") !== "test-secret") { response.statusCode = 400; return response.end(JSON.stringify({ error: "invalid_grant" })); }
+      if (!answer) { response.statusCode = 400; return response.end(JSON.stringify({ error: "invalid_grant" })); }
       answers.delete(last.get("code")!);
       const now = Math.floor(Date.now() / 1000);
       const token = await new SignJWT({ iss: "https://accounts.google.com", aud: clientId, email_verified: true, ...answer.claims })

@@ -24,7 +24,10 @@ export interface Mailer {
 /** Hands an email to a service. Any service will do, as long as it takes these four fields (12.2). */
 type Send = (mail: Mail) => Promise<void>;
 
-const resend = (key: string, from: string, replyTo: string | undefined, url = "https://api.resend.com/emails"): Send => async ({ id, to, subject, text }) => {
+/** The service has turned an email down. The text says why, in its own words. It can hold addresses, so it is not for the log. */
+export class Refused extends Error {}
+
+export const resend = (key: string, from: string, replyTo: string | undefined, url = "https://api.resend.com/emails"): Send => async ({ id, to, subject, text }) => {
   const answer = await fetch(url, {
     method: "POST",
     redirect: "error",
@@ -32,8 +35,9 @@ const resend = (key: string, from: string, replyTo: string | undefined, url = "h
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "Idempotency-Key": id },
     body: JSON.stringify({ from, to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
   });
-  await answer.body?.cancel();
-  if (!answer.ok) throw new Error(`The email service answered with ${answer.status}`);
+  if (answer.ok) return void (await answer.body?.cancel());
+  const { message } = (await answer.json().catch(() => ({}))) as { message?: unknown };
+  throw new Refused(`the email service answered with ${answer.status}${typeof message === "string" ? `: ${message.replace(/[^ -~]+/g, " ").slice(0, 200)}` : ""}`);
 };
 
 const folder = (path: string): Send => async ({ id, to, subject, text }) => {

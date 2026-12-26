@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { checkGoogle } from "../src/check-keys.ts";
 import { call, codeFor, pc, phone, signInByGoogle, signInByMail, startServer, type TestServer } from "./helpers/server.ts";
 
 let server: TestServer;
@@ -187,4 +188,14 @@ test("what the app must not send is refused, and unknown fields too", async () =
   for (const body of [{}, { email: "not an address" }, { email: "a@example.com", admin: true }, []]) assert.equal((await call(server, "POST", "/v1/auth/email/start", body)).status, 400, JSON.stringify(body));
   const { body } = await call(server, "GET", "/v1/nothing");
   assert.equal(body.error.code, "not_found");
+});
+
+test("Google's keys can be checked before anybody signs in", async () => {
+  const { clientId, tokenUrl, keysUrl } = server.google;
+  const settings = { clientId, clientSecret: "test-secret", tokenUrl, keysUrl };
+  assert.equal(await checkGoogle(settings), "works");
+  assert.match(await checkGoogle({ ...settings, clientSecret: "wrong" }), /^does not work: Google does not know/);
+  assert.match(await checkGoogle({ ...settings, clientId: "wrong" }), /^does not work: Google does not know/);
+  assert.match(await checkGoogle({ ...settings, tokenUrl: "http://127.0.0.1:1/" }), /can't be reached/);
+  assert.equal(await checkGoogle(undefined), "missing");
 });

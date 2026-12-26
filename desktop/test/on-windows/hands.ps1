@@ -173,6 +173,11 @@ public static class Hands
         }
     }
 
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint one, IntPtr two, uint how);
+
+    /// Turns on the animations of Windows, as nearly every PC has them. A server has them off.
+    public static bool Animate() { return SystemParametersInfo(0x1043, 0, (IntPtr)1, 3); }
+
     public static bool Take(int modifiers, int key) { return RegisterHotKey(IntPtr.Zero, 1, (uint)modifiers, (uint)key); }
     public static bool GiveBack() { return UnregisterHotKey(IntPtr.Zero, 1); }
 }
@@ -245,6 +250,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'opened' { Get-OpenedAddress $ask.start }
       'started' { [DateTimeOffset]::new((Get-Process $ask.process | Sort-Object StartTime | Select-Object -First 1).StartTime).ToUnixTimeMilliseconds() }
       'picture' { [Hands]::Picture($ask.file, $ask.left, $ask.top, $ask.width, $ask.height); $true }
+      'animate' { [Hands]::Animate() }
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }
       'find' { Find-Named $ask.name }

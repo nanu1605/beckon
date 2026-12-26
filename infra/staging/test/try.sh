@@ -43,7 +43,13 @@ if [ -d /run/systemd/system ]; then systemctl set-environment IMAGE_NAME="$IMAGE
 docker run --detach --name try-registry --publish 127.0.0.1:5000:5000 registry:3 > /dev/null
 publish() { docker tag "$1" "$IMAGE_NAME:staging" && docker push --quiet "$IMAGE_NAME:staging" > /dev/null; }
 [ -n "${BASE_IMAGE:-}" ] || { BASE_IMAGE=try-base && docker build --quiet --file "$ROOT/server/Dockerfile" --tag "$BASE_IMAGE" "$ROOT" > /dev/null; }
-version_of_server() { printf 'FROM %s\nENV %s\n' "$BASE_IMAGE" "$2" | docker build --quiet --tag "try-server:$1" - > /dev/null; }
+# Nothing goes to Google or to the email service from here, so a stand-in plays the check of the keys.
+# shellcheck disable=SC2016 # this is JavaScript
+check='const { GOOGLE_CLIENT_ID: google, MAIL_API_KEY: mail } = process.env; console.log(`google ${google ? "works" : "missing"}\nmail ${mail ? "does not work: the domain is not verified" : "missing"}`);'
+version_of_server() {
+  printf 'FROM %s\nENV %s\nUSER root\nRUN echo %s | base64 --decode > src/check-keys.ts\nUSER node\n' "$BASE_IMAGE" "$2" "$(printf '%s' "$check" | base64 --wrap=0)" |
+    docker build --quiet --tag "try-server:$1" - > /dev/null
+}
 version_of_server first BECKON_BUILD=first
 version_of_server second BECKON_BUILD=second
 version_of_server broken "BECKON_BUILD=broken PORT=nonsense"
@@ -70,10 +76,11 @@ has "$said" "you did not say yes" "it stops without a yes"
 ok "without a yes, nothing is changed"
 
 # With what the owner has on the first day: only the key for the emails, and first a wrong one.
-said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' yes | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up"; }
+said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' 'what?' Yes | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up"; }
 has "$said" "It is a word that starts with re_" "a wrong key is noticed"
 has "$said" "Server         runs, version first" "the server runs"
-has "$said" "Emails         set" "the key is there"
+has "$said" "Emails         does not work: the domain is not verified" "the key is checked"
+grep -F "MAIL_FROM='Beckon <login@" "$FOLDER/.env" > /dev/null || bad "the sender of the emails"
 has "$said" "Google         missing" "and what is missing is said"
 ! grep -F re_test_123 <<< "$said" > /dev/null || bad "a key was printed"
 rights=$(stat -c %a "$FOLDER/.env" "$FOLDER" "$FOLDER/Caddyfile.before-beckon" | tr '\n' ' ')
@@ -94,8 +101,8 @@ docker run --detach --name try-storage --network beckon-staging_outside --networ
 docker exec try-storage mkdir -p /data/copies
 password=$(grep DATABASE_PASSWORD "$FOLDER/.env")
 said=$(printf '%s\n' 123-abc.apps.googleusercontent.com GOCSPX-abcdefghijklmnop beckon-copies s3.eu-central-003.backblazeb2.com/ \
-  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes saved | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up, second time"; }
-has "$said" "Google         set" "the second time, Google is added"
+  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes '' Saved | bash "$STAGING/set-up.sh" 2>&1) || { printf '%s\n' "$said"; bad "set-up, second time"; }
+has "$said" "Google         works" "the second time, Google is added"
 has "$said" "Backup         did not work: " "it says that the storage does not work"
 has "$said" "AGE-SECRET-KEY-1" "the key for the backups is shown"
 ! grep -rE "AGE-SECRET-KEY-1[A-Z0-9]{20}" "$FOLDER" > /dev/null || bad "the secret key stayed on the machine"
@@ -111,9 +118,29 @@ done
 [ -z "$(docker port beckon-staging-database)$(docker port beckon-staging)" ] || bad "a port is open"
 ok "the limits hold, and no port is open"
 
-# The nightly copy.
+# The live connection of an app goes through the web server too.
 cd "$FOLDER"
 . ./settings.sh
+sql() { docker compose exec --no-TTY beckon-staging-database psql --username beckon --dbname beckon --no-align --tuples-only --quiet --command "$1"; }
+# shellcheck disable=SC2016 # this is JavaScript
+token=$(docker compose exec --no-TTY beckon-staging node --input-type=module --eval '
+  const [{ readConfig }, { openDatabase, inTransaction }, { createSessions }] = await Promise.all(["config", "db/database", "auth/sessions"].map((name) => import(`./src/${name}.ts`)));
+  const { databaseUrl, tokenKey } = readConfig(process.env);
+  const database = openDatabase(databaseUrl, () => undefined);
+  const { access_token } = await inTransaction(database, async (client) => {
+    const { rows: [user] } = await client.query("INSERT INTO users (email, adult_confirmed_at) VALUES ($1, now()) RETURNING id", ["asha@example.com"]);
+    const { rows: [device] } = await client.query("INSERT INTO devices (user_id, kind, platform, installation, name, app_version) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id", [user.id, "pc", "windows", "try", "PC", "0.1.0"]);
+    return createSessions(database, tokenKey, () => undefined).start(client, user.id, device.id);
+  });
+  console.log(access_token);
+  process.exit();')
+said=$(curl --noproxy '*' --silent --include --insecure --http1.1 --max-time 2 --resolve "$HOST:443:127.0.0.1" --header "Authorization: Bearer $token" --header "Connection: Upgrade" \
+  --header "Upgrade: websocket" --header "Sec-WebSocket-Version: 13" --header "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" "https://$HOST/v1/connect" | tr -d '\0' || true)
+has "$said" "101 Switching Protocols" "the live connection of an app"
+sql "DELETE FROM users"
+ok "the live connection of an app gets through the web server"
+
+# The nightly copy.
 put BACKUP_PING_URL ""
 keys=$(docker compose run --rm --no-TTY beckon-staging-backup node src/backup/main.ts new-key 2> /dev/null)
 secret=$(sed -n 2p <<< "$keys")
@@ -122,7 +149,6 @@ put BACKUP_BUCKET copies
 put BACKUP_KEY_ID the-key
 put BACKUP_SECRET the-secret
 put BACKUP_PUBLIC_KEY "$(sed -n 1p <<< "$keys")"
-sql() { docker compose exec --no-TTY beckon-staging-database psql --username beckon --dbname beckon --no-align --tuples-only --quiet --command "$1"; }
 echo "left behind" > copy.12345678
 sql "INSERT INTO users (email, adult_confirmed_at) VALUES ('asha@example.com', now())"
 ./backup.sh > "$WORK/said" 2>&1 || { cat "$WORK/said"; bad "the copy"; }

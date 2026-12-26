@@ -23,7 +23,8 @@ name_of() { sed -nE "s/.*\"$1\": \"([^\"]+)\".*/\1/p" "$IDENTITY"; }
 [ "$(id -u)" -eq 0 ] || stop 'please start it with "sudo".'
 HOST=$(name_of staging_api)
 MAIL_HOST=$(name_of website)
-if [ -z "$HOST" ] || [ -z "$MAIL_HOST" ]; then stop "the names of the product could not be read."; fi
+NAME=$(name_of short_name)
+if [ -z "$HOST" ] || [ -z "$MAIL_HOST" ] || [ -z "$NAME" ]; then stop "the names of the product could not be read."; fi
 for tool in docker openssl flock curl python3; do command -v "$tool" > /dev/null || stop "the program \"$tool\" is missing."; done
 docker compose version > /dev/null 2>&1 || stop "Docker Compose is missing."
 docker info > /dev/null 2>&1 || stop "Docker is not running."
@@ -101,6 +102,7 @@ ask() {
 
 title "2. YOUR KEYS"
 echo "  Paste each one and press Enter. If you do not have it yet, press only Enter, and start this again later."
+[ "$ASK_AGAIN" != --ask-again ] || echo "  Where you press only Enter, the present one stays."
 ask GOOGLE_CLIENT_ID "Google, client ID" '^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$' "a long name that ends with .apps.googleusercontent.com"
 if have GOOGLE_CLIENT_ID; then ask GOOGLE_CLIENT_SECRET "Google, client secret" '^[A-Za-z0-9_-]{20,}$' "a word that starts with GOCSPX-" hidden; fi
 have GOOGLE_CLIENT_SECRET || unset 'NEW[GOOGLE_CLIENT_ID]'
@@ -121,7 +123,7 @@ if [ -n "${NEW[BACKUP_ENDPOINT]:-}" ]; then
 fi
 if [ -n "${NEW[MAIL_API_KEY]:-}" ]; then
   NEW[MAIL_PROVIDER]=resend
-  NEW[MAIL_FROM]="Beckon <login@$MAIL_HOST>"
+  NEW[MAIL_FROM]="$NAME <login@$MAIL_HOST>"
 fi
 
 # 3. The plan.
@@ -145,12 +147,22 @@ echo "  - Two timers: one fetches the newest tested version every three minutes,
 echo "  Nothing else is changed, and none of your other programs is stopped."
 
 echo
-read -rp "Shall I do this? Type yes: " answer || answer=""
-[ "$answer" = yes ] || stop "you did not say yes."
+while :; do
+  read -rp "Shall I do this? Type yes or no: " answer || answer=no
+  case ${answer,,} in
+    yes) break ;;
+    no) stop "you did not say yes." ;;
+  esac
+done
 
 # 4. The work.
 
-title "4. WORKING"
+title "4. WORKING (this can take some minutes)"
+finished=""
+at_the_end() {
+  [ -n "$finished" ] || printf '\nIt is not finished yet. You can start it again at any time. Please send me what stands below "4. WORKING", but never a line with AGE-SECRET-KEY.\n'
+}
+trap at_the_end EXIT
 mkdir -p "$FOLDER"
 chmod 700 "$FOLDER"
 cd "$FOLDER"
@@ -164,13 +176,16 @@ for name in "${!NEW[@]}"; do put "$name" "${NEW[$name]}"; done
 put PROXY "$PROXY"
 join "$PROXY"
 if [ -z "$(get IMAGE)" ]; then
+  line "" "Fetching Beckon's server ..."
   image=$(newest || true)
   [ -n "$image" ] || { echo "Beckon's server could not be fetched. Check the internet connection of this machine, and start this again."; exit 1; }
   put IMAGE "$image"
 fi
 
 if [ -n "$(get BACKUP_BUCKET)" ] && [ -z "$(get BACKUP_PUBLIC_KEY)" ]; then
-  keys=$(docker compose run --rm --no-TTY beckon-staging-backup node src/backup/main.ts new-key < /dev/null 2> /dev/null)
+  keys=$(docker compose run --rm --no-TTY beckon-staging-backup node src/backup/main.ts new-key < /dev/null 2> .said) ||
+    { echo "The key for the backups could not be made:"; tail -n 3 .said; exit 1; }
+  rm -f .said
   cat << END
 
   ----------------------------------------------------------------------------
@@ -181,13 +196,16 @@ if [ -n "$(get BACKUP_BUCKET)" ] && [ -z "$(get BACKUP_PUBLIC_KEY)" ]; then
 
   ----------------------------------------------------------------------------
 END
-  read -rp "  Type saved when it is there: " answer || answer=""
-  [ "$answer" = saved ] || { echo "Then I stop here. Start this again when you can save the key: you will get a new one."; exit 1; }
+  answer=""
+  until [ "${answer,,}" = saved ]; do
+    read -rp "  Type saved when it is there: " answer || { printf '\nThis key is not in use. The next time, you will get another one.\n'; exit 1; }
+  done
   put BACKUP_PUBLIC_KEY "$(printf '%s\n' "$keys" | sed -n 1p)"
   unset keys
   clear 2> /dev/null || true
 fi
 
+line "" "Starting it, with its database ..."
 docker compose up --detach --wait --wait-timeout 180 2>&1 | grep -iE "error|unhealthy|failed" || true
 if [ "$(docker compose ps --format '{{.Health}}' beckon-staging)" != healthy ]; then
   echo "The server does not start. Its last words:"
@@ -223,13 +241,20 @@ else
 fi
 
 if [ -n "$(get BACKUP_PUBLIC_KEY)" ]; then
+  line "" "Making the first copy of the database ..."
   exec 9>&- # backup.sh wants to be alone too
   if BACKUP=$(./backup.sh 2>&1); then BACKUP="the first copy is in the storage"; else BACKUP="did not work: $(printf '%s' "$BACKUP" | tail -n 1)"; fi
 else
   BACKUP="missing. Start this again when you have the storage"
 fi
 
+# Whether Google and the email service know the keys.
+line "" "Checking your keys ..."
+CHECKED=$(docker compose exec --no-TTY beckon-staging node src/check-keys.ts < /dev/null 2> /dev/null || true)
+checked() { sed -n "s/^$1 //p" <<< "$CHECKED" | grep . || echo "could not be checked"; }
+
 # The certificate can take a minute.
+line "" "Looking whether the web address answers ..."
 WEB="does not answer yet"
 for _ in $(seq 1 30); do
   if curl --fail --silent --max-time 5 --output /dev/null "https://$HOST/health"; then WEB="works, with its certificate"; break; fi
@@ -238,13 +263,13 @@ for _ in $(seq 1 30); do
 done
 [ "$WEB" = "works, with its certificate" ] || WEB="$WEB. The address $WHERE"
 
-set_or_missing() { if [ -n "$(get "$1")" ]; then echo "set"; else echo "missing"; fi; }
 title "RESULT (you can paste this into the chat)"
 line "Server" "runs, version $(docker compose exec --no-TTY beckon-staging printenv BECKON_BUILD)"
 line "Web address" "$WEB"
-line "Google" "$(set_or_missing GOOGLE_CLIENT_ID)"
-line "Emails" "$(set_or_missing MAIL_API_KEY)"
+line "Google" "$(checked google)"
+line "Emails" "$(checked mail)"
 line "Backup" "$BACKUP"
-line "Watcher" "$(set_or_missing BACKUP_PING_URL)"
+line "Watcher" "$([ -n "$(get BACKUP_PING_URL)" ] && echo "set" || echo "missing")"
 line "Updates" "$TIMERS"
 line "To do by hand" "the check from outside, and the two rules that delete old copies (steps 7 and 4 of docs/guide-phase-1.md)"
+finished=yes

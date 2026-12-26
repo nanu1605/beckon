@@ -9,8 +9,10 @@ const NAME: Record<Mode, string> = { idle: "Ready", listening: "Listening", work
 
 /** How long one state takes to become the next (15.6). */
 const CHANGE_MS = 250;
-/** At rest the orb moves so slowly that more pictures would only cost power (13.10). */
-const IDLE_FRAME_MS = 1000 / 12;
+/** At rest the orb moves so slowly that about twelve pictures a second are enough. In between, the page sleeps (13.10). */
+const REST_MS = 76;
+/** Under reduced motion it stands still, and only looks now and then whether the screen has changed. */
+const STILL_MS = 1_000;
 
 const ease = (k: number): number => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
 
@@ -28,6 +30,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
   // The drawing goes on while the properties change, so it reads them from here.
   const now = useRef({ mode, character, level });
   now.current = { mode, character, level };
+  const wake = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     const element = canvas.current!;
@@ -37,18 +40,12 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
     let shown: Orb | undefined;
     let to: Mode = now.current.mode;
     let changedAt = -Infinity;
-    let drawnAt = -Infinity;
     let frame = 0;
-
-    const resize = (): boolean => {
-      const pixels = Math.round(size * devicePixelRatio);
-      if (element.width === pixels) return false;
-      element.width = element.height = pixels;
-      return true;
-    };
+    let rest: ReturnType<typeof setTimeout> | undefined;
 
     const draw = (at: number): void => {
-      frame = requestAnimationFrame(draw);
+      const pixels = Math.round(size * devicePixelRatio);
+      if (element.width !== pixels) element.width = element.height = pixels;
       const { mode: wanted, character: who, level: loudness } = now.current;
       if (wanted !== to) {
         from = shown;
@@ -56,28 +53,33 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
         changedAt = at;
       }
       const progress = Math.min(1, (at - changedAt) / CHANGE_MS);
-      const calm = to === "idle" && progress === 1;
-      if (!resize() && calm && at - drawnAt < IDLE_FRAME_MS) return;
-      drawnAt = at;
       // Under reduced motion the orb stands still, and only fades from one state to the next (13.12).
       const moment = { shape: SHAPE[who], mini, time: still.matches ? 1.3 : (at - started) / 1000, level: still.matches ? 0.8 : (loudness?.() ?? 0) };
       const target = orbAt({ ...moment, mode: to });
       shown = progress < 1 && from?.marks.length === target.marks.length ? mix(from, target, ease(progress)) : target;
       paint(element, shown, ACCENT[who]);
+      if (to === "idle" && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : REST_MS);
+      else next();
     };
 
     // Nothing is drawn while the window is hidden.
-    const watch = (): void => {
+    const next = (): void => {
+      clearTimeout(rest);
       cancelAnimationFrame(frame);
       if (!document.hidden) frame = requestAnimationFrame(draw);
     };
-    document.addEventListener("visibilitychange", watch);
-    watch();
+    wake.current = next;
+    document.addEventListener("visibilitychange", next);
+    next();
     return () => {
-      document.removeEventListener("visibilitychange", watch);
+      document.removeEventListener("visibilitychange", next);
+      clearTimeout(rest);
       cancelAnimationFrame(frame);
     };
   }, [size, mini]);
+
+  // What changes is shown at once.
+  useEffect(() => wake.current(), [mode, character]);
 
   return <canvas ref={canvas} class="orb" role="img" aria-label={NAME[mode]} style={{ width: `${size}px`, height: `${size}px` }} />;
 };

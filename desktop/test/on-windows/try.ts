@@ -104,7 +104,7 @@ const letGo = async (): Promise<void> => {
 };
 /** The page in one of the windows, for reading and for clicking on what has a name. */
 const page = (name: string): Promise<Page> => until(`the page ${name}`, async () => {
-  browser ??= await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
+  if (!browser?.isConnected()) browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
   return browser?.contexts().flatMap((context: Page) => context.pages()).find((p: Page) => p.url().endsWith(`/${name}.html`));
 });
 
@@ -187,12 +187,14 @@ await step("the test server starts", async () => {
 });
 
 await step("the first start shows where one signs in", async () => {
+  assert.ok(await hands("animate"));
   await start();
   await until("the main window", mainWindow, 30);
   measures["very_first_start_to_window_ms"] = await age();
   const main = await page("main");
   await main.getByRole("heading", { name: "Welcome to Beckon" }).waitFor({ timeout: 15_000 });
   await main.getByText("18 or older").waitFor();
+  assert.equal(await main.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), false, "the orb moves, as on most PCs");
   assert.equal(await orb(), undefined, "nobody is signed in, so there is no orb yet");
   await picture("sign-in");
 });

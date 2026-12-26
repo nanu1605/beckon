@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import type { AppConfig } from "../../shared/generated/typescript/protocol.ts";
+import { checkMail } from "../src/check-keys.ts";
 import { type Config, readConfig } from "../src/config.ts";
 import { inTransaction, openDatabase } from "../src/db/database.ts";
 import { migrate } from "../src/db/migrate.ts";
@@ -181,11 +182,11 @@ test("the outbox keeps messages for two minutes, and knows when something is mis
 
 test("emails go to the service in its own form, and only once", async () => {
   const requests: { headers: Record<string, unknown>; body: Record<string, unknown> }[] = [];
-  let status = 200;
+  let [status, answer] = [200, '{"id":"1"}'];
   const service = createServer((request, response) => {
     let text = "";
     request.on("data", (chunk) => { text += String(chunk); });
-    request.on("end", () => { requests.push({ headers: request.headers, body: JSON.parse(text) as Record<string, unknown> }); response.statusCode = status; response.end('{"id":"1"}'); });
+    request.on("end", () => { requests.push({ headers: request.headers, body: JSON.parse(text) as Record<string, unknown> }); response.statusCode = status; response.end(answer); });
   });
   await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(service.address() as AddressInfo).port}/emails`;
@@ -200,6 +201,18 @@ test("emails go to the service in its own form, and only once", async () => {
     const { from, to, subject, reply_to, text } = requests[0]!.body;
     assert.deepEqual([from, to, subject, reply_to], ["Beckon <login@example.com>", ["a@example.com"], "012345 is your Beckon code", "help@example.com"]);
     assert.match(String(text), /012345/);
+    assert.ok(requests[0]!.headers["user-agent"], "without a name of the sender, the service refuses everything (error 1010)");
+
+    // The check of the key sends one to an address that only the service itself reads.
+    assert.equal(await checkMail(config, url), "works");
+    assert.deepEqual(requests.at(-1)!.body["to"], ["delivered@resend.dev"]);
+    [status, answer] = [403, '{"statusCode":403,"name":"validation_error","message":"The example.com domain is not verified.\\u0007"}'];
+    assert.equal(await checkMail(config, url), "does not work: the email service answered with 403: The example.com domain is not verified. ");
+    [status, answer] = [502, "<html>"];
+    assert.equal(await checkMail(config, url), "does not work: the email service answered with 502");
+    assert.match(await checkMail(config, "http://127.0.0.1:1/"), /can't be reached/);
+    assert.equal(await checkMail({ ...config, how: { kind: "none" } }), "missing");
+
     status = 422;
     await assert.rejects(mailer.sendCode("a@example.com", "012345", 10, "code-id-2"), { code: "mail_failed" });
     const none = createMailer({ ...config, how: { kind: "none" } });
