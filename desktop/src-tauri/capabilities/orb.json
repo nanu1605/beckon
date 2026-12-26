@@ -9,6 +9,7 @@
     "allow-watch",
     "allow-open-quick-bar",
     "allow-open-main",
-    "allow-drag-orb"
+    "allow-drag-orb",
+    "allow-drop-orb"
   ]
 }

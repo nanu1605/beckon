@@ -414,7 +414,7 @@ test("the floating orb: click, double click and dragging", async () => {
   await page.mouse.move(60, 60);
   await page.mouse.up();
   await page.waitForTimeout(50);
-  assert.deepEqual(commands(fake), ["open_quick_bar", "open_quick_bar", "open_main", "drag_orb"]);
+  assert.deepEqual(commands(fake), ["open_quick_bar", "open_quick_bar", "open_main", "drag_orb", "drop_orb"]);
 
   // Near the edge the first small move already leaves the orb. It follows all the same, and only while the button is down.
   fake.calls.length = 0;
@@ -425,7 +425,7 @@ test("the floating orb: click, double click and dragging", async () => {
   await page.mouse.up();
   await page.mouse.move(40, 40);
   await page.mouse.move(60, 60);
-  assert.deepEqual(commands(fake), ["drag_orb"]);
+  assert.deepEqual(commands(fake), ["drag_orb", "drop_orb"]);
   await fake.tell({ kind: "state", state: { ...signedIn, online: false } });
   await page.getByRole("button", { name: "Beckon is offline" }).waitFor();
   await picture(fake, "14-orb-offline");

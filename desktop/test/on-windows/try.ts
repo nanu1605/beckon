@@ -455,26 +455,24 @@ await step("the recorder takes a new shortcut", async () => {
 await step("the icon beside the clock opens the main window", async () => {
   type Spot = { x: number; y: number };
   const find = async (name: string): Promise<Spot | undefined> => (await hands<Spot | null>("find", { name })) ?? undefined;
-  try {
-    // Windows hides new icons behind a little arrow. What is behind it slides in, so the icon is looked for again after that.
-    if (!(await find("Beckon"))) await hands("click", { ...(await until("the arrow", () => find("Show Hidden Icons"), 5)), times: 1 });
-    await until("the icon", () => find("Beckon"), 5);
-    await sleep(800);
-    await picture("tray");
-    const icon = await until("the icon", () => find("Beckon"), 5);
-    say(`        the icon is at ${icon.x}, ${icon.y}`);
-    await hands("click", { ...icon, times: 1 });
-    await until("the main window", mainWindow, 5);
-    await closeMain();
-  } finally {
-    await hands("press", { keys: [ESCAPE], hold: 30 });
-    await sleep(300);
-  }
+  assert.deepEqual(await hands<string[]>("show_icon", { program: "beckon.exe" }), ["Beckon"], "Windows knows one icon of the app");
+  const icon = await until("the icon", () => find("Beckon"), 8).catch(async (error: unknown) => { say(`        in the taskbar: ${(await hands<string[]>("taskbar")).join(" | ")}`); throw error; });
+  await picture("tray");
+  await hands("click", { ...icon, times: 1 });
+  await until("the main window", mainWindow, 5);
+  await closeMain();
 });
 
 await step("the orb can be dragged", async () => {
   const before = (await orb())!;
-  await hands("drag", { ...middle(before), to_x: 400, to_y: 300 });
+  // The taskbar of this machine belongs to an administrator. While it is in front, Windows does not say that the button is down.
+  await hands("click", { x: 1200, y: 1060, times: 1 });
+  await hands("drag", { ...middle(before), to_x: 700, to_y: 500 });
+  await sleep(500);
+  const half = middle((await orb())!);
+  assert.ok(Math.abs(half.x - 700) < 12 && Math.abs(half.y - 500) < 12, `with an administrator's program in front: ${half.x}, ${half.y}`);
+  await hands("front", { handle: notepad.handle });
+  await hands("drag", { ...half, to_x: 400, to_y: 300 });
   await sleep(900);
   const { x, y } = middle((await orb())!);
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);

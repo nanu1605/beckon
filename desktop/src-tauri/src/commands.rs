@@ -66,6 +66,11 @@ pub fn drag_orb(app: State<'_, App>) {
 }
 
 #[tauri::command]
+pub fn drop_orb(app: State<'_, App>) {
+    app.surfaces.drop_orb();
+}
+
+#[tauri::command]
 pub async fn sign_in_ways(app: State<'_, App>) -> Result<Ways, String> {
     app.ways().await
 }

@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
-import { dragOrb, openMain, openQuickBar } from "../bridge.ts";
+import { dragOrb, dropOrb, openMain, openQuickBar } from "../bridge.ts";
 import { OrbView } from "../orb/orb.tsx";
 import { useApp } from "../state.ts";
 
@@ -13,6 +13,7 @@ const DOUBLE_CLICK_MS = 400;
 const FloatingOrb = () => {
   const state = useApp();
   const pressed = useRef<{ x: number; y: number } | undefined>(undefined);
+  const dragging = useRef(false);
   const lastClick = useRef(-Infinity);
   if (!state) return null;
 
@@ -33,7 +34,12 @@ const FloatingOrb = () => {
         const start = pressed.current;
         if (!start || Math.hypot(event.screenX - start.x, event.screenY - start.y) < DRAG_PX) return;
         pressed.current = undefined;
+        dragging.current = true;
         void dragOrb();
+      }}
+      onLostPointerCapture={() => {
+        if (dragging.current) void dropOrb();
+        dragging.current = false;
       }}
       onPointerUp={(event) => {
         if (event.button !== 0 || !pressed.current) return;

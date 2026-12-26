@@ -84,5 +84,7 @@ export const ask = (text: string): Promise<void> => invoke("ask", { text });
 export const openMain = (): Promise<void> => invoke("open_main");
 /** Lets the orb follow the mouse until the button is released. */
 export const dragOrb = (): Promise<void> => invoke("drag_orb");
+/** The button is up again. The program mostly notices by itself, but not while a program with more rights is in front. */
+export const dropOrb = (): Promise<void> => invoke("drop_orb");
 /** How large the words of the bubble are. It appears as soon as the program knows. */
 export const sizeNudge = (width: number, height: number): Promise<void> => invoke("size_nudge", { width, height });

@@ -37,8 +37,10 @@ pub struct Surfaces {
     /// Who had the focus before the quick bar. To anybody but Windows, a window is only a number.
     before: AtomicIsize,
     main_is_coming: AtomicBool,
-    /// Whether the user is moving the orb.
+    /// Whether the user is moving the orb, and whether Windows has said meanwhile that the button is down. It says nothing
+    /// while a program with administrator rights is in front.
     dragging: AtomicBool,
+    button_seen: AtomicBool,
     /// Where the main window stood when it was last seen at its normal size.
     main_place: Mutex<Option<Rect>>,
     /// Whether the page of the main window sleeps, because the window is minimised.
@@ -60,6 +62,7 @@ impl Surfaces {
             before: AtomicIsize::new(0),
             main_is_coming: AtomicBool::new(false),
             dragging: AtomicBool::new(false),
+            button_seen: AtomicBool::new(false),
             main_place: Mutex::new(None),
             main_sleeps: AtomicBool::new(false),
         }
@@ -159,6 +162,7 @@ impl Surfaces {
         if self.dragging.swap(true, SeqCst) {
             return;
         }
+        self.button_seen.store(false, SeqCst);
         let app = self.app.clone();
         spawn(async move {
             let state = app.state::<App>();
@@ -170,14 +174,23 @@ impl Surfaces {
     }
 
     fn follow_the_pointer(&self, grip: (i32, i32)) {
-        let still_held = win::main_button_is_down();
-        let Some((_, handle)) = self.window(ORB_WINDOW) else {
-            self.dragging.store(false, SeqCst);
+        if win::main_button_is_down() {
+            self.button_seen.store(true, SeqCst);
+        } else if self.button_seen.load(SeqCst) {
+            self.drop_orb();
             return;
-        };
-        if still_held {
-            win::follow_the_pointer(handle, grip);
-        } else if self.dragging.swap(false, SeqCst)
+        }
+        match self.window(ORB_WINDOW) {
+            Some((_, handle)) if self.dragging.load(SeqCst) => win::follow_the_pointer(handle, grip),
+            Some(_) => {}
+            None => self.dragging.store(false, SeqCst),
+        }
+    }
+
+    /// The button is up again, so the orb stays where it is from now on.
+    pub fn drop_orb(&self) {
+        let Some((_, handle)) = self.window(ORB_WINDOW) else { return };
+        if self.dragging.swap(false, SeqCst)
             && let Some(place) = win::place_of(handle)
         {
             self.state().settings.set(&Self::orb_key(), &place.to_string());

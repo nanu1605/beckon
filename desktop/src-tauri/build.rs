@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "maximise_main",
     "close_main",
     "drag_orb",
+    "drop_orb",
     "sign_in_ways",
     "sign_in_with_google",
     "reopen_browser",

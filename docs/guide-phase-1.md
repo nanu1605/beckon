@@ -93,7 +93,7 @@ If you have the storage from step 4, it also shows the key for the backups once.
 4. Sign in, and look around:
 
    - The orb stands at the bottom right. Drag it somewhere else.
-   - Press the Talk shortcut in any program, type something and press Enter. The answer is a fixed sentence: the assistant itself comes in Phase 2.
+   - Press **Alt + Shift + Space** in any program, type something and press Enter. The answer is a fixed sentence: the assistant itself comes in Phase 2.
    - Press Esc. You are back in the program where you were.
    - In the main window, choose another shortcut.
    - The small icon beside the clock opens the main window. Windows may keep it behind the little arrow.

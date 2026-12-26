@@ -162,6 +162,24 @@ function Find-Named([string]$name) {
   }
 }
 
+# Windows hides new icons behind a little arrow. This puts the one of a program beside the clock, as a user can in the
+# settings of the taskbar, and returns what it is called.
+function Show-Icon([string]$program) {
+  $icons = @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | Get-ItemProperty | Where-Object ExecutablePath -like "*\$program")
+  $icons | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord }
+  , @($icons | ForEach-Object { "$($_.InitialTooltip)" })
+}
+
+# What a screen reader finds in the taskbar.
+function Get-TaskbarNames {
+  $all = [Windows.Automation.Condition]::TrueCondition
+  $names = foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $all)) {
+    if ($window.Current.ClassName -ne 'Shell_TrayWnd') { continue }
+    foreach ($part in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $all)) { if ($part.Current.Name) { $part.Current.Name } }
+  }
+  , @($names)
+}
+
 # How much memory and time the app and everything that it has started use. "private" is what the Task Manager shows.
 function Measure-App([string]$name) {
   $all = Get-CimInstance Win32_Process
@@ -195,6 +213,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }
       'find' { Find-Named $ask.name }
+      'show_icon' { Show-Icon $ask.program }
+      'taskbar' { Get-TaskbarNames }
       'measure' { Measure-App $ask.process }
       default { throw 'unknown question' }
     }
