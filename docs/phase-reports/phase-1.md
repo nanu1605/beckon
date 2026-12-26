@@ -33,8 +33,8 @@ On a Windows machine at GitHub without a graphics card, where the processor has 
 |---|---|---|
 | From the shortcut to the quick bar | 0.1 s | 0.05 to 0.08 s until one sees it. Then it fades in for 0.12 s, as the design has it |
 | Memory with only the orb | 200 MB | 86 to 95 MB |
-| Processor at rest, while the orb moves | below 1% | 0.3% |
-| From the start to the icon beside the clock, when everything has to come from the disk | 2 s | 0.2 to 0.3 s |
+| Processor at rest, while the orb moves | below 1% | 0.3 to 0.6% |
+| From the start to the icon beside the clock, when everything has to come from the disk | 2 s | 0.1 to 0.3 s |
 | From the start to the orb | none | About 3 s when everything has to come from the disk, otherwise 0.6 to 1.0 s |
 | The very first start after the installation | none | 6 to 16 s, probably because Windows prepares its browser part for the first time |
 | Installer | 40 MB | 4 MB |
