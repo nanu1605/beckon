@@ -157,7 +157,8 @@ done
 
 # 4. The work.
 
-title "4. WORKING (this can take some minutes)"
+WORKING="4. WORKING (this can take some minutes)"
+title "$WORKING"
 finished=""
 at_the_end() {
   [ -n "$finished" ] || printf '\nIt is not finished yet. You can start it again at any time. Please send me what stands below "4. WORKING", but never a line with AGE-SECRET-KEY.\n'
@@ -208,6 +209,7 @@ END
   put BACKUP_PUBLIC_KEY "$(printf '%s\n' "$keys" | sed -n 1p)"
   unset keys
   clear 2> /dev/null || true
+  title "$WORKING"
 fi
 
 line "" "Starting it, with its database ..."

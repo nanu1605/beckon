@@ -118,8 +118,9 @@ Then tell me what you think. After your go-ahead, Phase 2 begins: the voice.
 | "It is not finished yet" | Send me what stands below "4. WORKING", but never a line with `AGE-SECRET-KEY` |
 | Web address: "does not exist yet" or "leads somewhere else" | Correct step 1, wait a quarter of an hour, and do step 6 again |
 | Web address: "leads to this machine", but it does not answer | Step 1 is right, and only the certificate is missing. It mostly comes by itself within half an hour. Then do step 6 again. If it still says the same, send me RESULT |
-| Emails: "does not work: ... not verified" | In Resend, the domain has to say "Verified" (step 2) |
-| Emails or Google: "does not work", for another reason | The key is wrong. Do step 6 again with ` --ask-again` at the end of the line |
+| Emails: "does not work: ... not verified" | In Resend, the domain has to say "Verified" (step 2). Then do step 6 again |
+| Emails: "API key is invalid", or Google: "does not know this client ID" | The key is wrong. Do step 6 again with ` --ask-again` at the end of the line |
+| Emails or Google: "does not work", for another reason | Do step 6 again in a while. If it still says the same, send me RESULT |
 | Backup: "did not work: ... 403" | The key from step 4 is wrong, or it is not for this bucket. Make a new one with **Write only**, and do step 6 again with ` --ask-again` |
 | Backup: "did not work", for another reason | Send me RESULT |
 | No email with a code | Look in the spam folder |

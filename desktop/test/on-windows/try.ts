@@ -523,6 +523,26 @@ await step("the orb can be dragged", async () => {
   await orbIsClean();
 });
 
+await step("while an administrator's program is in front, the orb and the shortcut open the bar for typing", async () => {
+  const ways: [string, () => Promise<unknown>][] = [
+    ["the orb", async () => hands("click", { ...middle((await orb())!), times: 1 })],
+    ["the shortcut", () => hands("press", { keys: [CTRL, ALT, J], hold: 60 })],
+  ];
+  for (const [name, open] of ways) {
+    await sleep(700);
+    await hands("click", { x: 1200, y: 1060, times: 1 }); // the taskbar
+    await sleep(200);
+    await open();
+    await until(`the bar, by ${name}`, bar, 5);
+    await until(`the bar in front, by ${name}`, async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 3);
+    await hands("type", { text: "hello" });
+    await until(`the words, by ${name}`, async () => (await (await page("quick-bar")).getByRole("textbox").inputValue()) === "hello", 3);
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await until("the bar to go", async () => !(await bar()));
+  }
+  await hands("front", { handle: notepad.handle });
+});
+
 await step("what the app needs while it does nothing", async () => {
   await letGo();
   await sleep(6_000);

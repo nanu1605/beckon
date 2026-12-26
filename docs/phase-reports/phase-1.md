@@ -45,12 +45,12 @@ The use of the graphics card could not be measured there.
 
 | What | How |
 |---|---|
-| The app on Windows | 34 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
+| The app on Windows | 35 steps on Windows Server 2025 with real keys and mouse, with a picture of each screen. The machine plays your server there, with its real name and a certificate |
 | The pages of the app | 21 tests in a browser, also with the keyboard only, high contrast, still pictures and small windows |
 | The app with the server | Signing in, moving to another PC, a broken connection, and messages that were missed meanwhile |
 | The server | 78 tests with a real database: wrong and old codes, stolen tokens, floods of requests, and what stands in the log |
 | The test server | The whole set-up beside another project: new versions, the way back, a copy that is locked, lost, fetched and restored |
-| Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong: 55 points were real, 15 of them important. Two fresh ones then read everything that had changed since, and found 16 more. All are repaired, except the ones named below. No person from outside has looked at the code |
+| Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong: 55 points were real, 15 of them important. Two fresh ones then read everything that had changed since, and found 18 more. All are repaired, except the ones named below. No person from outside has looked at the code |
 
 The most important faults that were found: the way back to an older version would have failed after the first change to the database. A stranger could have used up all emails of a day. The main window grew a little with every opening. And the set-up could have disturbed your other projects: now it stops if anything looks different from what it expects.
 
@@ -58,7 +58,7 @@ The most important faults that were found: the way back to an older version woul
 
 1. **Your server, the web address and the accounts.** That is your guide. After the four steps for the first try, nothing is copied at night yet, and nobody looks at the server from outside. The specification wants both from the first day, so please add steps 4, 5 and 7 within a week.
 2. **Nothing was tried with the real Google, Resend, Backblaze, UptimeRobot and Healthchecks.io, or over the internet.** Stand-ins play them in the tests. The first connection from a PC through your web server happens at your gate.
-3. **Never run on Windows 11 or Windows 10.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: the windows of the installer, the frosted glass of the main window, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
+3. **Never run on Windows 11 or Windows 10.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: the windows of the installer, the frosted glass of the main window, a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
 4. **The app does not start together with Windows yet** (Phase 5). After a restart of your PC, start it yourself.
 5. **The quick bar has no microphone button yet.** It comes with the voice in Phase 2.
 6. **The small windows have no soft shadow** as in the pictures. They are cut to their shape, so that a click beside them reaches the program below.
