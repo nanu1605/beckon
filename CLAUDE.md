@@ -1,15 +1,15 @@
 # Beckon: notes for Claude Code
 
-**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets (`0004-gate-0-the-voice.md`), and the default shortcuts are others too (`0007-shortcuts-and-small-windows.md`). Read both with the specification.
+**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets (`0004-gate-0-the-voice.md`), and the default shortcuts are others too (`0007-shortcuts-and-small-windows.md`). At Gate 1, the owner settled what the microphone does after a greeting and that Windows 10 is supported (`0009-gate-1.md`). Read all three with the specification.
 
 ## Where we are
 
 | | |
 |---|---|
-| Current phase | **Phase 1: foundations** (spec section 19.1), built and tested, waiting for the owner at Gate 1 |
-| Gate | **Gate 1.** The owner installs the app without an administrator prompt, signs in, and sees the orb and the quick bar. The report is `docs/phase-reports/phase-1.md`. The owner's test server runs and answers from outside, through Cloudflare (`docs/decisions/0008-through-cloudflare.md`). Next, the owner tries the app, and says whether Windows 10 is supported |
-| Not allowed yet | Anything of Phase 2 or later. The voices Bram and Tabitha are provisional until HeyGen has answered in writing (`docs/licences.md`) |
-| Done | Phase 0, the voice test. Gate 0 was decided on 26 December 2026 |
+| Current phase | **Phase 2: voice on Windows** (spec section 19.1), started on 26 December 2026 |
+| Gate | **Gate 2.** The owner has a fluent conversation in English and Hinglish, and the speed targets of `docs/decisions/0004-gate-0-the-voice.md` are met. The report will be `docs/phase-reports/phase-2.md` |
+| Not allowed yet | Anything of Phase 3 or later. The voices Bram and Tabitha, until HeyGen has agreed in writing (`docs/licences.md`). Until then Beckon speaks with George and Isabella |
+| Done | Phase 0, the voice test, and Phase 1, the foundations. Both gates were decided on 26 December 2026. The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
 
 Update this table when a gate is passed. Decisions go in `docs/decisions/`, one short file each. Gate reports go in `docs/phase-reports/`.
 

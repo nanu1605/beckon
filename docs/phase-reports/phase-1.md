@@ -2,6 +2,7 @@
 
 **Date:** 26 December 2026
 **Gate 1:** you install the app without an administrator prompt, sign in, and see the orb and the quick bar.
+**Decided by the owner on 26 December 2026:** the app works on their PC with Windows 11, and Phase 2 begins ([decision 0009](../decisions/0009-gate-1.md)).
 
 ## The result in short
 
@@ -56,9 +57,9 @@ The most important faults that were found: the way back to an older version woul
 
 ## What is not finished, or different from the specification
 
-1. **No PC has signed in to your server yet.** That happens at your next try. Single questions reach it through Cloudflare. The connection that stays open between the app and the server was tried only with a stand-in for Cloudflare.
-2. **With your real accounts, only this was tried so far:** Google and Resend know your keys, and the first copy of the database is in the storage. Not yet: signing in, an email that arrives, a copy that comes back from there, and the two alarms.
-3. **On Windows 11, only the first page was seen so far, on your PC. Windows 10 was never tried.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
+1. ~~No PC has signed in to your server yet.~~ Yours has, and the connection that stays open between the app and the server works through Cloudflare too.
+2. **With your real accounts, this was tried so far:** Google and Resend know your keys, you have signed in, and the first copy of the database is in the storage. Not yet: a copy that comes back from there, and the two alarms.
+3. **On Windows 11, the first page, signing in and the quick bar were seen so far, on your PC. Windows 10 was never tried.** GitHub's machine has Windows Server 2025, which is built like Windows 11. Also not seen: a touch screen, two screens, and a screen that is set larger than 100%. For the last two, only the sums are tested. Please tell me what looks wrong.
 4. **The app does not start together with Windows yet** (Phase 5). After a restart of your PC, start it yourself.
 5. **The quick bar has no microphone button yet.** It comes with the voice in Phase 2.
 6. **The main window is solid dark green, without the frosted glass.** On your PC, plain white lay behind the tint, and small text was hard to read. The glass belongs to Phase 5, and then it gets a test on your PC.
@@ -81,8 +82,7 @@ Phase 1 has cost nothing: no AI service is used in it, and all accounts in your 
 
 ## What I need from you
 
-1. Two steps of [your guide](../guide-phase-1.md) once more: install the newest app (step 8), and give UptimeRobot the new address (step 7).
-2. Try the app, and tell me what you think.
-3. One answer that the specification wants at this gate: shall the app also run on Windows 10? I suggest yes, on its last version, 22H2. All tools still support it, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.
+1. Give UptimeRobot the new address, if you have not done it yet (step 7 of [your guide](../guide-phase-1.md)).
+2. The letter to HeyGen. Phase 2 can be built without its answer, but the end of Phase 2 needs it.
 
-After your go-ahead, Phase 2 begins: the voice. It also needs HeyGen's answer to your letter.
+You have answered everything else: the app also runs on Windows 10, in its last version, and the microphone stays closed after the daily greeting. All tools still support Windows 10, and Microsoft [keeps the browser part up to date there](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-supported-operating-systems) until at least October 2028.

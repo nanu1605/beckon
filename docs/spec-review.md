@@ -84,6 +84,7 @@ The Windows glass effect turns solid whenever a window is not the active one, an
 **9. The daily greeting opens the microphone by itself (7.4, 7.7, 17.7).**
 It ends with a question and the microphone then stays open for 8 seconds. The first privacy promise says the microphone is used only when the user starts a conversation.
 *Suggestion:* keep the microphone closed after anything Beckon says unasked.
+**Decided on 26 December 2026:** it stays closed ([decision 0009](decisions/0009-gate-1.md)).
 
 **10. "Stop" means three different things (7.7, 7.9, 11.4, 16.2).**
 The screen says "Say 'stop' at any time" during a task, but the word only silences the assistant. "Stop everything" ends the task when spoken and only pauses it when the shortcut is pressed.
