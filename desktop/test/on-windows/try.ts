@@ -505,10 +505,13 @@ await step("signing in with Google goes through the browser, and moving back ask
 });
 
 await step("a newer installer goes over the running app, and the user is still signed in", async () => {
+  if (await mainWindow()) await closeMain();
   await letGo();
   const installer = async (): Promise<Seen | undefined> => ((await hands<Seen[] | null>("windows", { process: "setup" })) ?? []).find((w) => w.visible && w.right - w.left > 200);
   assert.equal(asUser("C:\\Users\\Public\\setup.exe", "", false), 0);
-  const { left, right, top } = await until("the installer", installer, 30);
+  const { handle, left, right, top } = await until("the installer", installer, 30);
+  // After a double click, it is in front. Started by a program in the background, it can come up behind others.
+  await hands("front", { handle });
   await hands("click", { x: Math.round((left + right) / 2), y: top + 12, times: 1 });
   // As somebody does who changes nothing: Enter on every page, and also when it asks whether it may end the app.
   for (let page = 1; await installer(); page += 1) {
