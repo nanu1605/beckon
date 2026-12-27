@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, ENTER, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
+  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, DOWN, ENTER, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
   server, setup, SHIFT, signIn, SPACE, start, startServer, step, stop, TALK, theAppIsNeeded, until,
 } from "./pc.ts";
 
@@ -504,26 +504,40 @@ await step("signing in with Google goes through the browser, and moving back ask
   await until("the orb", orb);
 });
 
-await step("a newer installer goes over the running app, and the user is still signed in", async () => {
+/** Goes through the pages of the installer while the app runs, as somebody does who already has it. */
+const installOver = async (name: string, older: boolean, second: number[]): Promise<void> => {
   if (await mainWindow()) await closeMain();
   await letGo();
-  const installer = async (): Promise<Seen | undefined> => ((await hands<Seen[] | null>("windows", { process: "setup" })) ?? []).find((w) => w.visible && w.right - w.left > 200);
+  if (older) assert.equal(asUser("reg.exe", "add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Beckon /v DisplayVersion /d 0.1.0 /f"), 0);
+  const seen = async (process: string): Promise<Seen | undefined> => ((await hands<Seen[] | null>("windows", { process })) ?? []).find((w) => w.visible && w.right - w.left > 200);
+  // It hides while the uninstaller of the older version is at work, and for a moment neither of them is there.
+  const installer = async (): Promise<Seen | undefined> => (await seen("uninstall")) ?? seen("setup");
+  const goesOn = async (): Promise<boolean> => {
+    for (const end = Date.now() + 5_000; Date.now() < end; await sleep(200)) if (await installer()) return true;
+    return false;
+  };
   assert.equal(asUser("C:\\Users\\Public\\setup.exe", "", false), 0);
   const { handle, left, right, top } = await until("the installer", installer, 30);
   // After a double click, it is in front. Started by a program in the background, it can come up behind others.
   await hands("front", { handle });
   await hands("click", { x: Math.round((left + right) / 2), y: top + 12, times: 1 });
-  // As somebody does who changes nothing: Enter on every page, and also when it asks whether it may end the app.
-  for (let page = 1; await installer(); page += 1) {
-    assert.ok(page < 15, "the installer comes to an end");
-    await picture(`installer-page-${page}`);
+  // Enter on every page, and also when it asks whether it may end the app. The second page asks what to do with the present one.
+  for (let page = 1; await goesOn(); page += 1) {
+    assert.ok(page < 20, "the installer comes to an end");
+    if (page === 2) for (const key of second) await hands("press", { keys: [key], hold: 30 });
+    await picture(`${name}-${page}`);
     if (await installer()) await hands("press", { keys: [ENTER], hold: 30 });
     await sleep(1_500);
   }
   await stop();
   await start();
   await until("the orb", orb, 60);
-});
+};
+for (const [how, name, older, second] of [
+  ["a newer version goes over the older one without uninstalling it, and the user is still signed in", "over-the-older-one", true, [DOWN]],
+  ["the same if the older one is uninstalled first, as the installer suggests it", "after-uninstalling", true, []],
+  ["the same version can be installed once more", "once-more", false, []],
+] as const) await step(how, () => installOver(name, older, [...second]));
 
 await step("the log says nothing about the user", async () => {
   const log = readFileSync(`${DATA}\\beckon.log`, "utf8");

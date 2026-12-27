@@ -24,7 +24,7 @@ export const HERE = import.meta.dirname;
 export const PROFILE = "C:\\Users\\asha";
 export const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 export const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
-export const [BACKSPACE, ENTER, SHIFT, CTRL, ALT, SPACE, ESCAPE, J, M, F4] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a, 0x4d, 0x73] as const;
+export const [BACKSPACE, ENTER, SHIFT, CTRL, ALT, SPACE, ESCAPE, DOWN, J, M, F4] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x20, 0x1b, 0x28, 0x4a, 0x4d, 0x73] as const;
 export const TALK = [ALT, SHIFT, SPACE];
 mkdirSync(pictures, { recursive: true });
 
