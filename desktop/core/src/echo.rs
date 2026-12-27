@@ -46,19 +46,39 @@ const SURE: f32 = 0.5;
 
 /// Whether there is an echo at all is judged by the last seconds, where every block counts a little less than the one after
 /// it, a third after 5 seconds. Two sounds that have nothing to do with each other can be alike for a moment. So after one
-/// second, there has to be more likeness than after three. In 240 trials with a headset, a film or music, and somebody who
-/// talked all the time, no echo was found. In 720 with a loudspeaker and nobody who talked, it always was, after 1 to 2.3 s.
+/// second, there has to be more likeness than after four.
 const FADES: f32 = 0.998;
 const A_SECOND: usize = 100;
 const AT_FIRST: f32 = 0.85;
-const AFTER_LONG: f32 = 0.55;
-/// If both are less alike than this after a second, it counts as a headset for the time being.
-const UNLIKE: f32 = 0.4;
+const AFTER_LONG: f32 = 0.6;
+/// The user's voice makes both unlike, and so does a fan. So the quiet moments are compared once more by themselves. With a
+/// headset, both were alike there by at most 0.19 after a second and 0.14 after one and a half, and with a loudspeaker that is
+/// quieter than the fan, mostly by 0.25 to 0.5. As long as it lies in between, it stays unknown. In 900 trials with a headset, a
+/// film or music, and somebody who talked, an echo was found twice that was not there.
+const UNLIKE: f32 = 0.15;
+const A_LITTLE: f32 = 0.25;
+/// If all moments together are more alike than this, it is no headset, whatever the quiet ones say: a loud echo is in none of
+/// them.
+const TOO_ALIKE: f32 = 0.4;
+/// It is quiet when it is hardly louder, 10 decibels, than in the quietest moment of the last one or two seconds, and also for so
+/// many blocks before and afterwards. Perfect silence, as some microphones give it at the beginning, says nothing about a room.
+const AUDIBLE: f32 = 10.0;
+const AROUND: usize = 10;
+const NOTHING: f32 = 1e-9;
 /// The user can plug in a headset, and Windows takes it for the same loudspeaker. That shows when there has been hardly any
-/// likeness for six seconds. The other way round, when the headset is pulled out while the assistant speaks, the last 0.8 s
+/// likeness for six quiet seconds. The other way round, when the headset is pulled out while the assistant speaks, the last 0.8 s
 /// have to be enough, because it must not hear itself. Then all is judged anew.
-const GONE: f32 = 0.35;
 const LONG_GONE: usize = 60;
+
+/// If the assistant was hardly heard so far, and the microphone gets so much louder now, 10 decibels, somebody speaks over it,
+/// even if it is not known yet whether there is an echo. That can be said after so many blocks of its voice, and what was loud
+/// fades by 1 decibel in a second. A voice takes a moment to swell, so it is compared with what was heard up to 150 ms before. It
+/// counts up to the next word.
+const TOPS: f32 = 10.0;
+const HAS_SPOKEN: usize = 70;
+const LESS: f32 = 0.9977;
+const SWELLS: usize = 15;
+const HOLDS: usize = 30;
 
 /// Whether the microphone hears what is played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,9 +108,21 @@ pub struct Echo {
     found: [Option<usize>; 3],
     count: usize,
     together: Together,
+    /// The same for the quiet moments, for how many blocks it has been quiet, and how loud the quietest moment was in this
+    /// second and in the one before.
+    in_quiet: Together,
+    quiet: usize,
+    quietest: [f32; 2],
+    /// For how many blocks the assistant has spoken, how loud it was at most at the microphone, what comes to that later, and for
+    /// how many blocks nobody has been much louder.
+    spoken: usize,
+    loudest: f32,
+    swells: VecDeque<f32>,
+    below: usize,
     room: Room,
-    /// How often in a row there was hardly any likeness.
+    /// How often in a row there was hardly any likeness in a quiet moment, and how much there was in the last 0.8 s.
     unlike: usize,
+    lately: f32,
     /// The microphone was opened again a moment ago.
     again: bool,
 }
@@ -110,17 +142,30 @@ impl Default for Echo {
             found: [None; 3],
             count: 0,
             together: Together::new(),
+            in_quiet: Together::new(),
+            quiet: 0,
+            quietest: [1.0; 2],
+            spoken: 0,
+            loudest: 0.0,
+            swells: VecDeque::with_capacity(SWELLS + 1),
+            below: HOLDS,
             room: Room::Unknown,
             unlike: 0,
+            lately: 0.0,
             again: false,
         }
     }
 }
 
 impl Echo {
-    /// The microphone was opened again. It is still the same room, so the time that has passed is no reason to learn anew.
+    /// The microphone was opened again. It is still the same room, so the time that has passed is no reason to learn anew. But the
+    /// volume can be another one. And if it is not known yet whether there is an echo, what was heard before only made it unclear.
     pub fn begin_anew(&mut self) {
         self.again = true;
+        (self.spoken, self.loudest) = (0, 0.0);
+        if self.room == Room::Unknown {
+            (self.together, self.in_quiet) = (Together::new(), Together::new());
+        }
     }
 
     /// Everything that is played, with `rate` samples a second. The first one is heard at `at`. `anew` says that the loudspeaker
@@ -156,12 +201,18 @@ impl Echo {
         debug_assert!(fine.is_ok() && left.is_ok());
         self.left.add(&self.spectrum, block);
         self.count += 1;
+        self.look_for_quiet();
+        self.look_for_a_louder_voice(itself);
         if self.sounds() {
-            self.together.add(&self.heard.bands, &self.source.bands);
+            self.together.add(&self.heard.bands, &self.source.bands, 0);
+            if self.is_quiet() {
+                self.in_quiet.add(&self.heard.bands, &self.source.bands, AROUND);
+            }
             if self.count.is_multiple_of(EVERY) {
-                let likeness = self.find_the_way();
-                if itself && self.room == Room::Silent && likeness >= AT_FIRST {
-                    (self.room, self.together, self.learned) = (Room::Echoes, Together::new(), 0);
+                self.lately = self.find_the_way();
+                if itself && self.room == Room::Silent && self.lately >= AT_FIRST {
+                    (self.room, self.learned, self.spoken, self.below) = (Room::Echoes, 0, 0, HOLDS);
+                    (self.together, self.in_quiet) = (Together::new(), Together::new());
                 } else {
                     self.find_the_room();
                 }
@@ -171,6 +222,16 @@ impl Echo {
 
     pub fn room(&self) -> Room {
         self.room
+    }
+
+    /// Whether somebody speaks over the assistant, which is hardly heard at the microphone.
+    pub fn is_topped(&self) -> bool {
+        self.below < HOLDS
+    }
+
+    /// Whether the microphone has gone up and down together with what is played just now.
+    pub fn hears_it(&self) -> bool {
+        self.lately > SURE
     }
 
     /// Whether the canceller has heard enough to be trusted.
@@ -199,6 +260,46 @@ impl Echo {
         self.left.alike(&self.source, COMPARED, ways, false).is_some_and(|(_, likeness)| likeness >= ALIKE)
     }
 
+    fn look_for_quiet(&mut self) {
+        let power = self.heard.power();
+        if self.count.is_multiple_of(A_SECOND) {
+            self.quietest = [1.0, self.quietest[0]];
+        }
+        if power > NOTHING {
+            self.quietest[0] = self.quietest[0].min(power);
+        }
+        self.quiet = if power > self.quietest_moment() * AUDIBLE { 0 } else { self.quiet + 1 };
+    }
+
+    /// How loud it was in the quietest moment of the last one or two seconds.
+    fn quietest_moment(&self) -> f32 {
+        self.quietest[0].min(self.quietest[1])
+    }
+
+    fn is_quiet(&self) -> bool {
+        self.quiet > 2 * AROUND
+    }
+
+    fn look_for_a_louder_voice(&mut self, itself: bool) {
+        let power = self.heard.power();
+        // From a loudspeaker, it can also have become louder because the user has turned up the volume.
+        let hardly_heard = self.spoken >= HAS_SPOKEN && self.loudest < self.quietest_moment() * AUDIBLE;
+        let tops = itself && hardly_heard && power > self.loudest * TOPS && !self.hears_it();
+        self.below = if tops { 0 } else { self.below.saturating_add(1) };
+        if !itself || self.silent >= COMPARED {
+            self.swells.clear();
+            return;
+        }
+        self.swells.push_back(power);
+        if self.swells.len() > SWELLS
+            && let Some(before) = self.swells.pop_front()
+            && !self.is_topped()
+        {
+            self.spoken += 1;
+            self.loudest = (self.loudest * LESS).max(before);
+        }
+    }
+
     fn find_the_room(&mut self) {
         let blocks = self.together.blocks;
         if blocks < A_SECOND {
@@ -206,13 +307,21 @@ impl Echo {
         }
         let likeness = self.together.likeness();
         #[expect(clippy::cast_precision_loss, reason = "small numbers")]
-        let part = ((blocks - A_SECOND) as f32 / (2 * A_SECOND) as f32).min(1.0);
-        self.unlike = if likeness < GONE { self.unlike + 1 } else { 0 };
+        let part = ((blocks - A_SECOND) as f32 / (3 * A_SECOND) as f32).min(1.0);
+        let (in_quiet, quiet_blocks) = (self.in_quiet.likeness(), self.in_quiet.blocks);
+        if in_quiet >= UNLIKE {
+            self.unlike = 0;
+        } else if self.is_quiet() {
+            self.unlike += 1;
+        }
+        let nothing = quiet_blocks >= A_SECOND && in_quiet < UNLIKE;
         self.room = match self.room {
             _ if likeness >= AT_FIRST + (AFTER_LONG - AT_FIRST) * part => Room::Echoes,
-            Room::Unknown if likeness < UNLIKE => Room::Silent,
-            Room::Echoes if likeness < UNLIKE && blocks < 3 * A_SECOND => Room::Silent,
-            Room::Echoes if self.unlike > LONG_GONE => Room::Silent,
+            _ if quiet_blocks >= A_SECOND * 3 / 2 && in_quiet >= A_LITTLE => Room::Echoes,
+            room if likeness >= TOO_ALIKE => room,
+            Room::Unknown if nothing => Room::Silent,
+            // It was only alike by chance.
+            Room::Echoes if nothing && blocks < 4 * A_SECOND || self.unlike > LONG_GONE => Room::Silent,
             room => room,
         };
     }
@@ -410,11 +519,12 @@ impl Together {
         Self { blocks: 0, ways: [Pair::default(); LATEST + 1] }
     }
 
-    fn add(&mut self, heard: &VecDeque<Bands>, played: &VecDeque<Bands>) {
-        let Some(heard) = heard.back() else { return };
+    /// Adds the block that was heard so many blocks `ago`.
+    fn add(&mut self, heard: &VecDeque<Bands>, played: &VecDeque<Bands>, ago: usize) {
+        let Some(heard) = heard.iter().rev().nth(ago) else { return };
         self.blocks += 1;
         // What was played before the microphone was opened is not known.
-        for (way, played) in self.ways.iter_mut().zip(played.iter().rev()) {
+        for (way, played) in self.ways.iter_mut().zip(played.iter().rev().skip(ago)) {
             way.add(heard, played);
         }
     }

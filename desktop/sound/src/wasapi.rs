@@ -536,7 +536,7 @@ impl Worker {
                             match problem {
                                 Problem::Blocked if side == Side::Microphone => Duration::MAX,
                                 Problem::NoDevice => NOW_AND_THEN,
-                                _ => (LATER * failures).min(NOW_AND_THEN),
+                                _ => (LATER * (failures - 1).max(1)).min(NOW_AND_THEN),
                             }
                         }
                     }

@@ -332,6 +332,8 @@ impl Mouth {
             }
             inside.parts.clear();
             inside.waiting.clear();
+            // Minutes later, on a headset that was plugged in, nobody would know what it means.
+            inside.chime.clear();
             if inside.complete && !inside.over {
                 inside.over = true;
                 news.push(News::Ends);
@@ -587,6 +589,10 @@ mod tests {
         assert_eq!(mouth.nobody_plays(), []);
         assert!(mouth.is_empty());
         assert_eq!(mouth.hush(0), 0);
+        // A chime does not wait for a loudspeaker either.
+        mouth.chime(&[500; 30]);
+        mouth.nobody_plays();
+        assert!(mouth.is_empty());
     }
 
     #[test]

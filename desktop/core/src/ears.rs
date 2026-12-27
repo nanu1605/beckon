@@ -140,11 +140,13 @@ impl Ears {
             (self.piece.voice, self.piece.new) = (0.0, false);
         }
         // Without an echo, there is nothing to take away, and the canceller would only take parts of the user's voice. As long
-        // as that is not known, nobody but the assistant itself must not be heard.
+        // as that is not known, nobody but the assistant itself must not be heard. If somebody is much louder than it, that is
+        // the user, and what is taken away would be theirs.
+        let itself = self.can_hear_itself();
         let untouched = match self.echo.room() {
             Room::Silent => true,
-            Room::Unknown => !self.can_hear_itself(),
-            Room::Echoes => false,
+            Room::Unknown => !itself || self.echo.is_topped(),
+            Room::Echoes => itself && self.echo.is_topped(),
         };
         if untouched {
             block = heard;
@@ -188,10 +190,14 @@ impl Ears {
         if over && !untouched && (self.echo.is_left_over() || itself && self.echo.has_taken_all()) {
             return 0.0;
         }
-        if voice >= CLEAR && (!over || room == Room::Silent || room == Room::Echoes && !known) {
+        // Perhaps the headset was pulled out a moment ago.
+        if over && untouched && itself && self.echo.hears_it() {
+            return 0.0;
+        }
+        if voice >= CLEAR && (!over || room == Room::Silent && !itself || room == Room::Echoes && !known) {
             self.gain.learn(power);
         }
-        if over && !self.echo.knows_the_way() && (itself || room == Room::Echoes) {
+        if over && !self.echo.is_topped() && !self.echo.knows_the_way() && (itself || room == Room::Echoes) {
             return voice.min(A_HINT);
         }
         voice
@@ -369,7 +375,7 @@ mod tests {
     #[test]
     fn with_a_headset_a_film_takes_nothing_of_the_voice_and_a_loudspeaker_is_noticed() {
         let film = say("aeiouaeiouaeiouaeiou", 0.4);
-        let words = [quiet(300), say("iuoeaiuoeaiuoea", 0.1)].concat();
+        let words = [quiet(1_500), say("iuoeaiuoeaiuoea", 0.1)].concat();
         let mut headset = Room::new();
         headset.walls.fill(0.0);
         let pieces = headset.play(&film, 0, &words);
@@ -420,6 +426,76 @@ mod tests {
             room.pass(&reply, &quiet(3_600));
         }
         assert_eq!(room.pass(&reply, &quiet(3_600)).last().unwrap().room, echo::Room::Silent);
+    }
+
+    /// Even noise, as that of a fan or of a weak microphone, so many decibels under full scale.
+    #[expect(clippy::cast_possible_truncation, reason = "a test")]
+    fn noise(ms: usize, db: f64) -> Vec<i16> {
+        let mut seed = 5_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 16) / 32_768.0 - 1.0
+        };
+        (0..ms * 16).map(|_| (next() * 3.0_f64.sqrt() * 10.0_f64.powf(db / 20.0) * 32_768.0) as i16).collect()
+    }
+
+    /// How often the assistant would be stopped: two clear judgements in a row.
+    fn stops(pieces: &[Piece]) -> usize {
+        let judged: Vec<f32> = pieces.iter().filter(|piece| piece.new).map(|piece| piece.voice).collect();
+        judged.windows(2).filter(|pair| pair[0] >= 0.8 && pair[1] >= 0.8).count()
+    }
+
+    fn mixed(a: &[i16], b: &[i16]) -> Vec<i16> {
+        a.iter().zip(b).map(|(a, b)| a.saturating_add(*b)).collect()
+    }
+
+    #[test]
+    fn a_noisy_room_a_quiet_loudspeaker_and_a_quick_question_are_no_headset() {
+        let question = [quiet(200), say("oiaeuoiaeu", 0.1), quiet(700)].concat();
+        let reply = say("aeiouaeiouaeiouaeiou", 0.4);
+        // The user speaks right after the sound with which the app begins to listen. The assistant is 10 decibels louder than
+        // the room in the first case, and quieter than it in the second.
+        for (loud, db) in [(0.2, -50.0), (0.02, -55.0)] {
+            let mut room = Room::new();
+            room.walls.iter_mut().for_each(|wall| *wall *= loud);
+            room.play(&crate::chimes::of(crate::talk::Chime::Listening, RATE), 0, &mixed(&question, &noise(2_700, db)));
+            for turn in 1..=4 {
+                let pieces = room.pass(&reply, &noise(3_600, db));
+                assert_eq!(stops(&pieces), 0, "loudspeaker {loud}, reply {turn}");
+                room.pass(&[], &mixed(&question, &noise(2_700, db)));
+            }
+        }
+    }
+
+    #[test]
+    fn with_a_headset_the_user_is_heard_at_once_even_over_the_first_words() {
+        // The microphone hears a little of what the headset plays, less than the noise of the room.
+        let mut room = Room::new();
+        room.walls.iter_mut().for_each(|wall| *wall *= 0.003);
+        let question = [quiet(600), say("oiaeuoiaeu", 0.1), quiet(700)].concat();
+        room.pass(&[], &mixed(&question, &noise(3_000, -62.0)));
+        let words = [quiet(1_100), say("iuoeaiuoea", 0.1), quiet(1_000)].concat();
+        let pieces = room.pass(&say("aeiouaeiouaeiouaeiou", 0.4), &mixed(&words, &noise(3_600, -62.0)));
+        let first = pieces.iter().position(|piece| piece.voice >= 0.8).unwrap() * 20;
+        assert!((1_120..=1_300).contains(&first), "a voice at 1100 ms, heard at {first}");
+    }
+
+    #[test]
+    fn a_louder_volume_is_nobody_who_speaks_over_the_assistant() {
+        let mut room = Room::new();
+        let louder = |room: &mut Room, times: f32| room.walls.iter_mut().for_each(|wall| *wall *= times);
+        let says_a_word = |room: &mut Room| {
+            room.pass(&say("aei", 0.4), &noise(600, -62.0));
+            room.ears.echo.is_topped()
+        };
+        louder(&mut room, 0.05);
+        room.pass(&say("aeiouaeiouaeiouaeiou", 0.4), &noise(4_600, -62.0));
+        // The user turns up the volume from one word to the next, and once more before the next question.
+        louder(&mut room, 5.0);
+        assert!((0..4).all(|_| !says_a_word(&mut room)));
+        louder(&mut room, 4.0);
+        room.ears.begin_anew();
+        assert!((0..4).all(|_| !says_a_word(&mut room)));
     }
 
     #[test]
