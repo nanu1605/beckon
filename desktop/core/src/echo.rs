@@ -43,19 +43,26 @@ const LATEST: usize = 50;
 /// How often that is done, and how alike both have to be.
 const EVERY: usize = 10;
 const SURE: f32 = 0.5;
+/// The silence before the first word makes everything alike that begins after it, also the user's voice. So what the assistant
+/// says is compared without its silent moments as soon as half of the 800 ms are left. With a headset, the user's voice was then
+/// hardly ever more alike than 0.6. The assistant's own voice from a loudspeaker had 0.8, and 0.7 beside a fan.
+const HEARD: f32 = 0.6;
+const PULLED_OUT: f32 = 0.7;
 
 /// Whether there is an echo at all is judged by the last seconds, where every block counts a little less than the one after
 /// it, a third after 5 seconds. Two sounds that have nothing to do with each other can be alike for a moment. So after one
-/// second, there has to be more likeness than after four.
+/// second, there has to be more likeness than after three. Over a film from the loudspeaker, it should be quicker, because what
+/// is heard waits for two seconds only and then counts as the user. But with 0.5 after two seconds, an echo that was not there
+/// was found in 32 of 900 trials with a headset, instead of 4.
 const FADES: f32 = 0.998;
 const A_SECOND: usize = 100;
 const AT_FIRST: f32 = 0.85;
-const AFTER_LONG: f32 = 0.6;
+const AFTER_LONG: f32 = 0.55;
 /// The user's voice makes both unlike, and so does a fan. So the quiet moments are compared once more by themselves. Below
 /// `UNLIKE` it is a headset, from `A_LITTLE` on a loudspeaker, and in between it stays unknown. The first number counts after one
 /// quiet second, the other after four: the longer it was quiet, the less is alike by chance. In 900 trials with a headset, a film
-/// or music, and somebody who talked, both were alike by at most 0.21 after one second and 0.07 after four, and an echo was found
-/// twice that was not there. With a loudspeaker that is quieter than a loud fan, it is 0.1 to 0.5.
+/// or music, and somebody who talked, both were alike by at most 0.21 after one second and 0.07 after four. With a loudspeaker
+/// that is quieter than a loud fan, it is 0.1 to 0.5.
 const UNLIKE: [f32; 2] = [0.15, 0.07];
 const A_LITTLE: [f32; 2] = [0.25, 0.11];
 /// If all moments together are more alike than this, it is no headset, whatever the quiet ones say: a loud echo is in none of
@@ -129,6 +136,8 @@ pub struct Echo {
     /// How often in a row there was hardly any likeness in a quiet moment, and how much there was in the last 0.8 s.
     unlike: usize,
     lately: f32,
+    /// The same only for the moments in which something was played, if that was long enough.
+    while_played: Option<f32>,
     /// The microphone was opened again a moment ago.
     again: bool,
     /// It has given something since then. Until it does, perfect silence says nothing about the room.
@@ -161,6 +170,7 @@ impl Default for Echo {
             room: Room::Unknown,
             unlike: 0,
             lately: 0.0,
+            while_played: None,
             again: false,
             alive: false,
         }
@@ -221,7 +231,8 @@ impl Echo {
             }
             if self.count.is_multiple_of(EVERY) {
                 self.lately = self.find_the_way();
-                let hears = self.lately >= AT_FIRST || self.steady >= STEADY;
+                self.while_played = self.heard.alike_while_played(&self.source, LONG, 0..LATEST + 1);
+                let hears = self.while_played.is_some_and(|likeness| likeness >= PULLED_OUT) || self.steady >= STEADY;
                 if itself && self.room == Room::Silent && hears {
                     (self.room, self.learned, self.spoken, self.below) = (Room::Echoes, 0, 0, HOLDS);
                     (self.together, self.in_quiet) = (Together::new(), Together::new());
@@ -243,7 +254,7 @@ impl Echo {
 
     /// Whether the microphone has gone up and down together with what is played just now.
     pub fn hears_it(&self) -> bool {
-        self.lately > SURE
+        self.while_played.map_or(self.lately > SURE, |likeness| likeness > HEARD)
     }
 
     /// Whether the canceller has heard enough to be trusted.
@@ -321,7 +332,7 @@ impl Echo {
         }
         let likeness = self.together.likeness();
         #[expect(clippy::cast_precision_loss, reason = "small numbers")]
-        let part = ((blocks - A_SECOND) as f32 / (3 * A_SECOND) as f32).min(1.0);
+        let part = ((blocks - A_SECOND) as f32 / (2 * A_SECOND) as f32).min(1.0);
         let (in_quiet, quiet_blocks) = (self.in_quiet.likeness(), self.in_quiet.blocks);
         // The longer it was quiet, the less can be alike by chance.
         #[expect(clippy::cast_precision_loss, reason = "small numbers")]
@@ -380,6 +391,8 @@ fn canceller() -> AudioProcessing {
 const SPAN: usize = 400;
 const TONES: usize = 512;
 const BANDS: usize = 18;
+/// Below this sum of all bands, 45 decibels less than that of a usual voice, a block is silent.
+const SILENT_BANDS: f32 = -45.0 * BANDS as f32;
 type Bands = [f32; BANDS];
 /// The tones from 250 to 3,800 Hz, in which a voice has almost all of its power.
 const VOICE: Range<usize> = 8..123;
@@ -480,6 +493,26 @@ impl Trail {
             (way, both / (mine_size * size(&theirs) + 1e-9).sqrt())
         })
         .max_by(|(_, a), (_, b)| a.total_cmp(b))
+    }
+
+    /// How alike both are in those of the last blocks in which the other one is not silent, if that is at least half of them.
+    fn alike_while_played(&self, other: &Self, blocks: usize, ways: Range<usize>) -> Option<f32> {
+        if self.bands.len() < blocks || other.bands.len() < blocks + ways.end - 1 {
+            return None;
+        }
+        let mine = self.bands.range(self.bands.len() - blocks..);
+        let likeness = |way: usize| {
+            let end = other.bands.len() - way;
+            let (mut pair, mut count) = (Pair::default(), 0);
+            for (heard, played) in mine.clone().zip(other.bands.range(end - blocks..end)) {
+                if played.iter().sum::<f32>() > SILENT_BANDS {
+                    pair.add(heard, played);
+                    count += 1;
+                }
+            }
+            (count >= blocks / 2).then(|| pair.likeness())
+        };
+        ways.filter_map(likeness).reduce(f32::max)
     }
 }
 

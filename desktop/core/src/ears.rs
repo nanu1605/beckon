@@ -550,6 +550,38 @@ mod tests {
     }
 
     #[test]
+    fn with_a_headset_whoever_begins_right_after_the_assistant_is_heard_at_once() {
+        let mut room = Room::new();
+        room.walls = vec![0.0];
+        let question = [quiet(600), say("oiaeuoiaeu", 0.1), quiet(700)].concat();
+        let reply = say("aeiouaeiouaeiouaeiou", 0.4);
+        room.pass(&[], &mixed(&question, &noise(3_000, -62.0)));
+        assert_eq!(room.pass(&reply, &noise(3_600, -62.0)).last().unwrap().room, echo::Room::Silent);
+        // The user goes on speaking while the assistant has already begun.
+        for begins in [200, 350, 500, 650] {
+            room.pass(&[], &mixed(&question, &noise(3_000, -62.0)));
+            let words = [quiet(begins), say("iuoeaiuoea", 0.1), quiet(1_800 - begins)].concat();
+            let pieces = room.pass(&reply, &mixed(&words, &noise(3_600, -62.0)));
+            let first = pieces.iter().position(|piece| piece.voice >= 0.8).unwrap() * 20;
+            assert!(first <= begins + 350, "a voice at {begins} ms, heard at {first}");
+            assert!(pieces.iter().all(|piece| piece.room == echo::Room::Silent), "a voice at {begins} ms");
+        }
+    }
+
+    #[test]
+    fn a_quiet_film_from_the_loudspeaker_is_found_before_it_counts_as_the_user() {
+        let film = say("aeiouaeiouaeiouaeiou", 0.4);
+        // It is 7 decibels louder at the microphone than the fan.
+        for seed in 0..4 {
+            let mut room = Room::new();
+            room.walls.iter_mut().for_each(|wall| *wall *= 0.12);
+            let pieces = room.play(&film[seed * 2_000..], 0, &noise(3_600, -48.0)[seed * 2_000..]);
+            let clear = pieces.iter().position(|piece| piece.room == echo::Room::Echoes);
+            assert!(clear.is_some_and(|clear| clear < 100), "film {seed}: clear after {clear:?} pieces");
+        }
+    }
+
+    #[test]
     fn a_quiet_microphone_is_made_louder_and_what_is_far_away_does_not_count() {
         let mut ears = Ears::default();
         let words = at_rate(&[quiet(300), say("aiueoaiueoaiueoaiueo", 0.01), quiet(300)].concat(), 48_000);
