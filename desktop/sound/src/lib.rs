@@ -256,11 +256,14 @@ impl Sound {
         let hear = move |what: FromSpeaker| {
             let Some(inside) = inside.upgrade() else { return };
             match what {
-                FromSpeaker::Open { device } => {
-                    (inside.note)("speaker.open", &format!("{:?}", device.link));
+                FromSpeaker::Open { device, overhears } => {
+                    let alone = if overhears { "" } else { " alone" };
+                    (inside.note)("speaker.open", &format!("{:?}{alone}", device.link));
                     locked(&inside.ears).use_speaker(&device.id);
                     inside.voiceless.store(false, SeqCst);
                 }
+                // Now a film in the background counts as somebody who speaks. Whoever looks for the reason finds it here.
+                FromSpeaker::Alone { late } => (inside.note)("speaker.alone", if late { "late" } else { "silent" }),
                 FromSpeaker::Played { samples, rate, at, anew } => {
                     locked(&inside.ears).echo(samples, rate, at, anew);
                 }

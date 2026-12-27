@@ -182,8 +182,14 @@ pub enum FromMicrophone<'a> {
 }
 
 pub enum FromSpeaker<'a> {
+    /// `overhears` says whether Windows also tells what other programs play.
     Open {
         device: &'a Device,
+        overhears: bool,
+    },
+    /// It does not do so any more: that comes too late, or it is silent although the assistant speaks.
+    Alone {
+        late: bool,
     },
     /// What the assistant says, silence included.
     Sound {
@@ -317,7 +323,7 @@ impl Speaker {
                 };
                 let mut playing = Playing::open(all, &device, rate)?;
                 mouth.moved(now());
-                tell(FromSpeaker::Open { device: &device });
+                tell(FromSpeaker::Open { device: &device, overhears: playing.all.is_some() });
                 let mut result = playing.begin(&mouth, tell);
                 if result.is_ok() {
                     let moved = signals.follow(
@@ -1161,6 +1167,7 @@ impl Playing {
             };
             if self.late.max(self.deaf) > DEAF_ROUNDS {
                 (self.all, self.anew) = (None, true);
+                tell(FromSpeaker::Alone { late: self.late > DEAF_ROUNDS });
             }
         }
         if position > 0 && !self.untold.is_empty() {

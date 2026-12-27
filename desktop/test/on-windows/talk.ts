@@ -7,7 +7,7 @@
  * The voice models are played by a stand-in that says how long somebody has spoken, and then tells a story.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -181,6 +181,42 @@ await step("whoever talks over the assistant silences it", async () => {
   assert.ok(median(inQuiet) < 400 && median(took) < 700, "it stops before the user has said two words");
 });
 
+/** Another program plays the story again and again, as a film in the background would. */
+const film = (): ChildProcess => spawn("powershell", ["-NoProfile", "-Command", `$film = [System.Media.SoundPlayer]::new('${STORY}'); $film.PlayLooping(); Start-Sleep 60`], { stdio: "ignore", env });
+
+await step("a film in the background asks nothing, and the user is heard over it", async () => {
+  for (const [where, acoustics] of [["loudspeaker", { echo_db: -12, delay_ms: 120, tail_ms: 200, noise_db: -60 }], ["headset", {}]] as const) {
+    // A new start, so that the app knows nothing about the room.
+    await stop();
+    await room.sounds_like(acoustics);
+    const began = Date.now();
+    await start();
+    await until("the orb", orb, 60);
+    const greeting = await room.sound_after(began, 15_000);
+    if (greeting) await room.silence_after(greeting, 1_500, 30_000);
+    await until("the main window", mainWindow, 3).then(closeMain).catch(() => undefined);
+    const plays = film();
+    try {
+      assert.ok(await room.sound_after(Date.now(), 15_000), "the film is on");
+      await sleep(1_000);
+      const before = (await asked()).length;
+      await tap();
+      await shows("Listening");
+      // With a loudspeaker, nobody speaks at first. With a headset, the user does not wait.
+      await sleep(where === "loudspeaker" ? 4_500 : 300);
+      assert.equal((await asked()).length, before, `${where}: the film has asked nothing`);
+      const { from_ms, to_ms } = await room.say(QUESTION);
+      await until("the question", async () => (await asked()).length > before, 10);
+      const [words, heard] = [Math.round(to_ms - from_ms), (await asked()).at(-1)!.ms];
+      say(`        ${where}: ${heard} ms of sound for ${words} ms of words`);
+      assert.ok(heard > words && heard < words + 2_500, `${where}: ${heard} ms of sound for ${words} ms of words`);
+    } finally { plays.kill(); }
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await quiet(5);
+    await sleep(700);
+  }
+});
+
 await step("with the key held, it listens exactly as long", async () => {
   await room.sounds_like({});
   const before = (await asked()).length;
@@ -325,6 +361,7 @@ await step("the log says what the devices did, and nothing about the user", asyn
   writeFileSync(join(pictures, "beckon.log"), log);
   assert.ok(log.includes("microphone.open") && log.includes("speaker.open"));
   assert.ok(!/asha|example\.com|mountain|dragon|spoke for|line A/i.test(log), "no words, no address and no name of a device");
+  assert.ok(!/speaker\.(alone|open \w+ alone)/.test(log), "Windows always tells what other programs play");
   say(log.split("\n").filter((line) => /microphone|speaker/.test(line)).slice(-30).map((line) => `        ${line}`).join("\n"));
   const { problems } = (await control("/voice")) as { problems: string[] };
   assert.deepEqual(problems, [], "the voice was asked for everything in the right way");
