@@ -1,0 +1,13 @@
+# What the assistant is told
+
+The texts of Appendix A of the specification, put together by `src/conversation/prompt.ts`. After a change here, the test set has to run again (18.3).
+
+| File | What it is |
+|---|---|
+| `rules.txt` | The rules for both characters. They are the same for every user, so that the text model remembers them and charges less |
+| `talking.txt` | What the assistant can do before there are actions on the PC (Phase 2) |
+| `acting.txt` | The same with actions (from Phase 3 on) |
+| `sterling.txt`, `vesper.txt` | The characters. A line that begins with `talking:` or `acting:` belongs only to that case |
+| `context.txt` | What changes from one conversation to the next. A line without a value is left out |
+| `greeting.txt`, `greeting-ideas.txt` | The order for a greeting, and ideas for its end. One of them is picked at random, because the text model alone asks nearly the same question every day |
+| `summary.txt` | The order for the summary of what was said earlier |

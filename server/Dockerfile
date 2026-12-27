@@ -14,6 +14,7 @@ COPY shared/generated/typescript /beckon/shared/generated/typescript
 COPY server/package.json ./
 COPY server/data data
 COPY server/migrations migrations
+COPY server/prompts prompts
 COPY server/src src
 ARG BECKON_BUILD=unknown
 ENV BECKON_BUILD=$BECKON_BUILD

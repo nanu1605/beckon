@@ -1,0 +1,839 @@
+import { randomUUID } from "node:crypto";
+import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
+import { packSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
+import { type Client, type Database, inTransaction } from "../db/database.ts";
+import type { Outgoing } from "../gateway/outbox.ts";
+import type { Log } from "../lib/log.ts";
+import { romanise } from "../lib/romanise.ts";
+import type { Settings } from "../lib/settings.ts";
+import type { Kind, UsageBook } from "../usage/usage.ts";
+import { readUser } from "../users/users.ts";
+import { heardPart } from "../voice/heard.ts";
+import { type ErrorKind, INPUT_RATE, OUTPUT_RATE, type ProviderError, type ProviderUsage, SPEAKS_ON_MS, VoiceFailure, type VoiceProvider, type VoiceSession } from "../voice/provider.ts";
+import { keepSummary, lastGreetings, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
+import { contextFor, greetingFor, instructionsFor, inWords, SUMMARY_ORDER } from "./prompt.ts";
+import { isStop } from "./stop-words.ts";
+
+/** Which voice speaks now, and what it is told about it (8.7). */
+export interface VoiceChooser {
+  /** "down" if nobody can speak. `anyway` for something typed: perhaps only the sound has gone, and then it can still be answered. */
+  pick(anyway?: boolean): { provider: VoiceProvider; backup: boolean } | "down";
+  report(providerId: string, result: { ok: true; answerMs?: number } | { ok: false; kind: ErrorKind }): void;
+  /** A text by the low-cost text model. */
+  write(instructions: string, text: string): Promise<{ text: string; usage: ProviderUsage; provider: string }>;
+  /** The provider's own name for the voice of a character. */
+  voiceId(providerId: string, character: Character): string;
+}
+
+export interface ConversationParts {
+  database: Database;
+  log: Log;
+  settings: () => Promise<Settings>;
+  usage: UsageBook;
+  voices: VoiceChooser;
+  send(deviceId: string, message: Outgoing): void;
+  sendSound(deviceId: string, bytes: Uint8Array): void;
+}
+
+/** What the user reads when there is nothing to hear. */
+const TEXTS = {
+  plan_ended: "Your plan has ended. Choose a plan to carry on.",
+  minutes_used_up: "Your voice minutes for today are used up. They come back at midnight. You can still type.",
+  voice_down: "I can't talk at the moment. You can still type, or try again in a few minutes.",
+  backup_voice: "Backup voice in use. Replies may be a little slower.",
+  moved_to_phone: "Moved to your phone",
+  cap: "I have reached my limit for today. Please try again tomorrow.",
+  typed_used_up: "Your typed messages for today are used up. They come back at midnight.",
+  failed: "Something went wrong on my side. Please say it again.",
+  typed_failed: "Something went wrong on my side. Please send it again.",
+  not_wanted: "I can't answer that one.",
+} as const;
+/** What the assistant says when the last voice minute of the day is gone (8.9). */
+const USED_UP_ORDER = "The user's voice minutes for today are used up with your last reply. Tell them so in one short friendly sentence, in the language you were just speaking: they come back at midnight, and until then the user can still type to you. Say nothing else.";
+
+const IN_BYTES_A_MS = (INPUT_RATE * 2) / 1000;
+const OUT_BYTES_A_MS = (OUTPUT_RATE * 2) / 1000;
+/** The longest piece of sound that goes to an app: 100 ms. */
+const PIECE = 100 * OUT_BYTES_A_MS;
+/** What stays word by word when the rest becomes a summary: the last three questions and answers. */
+const KEEP_WORD_BY_WORD = 6;
+/** Hindi needs more tokens for a letter than English, so this is on the high side. */
+const LETTERS_A_TOKEN = 3;
+/** The model is told the time again when it was told longer ago than this. */
+const CLOCK_MS = 10 * 60_000;
+/** Another try cannot help with these: nobody said anything, or the request itself was not wanted. */
+const FINAL: ReadonlySet<ErrorKind> = new Set(["nothing_heard", "refused"]);
+/** So often one voice tries it, and then the reserve once if it has taken over by then. */
+const TRIES = 2;
+/** Less than this was no word. */
+const NO_WORD_MS = 100;
+/** Nobody begins to speak more often in a minute. Every turn is written down, so an app that somebody has changed could fill the disk. */
+const MOST_TURNS_A_MINUTE = 120;
+
+/** Where the user is talking. */
+interface Place {
+  sessionId: string;
+  deviceId: string;
+  /** Pieces of sound that were sent to it. */
+  sounds: number;
+  /** Nothing is heard here, and the user knows why. */
+  refused: boolean;
+  /** The app knows that the voice is there. */
+  ready: boolean;
+}
+
+interface Turn {
+  id: string;
+  how: "voice" | "typed" | "greeting";
+  /** The reply is to be heard, and not only read. */
+  aloud: boolean;
+  /** As the app counts it. 0 for what the assistant says by itself. */
+  number: number;
+  /** For the app, this only goes on with a reply that has begun with these words. */
+  after?: string;
+  place: Place | undefined;
+  deviceId: string;
+  /** The user's last word, or when something typed has come. All times count from here. */
+  from: number;
+  /** So long ago was the last word already, as the app says. Nobody but the user has waited for it. */
+  silenceMs: number;
+  voiceInMs: number;
+  voiceOutMs: number;
+  wordsMs?: number;
+  firstSoundMs?: number;
+  answerMs?: number;
+  /** For a second try with another voice. */
+  recording: { sound: Uint8Array; quiet: boolean }[];
+  /** What the server wants the assistant to say by itself. */
+  order?: string;
+  /** What the user had said just before, if they have only gone on. */
+  before: string;
+  heard: string;
+  said: string;
+  /** What was said of it that had been spoken beforehand, such as "One moment, sir." */
+  firstWords: string;
+  /** The user has held a key while speaking. */
+  held: boolean;
+  /** The user has finished, and the voice works on it. */
+  committed: boolean;
+  over: boolean;
+  /** When the user has stopped it. */
+  interrupted: number | undefined;
+  /** Voices that have failed with it. */
+  failed: string[];
+  failure?: ProviderError;
+  /** Its entries in the memory, once they are there. */
+  question?: Remembered;
+  reply?: Remembered;
+  /** The voice has its sound, or its text. */
+  given: boolean;
+  /** Who has it. */
+  session: VoiceSession | undefined;
+  /** All sound of the reply, also the first words that were spoken beforehand. */
+  soundMs: number;
+  /** How long the user has really waited, if the app has said so before the turn was over. */
+  waited?: [firstSoundMs: number, answerMs: number | undefined];
+  /** Who worked on it, and whether that was the reserve. */
+  provider: string;
+  backup: boolean;
+}
+
+/** Something was heard that belongs to the answer, and not only the words that were ready before it. */
+const isAnswered = ({ said, firstWords }: Turn): boolean => said !== "" && !firstWords.startsWith(said.replace(/—$/, ""));
+
+/**
+ * The conversation with one user (7.7, 8.4). It begins when the user wants to talk or types something, and is put aside when
+ * nobody has said anything for a minute. In between, it does not matter on which device they talk, or whether they talk or type.
+ */
+export class Conversation {
+  readonly #parts: ConversationParts;
+  readonly #userId: string;
+  readonly #onEnd: () => void;
+  #mine: UserSettings | undefined;
+  #plan: Awaited<ReturnType<UsageBook["left"]>>["plan"] | undefined;
+  #usage: Usage | undefined;
+  #voiceMsLeft = 0;
+  #memory: Memory | undefined;
+  #place: Place | undefined;
+  #voice: { session: VoiceSession; provider: VoiceProvider; backup: boolean; toldTheTime: number } | undefined;
+  #opening = false;
+  /** What has to wait until the voice is connected. */
+  #waiting: ((voice: VoiceSession) => void)[] = [];
+  /** The newest turn, also when it is over: its sound can still be playing. */
+  #turn: Turn | undefined;
+  /** The turns that the voice works on, the oldest first. */
+  #working: Turn[] = [];
+  #typed: { text: string; deviceId: string }[] = [];
+  /** The turns of this session by their number, for what the app says about them later. */
+  readonly #recent = new Map<number, string>();
+  #settingsHaveChanged = false;
+  #summing = false;
+  #toldBackup = false;
+  #toldUsedUp = false;
+  #writes: Promise<unknown> = Promise.resolve();
+  #cooling: NodeJS.Timeout | undefined;
+  /** Counts up whenever something happens, so that a timer that is only being prepared knows that it is too late. */
+  #moves = 0;
+  #ended = false;
+  /** One turn takes the place of another. */
+  #changing = false;
+  /** The app still plays until then what the assistant has said. Speech is made much faster than it is played. */
+  #playsUntil = 0;
+  /** Turns of the last minute, and when it began. */
+  #begun = { count: 0, since: 0 };
+
+  constructor(parts: ConversationParts, userId: string, onEnd: () => void) {
+    this.#parts = parts;
+    this.#userId = userId;
+    this.#onEnd = onEnd;
+  }
+
+  // -- What the app says ------------------------------------------------------------------------
+
+  async start({ session_id, trigger }: SessionStartMessage, deviceId: string, status: PcStatus | undefined): Promise<void> {
+    if (this.#place && this.#place.deviceId !== deviceId) {
+      this.#notice("moved_to_phone");
+      this.#state("idle");
+    }
+    if (this.#turn?.how !== "typed") this.#stop(0);
+    const place: Place = { sessionId: session_id, deviceId, sounds: 0, refused: false, ready: false };
+    this.#place = place;
+    this.#playsUntil = 0;
+    this.#recent.clear();
+    this.#rest(); // the work of a moment, in which the conversation must not be put aside
+    await this.#refresh();
+    if (this.#place !== place) return;
+
+    const why = await this.#refusal();
+    if (this.#place !== place) return;
+    if (why) {
+      place.refused = true;
+      // Nobody has asked for a greeting, so nobody has to hear why there is none.
+      if (trigger !== "app_start") this.#notice(why === "cap" ? "voice_down" : why, TEXTS[why]);
+      this.#state("idle");
+      return this.#touch();
+    }
+    if (trigger === "app_start") return this.#greet(place, status);
+    this.#with(() => this.#ready(place));
+    this.#touch();
+  }
+
+  /** A piece of what the user says. */
+  sound({ session_id, turn: number, codec, quiet = false, sound }: SoundFrame, longestMs: number): void {
+    const place = this.#place;
+    if (!place || place.sessionId !== session_id || place.refused || codec !== "pcm16" || sound.length % 2 !== 0) return;
+    let turn = this.#turn;
+    if (turn?.how !== "voice" || turn.place !== place || number > turn.number) {
+      if (this.#tooMany()) return;
+      turn = this.#begin("voice", number, place);
+    }
+    // Too late, or longer than anybody speaks without a pause.
+    if (number < turn.number || turn.committed || turn.over || turn.voiceInMs > longestMs) return;
+    turn.voiceInMs += sound.length / IN_BYTES_A_MS;
+    const own = sound.slice(); // the connection may use its memory again
+    turn.recording.push({ sound: own, quiet });
+    this.#give(turn, own, quiet);
+  }
+
+  /** The user has finished. False if this conversation is not there any more. */
+  speechEnd({ session_id, turn: number, silence_ms }: SpeechEndMessage): boolean {
+    const place = this.#place;
+    if (!place || place.sessionId !== session_id) return false;
+    const turn = this.#turn;
+    if (turn?.how !== "voice" || turn.place !== place || turn.number !== number) {
+      this.#state("listening", number);
+      return true;
+    }
+    if (turn.committed || turn.over) return true;
+    turn.from = performance.now() - silence_ms;
+    turn.silenceMs = silence_ms;
+    turn.held = silence_ms === 0; // only then nobody had to wait for a silence
+    this.#commit(turn, (voice) => voice.commitUserTurn(turn.held));
+    this.#state("working", number);
+    return true;
+  }
+
+  /** The user talks over the assistant, or has stopped it. */
+  interrupt({ session_id, turn: number, heard_ms }: InterruptMessage): void {
+    const turn = this.#turn;
+    if (!turn || turn.place?.sessionId !== session_id || turn.number !== number) return;
+    if (!turn.over) return this.#stop(heard_ms);
+    // The reply was complete here, and the app was still playing it. What the user has not heard was not said.
+    if (turn.reply) {
+      if (turn.session && turn.session === this.#voice?.session) turn.session.cancelReply(heard_ms);
+      else this.#shorten(turn, heardPart({ text: turn.said, ms: turn.soundMs, complete: true }, heard_ms)); // the voice has been told anew since
+    }
+    this.#playsUntil = 0;
+    this.#touch();
+  }
+
+  /** The user has closed the conversation. What was said stays in mind for a while. */
+  leave(sessionId: string): void {
+    if (this.#place?.sessionId !== sessionId) return;
+    const turn = this.#turn;
+    if (turn?.place === this.#place) {
+      this.#stop(0);
+      // The voice would take the sound that it has not understood yet for the beginning of the next conversation.
+      if (turn.how === "voice" && turn.given && !turn.heard) this.#close();
+    }
+    this.#place = undefined;
+    this.#playsUntil = 0;
+    this.#touch();
+  }
+
+  /** The device is gone, so nobody hears the rest. */
+  gone(deviceId: string): void {
+    if (this.#place?.deviceId === deviceId) this.leave(this.#place.sessionId);
+  }
+
+  heard({ session_id, turn, first_sound_ms, answer_ms }: TurnHeardMessage): void {
+    const id = this.#place?.sessionId === session_id ? this.#recent.get(turn) : undefined;
+    if (!id) return;
+    // Its row is not there yet.
+    if (this.#turn?.id === id && !this.#turn.over) this.#turn.waited = [first_sound_ms, answer_ms];
+    else this.#write(() => this.#parts.usage.writeHeard(id, this.#userId, first_sound_ms, answer_ms));
+  }
+
+  /** Something typed. It is answered in writing (8.9). */
+  async typed(text: string, deviceId: string): Promise<void> {
+    this.#rest();
+    await this.#refresh();
+    const { usage } = this.#parts;
+    const plan = this.#plan!;
+    if (plan.id === "none") this.#answer(deviceId, TEXTS.plan_ended);
+    else if (await usage.capReached(this.#userId)) this.#answer(deviceId, TEXTS.cap);
+    else if (!(await usage.takeTyped(this.#userId, plan.limits.typed_messages_a_day))) this.#answer(deviceId, TEXTS.typed_used_up);
+    else {
+      this.#countTyped(-1);
+      this.#typed.push({ text, deviceId });
+      this.#nextTyped();
+    }
+    this.#touch();
+  }
+
+  /** Another character, name or language counts from the next words on. */
+  settingsHaveChanged(): void { this.#settingsHaveChanged = true; }
+
+  /** The server stops. */
+  async end(): Promise<void> {
+    this.#ended = true;
+    this.#rest();
+    this.#stop(0);
+    this.#close();
+    await this.#writes;
+  }
+
+  // -- One turn ---------------------------------------------------------------------------------
+
+  #begin(how: Turn["how"], number: number, place: Place | undefined, deviceId = place!.deviceId): Turn {
+    // The app says so when the user talks over the assistant. This is only for the case that it has not.
+    const before = this.#turn;
+    this.#changing = true;
+    this.#stop(0);
+    this.#changing = false;
+    const turn: Turn = {
+      id: randomUUID(), how, aloud: how !== "typed", number, place, deviceId, from: performance.now(), silenceMs: 0, voiceInMs: 0, voiceOutMs: 0, recording: [], before: "", heard: "", said: "", firstWords: "",
+      held: false, committed: false, over: false, interrupted: undefined, failed: [], given: false, session: undefined, soundMs: 0, provider: "none", backup: false,
+    };
+    this.#turn = turn;
+    this.#rest();
+    if (how !== "voice") return turn;
+    this.#recent.set(number, turn.id);
+    // The user has only paused, and goes on. Both parts are one. The voice sees it in the same way if it has the first part, and it
+    // is kept here for a second try: the sound, or the words if they were understood by then.
+    if (before?.how === "voice" && before.place === place && before.interrupted && !isAnswered(before) && !isStop(before.heard) && performance.now() - before.interrupted < SPEAKS_ON_MS) {
+      turn.before = before.heard;
+      if (before.heard) return turn;
+      turn.recording.push(...before.recording);
+      if (!before.given) for (const { sound, quiet } of before.recording) this.#give(turn, sound, quiet);
+      return turn;
+    }
+    // Somebody else speaks now for everybody (8.7). Without this, the user would wait for the one that does not answer.
+    const now = this.#parts.voices.pick();
+    if (this.#voice && now !== "down" && now.provider !== this.#voice.provider) this.#close();
+    return turn;
+  }
+
+  #tooMany(): boolean {
+    const now = performance.now();
+    if (now - this.#begun.since > 60_000) this.#begun = { count: 0, since: now };
+    this.#begun.count += 1;
+    return this.#begun.count > MOST_TURNS_A_MINUTE;
+  }
+
+  /** Gives the voice a piece of what the user says. */
+  #give(turn: Turn, sound: Uint8Array, quiet: boolean): void {
+    this.#with((voice) => {
+      if (turn.over) return;
+      [turn.given, turn.session] = [true, voice];
+      voice.sendAudio(sound, quiet);
+    });
+  }
+
+  /** The user has finished, or the server wants something said. From now on, the voice works on this turn. */
+  #commit(turn: Turn, work: (voice: VoiceSession) => void): void {
+    turn.committed = true;
+    this.#with((voice) => {
+      if (turn.over) return;
+      [turn.given, turn.session] = [true, voice];
+      ({ provider: { id: turn.provider }, backup: turn.backup } = this.#voice!);
+      this.#working.push(turn);
+      work(voice);
+    });
+  }
+
+  /** Stops what is running. The user has heard this much of it. */
+  #stop(heardMs: number): void {
+    const turn = this.#turn;
+    if (!turn || turn.over) return;
+    turn.interrupted = performance.now();
+    this.#playsUntil = 0;
+    if (this.#working.includes(turn)) return void this.#voice?.session.cancelReply(heardMs);
+    // The voice does not know of it as a turn yet, so it says nothing about its end. It may have some of its sound.
+    turn.over = true;
+    if (turn.given) this.#close();
+    this.#finish(turn);
+  }
+
+  /** The voice is done with a turn. */
+  #done(turn: Turn): void {
+    if (turn.over) return;
+    if (turn.failure && this.#tryAgain(turn, turn.failure)) return;
+    turn.over = true;
+    this.#finish(turn);
+  }
+
+  /** Once more, with the voice that is chosen now. The user has not heard any answer yet, and only waits a little longer. */
+  #tryAgain(turn: Turn, { kind, code }: ProviderError): boolean {
+    const provider = this.#voice?.provider;
+    // A mistake of this server says nothing about the company, and must not make it change over for everybody.
+    if (provider && !FINAL.has(kind) && code !== "internal") this.#parts.voices.report(provider.id, { ok: false, kind });
+    turn.failed.push(provider?.id ?? "none");
+    if (turn.interrupted || turn.answerMs !== undefined || FINAL.has(kind) || !this.#mayTry(turn.failed, turn.how)) return false;
+    delete turn.failure;
+    turn.said = "";
+    turn.given = false;
+    this.#close();
+    this.#commit(turn, (voice) => {
+      if (turn.how === "greeting") return voice.prompt(turn.order!, turn.aloud);
+      if (turn.how === "typed") return voice.sendText(turn.heard, false);
+      if (turn.heard) return voice.sendText(turn.heard, true); // the words are known already
+      for (const { sound, quiet } of turn.recording) voice.sendAudio(sound, quiet);
+      voice.commitUserTurn(turn.held);
+    });
+    return true;
+  }
+
+  /** Whether another try makes sense after these. The one that has switched everybody to the reserve must not be the last. */
+  #mayTry(failed: string[], how: Turn["how"] | undefined): boolean {
+    const next = this.#parts.voices.pick(how === "typed");
+    return next !== "down" && (failed.length < TRIES || (failed.length === TRIES && !failed.includes(next.provider.id)));
+  }
+
+  /** Whatever its reason: the turn is over. It is written down, and the user can go on. */
+  #finish(turn: Turn): void {
+    const { voices, usage, log } = this.#parts;
+    const { how, failure, provider, backup } = turn;
+    const doneMs = performance.now() - turn.from;
+    turn.recording = turn.interrupted && !turn.heard ? turn.recording : [];
+    if (failure) log.warn({ code: `${failure.kind}.${failure.code}`.replace(/[^\w.-]/g, "_").slice(0, 60) }, "voice.turn_failed");
+    // Nobody waits for the others as for a spoken answer, so they only show that it works.
+    else if (how !== "voice" && turn.said) voices.report(provider, { ok: true });
+    else if (how === "voice" && turn.answerMs !== undefined) voices.report(provider, { ok: true, answerMs: turn.answerMs - turn.silenceMs });
+
+    const said: Remembered[] = [];
+    const notWanted = failure?.kind === "refused";
+    // A question without an answer is forgotten. The model would answer it with the next one, and what a host has refused would be refused again.
+    if (isAnswered(turn)) {
+      if (turn.heard) said.push(turn.question = { who: "user", text: turn.heard });
+      said.push(turn.reply = { who: "assistant", text: turn.said });
+    }
+    this.#memory?.said.push(...said);
+    // An empty try, such as a key that was only tapped, is not worth a row.
+    if (this.#memory && (turn.committed || turn.voiceInMs >= NO_WORD_MS)) {
+      const { conversationId } = this.#memory;
+      this.#write(() => inTransaction(this.#parts.database, async (client: Client) => {
+        if (said.length) await writeDown(client, conversationId, how, said);
+        if (how === "greeting" && turn.said && turn.order !== USED_UP_ORDER) await writeGreeting(client, this.#userId, turn.said);
+        await usage.writeTurn({
+          id: turn.id, userId: this.#userId, how, provider, backup, voiceInMs: turn.voiceInMs, voiceOutMs: turn.voiceOutMs, wordsMs: turn.wordsMs, firstSoundMs: turn.firstSoundMs,
+          answerMs: turn.answerMs, doneMs, interrupted: turn.interrupted !== undefined, failed: failure && `${failure.kind}.${failure.code}`,
+        }, client);
+        if (turn.waited) await usage.writeHeard(turn.id, this.#userId, ...turn.waited, client);
+      }));
+    }
+
+    this.#voiceMsLeft -= turn.voiceInMs + turn.voiceOutMs;
+    this.#usage = { ...this.#usage!, voice_seconds_left_today: Math.max(0, Math.floor(this.#voiceMsLeft / 1000)) };
+
+    if (how === "typed") {
+      // Whoever has begun to talk instead does not want to read anything. It counts all the same, because it was asked and paid for.
+      if (turn.said) this.#answer(turn.deviceId, turn.said);
+      else if (!turn.interrupted || this.#ended) {
+        this.#countTyped(1);
+        this.#write(() => usage.returnTyped(this.#userId));
+        this.#answer(turn.deviceId, notWanted ? TEXTS.not_wanted : TEXTS.typed_failed);
+      }
+      this.#parts.send(turn.deviceId, { type: "usage", usage: this.#usage });
+    } else if (turn.place === this.#place && turn.place) {
+      if (failure && failure.kind !== "nothing_heard" && how === "voice" && !turn.place.refused) this.#parts.send(turn.deviceId, { type: "error", code: notWanted ? "not_wanted" : "voice_failed", message: notWanted ? TEXTS.not_wanted : TEXTS.failed });
+      this.#parts.send(turn.deviceId, { type: "usage", usage: this.#usage });
+      const used = this.#voiceMsLeft <= 0;
+      if (used && how === "voice" && !this.#toldUsedUp && !failure && !turn.interrupted && !this.#ended) return this.#sayUsedUp(turn);
+      if (used) turn.place.refused = true;
+      this.#state(turn.place.refused || turn.number === 0 ? "idle" : "listening", turn.number);
+      // What it has cost is written down by then. Nobody gets past the ceiling with a conversation that never ends.
+      if (how === "voice") this.#write(() => this.#lookAtTheCap(turn.place!));
+    }
+    if (this.#ended) return;
+    this.#touch();
+    this.#nextTyped();
+    this.#sumUpIfLong();
+  }
+
+  /**
+   * The last sentence of the day (8.9). For the app it still belongs to the reply that has used up the rest, so that the user
+   * hears both. It costs the user nothing, because there is nothing left.
+   */
+  #sayUsedUp(last: Turn): void {
+    this.#toldUsedUp = true;
+    this.#notice("minutes_used_up");
+    const turn = this.#begin("greeting", last.number, last.place);
+    turn.after = last.said;
+    turn.order = USED_UP_ORDER;
+    this.#commit(turn, (voice) => voice.prompt(USED_UP_ORDER, true));
+  }
+
+  /** Ends the talking when the money of the day is used up. What the assistant is saying is still heard. */
+  async #lookAtTheCap(place: Place): Promise<void> {
+    if (place.refused || !(await this.#parts.usage.capReached(this.#userId)) || this.#place !== place) return;
+    place.refused = true;
+    this.#notice("voice_down", TEXTS.cap);
+    this.#state("idle");
+  }
+
+  async #greet(place: Place, status: PcStatus | undefined): Promise<void> {
+    const { database } = this.#parts;
+    const { greeting } = this.#mine!;
+    if (greeting === "off") {
+      this.#state("idle", 0);
+      return this.#touch();
+    }
+    await this.#writes; // the last greeting may only just have been said
+    const { first, recent } = await lastGreetings(database, this.#userId);
+    if (this.#place !== place) return;
+    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: attention(status), recent });
+    this.#with(() => this.#ready(place));
+    const turn = this.#begin("greeting", 0, place);
+    [turn.order, turn.aloud] = [order, greeting === "spoken"];
+    this.#commit(turn, (voice) => voice.prompt(order, turn.aloud));
+  }
+
+  #countTyped(more: number): void { this.#usage = { ...this.#usage!, typed_messages_left_today: this.#usage!.typed_messages_left_today + more }; }
+
+  #nextTyped(): void {
+    if (this.#changing || (this.#turn?.how === "typed" && !this.#turn.over)) return;
+    const next = this.#typed.shift();
+    if (!next) return;
+    const turn = this.#begin("typed", -1, undefined, next.deviceId);
+    turn.heard = next.text;
+    this.#commit(turn, (voice) => voice.sendText(next.text, false));
+  }
+
+  // -- What the voice says ----------------------------------------------------------------------
+
+  /** `provider` stays the same when the voice is closed, and what it had begun by then is paid for as well. */
+  #listen(session: VoiceSession, provider: string, kindOf: (turn: Turn | undefined) => Kind): void {
+    const now = (): Turn | undefined => this.#working[0] ?? this.#turn;
+    session.on("user-transcript", (text, final) => {
+      const turn = now();
+      if (!turn || turn.over) return;
+      const all = [turn.before, text].filter(Boolean).join(" ");
+      if (final) {
+        turn.heard = all;
+        turn.wordsMs = performance.now() - turn.from;
+      }
+      this.#caption(turn, "user", all, final);
+      if (final && turn.how === "voice" && turn === this.#turn && isStop(text)) this.#stop(0);
+    });
+    session.on("assistant-transcript", (text, final) => {
+      const turn = now();
+      if (!turn) return;
+      if (turn.over) return void this.#shorten(turn, text);
+      turn.said = text;
+      if (turn.how !== "typed") this.#caption(turn, "assistant", text, final);
+    });
+    session.on("audio", (sound, ready) => {
+      const turn = now();
+      if (!turn || turn.over || turn.place !== this.#place || !turn.place) return;
+      const waited = performance.now() - turn.from;
+      if (turn.firstSoundMs === undefined) this.#state("speaking", turn.number);
+      turn.firstSoundMs ??= waited;
+      if (!ready) {
+        turn.answerMs ??= waited;
+        turn.voiceOutMs += sound.length / OUT_BYTES_A_MS;
+      }
+      const ms = sound.length / OUT_BYTES_A_MS;
+      if (ready) turn.firstWords = turn.said;
+      turn.soundMs += ms;
+      this.#playsUntil = Math.max(this.#playsUntil, performance.now()) + ms;
+      const { place } = turn;
+      for (let at = 0; at < sound.length; at += PIECE) {
+        this.#parts.sendSound(place.deviceId, packSound({ session_id: place.sessionId, turn: turn.number, number: place.sounds++, codec: "pcm16", first_words: ready, sound: sound.subarray(at, at + PIECE) }));
+      }
+    });
+    session.on("usage", (usage) => {
+      const turn = now();
+      this.#write(() => this.#parts.usage.writeCost(this.#userId, turn?.id, kindOf(turn), provider, usage));
+    });
+    session.on("error", (error) => {
+      const turn = this.#working[0];
+      if (turn) turn.failure = error;
+      else if (error.fatal) this.#close(); // between two turns: the next one gets another voice
+    });
+    session.on("turn-end", () => {
+      const turn = this.#working.shift();
+      if (turn) this.#done(turn);
+    });
+    // There are no actions before Phase 3, so none was offered. A model that asks for one all the same hears that there is none.
+    session.on("tool-call", ({ callId }) => session.sendToolResult(callId, { ok: false, code: "not_supported", summary: "This action does not exist yet.", data: {}, undo_id: null }));
+  }
+
+  /** The app was still playing a reply when the user stopped it. So the user has heard less than was written down. */
+  #shorten(turn: Turn, text: string): void {
+    const { question, reply } = turn;
+    if (!reply) return;
+    turn.said = reply.text = text;
+    const gone = isAnswered(turn) ? [] : [question, reply].filter((one) => one !== undefined);
+    for (const one of gone) one.text = "";
+    if (this.#memory) this.#memory.said = this.#memory.said.filter((one) => !gone.includes(one));
+    for (const one of gone.length > 0 ? gone : [reply]) this.#write(() => shorten(this.#parts.database, one));
+  }
+
+  // -- The voice --------------------------------------------------------------------------------
+
+  /** Does something with the voice, as soon as it is connected. Everything keeps its order. */
+  #with(work: (voice: VoiceSession) => void): void {
+    if (this.#voice && !this.#opening) return work(this.#voice.session);
+    this.#waiting.push(work);
+    if (!this.#opening) void this.#open();
+  }
+
+  async #open(): Promise<void> {
+    this.#opening = true;
+    try {
+      // What is done here can close the voice again, for a second try with another one.
+      while (this.#waiting.length > 0 && !this.#ended) {
+        if (this.#voice) this.#waiting.shift()!(this.#voice.session);
+        else await this.#connect();
+      }
+    } catch (error) {
+      this.#waiting = [];
+      if (!(error instanceof VoiceFailure)) this.#parts.log.error({ err: error }, "voice.not_opened");
+      const { kind, code } = error instanceof VoiceFailure ? error : { kind: "other" as const, code: "connect" };
+      const turn = this.#turn;
+      if (this.#place && !this.#place.refused) {
+        this.#notice("voice_down");
+        this.#place.refused = true;
+      }
+      if (turn && !turn.over) {
+        turn.failure = { kind, code, fatal: true };
+        turn.over = true;
+        this.#finish(turn);
+      } else this.#state("idle");
+    } finally {
+      this.#opening = false;
+    }
+    // The next typed message gets a try of its own.
+    if (this.#waiting.length > 0 && !this.#ended) void this.#open();
+  }
+
+  async #connect(): Promise<void> {
+    const { voices } = this.#parts;
+    const memory = (this.#memory ??= await recall(this.#parts.database, this.#userId, (await this.#parts.settings()).conversation.remember_hours));
+    const mine = this.#mine!;
+    const failed: string[] = [];
+    for (;;) {
+      const how = this.#turn?.over === false ? this.#turn.how : undefined;
+      const choice = voices.pick(how === "typed");
+      if (choice === "down") throw new VoiceFailure("outage", "all_down");
+      const { provider, backup } = choice;
+      try {
+        const session = await provider.connect({
+          instructions: instructionsFor(mine.character, false),
+          context: contextFor({ settings: mine, plan: this.#plan!, voiceSecondsLeft: Math.max(0, this.#voiceMsLeft / 1000), device: "PC", summary: memory.summary, now: new Date() }),
+          history: memory.said.map(({ who, text }) => ({ who, text })),
+          voice: voices.voiceId(provider.id, mine.character), address: mine.address, tools: [],
+        });
+        if (this.#ended) return void session.close();
+        this.#voice = { session, provider, backup, toldTheTime: performance.now() };
+        this.#tellBackup();
+        this.#working = [];
+        this.#listen(session, provider.id, (turn) => turn?.how ?? "voice");
+        return;
+      } catch (error) {
+        if (!(error instanceof VoiceFailure)) this.#parts.log.error({ err: error }, "voice.not_opened");
+        else voices.report(provider.id, { ok: false, kind: error.kind });
+        failed.push(provider.id);
+        if (!this.#mayTry(failed, how)) throw error;
+      }
+    }
+  }
+
+  #close(): void {
+    const voice = this.#voice;
+    this.#voice = undefined;
+    this.#working = [];
+    void voice?.session.close().catch((err: unknown) => this.#parts.log.warn({ err }, "voice.not_closed"));
+  }
+
+  /** What counts for this user now: the settings, the plan and what is left of it. */
+  async #refresh(): Promise<void> {
+    const { database, usage } = this.#parts;
+    const [{ plan, usage: left }] = await Promise.all([usage.left(this.#userId), this.#mine && !this.#settingsHaveChanged ? undefined : readUser(database, this.#userId).then(({ settings }) => {
+      this.#mine = settings;
+      this.#settingsHaveChanged = false;
+      // The voice was told of the old ones.
+      if (!this.#turn || this.#turn.over) this.#close();
+      else this.#settingsHaveChanged = true;
+    })]);
+    this.#plan = plan;
+    this.#usage = left;
+    this.#voiceMsLeft = left.voice_seconds_left_today * 1000;
+    if (this.#voiceMsLeft > 0) this.#toldUsedUp = false;
+    if (this.#voice && performance.now() - this.#voice.toldTheTime > CLOCK_MS) {
+      this.#voice.toldTheTime = performance.now();
+      this.#voice.session.updateContext(`It is now ${inWords(new Date(), this.#mine!.time_zone)}.`);
+    }
+  }
+
+  async #refusal(): Promise<"plan_ended" | "minutes_used_up" | "voice_down" | "cap" | undefined> {
+    if (this.#plan!.id === "none") return "plan_ended";
+    if (this.#voiceMsLeft <= 0) return "minutes_used_up";
+    if (await this.#parts.usage.capReached(this.#userId)) return "cap";
+    return this.#parts.voices.pick() === "down" ? "voice_down" : undefined;
+  }
+
+  // -- What was said earlier --------------------------------------------------------------------
+
+  /** What was said is read again with every turn, so the older part becomes a summary when it has grown long (8.4). */
+  #sumUpIfLong(): void {
+    void (async () => {
+      const said = this.#memory?.said ?? [];
+      const letters = said.reduce((sum, { text }) => sum + text.length, 0);
+      const { history_tokens } = (await this.#parts.settings()).conversation;
+      if (letters / LETTERS_A_TOKEN > history_tokens) await this.#sumUp(said.length - KEEP_WORD_BY_WORD);
+    })().catch((err: unknown) => this.#parts.log.warn({ err }, "conversation.not_summed_up"));
+  }
+
+  async #sumUp(count: number): Promise<void> {
+    const memory = this.#memory;
+    if (!memory || count <= 0 || this.#summing) return;
+    this.#summing = true;
+    try {
+      const older = memory.said.slice(0, count);
+      const lines = [...(memory.summary ? [`Older summary: ${memory.summary}`] : []), ...older.map(({ who, text }) => `${who === "user" ? "User" : "Assistant"}: ${text}`)];
+      const { text, usage, provider } = await this.#parts.voices.write(SUMMARY_ORDER, lines.join("\n"));
+      this.#write(() => this.#parts.usage.writeCost(this.#userId, undefined, "summary", provider, usage));
+      if (!text.trim()) return;
+      memory.summary = text.trim();
+      memory.said = memory.said.filter((one) => !older.includes(one));
+      this.#write(() => inTransaction(this.#parts.database, (client) => keepSummary(client, memory.conversationId, memory.summary, older)));
+      // The voice still has all of it in mind. It is told anew at the next pause, and then every turn costs less.
+      if (this.#voice && (!this.#turn || this.#turn.over)) this.#close();
+    } finally {
+      this.#summing = false;
+    }
+  }
+
+  // -- The end ----------------------------------------------------------------------------------
+
+  /** Something is going on, so nothing is put aside. */
+  #rest(): void {
+    clearTimeout(this.#cooling);
+    this.#cooling = undefined;
+    this.#moves += 1;
+  }
+
+  /** From now on it counts how long nobody says anything. */
+  #touch(): void {
+    this.#rest();
+    const move = this.#moves;
+    void this.#parts.settings().then(({ conversation }) => {
+      if (move !== this.#moves || this.#ended) return;
+      this.#cooling = setTimeout(() => void this.#putAside(), conversation.cooling_ms + Math.max(0, this.#playsUntil - performance.now()));
+      this.#cooling.unref();
+    }, () => undefined);
+  }
+
+  async #putAside(): Promise<void> {
+    this.#cooling = undefined;
+    if (this.#turn && !this.#turn.over) return this.#touch();
+    const moves = this.#moves;
+    if (this.#place) {
+      this.#state("idle");
+      this.#place = undefined;
+    }
+    this.#close();
+    // A short one is worth more word by word than as a summary.
+    if ((this.#memory?.said.length ?? 0) > KEEP_WORD_BY_WORD) {
+      await this.#sumUp(this.#memory!.said.length).catch((err: unknown) => this.#parts.log.warn({ err }, "conversation.not_summed_up"));
+    }
+    await this.#writes;
+    // The user may have come back meanwhile.
+    if (this.#moves !== moves) return;
+    this.#ended = true;
+    this.#onEnd();
+  }
+
+  // -- What the app hears -----------------------------------------------------------------------
+
+  #ready(place: Place): void {
+    this.#parts.send(place.deviceId, { type: "session.ready", session_id: place.sessionId, backup_voice: this.#voice!.backup, speech_rate: OUTPUT_RATE });
+    place.ready = true;
+    this.#tellBackup();
+  }
+
+  /** Says once that the reserve speaks (8.7), also when it has taken over in the middle of a conversation. */
+  #tellBackup(): void {
+    if (!this.#voice || !this.#place?.ready) return;
+    const { backup } = this.#voice;
+    if (backup && !this.#toldBackup) this.#notice("backup_voice");
+    this.#toldBackup = backup;
+  }
+
+  #state(state: "idle" | "listening" | "working" | "speaking", turn?: number): void {
+    if (this.#place) this.#parts.send(this.#place.deviceId, { type: "state", session_id: this.#place.sessionId, ...(turn === undefined ? {} : { turn }), state });
+  }
+
+  #notice(kind: "plan_ended" | "minutes_used_up" | "voice_down" | "backup_voice" | "moved_to_phone", text: string = TEXTS[kind]): void {
+    if (this.#place) this.#parts.send(this.#place.deviceId, { type: "notice", kind, text });
+  }
+
+  #caption({ place, number, after }: Turn, who: "user" | "assistant", text: string, final: boolean): void {
+    if (place && place === this.#place) this.#parts.send(place.deviceId, { type: "caption", session_id: place.sessionId, turn: number, who, text: this.#shown(after ? `${after} ${text}` : text), final });
+  }
+
+  #answer(deviceId: string, text: string): void {
+    this.#parts.send(deviceId, { type: "answer.panel", text: this.#shown(text), sources: [], suggestions: [] });
+  }
+
+  /** The voices read Hindi in its own script. Whoever reads it sees the letters that they have chosen (7.3). */
+  #shown(text: string): string { return this.#mine?.hindi_script === "devanagari" ? text : romanise(text); }
+
+  /** One after another, and none of it holds up the conversation. */
+  #write(work: () => Promise<unknown>): void {
+    this.#writes = this.#writes.then(work).catch((err: unknown) => this.#parts.log.error({ err }, "conversation.not_written"));
+  }
+}
+
+/** What about the PC is worth a word in a greeting (7.4). */
+const FULL_DISK = 90;
+const LOW_BATTERY = 20;
+const attention = (status: PcStatus | undefined): string[] => {
+  const { disk_percent: disk, battery } = status ?? {};
+  return [
+    ...(disk !== undefined && disk >= FULL_DISK ? [`The system drive of the PC is ${Math.round(disk)} percent full.`] : []),
+    ...(battery && !battery.charging && battery.percent <= LOW_BATTERY ? [`The battery of the PC is at ${Math.round(battery.percent)} percent, and it is not charging.`] : []),
+  ];
+};

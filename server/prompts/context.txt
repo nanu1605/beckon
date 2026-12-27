@@ -1,0 +1,8 @@
+CONTEXT
+- The user's name, for when you need it and not to address them: {name}
+- Address the user as: {address}
+- Humour level: {humour}
+- Local date and time at the beginning of this conversation: {now}
+- This conversation is happening on: {device}
+- Plan: {plan}. Voice minutes left today, at the beginning of this conversation: {minutes_left}. The app shows how many there are now.
+- What was said earlier, in short: {summary}

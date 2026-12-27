@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createLog, onlyAllowed } from "../src/lib/log.ts";
 import { call, codeFor, connect, pc, signedIn, signInByGoogle, startServer, type TestServer } from "./helpers/server.ts";
+import { choose, Talker } from "./helpers/talk.ts";
+import { createMockVoice, usageOf } from "./standins/voice.ts";
 
 let server: TestServer;
 before(async () => { server = await startServer(); });
@@ -35,6 +37,28 @@ test("no log line ever holds an address, a name, a code, a token or a text (5.5)
     assert.ok(!all.includes(secret), `the log holds "${secret}"`);
   }
   assert.doesNotMatch(all, /"dropped"/, "nothing even tried to get into the log");
+});
+
+test("nor does it hold anything that was spoken, typed or answered, also when the voice fails", async () => {
+  const main = createMockVoice({ id: "main", turns: [
+    [{ heard: "my secret question" }, { usage: usageOf("no-price") }, { say: "a secret answer" }], [{ say: "a written secret" }], [{ heard: "another secret" }, { fail: "outage", code: "http_503" }],
+  ], write: () => "a secret summary" });
+  const own = await startServer({}, { voices: choose(main, createMockVoice({ id: "reserve", connect: () => { throw new Error("the secret of the service"); } })) });
+  await own.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true}' WHERE key = 'features'");
+  const me = await Talker.on(own, "talks@example.com");
+  await call(own, "PATCH", "/v1/me", { name: "Secretname", address: "secret title" }, me.account.tokens.access_token);
+  await me.ready();
+  me.say();
+  await me.replied();
+  me.type("my secret text");
+  await me.until("answer.panel");
+  me.say();
+  await me.until("notice", (m) => m.kind === "voice_down");
+  me.close();
+  await own.stop();
+  const all = own.log.join("");
+  for (const event of ["voice.turn_failed", "voice.not_opened", "usage.no_price"]) assert.ok(all.includes(`"msg":"${event}"`), event);
+  assert.doesNotMatch(all, /secret|Secretname|example\.com|"dropped"/);
 });
 
 test("whatever else is given to the log is dropped at the last step", () => {

@@ -13,7 +13,12 @@ export const cleanUp = async (database: Database): Promise<number> => {
     database.query("DELETE FROM refresh_tokens WHERE expires_at < now()"),
     database.query("DELETE FROM sessions s WHERE ended_at < now() - interval '60 days' AND NOT EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.session_id = s.id)"),
     database.query("DELETE FROM audit_log WHERE at < now() - interval '1 year'"),
+    // What was said is kept for 30 days, and so is every summary of it (12.10).
+    database.query("DELETE FROM messages WHERE at < now() - interval '30 days'"),
+    database.query("DELETE FROM greetings WHERE at < now() - interval '30 days'"),
   ]);
+  // Only now, because a conversation takes its messages along.
+  deleted.push(await database.query("DELETE FROM conversations WHERE last_at < now() - interval '30 days'"));
   return deleted.reduce((sum, { rowCount }) => sum + (rowCount ?? 0), 0);
 };
 

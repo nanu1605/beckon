@@ -51,7 +51,7 @@ export const findOrCreateUser = async (client: Client, identity: Identity, adult
 type Row = Settings & { id: string; email: string; time_zone: string; name: string | null; city: string | null };
 
 export const readUser = async (database: Database | Client, userId: string): Promise<{ user: User; settings: Settings }> => {
-  const { rows } = await database.query<Row>("SELECT id, email, name, address, character, humour, hindi_script, time_zone, city FROM users WHERE id = $1 AND deleted_at IS NULL", [userId]);
+  const { rows } = await database.query<Row>("SELECT id, email, name, address, character, humour, hindi_script, time_zone, city, greeting FROM users WHERE id = $1 AND deleted_at IS NULL", [userId]);
   const row = rows[0];
   if (!row) throw new Problem(401, "sign_in_again", "Please sign in again.");
   const { id, email, name, city, ...settings } = row;
@@ -61,15 +61,29 @@ export const readUser = async (database: Database | Client, userId: string): Pro
   };
 };
 
-const CHANGEABLE = ["character", "address", "name", "humour", "hindi_script", "time_zone", "city"] as const satisfies readonly (keyof ChangeSettings)[];
+const CHANGEABLE = ["character", "address", "name", "humour", "hindi_script", "time_zone", "city", "greeting"] as const satisfies readonly (keyof ChangeSettings)[];
 
-/** Only names. Offsets such as +05:30 are left out, because PostgreSQL reads them the other way round. */
-const isTimeZone = (timeZone: string): boolean => {
-  try { return /^[A-Za-z]/.test(timeZone) && new Intl.DateTimeFormat("en", { timeZone }) !== undefined; } catch { return false; }
+/** Windows, browsers and Node still use these names. PostgreSQL knows only the present ones, depending on how it was installed. */
+const PRESENT_NAMES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Europe/Kiev": "Europe/Kyiv", "Atlantic/Faeroe": "Atlantic/Faroe", "Africa/Asmera": "Africa/Asmara",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires", "America/Indianapolis": "America/Indiana/Indianapolis", "America/Louisville": "America/Kentucky/Louisville", "America/Godthab": "America/Nuuk",
 };
 
-export const changeSettings = async (database: Database, userId: string, change: ChangeSettings): Promise<void> => {
-  if (change.time_zone !== undefined && !isTimeZone(change.time_zone)) throw new Problem(400, "bad_time_zone", "This time zone is not known.");
+/** Only names. Offsets such as +05:30 are left out, because PostgreSQL reads them the other way round. It has to know the zone: the day of every user begins by it. */
+const isTimeZone = async (database: Database, timeZone: string): Promise<boolean> => {
+  try {
+    if (!/^[A-Za-z]/.test(timeZone) || !new Intl.DateTimeFormat("en", { timeZone })) return false;
+    await database.query("SELECT now() AT TIME ZONE $1", [timeZone]);
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError || (error as { code?: unknown }).code === "22023") return false;
+    throw error;
+  }
+};
+
+export const changeSettings = async (database: Database, userId: string, wanted: ChangeSettings): Promise<void> => {
+  const change = { ...wanted, ...(wanted.time_zone === undefined ? {} : { time_zone: PRESENT_NAMES[wanted.time_zone] ?? wanted.time_zone }) };
+  if (change.time_zone !== undefined && !(await isTimeZone(database, change.time_zone))) throw new Problem(400, "bad_time_zone", "This time zone is not known.");
   const entries = CHANGEABLE.filter((key) => change[key] !== undefined).map((key) => [key, key === "name" || key === "city" ? change[key]?.trim() || null : change[key]] as const);
   if (!entries.length) return;
   await database.query(`UPDATE users SET ${entries.map(([key], i) => `${key} = $${i + 2}`).join(", ")} WHERE id = $1`, [userId, ...entries.map(([, value]) => value)]);

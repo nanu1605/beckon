@@ -1,0 +1,47 @@
+/**
+ * Says how long the users have waited for the assistant, and what it has cost, without any content (spec 8.8, 8.9, 18.4).
+ * infra/staging/times.sh shows it to the owner.
+ */
+import { readConfig } from "./config.ts";
+import { type Database, openDatabase } from "./db/database.ts";
+
+const seconds = (ms: number | null): string => (ms === null ? "-" : `${(ms / 1000).toFixed(2)} s`);
+/** Half of the answers were at least as quick, and all but one of twenty. */
+const both = (half: number | null, most: number | null): string => (half === null ? "nothing measured yet" : `${seconds(half)} for half of them, ${seconds(most)} for 19 of 20`);
+
+/** `goals` are those of decision 0004, for half of the answers. */
+export const timesOf = async (database: Database, hours: number): Promise<string[]> => {
+  /** The app names the time of the answer only if something ready-made came first. If not, the first sound was the answer. */
+  const measured = (column: string): string => (column === "heard_answer_ms" ? "coalesce(heard_answer_ms, CASE WHEN answer_ms = first_sound_ms THEN heard_first_ms END)" : column);
+  const among = (column: string): string => `percentile_cont(0.5) WITHIN GROUP (ORDER BY ${measured(column)}) AS ${column}_half, percentile_cont(0.95) WITHIN GROUP (ORDER BY ${measured(column)}) AS ${column}_most`;
+  const since = "at > now() - make_interval(hours => $1)";
+  const [{ rows: [voice] }, { rows: [all] }, { rows: [paid] }, { rows: speakers }, { rows: failures }] = await Promise.all([
+    database.query<Record<string, number | null>>(
+      `SELECT count(*)::int AS turns, ${["heard_first_ms", "heard_answer_ms", "words_ms", "first_sound_ms", "answer_ms"].map(among).join(", ")} FROM turns WHERE how = 'voice' AND failed IS NULL AND ${since}`, [hours]),
+    database.query<{ voice: number; typed: number; greetings: number; interrupted: number; minutes: number }>(
+      `SELECT count(*) FILTER (WHERE how = 'voice')::int AS voice, count(*) FILTER (WHERE how = 'typed')::int AS typed, count(*) FILTER (WHERE how = 'greeting')::int AS greetings,
+         count(*) FILTER (WHERE interrupted)::int AS interrupted, coalesce(sum(voice_in_ms + voice_out_ms), 0)::float / 60000 AS minutes FROM turns WHERE ${since}`, [hours]),
+    database.query<{ all: number; voice: number }>(`SELECT coalesce(sum(cost_inr), 0)::float AS all, coalesce(sum(cost_inr) FILTER (WHERE kind <> 'typed'), 0)::float AS voice FROM usage_events WHERE ${since}`, [hours]),
+    database.query<{ provider: string; turns: number; backup: boolean }>(`SELECT provider, backup, count(*)::int AS turns FROM turns WHERE ${since} GROUP BY provider, backup ORDER BY turns DESC`, [hours]),
+    database.query<{ failed: string; turns: number }>(`SELECT failed, count(*)::int AS turns FROM turns WHERE failed IS NOT NULL AND ${since} GROUP BY failed ORDER BY turns DESC LIMIT 6`, [hours]),
+  ]);
+  const of = (name: string): string => both(voice![`${name}_half`]!, voice![`${name}_most`]!);
+  const { voice: spoken, typed, greetings, interrupted, minutes } = all!;
+  return [
+    `Answers         ${spoken} spoken, ${typed} typed, ${greetings} greetings, ${interrupted} interrupted`,
+    `First sound     ${of("heard_first_ms")} (the goal is 1.00 s for half)`,
+    `The answer      ${of("heard_answer_ms")} (the goal is 4.00 s for half)`,
+    `At the server   words known after ${seconds(voice!["words_ms_half"]!)}, first sound after ${seconds(voice!["first_sound_ms_half"]!)}, answer after ${seconds(voice!["answer_ms_half"]!)}`,
+    `Voice minutes   ${minutes.toFixed(1)}`,
+    `Cost            ₹${paid!.all.toFixed(2)} in all${minutes >= 1 ? `, ₹${(paid!.voice / minutes).toFixed(2)} for a voice minute` : ""}`,
+    `Voices          ${speakers.map(({ provider, turns, backup }) => `${provider}${backup ? " (reserve)" : ""} ${turns}`).join(", ") || "none"}`,
+    `Failed          ${failures.map(({ failed, turns }) => `${failed} ${turns}`).join(", ") || "none"}`,
+  ];
+};
+
+if (import.meta.main) {
+  const hours = Number(process.argv[2] ?? 24);
+  const database = openDatabase(readConfig(process.env).databaseUrl, () => undefined);
+  for (const line of await timesOf(database, hours)) console.log(`  ${line}`);
+  await database.end();
+}

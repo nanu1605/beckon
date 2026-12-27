@@ -15,6 +15,7 @@ import { inTransaction, openDatabase } from "../src/db/database.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { Outbox } from "../src/gateway/outbox.ts";
 import { cleanUp } from "../src/jobs/jobs.ts";
+import { createAlarms } from "../src/mail/alarms.ts";
 import { createMailer } from "../src/mail/mail.ts";
 import { startDatabase } from "./helpers/postgres.ts";
 import { call, connect, pc, signedIn, startServer } from "./helpers/server.ts";
@@ -24,6 +25,8 @@ const GOOD = { BECKON_ENV: "staging", DATABASE_URL: "postgresql://x", TOKEN_KEY:
 test("settings: a missing or wrong one stops the start and is named", () => {
   const config = readConfig(GOOD);
   assert.deepEqual([config.port, config.google, config.mail.how, config.mail.perDay], [8080, undefined, { kind: "none" }, 100]);
+  assert.deepEqual([config.voiceKeys, config.ownerEmail], [{}, undefined], "it runs without a voice");
+  assert.deepEqual(readConfig({ ...GOOD, OPENROUTER_API_KEY: " sk-or-1 ", TOGETHER_API_KEY: "" }).voiceKeys, { openrouter: "sk-or-1" });
   const wrong: [Record<string, string>, RegExp][] = [
     [{ BECKON_ENV: "" }, /BECKON_ENV/], [{ BECKON_ENV: "test" }, /BECKON_ENV/], [{ DATABASE_URL: "" }, /DATABASE_URL/], [{ TOKEN_KEY: "c2hvcnQ=" }, /TOKEN_KEY/], [{ PORT: "80a" }, /PORT/],
     [{ GOOGLE_CLIENT_ID: "x" }, /GOOGLE_CLIENT_SECRET/], [{ MAIL_PROVIDER: "resend", MAIL_FROM: "a@b.c" }, /MAIL_API_KEY/], [{ MAIL_PROVIDER: "pigeon" }, /MAIL_PROVIDER/], [{ MAIL_PROVIDER: "folder", MAIL_FOLDER: "/x", MAIL_FROM: "a" }, /only for local use/],
@@ -140,8 +143,16 @@ test("the clean-up deletes what is no longer needed, and nothing else", async ()
     await server.database.query("INSERT INTO email_codes (email, hash, created_at, expires_at) VALUES ('old@example.com', '', now() - interval '3 days', now() - interval '3 days')");
     await server.database.query("INSERT INTO pending_moves (hash, user_id, device, expires_at) VALUES ('\\x01', $1, '{}', now() - interval '1 minute')", [me.user.id]);
     await server.database.query("INSERT INTO refresh_tokens (hash, session_id, expires_at) SELECT '\\x02', id, now() - interval '1 minute' FROM sessions LIMIT 1");
-    assert.equal(await cleanUp(server.database), 3);
+    // What was said goes after 30 days, together with every summary of it, and what is a little younger stays (12.10).
+    const talk = "INSERT INTO conversations (user_id, summary, started_at, last_at) VALUES ($1, 'A summary', now() - interval '31 days', now() - $2::interval) RETURNING id";
+    for (const [last, messages] of [["31 days", ["31 days"]], ["29 days", ["31 days", "29 days"]]] as const) {
+      const { rows } = await server.database.query<{ id: string }>(talk, [me.user.id, last]);
+      for (const age of messages) await server.database.query("INSERT INTO messages (conversation_id, role, how, text, at) VALUES ($1, 'user', 'voice', 'Words', now() - $2::interval)", [rows[0]!.id, age]);
+    }
+    await server.database.query("INSERT INTO greetings (user_id, text, at) VALUES ($1, 'Hello', now() - interval '31 days'), ($1, 'Hello again', now())", [me.user.id]);
+    assert.equal(await cleanUp(server.database), 3 + 2 + 1 + 1);
     assert.equal(await cleanUp(server.database), 0);
+    assert.deepEqual((await server.database.query("SELECT (SELECT count(*)::int FROM messages) AS messages, (SELECT count(*)::int FROM conversations) AS conversations, (SELECT count(*)::int FROM greetings) AS greetings")).rows, [{ messages: 1, conversations: 1, greetings: 1 }]);
     assert.equal((await call(server, "GET", "/v1/me", undefined, me.tokens.access_token)).status, 200);
     (await connect(server, me)).socket.close();
   } finally { await server.stop(); }
@@ -215,6 +226,9 @@ test("emails go to the service in its own form, and only once", async () => {
     assert.match(String(text), /012345/);
     assert.ok(requests[0]!.headers["user-agent"], "without a name of the sender, the service refuses everything (error 1010)");
 
+    await mailer.sendAlert("owner@example.com", "the reserve voice speaks", "OpenRouter does not answer.", "alert-1");
+    assert.deepEqual([requests.at(-1)!.body["to"], requests.at(-1)!.body["subject"]], [["owner@example.com"], "Beckon: the reserve voice speaks"]);
+
     // The check of the key sends one to an address that only the service itself reads.
     assert.equal(await checkMail(config, url), "works");
     assert.deepEqual(requests.at(-1)!.body["to"], ["delivered@resend.dev"]);
@@ -238,4 +252,18 @@ test("emails go to the service in its own form, and only once", async () => {
     globalThis.fetch = original;
     service.close();
   }
+});
+
+test("the owner reads about the same trouble once in six hours, and then how often it has come back", () => {
+  let hour = 0;
+  const sent: string[] = [];
+  const alarm = createAlarms((subject, text) => sent.push(`${hour}: ${subject}, ${text.replaceAll("\n", " ")}`), () => hour * 60 * 60_000);
+  for (; hour < 14; hour += 1) {
+    alarm("to reserve", "the reserve speaks", "It was slow.");
+    if (hour === 1) alarm("to main", "all is well", "It works again.");
+  }
+  assert.deepEqual(sent, [
+    "0: the reserve speaks, It was slow.", "1: all is well, It works again.",
+    "6: the reserve speaks, It was slow.  Since the last email about this, it has happened 5 more times.", "12: the reserve speaks, It was slow.  Since the last email about this, it has happened 5 more times.",
+  ]);
 });

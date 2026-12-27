@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { packSound } from "../../shared/generated/typescript/sound.ts";
 import { call, connect, Line, pc, phone, signedIn, startServer, type TestServer, wait } from "./helpers/server.ts";
 
 let server: TestServer;
@@ -17,11 +18,12 @@ test("without a valid token there is no connection", async () => {
 test("hello is answered with who is signed in, the plan and the settings", async () => {
   const me = await account();
   const line = await connect(server, me);
-  const { user, settings, plan, usage, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
-  assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata" });
+  const { user, settings, plan, usage, listening, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
+  assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata", greeting: "spoken" });
   assert.equal(user.id, me.user.id);
   assert.equal(plan.id, "trial");
   assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });
+  assert.deepEqual(listening, { silence_ms: 600, follow_up_ms: 8_000 });
   assert.deepEqual([features, min_app_version, resumed, v], [{ typed_chat: false, voice: false }, "0.1.0", false, 1]);
   assert.match(id, /^[0-9a-f]{12}-1$/);
   assert.ok(Math.abs(Date.parse(ts) - Date.now()) < 5_000);
@@ -37,12 +39,15 @@ test("a sign of life is answered", async () => {
   line.socket.close();
 });
 
-test("a typed message goes all the way, and the server claims nothing that it can't do", async () => {
+test("without a voice, a typed message goes all the way, and the server claims nothing that it can't do", async () => {
   const line = await connect(server, await account());
   line.send({ type: "text.input", text: "Open Chrome" });
   const answer = await line.next("answer.panel");
   assert.match(answer.text, /can't answer yet/);
-  const about = line.send({ type: "session.start", session_id: "conv-1", trigger: "hotkey", codec: "pcm16", push_to_talk: false });
+  line.send({ type: "session.start", session_id: "0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b", trigger: "hotkey", codec: "pcm16", push_to_talk: false });
+  assert.deepEqual([(await line.next("notice")).kind, (await line.next("state")).state], ["voice_down", "idle"]);
+  line.socket.send(packSound({ session_id: "0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b", turn: 1, number: 0, codec: "pcm16", sound: new Uint8Array(640) }));
+  const about = line.send({ type: "task.control", task_id: "task-1", command: "stop" });
   const error = await line.next("error");
   assert.deepEqual([error.code, error.about], ["not_yet", about]);
   line.socket.close();
@@ -122,11 +127,13 @@ test("a message that is too long, and too many messages, end the connection", as
   assert.equal(await flood.closed, 1008);
 });
 
-test("sound is refused politely until Phase 2", async () => {
+test("what is no piece of sound is refused, and so is a flood of it", async () => {
   const line = await connect(server, await account());
   line.socket.send(Buffer.alloc(662));
-  assert.equal((await line.next("error")).code, "no_sound_yet");
-  line.socket.close();
+  assert.equal((await line.next("error")).code, "bad_sound");
+  const piece = packSound({ session_id: "0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b", turn: 1, number: 0, codec: "pcm16", sound: new Uint8Array(640) });
+  for (let i = 0; i < 1_001; i += 1) line.socket.send(piece);
+  assert.equal(await line.closed, 1008);
 });
 
 test("a device that falls silent is let go, and one that gives signs of life stays", async () => {
@@ -191,4 +198,17 @@ test("when the server stops, the apps are told to come back, and even a stuck on
   await own.stop();
   assert.equal(await line.closed, 1012);
   assert.ok(Date.now() - from < 3_000, `${Date.now() - from} ms`);
+});
+
+test("an app that stays connected hears now and then how many minutes are left, so also of a new day", async () => {
+  const own = await startServer({ usageMs: 100 });
+  const account = await signedIn(own, "overnight@example.com", pc());
+  const line = await connect(own, account);
+  const left = (): number | undefined => line.received.flatMap((m) => (m.type === "usage" ? [m.usage.voice_seconds_left_today] : [])).at(-1);
+  await own.database.query("INSERT INTO usage_daily (user_id, day, voice_ms) SELECT id, (now() AT TIME ZONE time_zone)::date, 60000 FROM users WHERE id = $1", [account.user.id]);
+  for (let tries = 0; left() !== 540; tries += 1) { assert.ok(tries < 100, String(left())); await wait(10); }
+  await own.database.query("UPDATE usage_daily SET day = day - 1 WHERE user_id = $1", [account.user.id]);
+  for (let tries = 0; left() !== 600; tries += 1) { assert.ok(tries < 100, String(left())); await wait(10); }
+  line.socket.close();
+  await own.stop();
 });

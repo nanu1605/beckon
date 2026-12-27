@@ -4,7 +4,9 @@ import type { AddressInfo } from "node:net";
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import WebSocket from "ws";
 import type { DeviceInfo, ServerToApp, SignedIn, SignInResult } from "../../../shared/generated/typescript/protocol.ts";
+import { readSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import { type App, createApp, type Parts } from "../../src/app.ts";
+import type { VoiceChooser } from "../../src/conversation/conversation.ts";
 import { type Database, openDatabase } from "../../src/db/database.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import { createLog } from "../../src/lib/log.ts";
@@ -81,8 +83,8 @@ export interface TestServer {
 
 export const TOKEN_KEY = randomBytes(32);
 
-export const startServer = async (limits: Parts["limits"] = {}, mailPerDay = 1_000): Promise<TestServer> => {
-  const [postgres, google] = await Promise.all([startDatabase(), startGoogle()]);
+export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1_000, voices, on }: { mailPerDay?: number; voices?: VoiceChooser; on?: TestDatabase } = {}): Promise<TestServer> => {
+  const [postgres, google] = await Promise.all([on ?? startDatabase(), startGoogle()]);
   await migrate(postgres.url);
   const log: string[] = [];
   const logger = createLog({ write: (line) => { log.push(line); } });
@@ -94,7 +96,7 @@ export const startServer = async (limits: Parts["limits"] = {}, mailPerDay = 1_0
     mails.push(mail);
   });
   const app = await createApp({
-    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test",
+    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test", voices,
     google: { clientId: google.clientId, clientSecret: "test-secret", tokenUrl: google.tokenUrl, keysUrl: google.keysUrl },
     limits: { perAddress: 100_000, signIns: 100_000, codesADay: 100_000, refreshes: 100_000, perUser: 100_000, settingsMs: 0, ...limits },
   });
@@ -107,7 +109,7 @@ export const startServer = async (limits: Parts["limits"] = {}, mailPerDay = 1_0
       await app.http.close();
       clearInterval(sweep);
       await database.end();
-      await Promise.all([postgres.stop(), google.stop()]);
+      await Promise.all([on ? undefined : postgres.stop(), google.stop()]);
     },
   };
 };
@@ -157,12 +159,16 @@ export const signInByGoogle = (server: TestServer, claims: JWTPayload & Record<s
 export class Line {
   readonly socket: WebSocket;
   readonly received: ServerToApp[] = [];
+  readonly sounds: SoundFrame[] = [];
   readonly closed: Promise<number>;
   #number = 0;
 
   constructor(server: TestServer, token?: string) {
     this.socket = new WebSocket(`${server.url.replace("http", "ws")}/v1/connect`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
-    this.socket.on("message", (data) => this.received.push(JSON.parse((data as Buffer).toString("utf8")) as ServerToApp));
+    this.socket.on("message", (data, isBinary) => {
+      if (isBinary) this.sounds.push(readSound(data as Buffer)!);
+      else this.received.push(JSON.parse((data as Buffer).toString("utf8")) as ServerToApp);
+    });
     this.closed = new Promise((resolve) => this.socket.on("close", (code) => resolve(code)));
     this.socket.on("error", () => undefined);
   }

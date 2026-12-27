@@ -7,4 +7,5 @@ shared/protocol/samples
 !server/package-lock.json
 !server/data
 !server/migrations
+!server/prompts
 !server/src

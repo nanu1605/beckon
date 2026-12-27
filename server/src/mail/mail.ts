@@ -19,6 +19,8 @@ export interface Mailer {
   sendCode(to: string, code: string, minutes: number, id: string): Promise<void>;
   /** Tells the user about a new device (17.4). */
   sendNewDevice(to: string, device: { kind: "pc" | "phone"; name: string }, at: Date, timeZone: string, id: string): Promise<void>;
+  /** Tells the owner that something about the service has changed (8.7, 12.12). */
+  sendAlert(to: string, subject: string, text: string, id: string): Promise<void>;
 }
 
 /** Hands an email to a service. Any service will do, as long as it takes these four fields (12.2). */
@@ -66,6 +68,7 @@ export const createMailer = (config: MailConfig, send?: Send): Mailer => {
       id, to, subject: `${code} is your ${SHORT_NAME} code`,
       text: `Your code to sign in to ${SHORT_NAME} is ${code}.\n\nIt works for ${minutes} minutes. Nobody from ${SHORT_NAME} will ever ask you for it.\n\nIf you did not ask for a code, you can ignore this email.`,
     }),
+    sendAlert: (to, subject, text, id) => post({ id, to, subject: `${SHORT_NAME}: ${subject}`, text }),
     sendNewDevice: (to, device, at, timeZone, id) => {
       const thing = device.kind === "pc" ? "PC" : "phone";
       const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeStyle: "short", timeZone }).format(at);

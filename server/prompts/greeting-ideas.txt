@@ -1,0 +1,14 @@
+first: ask what they have in mind for today
+first: ask where the two of you should begin
+first: ask what deserves their attention first
+first: ask how you can be of use
+first: ask whether there is something to think through together
+first: ask what they are up to
+first: ask what it shall be today
+first: ask what they would like to get out of the way first
+later: say that it is good to have them back
+later: say that you are ready to go on
+later: make a dry remark about how quickly they are back
+later: say that you have kept their place
+later: say in three or four words that you are at their service
+later: welcome them back and leave it at that

@@ -5,15 +5,76 @@ export interface Settings {
   min_app_version: string;
   features: Record<string, boolean>;
   device_moves_in_30_days: number;
+  /** How a conversation goes on and ends (7.7, 8.3, 8.4). */
+  conversation: {
+    /** So much silence ends what the user says. */
+    silence_ms: number;
+    /** So long the microphone stays open after a reply. */
+    follow_up_ms: number;
+    /** Nobody has said anything for this long: the conversation is put aside, with a summary. */
+    cooling_ms: number;
+    /** For this long, a new conversation still knows what was said in the last one. */
+    remember_hours: number;
+    /** When what was said has grown to this many tokens, the older part becomes a summary. */
+    history_tokens: number;
+    /** Nobody speaks longer than this without a pause. What comes after it is not heard. */
+    longest_speech_ms: number;
+  };
+  money: {
+    inr_for_a_dollar: number;
+    /** The day of that rate. */
+    checked: string;
+    /** What a provider takes on top, for example for paying in. 0.055 is 5.5 percent. */
+    fees: Record<string, number>;
+    /** What all users together may cost in a day (12.12), and what one of them may. */
+    cap_a_day_inr: number;
+    cap_a_user_a_day_inr: number;
+  };
+  /** Which voice speaks, and how. Read by src/voice/settings.ts, which checks it. */
+  voice: unknown;
 }
 
-/** Reads the settings, and keeps them for a short while so that not every request asks the database. */
-export const createSettings = (database: Database, keepMs = 10_000): (() => Promise<Settings>) => {
+/** As the migrations have set them. They count where a row of the table leaves something out, or holds what can't be. */
+const STANDARD: Pick<Settings, "conversation" | "money"> = {
+  conversation: { silence_ms: 600, follow_up_ms: 8_000, cooling_ms: 60_000, remember_hours: 12, history_tokens: 4_000, longest_speech_ms: 60_000 },
+  money: { inr_for_a_dollar: 92.86, checked: "2026-12-24", fees: { openrouter: 0.055 }, cap_a_day_inr: 500, cap_a_user_a_day_inr: 100 },
+};
+/** What the apps take (shared/protocol). Everything else only has to be a whole number. */
+const LIMITS: Record<string, [least: number, most: number]> = { silence_ms: [100, 5_000], follow_up_ms: [0, 60_000] };
+const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const FITS: Record<keyof typeof STANDARD, (key: string, value: unknown) => boolean> = {
+  conversation: (key, value) => Number.isSafeInteger(value) && (value as number) >= (LIMITS[key]?.[0] ?? 1) && (value as number) <= (LIMITS[key]?.[1] ?? Infinity),
+  money(key, value) {
+    if (key === "checked") return typeof value === "string";
+    return key === "fees" ? typeof value === "object" && value !== null && Object.values(value).every(isNumber) : isNumber(value);
+  },
+};
+
+/**
+ * Reads the settings, and keeps them for a short while so that not every request asks the database. A slip in one of them must
+ * neither stop the conversations nor switch off the ceilings of money, so `onWrong` hears which ones do not count.
+ */
+export const createSettings = (database: Database, keepMs = 10_000, onWrong: (which: string) => void = () => {}): (() => Promise<Settings>) => {
   let known: { at: number; settings: Settings } | undefined;
+  let told = "";
   return async () => {
     if (known && Date.now() - known.at < keepMs) return known.settings;
     const { rows } = await database.query<{ key: string; value: unknown }>("SELECT key, value FROM settings");
     const settings = Object.fromEntries(rows.map((row) => [row.key, row.value])) as unknown as Settings;
+    const wrong: string[] = [];
+    for (const row of ["conversation", "money"] as const) {
+      const given = (settings[row] ?? {}) as Record<string, unknown>;
+      const checked = Object.entries(STANDARD[row]).map(([key, usual]) => {
+        if (given[key] === undefined || FITS[row](key, given[key])) return [key, given[key] ?? usual];
+        wrong.push(`${row}.${key}`);
+        return [key, usual];
+      });
+      Object.assign(settings, { [row]: Object.fromEntries(checked) as unknown });
+    }
+    if (wrong.join() !== told) {
+      told = wrong.join();
+      if (told) onWrong(wrong.join(", "));
+    }
     known = { at: Date.now(), settings };
     return settings;
   };

@@ -1,5 +1,6 @@
 import type { WebSocket } from "@fastify/websocket";
 import type { AppToServer, HelloMessage, ServerToApp } from "../../../shared/generated/typescript/protocol.ts";
+import { readSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import type { Caller } from "../auth/sessions.ts";
 import { isAppMessage } from "../lib/schemas.ts";
 import type { Log } from "../lib/log.ts";
@@ -13,9 +14,11 @@ const HELLO_MS = 10_000;
 /** The app sends a sign of life every 20 seconds (12.4). After two and a half of them without any, it is gone. */
 const SILENT_MS = 50_000;
 const MESSAGES_IN_10_S = 100;
+/** Somebody who speaks sends 50 pieces of sound a second. What was said before the voice was ready comes all at once. */
+const SOUNDS_IN_10_S = 1_000;
 const BAD_MESSAGES = 3;
-/** A client that has stopped reading. More would only fill the memory. */
-const LONGEST_QUEUE = 1024 * 1024;
+/** A client that has stopped reading. More would only fill the memory. A long answer in sound has 3 megabytes in a minute. */
+const LONGEST_QUEUE = 8 * 1024 * 1024;
 
 export interface GatewayParts {
   log: Log;
@@ -24,6 +27,9 @@ export interface GatewayParts {
   /** False if the device is not signed in any more. */
   onHello(caller: Caller, hello: HelloMessage): Promise<boolean>;
   onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
+  onSound(caller: Caller, frame: SoundFrame): Promise<void> | void;
+  /** The connection of a device has ended, and no other one has taken its place. */
+  onGone(caller: Caller): void;
   silentMs?: number;
 }
 
@@ -63,6 +69,17 @@ export class Gateway {
     if (connection?.greeted) this.#write(connection, full);
   }
 
+  /** Sends a piece of sound. Without a connection it is lost, because nobody wants to hear it later. */
+  /** Everybody whose app is connected now. */
+  callers(): Caller[] { return [...this.#connections.values()].map(({ caller }) => caller); }
+
+  sendSound(deviceId: string, bytes: Uint8Array): void {
+    const connection = this.#connections.get(deviceId);
+    if (!connection?.greeted || connection.socket.readyState !== connection.socket.OPEN) return;
+    if (connection.socket.bufferedAmount > LONGEST_QUEUE) return connection.socket.terminate();
+    connection.socket.send(bytes);
+  }
+
   /** Ends the connection of a device that was signed out. */
   signOut(deviceId: string): void {
     this.#connections.get(deviceId)?.socket.close(CLOSE.signedOut, "signed out");
@@ -82,7 +99,7 @@ export class Gateway {
 
     const noHello = setTimeout(() => socket.close(CLOSE.noHello, "no hello"), HELLO_MS);
     let bad = 0;
-    let counted = { from: Date.now(), messages: 0 };
+    let counted = { from: Date.now(), messages: 0, sounds: 0 };
 
     const answer = (message: Outgoing): void => this.#write(connection, this.#outbox(deviceId).add(message));
     const refuse = (code: string, text: string, about?: string): void => {
@@ -103,10 +120,14 @@ export class Gateway {
     socket.on("message", (data, isBinary) => {
       const now = Date.now();
       connection.heardAt = now;
-      if (now - counted.from > 10_000) counted = { from: now, messages: 0 };
-      counted.messages += 1;
-      if (counted.messages > MESSAGES_IN_10_S) return socket.close(CLOSE.tooMuch, "too many messages");
-      if (isBinary) return refuse("no_sound_yet", "This version of the server can't take sound yet.");
+      if (now - counted.from > 10_000) counted = { from: now, messages: 0, sounds: 0 };
+      counted[isBinary ? "sounds" : "messages"] += 1;
+      if (counted.messages > MESSAGES_IN_10_S || counted.sounds > SOUNDS_IN_10_S) return socket.close(CLOSE.tooMuch, "too many messages");
+      if (isBinary) {
+        const frame = connection.greeted ? readSound(data as Buffer) : undefined;
+        if (!frame) return refuse("bad_sound", "The app sent something the server does not understand. Update the app.");
+        return void (queue = queue.then(() => (socket.readyState === socket.OPEN ? this.#parts.onSound(caller, frame) : undefined)).catch((err: unknown) => log.error({ err, device: deviceId }, "gateway.sound_failed")));
+      }
       let message: unknown;
       try { message = JSON.parse((data as Buffer).toString("utf8")); } catch { return refuse("not_json", "The app sent something the server does not understand. Update the app."); }
       if (!isAppMessage(message)) return refuse("bad_message", "The app sent something the server does not understand. Update the app.");
@@ -119,7 +140,10 @@ export class Gateway {
     socket.on("error", (err) => log.warn({ err, device: deviceId }, "gateway.socket_error"));
     socket.on("close", (code) => {
       clearTimeout(noHello);
-      if (this.#connections.get(deviceId) === connection) this.#connections.delete(deviceId);
+      if (this.#connections.get(deviceId) === connection) {
+        this.#connections.delete(deviceId);
+        this.#parts.onGone(caller);
+      }
       log.info({ device: deviceId, code: String(code) }, "gateway.closed");
     });
   }

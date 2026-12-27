@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { checkGoogle } from "../src/check-keys.ts";
+import { openForTests } from "../src/plans/plans.ts";
 import { call, codeFor, pc, phone, signInByGoogle, signInByMail, startServer, type TestServer } from "./helpers/server.ts";
 
 let server: TestServer;
-before(async () => { server = await startServer({}, 10_000); });
+before(async () => { server = await startServer({}, { mailPerDay: 10_000 }); });
 after(() => server.stop());
 
 const start = (email: string) => call<{ code_id: string; expires_in_seconds: number; resend_after_seconds: number; error: { code: string; message: string } }>(server, "POST", "/v1/auth/email/start", { email });
@@ -25,6 +26,16 @@ test("a code by email creates an account with a trial", async () => {
   const days = (Date.parse(me.body.plan.ends_at) - Date.now()) / 86_400_000;
   assert.ok(days > 6.99 && days <= 7, `${days} days`);
   assert.equal(me.body.settings.time_zone, "Asia/Kolkata");
+});
+
+test("the test server gives its users more than a trial, also those who are there already", async () => {
+  const { body } = await signInByMail(server, "tester@example.com", pc("TEST-PC"));
+  assert.ok(body.type === "signed_in");
+  await openForTests(server.database);
+  const { body: { plan } } = await call<{ plan: { ends_at: string; limits: Record<string, number> } }>(server, "GET", "/v1/me", undefined, body.tokens.access_token);
+  assert.deepEqual([plan.limits["voice_minutes_a_day"], plan.limits["typed_messages_a_day"]], [60, 200]);
+  assert.ok(Date.parse(plan.ends_at) > Date.now() + 390 * 86_400_000);
+  await server.database.query("UPDATE plans SET trial_days = 7, voice_minutes_a_day = 10, typed_messages_a_day = 15 WHERE id = 'trial'");
 });
 
 test("the same address in other letters is the same account", async () => {
@@ -174,7 +185,7 @@ test("two first sign-ins at the same moment make one account", async () => {
 });
 
 test("the daily number of emails has an end", async () => {
-  const small = await startServer({}, 2);
+  const small = await startServer({}, { mailPerDay: 2 });
   try {
     const ask = (email: string) => call(small, "POST", "/v1/auth/email/start", { email });
     assert.equal((await ask("a@example.com")).status, 200);

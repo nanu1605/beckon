@@ -156,6 +156,8 @@ test("settings can be changed one by one, and only to what makes sense", async (
   assert.deepEqual([body.user.character, body.user.address, body.settings["city"], body.settings["humour"]], ["vesper", "ma'am", "Indore", "light"]);
   assert.equal((await patch({ time_zone: "Europe/London" })).body.settings["time_zone"], "Europe/London");
   for (const zone of ["Asia/Kathmandu", "Europe/Kyiv", "UTC"]) assert.equal((await patch({ time_zone: zone })).body.settings["time_zone"], zone, "also names that Node writes in another way");
+  // What Windows calls the zone of India. The database of the test server does not know that name.
+  assert.equal((await patch({ time_zone: "Asia/Calcutta" })).body.settings["time_zone"], "Asia/Kolkata");
   for (const bad of [{ time_zone: "Mars/Olympus" }, { time_zone: "+05:30" }, { time_zone: "" }, { character: "jarvis" }, { plan: "premium" }, { address: "x".repeat(41) }]) assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
   assert.equal((await patch({ city: "" })).body.settings["city"], undefined);
 });

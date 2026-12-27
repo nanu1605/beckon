@@ -1,6 +1,6 @@
 # Beckon's server
 
-Accounts, devices and the connection to the apps (spec section 12). The assistant itself comes in Phase 2.
+Accounts, devices, the connection to the apps, and the assistant that talks and answers what is typed (spec sections 7, 8 and 12). It has no actions yet: those come with Phase 3.
 
 | Folder | What is in it |
 |---|---|
@@ -9,12 +9,16 @@ Accounts, devices and the connection to the apps (spec section 12). The assistan
 | `src/devices/` | One PC and one phone for each account, and moving to another one (12.3) |
 | `src/gateway/` | The connection of each app, and the messages that wait while it is down (12.4) |
 | `src/users/`, `src/plans/` | The account, its settings, and the plan with its limits |
-| `src/mail/` | Emails. The service can be changed in one place |
+| `src/conversation/` | A conversation from the first word to the summary: turns, interruptions, greetings, what is typed, and what is remembered (7, 8.4, 8.5) |
+| `src/voice/` | The voice behind one interface (8.6): hearing, thinking and speaking at OpenRouter, and the same at Together AI as the reserve (8.7). `claims.ts` keeps the assistant from saying that something was done which was not |
+| `src/usage/` | Voice minutes, typed messages, the cost of every request, and the ceilings of a day (8.9, 12.12) |
+| `prompts/` | Who the assistant is and what it is told (Appendix A) |
+| `src/mail/` | Emails, also the news for the owner. The service can be changed in one place |
 | `src/jobs/` | Deletes what is no longer needed, once an hour |
 | `src/backup/` | Locks the nightly copy of the database and puts it into a storage elsewhere (12.12). `infra/staging` starts it |
 | `src/lib/log.ts` | The log. Only a fixed list of fields gets through, and never any content (5.5) |
 | `migrations/` | The tables. They run by themselves at every start |
-| `data/` | Domains of throwaway email addresses |
+| `data/` | Domains of throwaway email addresses, and Hindi words in Roman letters |
 
 ## Working on it
 
@@ -26,7 +30,7 @@ npm run typecheck
 npm test
 ```
 
-The tests start a database of their own and play Google and the email service themselves. No key and no internet are needed. With `TEST_DATABASE_URL` they use that server instead, as on GitHub.
+The tests start a database of their own and play Google, the email service and the companies of the voice themselves. No key and no internet are needed. With `TEST_DATABASE_URL` they use that server instead, as on GitHub.
 
 ## Settings
 
@@ -39,11 +43,14 @@ The tests start a database of their own and play Google and the email service th
 | `MAIL_PROVIDER` | `resend`, `none`, or `folder` for local use |
 | `MAIL_API_KEY`, `MAIL_FROM`, `MAIL_REPLY_TO` | For the email service |
 | `MAIL_DAILY_LIMIT` | Codes in 24 hours, all users together. 100 if it is missing |
+| `OPENROUTER_API_KEY` | For the voice. Without it, the assistant can neither talk nor answer, also if the reserve has a key |
+| `TOGETHER_API_KEY` | For the reserve. Without it, there is none |
+| `OWNER_EMAIL` | Who gets news about the server itself, such as a voice that has failed |
 | `PORT` | 8080 if it is missing |
 
 The nightly copy has settings of its own (`BACKUP_...` in `infra/staging/compose.yml`), which the server never sees.
 
-What the owner can change without a new version stands in the database: the table `plans` with all limits, and the table `settings`.
+What the owner can change without a new version stands in the database: the table `plans` with all limits, the table `settings`, and the table `price_table`. In `settings`, the rows `conversation`, `money` and `voice` need to hold only what differs from the standard.
 
 ## Rules that are easy to break
 

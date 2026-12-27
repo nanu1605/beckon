@@ -8,6 +8,8 @@ import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts"
 import { createCodes } from "./auth/codes.ts";
 import { createGoogle, type GoogleSettings } from "./auth/google.ts";
 import { type Caller, createSessions } from "./auth/sessions.ts";
+import type { VoiceChooser } from "./conversation/conversation.ts";
+import { Conversations } from "./conversation/conversations.ts";
 import { type Client, type Database, inTransaction } from "./db/database.ts";
 import { listDevices, placeDevice, removeDevice, takeTicket } from "./devices/devices.ts";
 import { Gateway, LONGEST_MESSAGE } from "./gateway/gateway.ts";
@@ -17,7 +19,8 @@ import { body, lenient, schemas, strict } from "./lib/schemas.ts";
 import { createSettings } from "./lib/settings.ts";
 import { visitor } from "./lib/visitor.ts";
 import type { Mailer } from "./mail/mail.ts";
-import { planOf, usageOf } from "./plans/plans.ts";
+import { planOf } from "./plans/plans.ts";
+import { UsageBook } from "./usage/usage.ts";
 import { changeSettings, findOrCreateUser, type Identity, readUser } from "./users/users.ts";
 
 declare module "fastify" {
@@ -32,9 +35,15 @@ export interface Parts {
   mailer: Mailer;
   tokenKey: Buffer;
   google: GoogleSettings | undefined;
+  /** Without it, the assistant can neither talk nor answer, and says so. */
+  voices?: VoiceChooser | undefined;
+  /** Hears once a day that the money for all users together is used up. */
+  onCap?: (inr: number) => void;
+  /** Hears which settings in the database do not count, because they can't be. */
+  onWrongSettings?: (which: string) => void;
   build: string;
   /** Only the tests change these. */
-  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number };
+  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number; usageMs?: number };
 }
 
 export interface App {
@@ -48,7 +57,7 @@ const MINUTE = 60_000;
 
 const inWords = (seconds: number): string => (seconds < 120 ? `${seconds} seconds` : seconds < 7_200 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3_600)} hours`);
 
-export const createApp = async ({ database, log, mailer, tokenKey, google, build, limits = {} }: Parts): Promise<App> => {
+export const createApp = async ({ database, log, mailer, tokenKey, google, voices, onCap, onWrongSettings, build, limits = {} }: Parts): Promise<App> => {
   const http = Fastify({
     loggerInstance: log,
     logController: new LogController({ disableRequestLogging: true }), // its own lines hold whole addresses and error texts
@@ -63,31 +72,61 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
   http.setValidatorCompiler(({ schema, httpPart }) => (httpPart === "body" ? strict : lenient).compile(schema as object));
   http.decorateRequest("caller", undefined);
 
-  const settings = createSettings(database, limits.settingsMs);
+  const settings = createSettings(database, limits.settingsMs, (which) => {
+    log.error({}, "server.settings_wrong");
+    onWrongSettings?.(which);
+  });
   const sessions = createSessions(database, tokenKey, (deviceId) => gateway.signOut(deviceId));
   const codes = createCodes(database, mailer, tokenKey);
   const checkGoogle = google ? createGoogle(google) : undefined;
+  const usage = new UsageBook(database, log, settings, onCap);
+  const conversations = voices && new Conversations({
+    database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes),
+  });
+  /** What a feature needs has to be there too, not only its switch. */
+  const featuresNow = async (): Promise<Record<string, boolean>> => {
+    const { features } = await settings();
+    return conversations ? features : { ...features, voice: false, typed_chat: false };
+  };
 
   const gateway = new Gateway({
     log,
     ...(limits.silentMs ? { silentMs: limits.silentMs } : {}),
     async welcome({ userId }) {
-      const [{ user, settings: mine }, plan, { features, min_app_version }] = await Promise.all([readUser(database, userId), planOf(database, userId), settings()]);
-      return { user, settings: mine, plan, usage: usageOf(plan), features, min_app_version };
+      const [{ user, settings: mine }, left, features, { min_app_version, conversation: { silence_ms, follow_up_ms } }] = await Promise.all([readUser(database, userId), usage.left(userId), featuresNow(), settings()]);
+      return { user, settings: mine, ...left, listening: { silence_ms, follow_up_ms }, features, min_app_version };
     },
     // The device may have been signed out while it was connecting, and the token was checked before.
     async onHello({ deviceId, sessionId }, { app_version }) {
       const { rowCount } = await database.query("UPDATE devices d SET last_seen_at = now(), app_version = $3 FROM sessions s WHERE d.id = $1 AND s.id = $2 AND s.device_id = d.id AND s.ended_at IS NULL AND d.removed_at IS NULL", [deviceId, sessionId, app_version]);
       return rowCount === 1;
     },
-    onMessage(_caller, message, send) {
-      // The assistant itself comes in Phase 2. Until then the server says so, and claims nothing else.
-      if (message.type === "text.input") {
-        return send({ type: "answer.panel", ...(message.session_id ? { session_id: message.session_id } : {}), text: "Your message has reached the server. I can't answer yet: that comes with the next version.", sources: [], suggestions: [] });
+    async onMessage(caller, message, send) {
+      const features = await featuresNow();
+      switch (message.type) {
+        case "text.input":
+          if (features["typed_chat"]) return conversations!.hear(caller, message);
+          return send({ type: "answer.panel", text: "Your message has reached the server. I can't answer yet: the assistant is not set up here.", sources: [], suggestions: [] });
+        case "session.start":
+          if (features["voice"]) return conversations!.hear(caller, message);
+          send({ type: "notice", kind: "voice_down", text: "I can't talk yet: the voice is not set up on this server." });
+          return send({ type: "state", session_id: message.session_id, state: "idle" });
+        case "speech.end": case "interrupt": case "session.end": case "turn.heard": case "pc.status": return conversations?.hear(caller, message);
+        // Actions, tasks and the phone come with later versions.
+        default: send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
       }
-      send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
     },
+    onSound: (caller, frame) => conversations?.sound(caller, frame),
+    onGone: (caller) => conversations?.gone(caller),
   });
+
+  // An app that stays connected overnight has to hear that the minutes of a new day are there (8.9).
+  const tellUsage = async (): Promise<void> => {
+    for (const { userId, deviceId } of gateway.callers()) gateway.send(deviceId, { type: "usage", usage: (await usage.left(userId)).usage });
+  };
+  const nowAndThen = setInterval(() => void tellUsage().catch((err: unknown) => log.warn({ err }, "usage.not_told")), limits.usageMs ?? 15 * MINUTE);
+  nowAndThen.unref();
+  http.addHook("onClose", async () => clearInterval(nowAndThen));
 
   // Plugins first: they only see routes that are added after them.
   await http.register(helmet, { contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } });
@@ -157,7 +196,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
   });
 
   http.get("/v1/app/config", { config: { open: true }, schema: { response: { 200: body("app_config") } } }, async (): Promise<AppConfig> => {
-    const { min_app_version, features } = await settings();
+    const [{ min_app_version }, features] = await Promise.all([settings(), featuresNow()]);
     return { min_app_version, protocol_version: PROTOCOL_VERSION, features, email_sign_in: mailer.works, ...(google ? { google_client_id: google.clientId } : {}) };
   });
 
@@ -232,6 +271,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
 
   http.patch<{ Body: ChangeSettings }>("/v1/me", { schema: { body: body("change_settings"), response: { 200: body("me") } } }, async ({ caller, body: b }): Promise<Me> => {
     await changeSettings(database, caller!.userId, b);
+    conversations?.settingsHaveChanged(caller!.userId);
     const [{ user, settings: mine }, plan] = await Promise.all([readUser(database, caller!.userId), planOf(database, caller!.userId)]);
     return { user, plan, settings: mine };
   });
@@ -245,6 +285,9 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, build
 
   http.get("/v1/connect", { websocket: true }, (socket, { caller }) => gateway.accept(socket, caller!));
 
-  http.addHook("onClose", async () => gateway.stop());
+  http.addHook("onClose", async () => {
+    await conversations?.stop();
+    gateway.stop();
+  });
   return { http, gateway, beginStopping: () => { stopping = true; } };
 };
