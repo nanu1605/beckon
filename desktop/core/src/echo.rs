@@ -51,12 +51,13 @@ const FADES: f32 = 0.998;
 const A_SECOND: usize = 100;
 const AT_FIRST: f32 = 0.85;
 const AFTER_LONG: f32 = 0.6;
-/// The user's voice makes both unlike, and so does a fan. So the quiet moments are compared once more by themselves. With a
-/// headset, both were alike there by at most 0.19 after a second and 0.14 after one and a half, and with a loudspeaker that is
-/// quieter than the fan, mostly by 0.25 to 0.5. As long as it lies in between, it stays unknown. In 900 trials with a headset, a
-/// film or music, and somebody who talked, an echo was found twice that was not there.
-const UNLIKE: f32 = 0.15;
-const A_LITTLE: f32 = 0.25;
+/// The user's voice makes both unlike, and so does a fan. So the quiet moments are compared once more by themselves. Below
+/// `UNLIKE` it is a headset, from `A_LITTLE` on a loudspeaker, and in between it stays unknown. The first number counts after one
+/// quiet second, the other after four: the longer it was quiet, the less is alike by chance. In 900 trials with a headset, a film
+/// or music, and somebody who talked, both were alike by at most 0.21 after one second and 0.07 after four, and an echo was found
+/// twice that was not there. With a loudspeaker that is quieter than a loud fan, it is 0.1 to 0.5.
+const UNLIKE: [f32; 2] = [0.15, 0.07];
+const A_LITTLE: [f32; 2] = [0.25, 0.11];
 /// If all moments together are more alike than this, it is no headset, whatever the quiet ones say: a loud echo is in none of
 /// them.
 const TOO_ALIKE: f32 = 0.4;
@@ -67,8 +68,11 @@ const AROUND: usize = 10;
 const NOTHING: f32 = 1e-9;
 /// The user can plug in a headset, and Windows takes it for the same loudspeaker. That shows when there has been hardly any
 /// likeness for six quiet seconds. The other way round, when the headset is pulled out while the assistant speaks, the last 0.8 s
-/// have to be enough, because it must not hear itself. Then all is judged anew.
+/// have to be enough, because it must not hear itself. In a noisy room, both are less alike. But the way of an echo stays the
+/// same: with a headset, no way was found more than 9 times in a row in 600 trials, and with a loudspeaker mostly 35 times. Then
+/// all is judged anew.
 const LONG_GONE: usize = 60;
+const STEADY: usize = 10;
 
 /// If the assistant was hardly heard so far, and the microphone gets so much louder now, 10 decibels, somebody speaks over it,
 /// even if it is not known yet whether there is an echo. That can be said after so many blocks of its voice, and what was loud
@@ -78,6 +82,7 @@ const TOPS: f32 = 10.0;
 const HAS_SPOKEN: usize = 70;
 const LESS: f32 = 0.9977;
 const SWELLS: usize = 15;
+const A_CLICK: usize = 6;
 const HOLDS: usize = 30;
 
 /// Whether the microphone hears what is played.
@@ -103,9 +108,10 @@ pub struct Echo {
     source: Trail,
     heard: Trail,
     left: Trail,
-    /// How many blocks the way of the echo takes, if that is known, and what was found the last times.
+    /// How many blocks the way of the echo takes, if that is known, what was found the last time, and how often in a row.
     way: Option<usize>,
-    found: [Option<usize>; 3],
+    found: Option<usize>,
+    steady: usize,
     count: usize,
     together: Together,
     /// The same for the quiet moments, for how many blocks it has been quiet, and how loud the quietest moment was in this
@@ -125,6 +131,8 @@ pub struct Echo {
     lately: f32,
     /// The microphone was opened again a moment ago.
     again: bool,
+    /// It has given something since then. Until it does, perfect silence says nothing about the room.
+    alive: bool,
 }
 
 impl Default for Echo {
@@ -139,7 +147,8 @@ impl Default for Echo {
             heard: Trail::new(LONG),
             left: Trail::new(COMPARED),
             way: None,
-            found: [None; 3],
+            found: None,
+            steady: 0,
             count: 0,
             together: Together::new(),
             in_quiet: Together::new(),
@@ -153,6 +162,7 @@ impl Default for Echo {
             unlike: 0,
             lately: 0.0,
             again: false,
+            alive: false,
         }
     }
 }
@@ -161,7 +171,7 @@ impl Echo {
     /// The microphone was opened again. It is still the same room, so the time that has passed is no reason to learn anew. But the
     /// volume can be another one. And if it is not known yet whether there is an echo, what was heard before only made it unclear.
     pub fn begin_anew(&mut self) {
-        self.again = true;
+        (self.again, self.alive) = (true, false);
         (self.spoken, self.loudest) = (0, 0.0);
         if self.room == Room::Unknown {
             (self.together, self.in_quiet) = (Together::new(), Together::new());
@@ -201,16 +211,18 @@ impl Echo {
         debug_assert!(fine.is_ok() && left.is_ok());
         self.left.add(&self.spectrum, block);
         self.count += 1;
+        self.alive |= self.heard.power() > NOTHING;
         self.look_for_quiet();
         self.look_for_a_louder_voice(itself);
-        if self.sounds() {
+        if self.sounds() && self.alive {
             self.together.add(&self.heard.bands, &self.source.bands, 0);
             if self.is_quiet() {
                 self.in_quiet.add(&self.heard.bands, &self.source.bands, AROUND);
             }
             if self.count.is_multiple_of(EVERY) {
                 self.lately = self.find_the_way();
-                if itself && self.room == Room::Silent && self.lately >= AT_FIRST {
+                let hears = self.lately >= AT_FIRST || self.steady >= STEADY;
+                if itself && self.room == Room::Silent && hears {
                     (self.room, self.learned, self.spoken, self.below) = (Room::Echoes, 0, 0, HOLDS);
                     (self.together, self.in_quiet) = (Together::new(), Together::new());
                 } else {
@@ -268,7 +280,7 @@ impl Echo {
         if power > NOTHING {
             self.quietest[0] = self.quietest[0].min(power);
         }
-        self.quiet = if power > self.quietest_moment() * AUDIBLE { 0 } else { self.quiet + 1 };
+        self.quiet = if !self.alive || power > self.quietest_moment() * AUDIBLE { 0 } else { self.quiet + 1 };
     }
 
     /// How loud it was in the quietest moment of the last one or two seconds.
@@ -291,12 +303,14 @@ impl Echo {
             return;
         }
         self.swells.push_back(power);
-        if self.swells.len() > SWELLS
-            && let Some(before) = self.swells.pop_front()
-            && !self.is_topped()
-        {
-            self.spoken += 1;
-            self.loudest = (self.loudest * LESS).max(before);
+        if self.swells.len() > SWELLS {
+            // What is over sooner than any sound of a voice was a key, or a cup on the table.
+            let before = self.swells.iter().take(A_CLICK).copied().fold(f32::MAX, f32::min);
+            self.swells.pop_front();
+            if !self.is_topped() {
+                self.spoken += 1;
+                self.loudest = (self.loudest * LESS).max(before);
+            }
         }
     }
 
@@ -309,15 +323,20 @@ impl Echo {
         #[expect(clippy::cast_precision_loss, reason = "small numbers")]
         let part = ((blocks - A_SECOND) as f32 / (3 * A_SECOND) as f32).min(1.0);
         let (in_quiet, quiet_blocks) = (self.in_quiet.likeness(), self.in_quiet.blocks);
-        if in_quiet >= UNLIKE {
+        // The longer it was quiet, the less can be alike by chance.
+        #[expect(clippy::cast_precision_loss, reason = "small numbers")]
+        let surer = (quiet_blocks.saturating_sub(A_SECOND) as f32 / (3 * A_SECOND) as f32).min(1.0);
+        let limit = |[first, later]: [f32; 2]| first + (later - first) * surer;
+        let (unlike, a_little) = (limit(UNLIKE), limit(A_LITTLE));
+        if in_quiet >= unlike {
             self.unlike = 0;
         } else if self.is_quiet() {
             self.unlike += 1;
         }
-        let nothing = quiet_blocks >= A_SECOND && in_quiet < UNLIKE;
+        let nothing = quiet_blocks >= A_SECOND && in_quiet < unlike;
         self.room = match self.room {
             _ if likeness >= AT_FIRST + (AFTER_LONG - AT_FIRST) * part => Room::Echoes,
-            _ if quiet_blocks >= A_SECOND * 3 / 2 && in_quiet >= A_LITTLE => Room::Echoes,
+            _ if quiet_blocks >= A_SECOND * 3 / 2 && in_quiet >= a_little => Room::Echoes,
             room if likeness >= TOO_ALIKE => room,
             Room::Unknown if nothing => Room::Silent,
             // It was only alike by chance.
@@ -330,13 +349,12 @@ impl Echo {
     /// it is found three times in a row.
     fn find_the_way(&mut self) -> f32 {
         let best = self.heard.alike(&self.source, LONG, 0..LATEST + 1, true);
-        self.found.rotate_right(1);
-        self.found[0] = best.filter(|(_, likeness)| *likeness > SURE).map(|(way, _)| way);
-        if let [Some(way), ..] = self.found
-            && (self.way.is_none()
-                || self.found.iter().all(|found| found.is_some_and(|found| found.abs_diff(way) <= 1)))
-        {
-            self.way = Some(way);
+        let way = best.filter(|(_, likeness)| *likeness > SURE).map(|(way, _)| way);
+        let same = way.zip(self.found).is_some_and(|(now, before)| now.abs_diff(before) <= 1);
+        self.steady = if same { self.steady + 1 } else { usize::from(way.is_some()) };
+        self.found = way;
+        if self.steady >= 3 || self.way.is_none() {
+            self.way = way.or(self.way);
         }
         best.map_or(0.0, |(_, likeness)| likeness)
     }

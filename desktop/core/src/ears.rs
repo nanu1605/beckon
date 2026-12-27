@@ -291,6 +291,8 @@ mod tests {
         walls: Vec<f32>,
         played: Vec<f32>,
         now: usize,
+        /// The microphone gives something. Some begin with perfect silence.
+        awake: bool,
     }
 
     #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "a test")]
@@ -303,7 +305,13 @@ mod tests {
             };
             let mut walls: Vec<f32> = (0..2_400).map(|i| noise() * 0.12 * (-(i as f32) / 500.0).exp()).collect();
             walls[0] = 0.5;
-            Self { ears: Ears::default(), walls: [vec![0.0; 240], walls].concat(), played: Vec::new(), now: 0 }
+            Self {
+                ears: Ears::default(),
+                walls: [vec![0.0; 240], walls].concat(),
+                played: Vec::new(),
+                now: 0,
+                awake: true,
+            }
         }
 
         /// The assistant says something, while the user says something too, both at 16 kHz. Returns the pieces that were
@@ -339,7 +347,7 @@ mod tests {
                             (start + at).checked_sub(delay).map_or(0.0, |place| self.played[place] * wall)
                         };
                         let echo: f32 = self.walls.iter().enumerate().map(back).sum();
-                        echo + as_heard(user, at) + as_heard(&quiet(1), at % 16)
+                        if self.awake { echo + as_heard(user, at) + as_heard(&quiet(1), at % 16) } else { 0.0 }
                     })
                     .collect();
                 let speaks = step * BLOCK < says;
@@ -496,6 +504,49 @@ mod tests {
         louder(&mut room, 4.0);
         room.ears.begin_anew();
         assert!((0..4).all(|_| !says_a_word(&mut room)));
+    }
+
+    #[test]
+    fn a_microphone_that_begins_with_perfect_silence_is_no_headset() {
+        let film = say("aeiouaeiou", 0.4);
+        let mut room = Room::new();
+        room.awake = false;
+        let mut pieces = room.play(&film, 0, &[]);
+        assert!(pieces.iter().all(|piece| piece.dead));
+        room.awake = true;
+        pieces.extend(room.play(&[film.clone(), film].concat(), 0, &[]));
+        assert!(pieces.iter().all(|piece| piece.room != echo::Room::Silent));
+        assert_eq!(pieces.last().unwrap().room, echo::Room::Echoes);
+    }
+
+    #[test]
+    fn a_headset_that_is_pulled_out_is_noticed_beside_a_fan_too() {
+        let reply = say("aeiouaeiouaeiouaeiou", 0.4);
+        let mut room = Room::new();
+        let walls = std::mem::replace(&mut room.walls, vec![0.0]);
+        assert_eq!(room.pass(&reply, &noise(3_600, -45.0)).last().unwrap().room, echo::Room::Silent);
+        room.walls = walls.iter().map(|wall| wall * 0.15).collect();
+        let pieces = room.pass(&reply, &noise(3_600, -45.0));
+        let clear = pieces.iter().position(|piece| piece.room == echo::Room::Echoes).unwrap();
+        assert!(clear <= 125, "clear after {clear} pieces");
+    }
+
+    #[test]
+    fn with_a_headset_the_user_is_heard_at_once_also_while_somebody_types() {
+        let mut room = Room::new();
+        room.walls = vec![0.0];
+        // A key every 160 ms, much louder than the room.
+        let keys = |ms: usize| -> Vec<i16> {
+            let mut sound = noise(ms, -62.0);
+            sound.chunks_mut(160 * 16).for_each(|part| part[..80].iter_mut().for_each(|sample| *sample *= 60));
+            sound
+        };
+        let question = [quiet(600), say("oiaeuoiaeu", 0.1), quiet(700)].concat();
+        room.pass(&[], &mixed(&question, &keys(3_000)));
+        let words = [quiet(1_300), say("iuoeaiuoea", 0.1), quiet(1_000)].concat();
+        let pieces = room.pass(&say("aeiouaeiouaeiouaeiou", 0.4), &mixed(&words, &keys(3_600)));
+        let first = pieces.iter().position(|piece| piece.voice >= 0.8).unwrap() * 20;
+        assert!((1_320..=1_500).contains(&first), "a voice at 1300 ms, heard at {first}");
     }
 
     #[test]
