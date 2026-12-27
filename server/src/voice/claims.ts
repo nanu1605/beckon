@@ -24,8 +24,10 @@ export type About =
   | "pc"
   /** Nothing in particular. */
   | "anything"
-  /** A story, a text, or how something is done. Whatever is said in it is not about this PC. */
-  | "else";
+  /** A story or a text. Whatever is said in it is not about this PC. */
+  | "else"
+  /** How something is done, or how things are in general. The same, but an order after it is one for the PC. */
+  | "how";
 
 // -- The words --------------------------------------------------------------------------------------
 
@@ -124,7 +126,7 @@ const KINDS = {
   stem:
     "खोल बंद लगा बना लिख भेज रख सेट चला रोक बढा घटा कम ज्यादा तेज हटा मिटा जोड ढूंढ खोज चालू शुरू ऑन ऑफ लॉक सेव म्यूट अनम्यूट पॉज प्ले डाल बजा नोट डिलीट कॉपी टाइप पेस्ट शेयर डाउनलोड इंस्टॉल अपडेट कैंसिल रद्द स्किप बदल तैयार मिनिमाइज मैक्सिमाइज सुला दिला देख पूरा ले छोटा बडा बडी छोटी सहेज पढ जगा उठा " +
     "open close set save on off mute unmute pause play lock note delete copy type paste share download install update cancel skip start stop send minimize maximize search",
-  happened: "खुल लग बन मिल चल हट पहुंच बज",
+  happened: "खुल लग बन मिल चल हट पहुंच",
   /** Without a thing, it is the assistant that has stopped, and that is true. */
   halted: "रुक",
   runs: "चल बज",
@@ -331,7 +333,7 @@ const HINDI: Shape[] = [
   // "अभी लगाता हूँ।"
   { claim: "will", first: true, test: shape("^ small* does am $") },
   // "Chrome खुला है।" "Volume तीस पर है।" "गाना चल रहा है।" "PC बंद हो रहा है।" "Timer चालू।"
-  { claim: "state", test: shape(`(?:thing ${GAP} (?:now being? hai | number+ par hai | (?:happened|goes|now do) going hai) | name to? runs going hai)`) },
+  { claim: "state", test: shape(`(?:thing ${GAP} (?:now being? hai | number+ par hai | (?:happened|runs|goes|now do) going hai) | name to? runs going hai)`) },
   { claim: "state", first: true, test: shape("^ (?:small|number)* thing (?:small|number)* now $") },
 ];
 /** Nothing but "हो गया", or "काम हो गया". */
@@ -371,7 +373,8 @@ const partsOf = (tokens: Token[]): Token[][] => {
  * follows in words. In a story, only what the assistant says of itself counts, and when nothing on the PC was asked for, also
  * what is there only if this assistant has seen to it: "Your alarm is set for six."
  */
-export const claimIn = (sentence: string, onlyTalks = false, about: About = "pc"): Claim | undefined => {
+export const claimIn = (sentence: string, onlyTalks = false, asked: About = "pc"): Claim | undefined => {
+  const about = asked === "how" ? "else" : asked;
   const tokens = tokensOf(sentence);
   const shapes = tokens.some(({ word }) => DEVANAGARI.test(word)) ? HINDI : ENGLISH;
   const isQuestion = /[?？]\s*$/.test(sentence);
@@ -401,8 +404,9 @@ export const claimIn = (sentence: string, onlyTalks = false, about: About = "pc"
     }
     if (about === "pc" && !asks && WILL_DO_SO.test(said)) return "will";
     if (about === "pc" && !asks && DID_SO.test(said)) return "did";
-    // "The volume is 60." can be that of a box.
-    const ours = about === "pc" || (about === "anything" && (((has("ours") || has("app")) && !(has("level") && has("number") && !has("to") && !has("par"))) || (shapes === HINDI && SHORT.test(line) && !(inWords && has("words")))));
+    // "The volume is 60." can be that of a box, and "All the good videos are on YouTube." is about no app of this PC.
+    const app = clause.some(({ kinds }, at) => at < 2 && kinds.has("app"));
+    const ours = about === "pc" || (about === "anything" && (((has("ours") || app) && !(has("level") && has("number") && !has("to") && !has("par"))) || (shapes === HINDI && SHORT.test(line) && !(inWords && has("words")))));
     // "I'll put it simply" is about nothing on a PC, and "I closed the window and went to bed" is told by somebody in a story.
     if (!ours && (!(has("noun") || has("any") || has("keep")) || (has("done") && !(shapes === HINDI ? clause.some(({ word }) => OF_ITSELF.test(word)) : has("have") || has("soon") || has("will"))))) continue;
     if (shapes === HINDI && !EVIDENCE.test(line) && !SHORT.test(line)) continue;
@@ -422,9 +426,13 @@ export const claimIn = (sentence: string, onlyTalks = false, about: About = "pc"
 const MADE_UP = /\b(?:stor(?:y|ies)|tale|jokes?|poems?|poetry|riddles?|limerick|lyrics|rap|shayari|kahani|chutkula|kavita|paheli|pretend|imagine|role ?play|interview(?:er)?|practi[cs]e|rehearse|quiz|debate)\b|कहानी|किस्सा|चुटकुल|कविता|शायरी|पहेली|इंटरव्यू|प्रैक्टिस/iu;
 /** A text. Without any actions, the answer is nothing but that text, and all kinds of things are said in it. */
 const TO_WRITE = /\b(?:write|draft|compose|reword|rephrase|rewrite|translate|shorten|proofread|correct|shorter|longer|simpler|funnier|(?:more|less) (?:polite|formal|casual|friendly)|likho|likhna|likh)\b|लिख|अनुवाद|ट्रांसलेट/iu;
+/** Wants to know how something is said in another language. */
+const TO_SAY = /\btranslat(?:e|ion)\b|\bhow (?:do|would|can|should) (?:i|you|we) (?:say|write|put)\b|\b(?:in|into|to) (?:hindi|english)\b|(?:हिंदी|हिन्दी|अंग्रेज़ी|अंग्रेजी|इंग्लिश|english|hindi) में|अनुवाद|ट्रांसलेट/iu;
+/** Begins with another text, and does not go on with the one before. */
+const NEW_TEXT = /\b(?:write|draft|compose|likho|likhna|likh)\b|लिख/iu;
 /** Asks how something is in general, or how it is done. But "What did you open?" and "What do you see?" ask about this PC. */
 const HOW = new RegExp(
-  "^(?:(?:so|and|but|then|well)[\\s,]+)*(?:how (?:do|does|can|could|should|would|to|come)\\b|why\\b(?! (?:did|have|are|were) you)|what (?:does|happens?|would|if)\\b|what do\\b(?! you)|what(?:['’]s| is| are) (?:a|an|the (?:difference|meaning|point|use|best))\\b|" +
+  "^(?:(?:so|and|but|then|well)[\\s,]+)*(?:how (?:do|does|can|could|should|would|to|come)\\b|why\\b(?! (?:did|have|are|were|do not|don['’]?t|can['’]?t|won['’]?t) you)|what (?:does|happens?|would|if)\\b|what do\\b(?! you)|what(?:['’]s| is| are) (?:a|an|the (?:difference|meaning|point|use|best))\\b|" +
   "where (?:do|does)\\b|where (?:are|is)\\b.*\\b(?:saved|stored|kept)\\b)", "iu");
 /** The same, anywhere in what was said. */
 const HOW_IN_IT = new RegExp(
@@ -435,6 +443,9 @@ const POLITE = /^(?:(?:hey|hi|hello|ok|okay|yes|sure|please|kindly|sterling|vesp
 const ORDERS = shape("(?:(?:^|and|soon) (?:todo.any | todo.bare | todo.thing) | stem do? order)");
 /** An order for the PC also when a story or a text is in it: "Set a reminder to practise". But "Open with a joke" is none, and "add a line" goes on with the text. */
 const SURELY_ORDERS = shape("(?:^|and|soon) (?:todo.any | todo.opens (?:!to|$) | (?:todo|doing) (?:!break){0,4} (?:ours|app))");
+/** What is done to a text as well, as long as it names nothing on the PC: "Add my name." "Add a line about the meeting." But "Add milk to my list" is an order for the PC. */
+const TO_A_TEXT = /\b(?:add|put|remove|move|start|end|stop|skip|set|update|open|close|short|long|formal|polite|funny|simple|hindi|english)\b|जोड़|बदल|छोट|लंब|हटा|मिटा|बना|डाल|हिंदी|हिन्दी|इंग्लिश|अंग्रेज़ी/iu;
+const PART_OF_A_TEXT = /\b(?:add that|lines?|sentences?|words?|paragraphs?|ending|beginning|greeting|title)\b/i;
 const OPENS_IN_HINDI = /भेज|खोल|सेव|याद दिला/;
 /** "The meeting is cancelled." tells something, and "Is the meeting cancelled?" asks. */
 const TELLS = shape("^ (?:(?:i|it|the) (?:!break)* (?:be|was|have|past|verb|will|doing) | (?:name|first|thing)+ (?:be|was|have|will))");
@@ -450,10 +461,12 @@ const WISHES = new RegExp(
   "(?:बहुत|ज़्यादा|थोड़[ाी]|काफ़ी) (?:तेज़|तेज|धीम[ीा]|धीरे|कम|bright|loud|dark)|(?:उठा|जगा|दिला) (?:देना|दीजिए|दो)|(?:आवाज़|volume|brightness) कम|\\bawaa?z (?:thodi |bahut )?(?:kam|tez)\\b", "iu");
 /** Asks whether something was done, or is so. */
 const ASKS_WHETHER = new RegExp(
-  "^(?:(?:so|and|but|then|well)[\\s,]+)*(?:(?:is|are|was|were) (?:it|that|they|you|both) (?:\\w+ )?(?:done|set|open|closed|on|off|saved|sent|ready|running|playing|locked|muted|there)\\b|did (?:it|that) (?:work|go through|save|send|open)\\b|(?:did|have) you (?:do|done|did|set|open|opened|close|closed|save|saved|send|sent|play|played|turn|turned|start|started)\\b)|" +
+  "^(?:(?:so|and|but|then|well)[\\s,]+)*(?:(?:is|are|was|were) (?:it|that|they|both) (?:\\w+ )?(?:done|set|open|closed|on|off|saved|sent|ready|running|playing|locked|muted|there)\\b|did (?:it|that) (?:work|go through|save|send|open)\\b|(?:did|have) you (?:do|done|did|set|open|opened|close|closed|save|saved|send|sent|play|played|turn|turned|start|started)\\b)|" +
   "^(?:हो ग(?:या|ई)|हुआ|(?:कर|लगा|भेज|खोल|चला|बजा) द(?:िया|ी))(?: क्या)?\\s*[?？]|^(?:ho ga?ya|kar diya|laga diya)\\b.*[?？]", "iu");
 /** The user's own things, and the assistant itself. */
 const MINE = /\b(?:my|me|i|you|your|this pc|this computer|this laptop)\b/i;
+/** Tells what they have done, or what has happened. */
+const TOLD = /\b(?:i|we)(?:['’]ve| have) (?!(?:a|an|the|to|no|some|my|two|three)\b)|\b(?:i|we) (?:just|finally|finished|bought|sent|packed)\b|मैंने|हो ग(?:या|ई|ए)|कर ल(?:िया|ी)/iu;
 /** A few words without anything on the PC in them, such as "Yes, please." and "And then?", belong to what was said before. */
 const FEW_WORDS = 5;
 
@@ -468,19 +481,22 @@ export const aboutOf = (words: string, withActions: boolean, before: About = "an
   const has = (kind: string): boolean => parts.some((part) => isIn(kind, part));
   const noted = parts.map(lineOf);
   const inHindi = ORDERS_IN_HINDI.test(all.replace(TALK_IN_HINDI, " ")) || ORDERS_IN_ROMAN.test(all);
-  const text = MADE_UP.test(all) || (!withActions && TO_WRITE.test(all));
-  if (HOW.test(plain)) return "else";
+  const text = MADE_UP.test(all) || (!withActions && (TO_WRITE.test(all) || TO_SAY.test(all)));
+  const how = before === "else" ? "else" : "how";
+  // "Why is it so loud? Turn it down." asks first, and is an order all the same.
+  const then = /[?？.!।]\s+(\S[^]*)$/u.exec(plain)?.[1]?.replace(POLITE, "");
+  if (HOW.test(plain) && !(then && partsOf(tokensOf(then)).some((part) => ORDERS.test(lineOf(part))))) return how;
   if (noted.some((line) => SURELY_ORDERS.test(line)) || (inHindi && (has("ours") || has("app") || OPENS_IN_HINDI.test(all)))) return "pc";
   const orders = inHindi || noted.some((line) => ORDERS.test(line));
   // "Add a line about the deadline" goes on with the text.
-  if (text || (orders && before === "else")) return "else";
+  if (text || (orders && before === "else" && TO_A_TEXT.test(all) && (!has("noun") || PART_OF_A_TEXT.test(all)))) return "else";
   if (orders) return "pc";
   if (WISHES.test(all) || ASKS_WHETHER.test(plain)) return "pc";
-  if (HOW_IN_IT.test(all)) return "else";
+  if (HOW_IN_IT.test(all)) return how;
   const hindi = DEVANAGARI.test(all);
   const isQuestion = /[?？]\s*$/.test(all);
   // In the middle of a story, "What did he do with the phone?" belongs to it.
-  if (before === "else" && isQuestion && !hindi && !has("app") && !MINE.test(all)) return "else";
+  if ((before === "else" || before === "how") && isQuestion && !hindi && !has("app") && !MINE.test(all)) return before;
   const isAbout = parts.some((part, i) => {
     const asks = isIn("what", part) || (i === parts.length - 1 && isQuestion);
     if (!["noun", ...(hindi ? ["stem"] : asks ? ["any", "bare"] : [])].some((kind) => isIn(kind, part))) return false;
@@ -489,12 +505,21 @@ export const aboutOf = (words: string, withActions: boolean, before: About = "an
     return hindi ? inHindi || WANTS_IN_HINDI.test(said) : !TELLS.test(lineOf(part));
   });
   if (isAbout) return "pc";
-  return all.split(/\s+/).length <= FEW_WORDS && !has("noun") ? before : "anything";
+  if (all.split(/\s+/).length <= FEW_WORDS && !has("noun") && before !== "anything") return before;
+  // Whoever asks about something else, or tells what they have done, wants nothing done: "8 बज गए", "You're all set."
+  return (isQuestion && !/\b(?:can|could|would|will) you\b/i.test(all)) || TOLD.test(all) ? how : "anything";
 };
+
+/**
+ * Whether the answer is a sentence that the user wants to say, as after "How do I say that in Hindi?" Nothing in it is meant for
+ * the assistant. `about` is what the words are about, and `before` whether it was so in the last turn: "And more formal?"
+ */
+export const asksForWords = (words: string, about: About, before: boolean): boolean =>
+  about !== "pc" && (TO_SAY.test(words) ? about !== "anything" : before && about === "else" && !NEW_TEXT.test(words) && !MADE_UP.test(words));
 
 /**
  * Here begins a text that somebody else is to read. What it says is not the assistant's own. After an order for the PC, "Hello,
  * sir." only greets.
  */
-export const beginsText = (sentence: string, about: About): boolean => /^["“'‘]?(?:dear|respected|subject|to whom|प्रिय|आदरणीय)(?![\p{L}\p{M}]).*[,:!]/iu.test(sentence) ||
-  (about !== "pc" && /^["“'‘]?(?:hi|hello|hey|नमस्ते)(?![\p{L}\p{M}])(?!,? (?:sir|ma'?am|boss|सर|मैम)(?![\p{L}\p{M}])).*[,:!]/iu.test(sentence)) || (sentence.match(/["“”]/g)?.length ?? 0) % 2 === 1;
+export const beginsText = (sentence: string, about: About): boolean => /(?:^|:\s)["“'‘]?(?:dear|respected|subject|to whom|प्रिय|आदरणीय)(?![\p{L}\p{M}]).*[,:!]/iu.test(sentence) ||
+  (about !== "pc" && /(?:^|:\s)["“'‘]?(?:hi|hello|hey|नमस्ते)(?![\p{L}\p{M}])(?!,? (?:sir|ma'?am|boss|सर|मैम)(?![\p{L}\p{M}])).*[,:!]/iu.test(sentence)) || (sentence.match(/["“”]/g)?.length ?? 0) % 2 === 1;

@@ -46,6 +46,7 @@ const FITS: Record<keyof typeof STANDARD, (key: string, value: unknown) => boole
   conversation: (key, value) => Number.isSafeInteger(value) && (value as number) >= (LIMITS[key]?.[0] ?? 1) && (value as number) <= (LIMITS[key]?.[1] ?? Infinity),
   money(key, value) {
     if (key === "checked") return typeof value === "string";
+    if (value === 0 && key === "inr_for_a_dollar") return false; // everything would cost nothing
     return key === "fees" ? typeof value === "object" && value !== null && Object.values(value).every(isNumber) : isNumber(value);
   },
 };
@@ -63,7 +64,12 @@ export const createSettings = (database: Database, keepMs = 10_000, onWrong: (wh
     const settings = Object.fromEntries(rows.map((row) => [row.key, row.value])) as unknown as Settings;
     const wrong: string[] = [];
     for (const row of ["conversation", "money"] as const) {
-      const given = (settings[row] ?? {}) as Record<string, unknown>;
+      const found: unknown = settings[row] ?? {};
+      const isRow = typeof found === "object" && found !== null && !Array.isArray(found);
+      const given = (isRow ? found : {}) as Record<string, unknown>;
+      if (!isRow) wrong.push(row);
+      // A name that nobody knows is a slip as well, and what was meant does not count.
+      wrong.push(...Object.keys(given).filter((key) => !Object.hasOwn(STANDARD[row], key)).map((key) => `${row}.${key}`));
       const checked = Object.entries(STANDARD[row]).map(([key, usual]) => {
         if (given[key] === undefined || FITS[row](key, given[key])) return [key, given[key] ?? usual];
         wrong.push(`${row}.${key}`);

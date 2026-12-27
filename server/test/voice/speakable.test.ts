@@ -68,11 +68,12 @@ test("prices, rates, ranges and minus are said as people say them, in both langu
     "Take 1/2 spoon, 1 1/2 cups and 3/4 litre.": "Take half spoon, 1 and a half cups and 3 by 4 litre.", "3x as fast, 2^10.": "3 times as fast, 2 to the power 10.", "2x a day, 3x more.": "2 times a day, 3 times more.",
     // The unknown of an equation is a letter.
     "2x + 3 = 11, so x = 4.": "2x + 3 = 11, so X = 4.", "Plot 5 x 7 cm, and solve for x.": "Plot 5 times 7 centimetres, and solve for X.", "3x - 5 = 10.": "3x minus 5 = 10.", "The derivative of 3x² is 6x.": "The derivative of 3x squared is 6x.", "4 × (3 + 5) = 32.": "4 times (3 + 5) = 32.", "A room of 20 m².": "A room of 20 square metres.",
+    "So x - 3 = 8, and x is 11.": "So X minus 3 = 8, and X is 11.", "x² - 4 = 0, 5 - x = 2.": "X squared minus 4 = 0, 5 minus X = 2.", "In the 1990s - long before phones, 25k - 30k a month.": "In the 1990s - long before phones, 25k - 30k a month.",
     "100-45 is 55.": "100 minus 45 is 55.", "10-7 is a score.": "10 to 7 is a score.", "₹2,400 - ₹360 = ₹2,040.": "2,400 rupees minus 360 rupees = 2,040 rupees.", "₹10-15 lakh": "10 to 15 lakh rupees", "The fever is 100.4°F.": "The fever is 100.4 degrees Fahrenheit.", "day/night mode": "day or night mode", "The price/kg is up.": "The price per kg is up.",
     "Come between 7-8 am.": "Come between 7 to eight AM.", "9 AM–5 PM.": "nine AM to five PM.",
   });
   all(true, {
-    "कल 7-8 PM पर आइए।": "कल seven से eight PM पर आइये.", "2x + 3 = 11, तो x = 4 है।": "2x + 3 = 11, तो x = 4 है.", "7x = 21 है।": "seven x = 21 है.", "यह 3x तेज़ है।": "यह 3 गुना तेज़ है.", "बुखार 100.4°F है।": "बुखार 100 point 4 degree Fahrenheit है.",
+    "कल 7-8 PM पर आइए।": "कल seven से eight PM पर आइये.", "2x + 3 = 11.": "two x + three = eleven.", "2x + 3 = 11, तो x = 4 है।": "2x + 3 = 11, तो x = 4 है.", "7x = 21 है।": "seven x = 21 है.", "यह 3x तेज़ है।": "यह 3 गुना तेज़ है.", "बुखार 100.4°F है।": "बुखार 100 point 4 degree Fahrenheit है.",
     "Petrol ₹105/litre है।": "Petrol 105 रुपये per litre है.", "Rent ₹12,000/महीना है।": "Rent 12000 रुपये महीना है.", "गाड़ी ₹10-15 लाख की है।": "गाड़ी 10 15 लाख रुपये की है.", "₹500-1000 लगेंगे।": "500 से 1000 रुपये लगेंगे.",
     "Meeting 3:30-4:30 है।": "Meeting साढ़े 3 बजे से साढ़े 4 बजे है.", "शाम 6.30 बजे": "शाम साढ़े 6 बजे", "शाम 18:00 बजे": "शाम 6 बजे", "7वीं class, 10वीं class": "7वीं class, 10वीं class", "1/2 चम्मच": "आधा चम्मच", "1 1/2 घंटे": "डेढ़ घंटे",
   });

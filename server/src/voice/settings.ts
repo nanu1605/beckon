@@ -182,7 +182,7 @@ export const STANDARD_VOICE: VoiceSettings = {
         request: ["जी, {address}।"],
         question: ["एक पल, {address}।", "बस एक पल, {address}।"],
         personal: ["देखिए, {address}।"],
-        talk: ["जी अच्छा, {address}।"],
+        talk: ["अच्छा, {address}।"], // "जी अच्छा" takes an order, and would be wrong after "आज mood बहुत खराब है"
         go_on: ["ठीक है, {address}।"],
         look_up: ["अभी देखते हैं।"],
       },

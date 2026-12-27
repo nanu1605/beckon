@@ -110,15 +110,24 @@ test("what the user's words are about", () => {
   ]);
   all("else", [
     "Tell me a story about a man who finds a phone.", "Start a story about a man who finds a phone.", "Write a short message to my team that today's meeting is cancelled.", "Practise an interview with me.", "एक छोटा message लिख दो boss के लिए", "मुझे एक कहानी सुनाओ", "एक कहानी बना दो",
-    // How something is done, and how things are in general.
+  ]);
+  // How something is done, and how things are in general.
+  all("how", [
     "How do I take a screenshot in Windows 11?", "What does the mute button do in Zoom?", "Why is my PC slow?", "What's the difference between save and save as?", "Where are my downloads saved?", "Is my data safe if my laptop is off?", "Can you explain what a task manager is?", "Screenshot कैसे लेते हैं?", "मेरा laptop slow क्यों है?",
     "मेरी meeting cancel हो गई, अब क्या करूँ?",
   ]);
-  all("anything", ["How are you today?", "What is the volume of a cube with a side of 5 cm?", "My boss sent me a rude email. What should I say?", "Let's speak Hindi.", "I have a headache.", "आज मेरा जन्मदिन है।", "Mera exam hai kal", "Yes, please."]);
+  all("how", ["How are you today?", "What is the volume of a cube with a side of 5 cm?", "My boss sent me a rude email. What should I say?"]);
+  all("anything", ["Let's speak Hindi.", "I have a headache.", "आज मेरा जन्मदिन है।", "Mera exam hai kal", "Yes, please."]);
   // A few words belong to what was said before, and so does a question about the story.
   for (const before of ["pc", "else"] as const) all(before, ["Yes, please.", "At six.", "Go ahead.", "And then?", "हाँ।", "haan"], before);
   all("else", ["What did the boy do with the phone after that?", "Make it a bit friendlier.", "Add that the meeting is at four."], "else");
-  all("pc", ["Is my timer still running?", "Is Chrome open?", "Send it.", "इसे भेज दो।"], "else");
+  all("pc", ["Is my timer still running?", "Is Chrome open?", "Send it.", "इसे भेज दो।", "Create a new folder.", "Shut down the computer.", "Add milk to my list."], "else");
+  // After an explanation, an order is one for the PC, and a question goes on with it.
+  all("pc", ["Then turn it off for me.", "Create a new folder.", "तुम ही बंद कर दो"], "how");
+  all("how", ["And then?", "What does that do?"], "how");
+  // A question and an order in one breath.
+  all("pc", ["Why is Chrome still open? Close it.", "What if I fall asleep? Set an alarm for six.", "Why don't you play some music?", "How do I mute this. Just mute it, please."]);
+  all("how", ["Why is the sky blue? I always forget it.", "How do I take a screenshot? And where is it saved?", "कितने बज गए?", "I've packed my bag."]);
   // With actions, a draft is one of them.
   assert.notEqual(aboutOf("Write an email to Meera.", true), "else");
   for (const sentence of ["Dear Mr Sharma, the invoice is attached.", "Hi team, the meeting is moved.", "Here it is: “The report is late."]) assert.equal(beginsText(sentence, "anything"), true, sentence);

@@ -104,6 +104,8 @@ interface Turn {
   answerMs?: number;
   /** For a second try with another voice. */
   recording: { sound: Uint8Array; quiet: boolean }[];
+  /** The recording also has what was said just before. */
+  hasAll: boolean;
   /** What the server wants the assistant to say by itself. */
   order?: string;
   /** What the user had said just before, if they have only gone on. */
@@ -263,6 +265,7 @@ export class Conversation {
       if (turn.session && turn.session === this.#voice?.session) turn.session.cancelReply(heard_ms);
       else this.#shorten(turn, heardPart({ text: turn.said, ms: turn.soundMs, complete: true }, heard_ms)); // the voice has been told anew since
     }
+    if (!isAnswered(turn)) turn.interrupted = performance.now(); // whoever goes on now has only paused
     this.#playsUntil = 0;
     this.#touch();
   }
@@ -273,8 +276,9 @@ export class Conversation {
     const turn = this.#turn;
     if (turn?.place === this.#place) {
       this.#stop(0);
-      // The voice would take the sound that it has not understood yet for the beginning of the next conversation.
-      if (turn.how === "voice" && turn.given && !turn.heard) this.#close();
+      // The voice would take the sound that it has not understood yet for the beginning of the next conversation. If something typed has
+      // waited for the end of this turn, it has a new one already.
+      if (this.#turn === turn && turn.how === "voice" && turn.given && !turn.heard) this.#close();
     }
     this.#place = undefined;
     this.#playsUntil = 0;
@@ -332,20 +336,23 @@ export class Conversation {
     this.#stop(0);
     this.#changing = false;
     const turn: Turn = {
-      id: randomUUID(), how, aloud: how !== "typed", number, place, deviceId, from: performance.now(), silenceMs: 0, voiceInMs: 0, voiceOutMs: 0, recording: [], before: "", heard: "", said: "", firstWords: "",
+      id: randomUUID(), how, aloud: how !== "typed", number, place, deviceId, from: performance.now(), silenceMs: 0, voiceInMs: 0, voiceOutMs: 0, recording: [], hasAll: false, before: "", heard: "", said: "", firstWords: "",
       held: false, committed: false, over: false, interrupted: undefined, failed: [], given: false, session: undefined, soundMs: 0, provider: "none", backup: false,
     };
     this.#turn = turn;
     this.#rest();
     if (how !== "voice") return turn;
     this.#recent.set(number, turn.id);
-    // The user has only paused, and goes on. Both parts are one. The voice sees it in the same way if it has the first part, and it
-    // is kept here for a second try: the sound, or the words if they were understood by then.
+    // The user has only paused, and goes on. Both parts are one. The voice sees it in the same way if it has the first part. If it is
+    // another one, it gets the sound of it again, and so it does at a second try.
     if (before?.how === "voice" && before.place === place && before.interrupted && !isAnswered(before) && !isStop(before.heard) && performance.now() - before.interrupted < SPEAKS_ON_MS) {
-      turn.before = before.heard;
-      if (before.heard) return turn;
+      turn.before = before.heard || before.before;
       turn.recording.push(...before.recording);
-      if (!before.given) for (const { sound, quiet } of before.recording) this.#give(turn, sound, quiet);
+      turn.hasAll = before.recording.length > 0;
+      if (turn.hasAll && (before.session ? before.session !== this.#voice?.session : !before.given)) {
+        turn.before = "";
+        for (const { sound, quiet } of before.recording) this.#give(turn, sound, quiet);
+      }
       return turn;
     }
     // Somebody else speaks now for everybody (8.7). Without this, the user would wait for the one that does not answer.
@@ -418,6 +425,7 @@ export class Conversation {
       if (turn.how === "greeting") return voice.prompt(turn.order!, turn.aloud);
       if (turn.how === "typed") return voice.sendText(turn.heard, false);
       if (turn.heard) return voice.sendText(turn.heard, true); // the words are known already
+      if (turn.hasAll) turn.before = ""; // it is written down as a whole this time
       for (const { sound, quiet } of turn.recording) voice.sendAudio(sound, quiet);
       voice.commitUserTurn(turn.held);
     });
@@ -435,7 +443,7 @@ export class Conversation {
     const { voices, usage, log } = this.#parts;
     const { how, failure, provider, backup } = turn;
     const doneMs = performance.now() - turn.from;
-    turn.recording = turn.interrupted && !turn.heard ? turn.recording : [];
+    turn.recording = turn.interrupted && !isAnswered(turn) ? turn.recording : [];
     if (failure) log.warn({ code: `${failure.kind}.${failure.code}`.replace(/[^\w.-]/g, "_").slice(0, 60) }, "voice.turn_failed");
     // Nobody waits for the others as for a spoken answer, so they only show that it works.
     else if (how !== "voice" && turn.said) voices.report(provider, { ok: true });

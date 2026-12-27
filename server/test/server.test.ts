@@ -254,16 +254,26 @@ test("emails go to the service in its own form, and only once", async () => {
   }
 });
 
-test("the owner reads about the same trouble once in six hours, and then how often it has come back", () => {
-  let hour = 0;
-  const sent: string[] = [];
-  const alarm = createAlarms((subject, text) => sent.push(`${hour}: ${subject}, ${text.replaceAll("\n", " ")}`), () => hour * 60 * 60_000);
-  for (; hour < 14; hour += 1) {
-    alarm("to reserve", "the reserve speaks", "It was slow.");
-    if (hour === 1) alarm("to main", "all is well", "It works again.");
-  }
-  assert.deepEqual(sent, [
-    "0: the reserve speaks, It was slow.", "1: all is well, It works again.",
-    "6: the reserve speaks, It was slow.  Since the last email about this, it has happened 5 more times.", "12: the reserve speaks, It was slow.  Since the last email about this, it has happened 5 more times.",
+test("the owner reads the same news once in six hours, other news at once, and the last email is always true", () => {
+  /** Passes a day. `news` says what happens in an hour. */
+  const day = (news: Record<number, [kind: string, text: string][]>, every?: [kind: string, text: string]): string[] => {
+    let hour = 0;
+    const sent: string[] = [];
+    const timers: { at: number; work: () => void }[] = [];
+    const alarm = createAlarms((subject, text) => sent.push(`${hour}: ${subject}, ${text.replaceAll("\n", " ")}`), () => hour * 60 * 60_000, (work, ms) => timers.push({ at: hour + ms / 3_600_000, work }));
+    for (; hour < 24; hour += 1) {
+      for (const timer of timers.splice(0)) if (timer.at <= hour) timer.work(); else timers.push(timer);
+      for (const [kind, text] of [...(news[hour] ?? []), ...(every ? [every] : [])]) alarm("voice", kind, kind, text);
+    }
+    return sent;
+  };
+  assert.deepEqual(day({}, ["to reserve, slow", "It was slow."]).slice(0, 2), ["0: to reserve, slow, It was slow.", "6: to reserve, slow, It was slow.  Since the last email about this, it has happened 5 more times."]);
+  // Another reason is other news.
+  assert.deepEqual(day({ 0: [["to reserve, outage", "A fault."]], 1: [["to main", "It works again."]], 2: [["to reserve, budget", "No money."]] }), ["0: to reserve, outage, A fault.", "1: to main, It works again.", "2: to reserve, budget, No money."]);
+  // It has failed again, and stays so. The last email must not say that it works.
+  assert.deepEqual(day({ 0: [["to reserve, outage", "A fault."]], 1: [["to main", "It works again."]], 2: [["to reserve, outage", "A fault."]] }), [
+    "0: to reserve, outage, A fault.", "1: to main, It works again.", "6: to reserve, outage, A fault.  Since the last email about this, it has happened one more time.",
   ]);
+  // What was held back is not true any more when something else could be told.
+  assert.deepEqual(day({ 0: [["to reserve, outage", "A fault."]], 1: [["to reserve, outage", "A fault."]], 2: [["to main", "It works again."]] }), ["0: to reserve, outage, A fault.", "2: to main, It works again."]);
 });

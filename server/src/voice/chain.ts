@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
-import { type About, aboutOf, beginsText, type Claim, claimIn } from "./claims.ts";
+import { type About, aboutOf, asksForWords, beginsText, type Claim, claimIn } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
 import { addressed, asksToAct, inHindiLetters, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
@@ -85,6 +85,11 @@ interface Turn {
   order: boolean;
   /** What the answer can be about. */
   about: About;
+  /** The answer is what the user wants to say to somebody, in whatever language. */
+  forTheUser: boolean;
+  /** What is said now is a text that somebody else is to read or to say: in quotes, or after "Dear Sir". */
+  quoted: boolean;
+  letter: boolean;
   replies: Reply[];
   sentences: Sentence[];
   /** Its requests. */
@@ -152,6 +157,8 @@ export interface Extras {
   spent?: (usage: ProviderUsage) => void;
 }
 
+/** "Regards, Rohan" */
+const ENDS_A_LETTER = /(?:^|[.!?,] )(?:(?:[Bb]est|[Kk]ind|[Ww]arm|[Mm]any) )?(?:[Rr]egards|[Ww]ishes|[Tt]hanks|[Tt]hank you|[Ss]incerely|[Yy]ours(?: \p{L}+)?|[Cc]heers|धन्यवाद)[,.!]?(?: \p{Lu}[\p{L}\p{M}]*){0,3}[.!]?$/u;
 const usesOf = (list: string[]): Uses => new Map(list.map((entry) => {
   const [id = "", some] = entry.split(":");
   return [id.replaceAll(".", "_"), some?.split(",")];
@@ -269,6 +276,8 @@ class ChainSession extends Emitter implements VoiceSession {
   #early: Try<string> | undefined;
   /** What the last turn was about. "Yes, please." belongs to it. */
   #about: About = "anything";
+  /** The last turn asked for a sentence in another language. */
+  #forTheUser = false;
   /** Those of earlier pauses that are still running, and whether their words may be shown. They are paid for anyway. */
   readonly #older = new Map<Try<string>, boolean>();
   /** The last turn, also when it is over: its sound can still be playing. */
@@ -396,7 +405,7 @@ class ChainSession extends Emitter implements VoiceSession {
 
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
-      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {},
+      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {},
       rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
@@ -414,7 +423,10 @@ class ChainSession extends Emitter implements VoiceSession {
       // An order of the server holds earlier greetings, in whatever language. What the assistant makes of it decides.
       turn.hindi = turn.how !== "prompt" && isHindi(words);
       turn.order = asksToAct(words);
-      if (turn.how !== "prompt") turn.about = this.#about = aboutOf(words, this.#tools.length > 0, this.#lastAbout());
+      if (turn.how !== "prompt") {
+        turn.about = this.#about = aboutOf(words, this.#tools.length > 0, this.#lastAbout());
+        turn.forTheUser = this.#forTheUser = asksForWords(words, turn.about, this.#forTheUser);
+      }
       const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" ? this.#firstWords(turn, words) : undefined)}` };
       if (turn.how === "prompt") turn.passing.add(message);
       else turn.asked = { words, message };
@@ -661,7 +673,7 @@ class ChainSession extends Emitter implements VoiceSession {
   #correct(turn: Turn, reply: Reply, claim: string): boolean {
     turn.claims += 1;
     if (turn.claims === 1) {
-      const note: Message = { role: "user", text: claimNote(claim) };
+      const note: Message = { role: "user", text: claimNote(claim, turn.hindi) };
       turn.passing.add(note);
       this.#messages.push(note);
       return true;
@@ -792,8 +804,21 @@ class ChainSession extends Emitter implements VoiceSession {
   #untrue(turn: Turn, sentence: string): Claim | undefined {
     // What the server lets the assistant say by itself is about things that the server knows.
     if (turn.worked || turn.how === "prompt") return undefined;
-    if (beginsText(sentence, turn.about)) turn.about = this.#about = "else";
-    const claim = claimIn(sentence, this.#tools.length === 0, turn.about);
+    // What stands in quotes, somebody else is to say, however many sentences it has. What comes after them is checked again.
+    const pieces = sentence.split(/["“”]/);
+    const own = pieces.filter((_, i) => (i % 2 === 1) === turn.quoted).join(" Quoted ");
+    const hasQuotes = turn.quoted || pieces.length > 1;
+    if (pieces.length % 2 === 0) turn.quoted = !turn.quoted;
+    // Only the first sentence of a reply greets the user. Further on, "Hi team," begins the text, also after an order.
+    const later = turn.sentences.some(({ ready }) => !ready);
+    if (!hasQuotes && beginsText(sentence, later && turn.about === "pc" ? "anything" : turn.about)) {
+      // Without quotes, it goes on until "Regards, Rohan". If it was to be sent as well, "I've sent it" can still be meant for the user.
+      turn.letter = turn.about !== "pc";
+      turn.about = "else";
+    }
+    if (turn.letter && ENDS_A_LETTER.test(sentence)) turn.letter = false;
+    else if (turn.letter || turn.forTheUser) return undefined;
+    const claim = claimIn(own, this.#tools.length === 0, turn.about);
     return claim === "state" && (this.#acted || turn.answered) ? undefined : claim;
   }
 

@@ -126,7 +126,7 @@ const signs = (hindi: boolean): Rule[] => {
     rule(new RegExp(String.raw`(\d)x(?=\s(?:${TIMES})(?![\p{L}\p{M}]))`, "gu"), hindi ? "$1 गुना" : "$1 times"),
     rule(/(\d)\s?÷\s?(?=\d)/g, "$1 divided by "),
     // "5 - 3", "3x - 5" and "100-45 is 55"
-    rule(/(\d)\s+[-−–]\s+(?=\d)|(?<=(?:\d|(?:^|[\s(=])(?=[xyz]))([a-z](?: squared?| cubed?)?))\s+[-−–]\s+(?=\(?[a-z\d]{1,4}\b)/g, "$1 minus "),
+    rule(/(\d)\s+[-−–]\s+(?=\d|[xyzX]\b)|(?<=(?:\d(?=[abcnxyz])|(?:^|[\s(=])(?=[xyzX]))([a-zX](?: squared?| cubed?)?))\s+[-−–]\s+(?=\(?(?:\d|[a-zX]\b))/g, "$1 minus "),
     rule(/(?<![\d.,/:-])(\d+)[-−–](\d+)(?=\s?(?:=|is|equals)\s?(\d+)\b)/g, (all, from, less, left) => (Number(from) - Number(less) === Number(left) ? `${from} minus ${less}` : all)),
     rule(/(\d)\s?\/\s?(?=\d)/g, "$1 by "),
     rule(/(?<![\w-])(\d+)[-–](\d+)(?![\w-])/g, (_, from, to) => from + upTo(to) + to),
@@ -153,7 +153,7 @@ const names: Rule[] = [
 const ENGLISH: Rule[] = [...signs(false), rule(/\b\d{1,3}(?:,\d\d)+,\d{3}\b(?:\.\d+)?/g, inWords)];
 
 /** An English sentence in a Hindi reply, with the same voice. It would hear every digit in Hindi. */
-const ENGLISH_IN_HINDI: Rule[] = [...signs(false), ...names, rule(new RegExp(NUMBER, "g"), inWords)];
+const ENGLISH_IN_HINDI: Rule[] = [...signs(false), ...names, rule(/(?<=\d)(?=[a-rt-z](?![a-z]))/g, " "), rule(new RegExp(NUMBER, "g"), inWords)];
 
 /** Whether 7 or 60 is said in it, alone or before "thousand", "lakh" or "crore". सात and साठ sound the same in these voices: 7,000 was understood as 60,000. */
 const unclear = (n: number): boolean => [1, 1e3, 1e5, 1e7].some((size) => [7, 60].includes(Math.floor(n / size) % 100));

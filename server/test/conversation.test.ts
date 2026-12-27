@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { createSettings } from "../src/lib/settings.ts";
 import { timesOf } from "../src/times.ts";
 import { call, connect, phone, signedIn, startServer, type TestServer, wait } from "./helpers/server.ts";
 import { choose, type Chooser, Talker } from "./helpers/talk.ts";
@@ -172,6 +173,55 @@ test("a question in two parts is shown, remembered and tried again as one, also 
   await eventually(async () => assert.deepEqual((await said(me)).map(({ text }) => text), ["What is the capital of Australia?", "Canberra.", "How far is it?", "Far.", "Who built the first one?", "Nobody knows."]));
   fine();
   me.close();
+});
+
+test("no part of a question is lost, however often the user pauses, and also when the voice fails", async () => {
+  const waits = (): Promise<void> => new Promise(() => undefined);
+  const me = await talker({ turns: [
+    [{ heard: "What is" }, waits], [waits], [{ heard: "the capital of Australia?" }, { say: "Canberra." }],
+    [{ heard: "How far" }, waits], [{ fail: "outage" }],
+  ] }, { turns: [[{ heard: "How far is it?" }, { say: "Far." }]] });
+  await me.ready();
+  const part = async (ms: number, understood = false): Promise<void> => {
+    me.say(ms);
+    if (understood) await me.until("caption", (m) => m.turn === me.turn && m.who === "user" && m.final);
+    else await me.until("state", (m) => m.state === "working" && m.turn === me.turn);
+  };
+  // Two pauses, and what was said between them is not understood yet when the user goes on.
+  await part(400, true);
+  me.interrupt(0);
+  await part(400);
+  me.interrupt(0);
+  me.say(500);
+  assert.equal((await me.until("caption", (m) => m.turn === me.turn && m.who === "user" && m.final)).text, "What is the capital of Australia?");
+  await me.replied();
+  // The other voice hears both parts, and not only the end.
+  await part(400, true);
+  me.interrupt(0);
+  me.say(500);
+  await me.replied();
+  assert.equal(reserve.sessions[0]!.asked[0]!.ms, 1_000 + 1_100);
+  await eventually(async () => assert.deepEqual((await said(me)).map(({ text }) => text), ["What is the capital of Australia?", "Canberra.", "How far is it?", "Far."]));
+  fine();
+  me.close();
+});
+
+test("something typed that has waited behind a spoken question is answered also after the connection was gone", async () => {
+  const never = (): Promise<void> => new Promise(() => undefined);
+  const me = await talker({ turns: (asked) => (asked.text === "First?" ? [never] : asked.how === "spoken" ? [never] : [{ say: `Answer to ${asked.text}` }]) });
+  me.type("First?");
+  me.type("Second?");
+  await eventually(async () => assert.equal(main.sessions[0]?.asked.length, 1));
+  me.start();
+  me.say();
+  await me.until("state", (m) => m.state === "working");
+  await eventually(async () => assert.ok(main.sessions[0]!.asked.some((a) => a.how === "spoken")));
+  me.close();
+  await me.line.closed;
+  const back = new Talker(await connect(server, me.account), me.account);
+  back.type("Third?");
+  assert.equal((await back.until("answer.panel", (m) => m.text.includes("Third"))).text, "Answer to Third?");
+  back.close();
 });
 
 test("whoever closes the bar in mid-sentence takes nothing of it into the next conversation", async () => {
@@ -407,6 +457,19 @@ test("a slip in the settings stops no conversation and no ceiling, and stands in
   await change("conversation", { remember_hours: 12, silence_ms: 600 });
   await change("money", { cap_a_user_a_day_inr: 100 });
   me.close();
+});
+
+test("a misspelt setting, a text where a row should be and a dollar that costs nothing are noticed", async () => {
+  const [usual] = (await server.database.query<{ value: object }>("SELECT value FROM settings WHERE key = 'money'")).rows;
+  const heard: string[] = [];
+  const settings = createSettings(server.database, 0, (which) => heard.push(which));
+  for (const row of ['{"cap_a_day": 300}', '"{\\"cap_a_day_inr\\": 300}"', '{"inr_for_a_dollar": 0}', '{"cap_a_day_inr": 300}']) {
+    await server.database.query("UPDATE settings SET value = $1::jsonb WHERE key = 'money'", [row]);
+    assert.ok((await settings()).money.inr_for_a_dollar > 0);
+  }
+  assert.deepEqual(heard, ["money.cap_a_day", "money", "money.inr_for_a_dollar"]);
+  assert.equal((await settings()).money.cap_a_day_inr, 300);
+  await server.database.query("UPDATE settings SET value = $1 WHERE key = 'money'", [JSON.stringify(usual!.value)]);
 });
 
 test("when the voice has changed over for everybody, a conversation that goes on changes with the next question", async () => {

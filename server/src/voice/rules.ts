@@ -68,10 +68,11 @@ export const forModel = (example: string | undefined, tools: ToolDefinition[], s
  */
 export const languageNote = (hindi: boolean, said: string | undefined): string => `(Language: ${hindi ? "Hindi or Hinglish" : "English"}${said ? `. Already said: "${said}"` : ""})`;
 
-/** The model has claimed something that was not done, and nobody has heard it (7.6). */
-export const claimNote = (claim: string): string => fromTheApp(
+/** The model has claimed something that was not done, and nobody has heard it (7.6). Asked for "the same language", it went over to Hindi now and then. */
+export const claimNote = (claim: string, hindi: boolean): string => fromTheApp(
   `Nobody has heard your last sentence, "${claim}", because it is not true: no action has worked in this turn, so nothing was done, looked up or saved. ` +
-  "Go on in one short sentence, in the same language. Say plainly that you have not done it, or that you can't do it yet. Claim and promise nothing, and repeat nothing that you have said before.");
+  `Go on in one short sentence, in ${hindi ? "Hindi or Hinglish" : "English"}. ` +
+  "Say plainly that you have not done it, or that you can't do it yet. Claim and promise nothing, and repeat nothing that you have said before.");
 
 /** What the model is told about a sentence that came with its actions and was not spoken. */
 const UNSAID = {

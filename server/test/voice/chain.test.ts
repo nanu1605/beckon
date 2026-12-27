@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
@@ -1269,4 +1269,55 @@ test("a story, a sum and a letter may say what would be a claim after an order",
     await events.until("turn-end");
     assert.deepEqual([events.finals(), server.of("think").length], heardWhole ? [[said], 1] : [["I can't do that yet."], 2]);
   });
+});
+
+/** Holds a conversation without any actions. What the model says first in the last turn is either heard, or it is told that it is not true. */
+const lastTurn = async (t: TestContext, talk: [asked: string, said: string][], heard: boolean): Promise<void> => {
+  const sorry = "I can't do that yet.";
+  const { server, voice, events } = await open(t, { think: [...talk.map(([, said]) => answered([said])), answered([sorry])] }, { options: { tools: [], address: "sir" } });
+  for (const [n, [asked]] of talk.entries()) {
+    // An empty one is the greeting, which nobody has asked for.
+    if (asked) voice.sendText(asked, false); else voice.prompt("Greet the user.", false);
+    await events.until("turn-end", n + 1);
+  }
+  assert.deepEqual([events.finals().at(-1), server.of("think").length], [heard ? talk.at(-1)![1] : sorry, talk.length + (heard ? 0 : 1)]);
+};
+
+test("an order counts as one whatever was said before it", async (t) => {
+  const cases: [string, string][][] = [
+    [["", "Good morning, sir. How can I be of use?"], ["Shut down the computer.", "Shutting it down now, sir."]],
+    [["", "Good morning, sir. What would you like to do first?"], ["Create a new folder for the invoices.", "Done, sir. The folder is ready."]],
+    [["", "Hello, Rohan. Good to have you back."], ["Turn off Bluetooth.", "Done, sir. Bluetooth is off."]],
+    [["How do I turn off Bluetooth?", "Windows and A, then the Bluetooth tile."], ["Then turn it off for me.", "Done, sir. Bluetooth is off."]],
+    [["Bluetooth कैसे बंद करते हैं?", "Windows और A दबाइए।"], ["तुम ही बंद कर दो", "बंद कर दिया, सर।"]],
+    [["Tell me a story about a cat.", "Once a cat slept on a warm laptop."], ["Turn the volume down.", "Done, sir. The volume is at thirty."]],
+    [["Why is it so loud? Turn the volume down.", "Done, sir. The volume is at thirty."]],
+    [["Why don't you play some music?", "Playing some calm music now, sir."]],
+    [["How do I say 'I have sent the email' in Hindi?", "मैंने email भेज दिया है।"], ["Now write one to Meera about the rent.", "I've sent the email to Meera."]],
+  ];
+  for (const talk of cases) await t.test(talk.at(-1)![0], (t) => lastTurn(t, talk, false));
+});
+
+test("true words are heard, whoever says them", async (t) => {
+  const cases: [string, string][][] = [
+    // An answer to a question, or to something that the user has told.
+    [["कितने बज गए?", "8 बज गए हैं, सर।"]],
+    [["दूध 60, bread 40, अंडे 90, कुल कितना हुआ?", "मैंने जोड़ लिया, सर। कुल 190 रुपये हुए।"]],
+    [["I've packed my bag and printed the tickets. Anything else?", "You're all set, sir."]],
+    [["Are you ready?", "All set, sir."]],
+    [["RRR film कैसी है?", "उसके गाने को Oscar भी मिला है।"]],
+    [["I want to learn guitar.", "All the good videos are on YouTube."]],
+    // A text and a translation: the user says them, and not the assistant.
+    [["Write an email to my boss that I'm sick today.", "Here it is: \"Dear Mr Sharma, I am unwell today and can't come in. I'll send the report tomorrow. I've told Meera about the meeting.\" That should do."]],
+    [["How do I say 'I have sent the email' in Hindi?", "मैंने email भेज दिया है।"]],
+    [["How do I say 'I have sent the email' in Hindi?", "Email भेज दिया।"], ["And in a more formal way?", "मैंने आपको email भेज दिया है।"], ["A little shorter.", "मैंने email भेज दिया है।"]],
+    [["Write an email to the team that I have booked the room.", "Hi all, the meeting is at four, and I've booked the room."], ["Read it to me once more.", "Hi all, the meeting is at four, and I've booked the room."]],
+    [["Write a message to my team that the meeting is cancelled, and send it.", "I can't send it, but here is the text. Hi team, the meeting is cancelled. We meet on Monday instead."]],
+  ];
+  for (const talk of cases) await t.test(talk.at(-1)![0], (t) => lastTurn(t, talk, true));
+  // After the quotation, the assistant speaks for itself again.
+  const { voice, events } = await open(t, { think: [answered(["Here it is: \"I'm late. Start without me.\" I've sent the email to Meera."]), answered(["I can't send it yet."])] }, { options: { tools: [] } });
+  voice.sendText("Write to Meera that I'm late, and send it.", false);
+  await events.until("turn-end");
+  assert.deepEqual(events.finals(), ["Here it is: \"I'm late. Start without me.\" I can't send it yet."]);
 });
