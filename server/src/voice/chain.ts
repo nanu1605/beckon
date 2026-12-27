@@ -4,7 +4,7 @@ import type { ActionResult } from "../../../shared/generated/typescript/protocol
 import type { Log } from "../lib/log.ts";
 import { type About, aboutOf, asksForWords, beginsText, type Claim, claimIn } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
-import { addressed, asksToAct, inHindiLetters, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
+import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
 import { Book, patiently, Try } from "./patience.ts";
 import { type ProviderUsage, SPEAKS_ON_MS, type ToolDefinition, VoiceFailure, type VoiceProvider, type VoiceSession, type VoiceSessionEvents, type VoiceSessionOptions } from "./provider.ts";
@@ -42,6 +42,9 @@ const MOST_ROUNDS = 8;
 /** So often it may call something although it was told that it can't. */
 const MOST_UNASKED = 1;
 const MOST_IN_A_SUMMARY = 600;
+/** The voices need about this long for a letter. A sentence has time if the user hears the ones before it for longer than the slowest host takes, with a second try. */
+const MS_A_LETTER = 55;
+const COVERED_MS = 1_600;
 /** The least that each step can be asked for. */
 const CHECK = { sound: new Uint8Array(200 * INPUT_BYTES_PER_MS), question: "Say yes.", most: 16, line: "Yes." };
 
@@ -115,6 +118,8 @@ interface Turn {
   /** The form of address has been used. */
   addressed: boolean;
   firstSoundAt: number | undefined;
+  /** What has been handed out until now is heard until then, if the app plays it at once. */
+  heardUntil: number;
   /** How much of it the user has listened to. It never grows again. */
   heardMs: number;
   /** The last final text. */
@@ -206,7 +211,7 @@ export const createChain = (id: string, services: Services, settings: ChainSetti
       const asks: Record<StepName, (how: Ask) => Job<unknown>> = {
         hear: (how) => services.hear(CHECK.sound, how),
         think: (how) => services.think({ conversation: randomUUID(), messages: [{ role: "user", text: CHECK.question }], tools: [], most: CHECK.most }, how),
-        speak: (how) => fromTheVoice(services.speak({ text: CHECK.line, voice: settings.voices.sterling, hindi: false }, how)),
+        speak: (how) => fromTheVoice(services.speak({ text: CHECK.line, voice: settings.voices.sterling, hindi: false, soon: false }, how)),
       };
       const unknown = STEPS.filter((step) => step === "think" || performance.now() - worked[step] > settings.trust_ms);
       await Promise.all(unknown.map(async (step) => {
@@ -280,6 +285,8 @@ class ChainSession extends Emitter implements VoiceSession {
   #forTheUser = false;
   /** Those of earlier pauses that are still running, and whether their words may be shown. They are paid for anyway. */
   readonly #older = new Map<Try<string>, boolean>();
+  /** Requests that run to their end for nobody. */
+  readonly #unheard = new Set<Try<unknown>>();
   /** The last turn, also when it is over: its sound can still be playing. */
   #turn: Turn | undefined;
   #closed = false;
@@ -374,11 +381,12 @@ class ChainSession extends Emitter implements VoiceSession {
     if (this.#closed) return;
     this.#closed = true;
     this.#forgetEarly();
-    for (const early of this.#older.keys()) {
-      early.stop();
-      this.#count(early.job);
+    for (const one of [...this.#older.keys(), ...this.#unheard]) {
+      one.stop();
+      this.#count(one.job);
     }
     this.#older.clear();
+    this.#unheard.clear();
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.over) this.#end(turn, 0);
@@ -406,7 +414,7 @@ class ChainSession extends Emitter implements VoiceSession {
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
       how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {},
-      rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardMs: Infinity, said: "", done: Promise.resolve(),
+      rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
@@ -423,15 +431,16 @@ class ChainSession extends Emitter implements VoiceSession {
       // An order of the server holds earlier greetings, in whatever language. What the assistant makes of it decides.
       turn.hindi = turn.how !== "prompt" && isHindi(words);
       turn.order = asksToAct(words);
+      const thanked = turn.how === "spoken" && this.#isThanked(words);
       if (turn.how !== "prompt") {
         turn.about = this.#about = aboutOf(words, this.#tools.length > 0, this.#lastAbout());
         turn.forTheUser = this.#forTheUser = asksForWords(words, turn.about, this.#forTheUser);
       }
-      const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" ? this.#firstWords(turn, words) : undefined)}` };
+      const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" && !thanked ? this.#firstWords(turn, words) : undefined)}` };
       if (turn.how === "prompt") turn.passing.add(message);
       else turn.asked = { words, message };
       this.#messages.push(message);
-      while (await this.#think(turn));
+      if (!thanked || !this.#playReady(turn, "thanks")) while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
       signal.throwIfAborted();
       this.#end(turn);
@@ -447,9 +456,9 @@ class ChainSession extends Emitter implements VoiceSession {
   #end(turn: Turn, heardMs = Infinity, failure?: VoiceFailure): void {
     turn.over = true;
     turn.stop.abort();
-    turn.early?.stop();
+    if (turn.early && !this.#unheard.has(turn.early)) turn.early.stop();
     // What is broken off closes its connection. While the user speaks, there is time to open another one.
-    for (let broken = turn.book.closeAll(); broken > 0 && !this.#closed; broken -= 1) this.#services.openAgain();
+    if (turn.book.closeAll() > 0 && !this.#closed) this.#services.openAgain();
     this.#messages = this.#messages.filter((message) => !turn.passing.has(message));
     this.#keepHeard(turn, heardMs);
     this.#takeBack(turn, failure);
@@ -506,7 +515,7 @@ class ChainSession extends Emitter implements VoiceSession {
     const { patience } = this.#settings;
     const { signal } = turn.stop;
     try {
-      yield* patiently({ name: step, ask, patience: patience[step], silentMs: patience.silent_ms, signal, book: turn.book, begun });
+      yield* patiently({ name: step, ask, patience: patience[step], silentMs: patience.silent_ms, signal, book: turn.book, begun, onLost: (one) => this.#letRun(one) });
       this.#learn(step, true);
     } catch (error) {
       // A turn that is over for another reason says nothing about this step, and neither does a request that was not wanted.
@@ -529,13 +538,22 @@ class ChainSession extends Emitter implements VoiceSession {
     return kind ? this.#playReady(turn, kind === "request" && this.#tools.length === 0 ? "question" : kind) : undefined;
   }
 
+  /** The model would answer thanks with the same words, only two seconds later. It is asked after bad news, a refusal, a question of its own, and when the words can be meant for somebody else. */
+  #isThanked(words: string): boolean {
+    const last = this.#messages.at(-1);
+    return isThanks(words) && !this.#forTheUser && last?.role === "assistant" && deservesThanks(last.text ?? "") &&
+      !this.#messages.some(({ role, text }) => role === "user" && isGrave(text ?? ""));
+  }
+
   #playReady(turn: Turn, kind: Phrase): string | undefined {
     const found = turn.aloud ? this.#ready.pick(kind, turn.hindi) : undefined;
     if (!found) return undefined;
     const { text, sound } = found;
     turn.addressed ||= withoutAddress(text, this.#address) !== text;
     const reply: Reply = { role: "assistant", text };
-    const sentence: Sentence = { reply, text, ready: kind, ms: 0, complete: true, out: Promise.resolve() };
+    const sentence: Sentence = { reply, text, ...(kind === "thanks" ? {} : { ready: kind }), ms: 0, complete: true, out: Promise.resolve() };
+    // Of first words, the model is told by itself. This is a whole answer.
+    if (kind === "thanks") this.#messages.push(reply);
     turn.replies.push(reply);
     turn.sentences.push(sentence);
     this.#show(turn);
@@ -579,8 +597,17 @@ class ChainSession extends Emitter implements VoiceSession {
     const early = this.#early;
     if (!early) return;
     this.#early = undefined;
-    early.stop();
-    this.#count(early.job);
+    this.#letRun(early);
+  }
+
+  /** Nobody needs it any more. But breaking it off would close its connection, and the next step might have to wait for a new one. So it runs to its end. */
+  #letRun(one: Try<unknown>): void {
+    this.#unheard.add(one);
+    const tooLong = setTimeout(() => one.stop(), this.#settings.patience.silent_ms);
+    void one.finish().finally(() => {
+      clearTimeout(tooLong);
+      if (this.#unheard.delete(one)) this.#count(one.job);
+    });
   }
 
   async #hear(turn: Turn): Promise<string> {
@@ -841,6 +868,8 @@ class ChainSession extends Emitter implements VoiceSession {
     // The voice keeps to one language until the end of the turn: a change in the middle would sound like a second person.
     const hindi = (turn.hindi ||= inHindi(sentence.text));
     const line = { text: speakable(sentence.text, hindi), voice: this.#voice, hindi };
+    /** So long the user still has something to hear. What is not here yet counts with its letters. */
+    const covered = (): number => Math.max(0, turn.heardUntil - performance.now()) + (before && !before.complete ? Math.max(0, before.text.length * MS_A_LETTER - before.ms) : 0);
     let held: Uint8Array[] = [];
     let free = !mayBegin;
     mayBegin?.then((yes) => {
@@ -850,7 +879,8 @@ class ChainSession extends Emitter implements VoiceSession {
     }).catch((error: unknown) => turn.stop.abort(failureOf(error)));
     try {
       await beforeLast?.out;
-      for await (const sound of this.#ask(turn, "speak", (how) => fromTheVoice(this.#services.speak(line, how)))) {
+      const soon = covered() < COVERED_MS;
+      for await (const sound of this.#ask(turn, "speak", (how) => fromTheVoice(this.#services.speak({ ...line, soon }, how)))) {
         if (free) this.#hand(turn, sentence, sound);
         else held.push(sound);
       }
@@ -866,8 +896,10 @@ class ChainSession extends Emitter implements VoiceSession {
 
   #hand(turn: Turn, sentence: Sentence, sound: Uint8Array): void {
     if (turn.over || turn.stop.signal.aborted) return;
+    const ms = sound.length / OUTPUT_BYTES_PER_MS;
     turn.firstSoundAt ??= performance.now();
-    sentence.ms += sound.length / OUTPUT_BYTES_PER_MS;
+    turn.heardUntil = Math.max(turn.heardUntil, performance.now()) + ms;
+    sentence.ms += ms;
     this.emit("audio", sound, sentence.ready !== undefined);
   }
 }

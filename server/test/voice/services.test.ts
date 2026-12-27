@@ -71,19 +71,24 @@ test("an answer without the thing that was asked for is a failure, and not an em
   // A number that is missing is not zero.
   const { usage } = await all(services.think(question, ask()));
   assert.deepEqual([usage!.estimated, usage!.input.text > 0, usage!.output.text > 0], [true, true, true]);
-  assert.deepEqual(await failures(["Hello.", "Bye."].map((text) => services.speak({ text, voice: GEORGE, hindi: false }, ask()))), ["protocol.kind_of_sound", "outage.503"]);
+  assert.deepEqual(await failures(["Hello.", "Bye."].map((text) => services.speak({ text, voice: GEORGE, hindi: false, soon: true }, ask()))), ["protocol.kind_of_sound", "outage.503"]);
 });
 
 test("the second try goes to another model for hearing and to another host for English speech", async (t) => {
   const { server, services } = await openRouter(t, { hear: [heard("Hello"), heard("Hello")] });
+  // English begins at the quick host if somebody waits for it, and at the cheap one if not.
+  for (const soon of [false, true]) for (const again of [false, true]) await all(services.speak({ text: "Hello.", voice: ISABELLA, hindi: false, soon }, ask(again)));
   for (const again of [false, true]) {
     await all(services.hear(SECOND, ask(again)));
-    for (const hindi of [false, true]) await all(services.speak({ text: hindi ? "नमस्ते।" : "Hello.", voice: ISABELLA, hindi }, ask(again)));
+    await all(services.speak({ text: "नमस्ते।", voice: ISABELLA, hindi: true, soon: again }, ask(again)));
   }
   // Hindi changes the host, and with it the voice, only if the first one has really failed.
-  await all(services.speak({ text: "नमस्ते।", voice: ISABELLA, hindi: true }, ask(true, true)));
+  await all(services.speak({ text: "नमस्ते।", voice: ISABELLA, hindi: true, soon: true }, ask(true, true)));
   assert.deepEqual(server.of("hear").map((call) => [call.body.model, call.body.provider.only]), [["microsoft/mai-transcribe-2.5", undefined], ["mistralai/voxtral-small-24b-2507-stt", ["deepinfra"]]]);
-  assert.deepEqual(server.of("speak").map((call) => [call.body.voice, call.body.provider.only[0]]), [["bf_isabella", "deepinfra"], ["hf_alpha(1)+bf_isabella(9)", "together"], ["bf_isabella", "together"], ["hf_alpha(1)+bf_isabella(9)", "together"], ["hf_alpha", "deepinfra"]]);
+  assert.deepEqual(server.of("speak").map((call) => [call.body.voice, call.body.provider.only[0]]), [
+    ["bf_isabella", "deepinfra"], ["bf_isabella", "together"], ["bf_isabella", "together"], ["bf_isabella", "deepinfra"],
+    ["hf_alpha(1)+bf_isabella(9)", "together"], ["hf_alpha(1)+bf_isabella(9)", "together"], ["hf_alpha", "deepinfra"],
+  ]);
 });
 
 test("connections stay open from one request to the next, and new ones are opened before they are needed", async (t) => {
@@ -106,7 +111,7 @@ test("connections stay open from one request to the next, and new ones are opene
   await services.check(AbortSignal.timeout(1_000));
   assert.equal(server.calls.length, before);
   services.openAgain();
-  await until("a new one is asked for", () => server.calls.length === before + 1);
+  await until("as many as a turn needs are asked for", () => server.calls.length === before + 3);
 });
 
 // -- Together -------------------------------------------------------------------------------------
@@ -190,7 +195,7 @@ test("its refusals become the same kinds, and its words go no further", async (t
     think: [(call) => call.json(200, { error: { message: "my words", type: "server_error" } }), (call) => { call.begin(200, { "Content-Type": "text/event-stream" }); call.end(chunk({ content: "" }, "error", { error: { code: 503, message: "my words" } })); }],
     speak: { "Hello.": (call) => call.json(200, { error: { message: "my words", type: "server_error" } }), "Bye.": (call) => call.json(200, {}) },
   });
-  const speak = (text: string): Promise<unknown> => all(services.speak({ text, voice: GEORGE, hindi: false }, ask()));
+  const speak = (text: string): Promise<unknown> => all(services.speak({ text, voice: GEORGE, hindi: false, soon: true }, ask()));
   await assert.rejects(services.check(AbortSignal.timeout(1_000)), { kind: "auth" });
   const think = (): Promise<unknown> => all(services.think({ conversation: "a", messages: [{ role: "user", text: "Hello" }], tools: [] }, ask()));
   await assert.rejects(think(), { kind: "outage", code: "server_error" });

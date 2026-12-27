@@ -94,11 +94,11 @@ export class Connection {
   warm(): void {
     if (performance.now() - this.#usedAt < IDLE_MS - 5_000) return;
     this.#usedAt = performance.now();
-    for (let i = 0; i < AT_ONCE; i += 1) this.#open();
+    this.#open();
   }
 
   openAgain(): void { setTimeout(() => this.#open(), NOTICED_MS).unref(); }
 
-  /** Whatever is wrong shows at the first real request. */
-  #open(): void { this.send(this.#hello, AbortSignal.timeout(HELLO_MS)).then((response) => response.arrayBuffer()).catch(() => {}); }
+  /** Asked at the same moment, they need one connection each. A single one would only use what is open anyway. Whatever is wrong shows at the first real request. */
+  #open(): void { for (let i = 0; i < AT_ONCE; i += 1) this.send(this.#hello, AbortSignal.timeout(HELLO_MS)).then((response) => response.arrayBuffer()).catch(() => {}); }
 }

@@ -45,7 +45,7 @@ Open the main window with a click on the icon beside the clock. There you can se
 
 | Do this | This should happen |
 |---|---|
-| Tap **Alt + Shift + Space**, or the shortcut that you chose in Phase 1. A click on the orb does the same. After the short sound, ask something: "What is the tallest mountain in India?" | About a second after your last word, you hear "One moment" or something like it, and one or two seconds later the answer. Only the very first one can take four seconds |
+| Tap **Alt + Shift + Space**, or the shortcut that you chose in Phase 1. A click on the orb does the same. After the short sound, ask something: "What is the tallest mountain in India?" | About a second after your last word, you hear "One moment" or something like it, and one or two seconds later the answer. Only the very first one can take a little longer |
 | Then just go on talking, without the shortcut: "And how long does it take to climb it?" | It knows what "it" is. After each answer, it listens for 8 more seconds |
 | Hinglish: "Mujhe raat ko neend nahin aati, kya karun?" | It answers in Hinglish |
 | Ask for a long story, let it speak for some seconds, then talk over it: "Wait, make it shorter." Then once more, with only: "Stop." | It gets quieter, then stops. With a loudspeaker, that can take half a second. After "Stop", it says nothing |

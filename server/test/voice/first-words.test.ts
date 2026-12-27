@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
-import { addressed, kindOf, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "../../src/voice/first-words.ts";
+import { addressed, isThanks, kindOf, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "../../src/voice/first-words.ts";
 import type { ProviderUsage } from "../../src/voice/provider.ts";
 import { speakable } from "../../src/voice/speakable.ts";
-import { type Answer, answered, heard, type Message, type OpenRouterStandIn, refused, type Script, silent, speechFor, startOpenRouter, toolCalls } from "../standins/openrouter.ts";
-import { ACTIONS, connectTo, DONE, FAILED, listen, type More, open, type Opened, OPTIONS, sayAndCommit, talk, until, WHOLE } from "./helpers/chain.ts";
+import { type Answer, answered, heard, type Message, type OpenRouterStandIn, refused, type Script, silent, speechFor, spoken, startOpenRouter, toolCalls } from "../standins/openrouter.ts";
+import { ACTIONS, allRequestsOver, connectTo, DONE, FAILED, listen, type More, open, type Opened, OPTIONS, pause, sayAndCommit, speak, talk, until, WHOLE } from "./helpers/chain.ts";
 
 /** The phrases as the voice is given them. */
 const PHRASES = (["english", "hindi"] as const).flatMap((language) => [...new Set(Object.values(WHOLE.first_words[language]).flat())].map((phrase) => speakable(addressed(phrase, "sir"), language === "hindi")));
@@ -53,7 +53,7 @@ test("what the first turn needs most is made first, in both languages", async (t
   const both = (english: string, hindi: string): string[] => [speakable(english, false), speakable(hindi, true)].sort();
   assert.deepEqual(made.slice(0, 2).sort(), both("One moment, sir.", "एक पल, सर।"));
   assert.deepEqual(made.slice(2, 4).sort(), both("I see, sir.", "अच्छा, सर।"));
-  assert.deepEqual(made.slice(-2).sort(), both("Just a moment, sir.", "बस एक पल, सर।"), "a second one for the same comes last");
+  assert.deepEqual(made.slice(-4, -2).sort(), both("Just a moment, sir.", "बस एक पल, सर।"), "a second one for the same comes last");
 });
 
 test("the phrases take turns, and are spoken once for all conversations with a voice", async (t) => {
@@ -111,6 +111,83 @@ test("without the first words the answer simply begins later: after a short good
   assert.deepEqual(other.events.of("error"), []);
 });
 
+test("thanks get their answer at once and without the model, which still knows of them afterwards", async (t) => {
+  const opened = await openWhole(t, {
+    hear: [heard("What is a crore?"), heard("Thank you very much for your help."), heard("बहुत शुक्रिया।"), heard("Okay, thanks."), heard("What is a lakh?")],
+    think: [answered(["Ten million, sir."]), answered(["A hundred thousand, sir."])],
+  });
+  await turns(opened, 5);
+  const { server, events } = opened;
+  assert.deepEqual(events.finals(), ["One moment, sir. Ten million.", "My pleasure, sir.", "कोई बात नहीं, सर।", "You're welcome, sir.", "Just a moment, sir. A hundred thousand."]);
+  // The app must not wait for an answer after them: they are the answer.
+  assert.deepEqual([...events.sound(true)], [...readySound("One moment, sir."), ...readySound("Just a moment, sir.")]);
+  assert.deepEqual(talk(server.of("think")[1]!).map(([, words]) => words), ["What is a crore?", "Ten million.", "Thank you very much for your help.", "My pleasure, sir.", "बहुत शुक्रिया।", "कोई बात नहीं, सर।", "Okay, thanks.", "You're welcome, sir.", "What is a lakh?"]);
+  assert.equal(server.of("think").length, 2);
+});
+
+test("the model answers thanks itself where the phrase would be wrong", async (t) => {
+  const cases: [string, [string, string][], string?][] = [
+    ["at the beginning", []], ["bad news", [["My father died last week.", "I see. That is hard."]]], ["bad news in polite Hindi", [["मेरी दादी गुज़र गईं।", "यह मुश्किल है।"]], "शुक्रिया।"], ["as many say it in India", [["My father expired last week.", "That is hard."]]],
+    ["longer ago", [["My father died last week.", "That is hard."], ["What is a crore?", "Ten million."]]], ["a regret", [["I failed my exam.", "I'm so sorry to hear that, sir."]]], ["a refusal", [["Open Chrome.", "I'm afraid I can't open anything yet, sir."]]], ["a refusal in Hindi", [["Chrome खोल दो।", "यह मैं अभी नहीं कर सकती।"]], "ठीक है, धन्यवाद।"],
+    ["an exercise", [["Let us practise Hindi.", "Very good. Repeat after me: धन्यवाद।"]], "धन्यवाद।"],
+    ["its own question", [["I am back.", "Welcome back. How did it go? I trust nobody fell asleep."]]], ["words for somebody else", [["Please translate something into Hindi for me.", "Certainly. Tell me the sentence."]], "Thank you very much for your help."],
+  ];
+  await Promise.all(cases.map(([name, before, thanks = "Thank you."]) => t.test(name, async (t) => {
+    const opened = await openWhole(t, { hear: [...before.map(([words]) => heard(words)), heard(thanks)], think: [...before.map(([, reply]) => answered([reply])), answered(["Of course."])] }, { options: { tools: [] } });
+    await turns(opened, before.length + 1);
+    assert.equal(opened.events.finals().at(-1), "Of course.", "and no first words before it");
+  })));
+  const { voice, events } = await openWhole(t, { think: [answered(["Ten million."]), answered(["Any time."])] });
+  for (const [i, words] of ["What is a crore?", "Thanks."].entries()) {
+    voice.sendText(words, true);
+    await events.until("turn-end", i + 1);
+  }
+  assert.equal(events.finals().at(-1), "Any time.", "typed");
+});
+
+test("an early request that has lost runs to its end, also when the phrase ends the turn at once", async (t) => {
+  const { server, voice, events } = await openWhole(t, {
+    hear: [heard("What is a crore?"), async (call) => { await sleep(300); await heard("Thank you.")(call); }, heard("Thank you.")], think: [answered(["Ten million."])],
+  }, { patience: { hear: { again_after_ms: 60, give_up_after_ms: 2_000 } } });
+  await turns({ voice, events } as Opened, 1);
+  speak(voice);
+  pause(voice);
+  await server.arrived("hear", 2);
+  voice.commitUserTurn();
+  await events.until("turn-end", 2);
+  assert.equal(events.finals().at(-1), "My pleasure, sir.");
+  await allRequestsOver(server);
+  assert.equal(server.of("hear")[1]!.dropped, false);
+  await until("all three are counted", () => events.of("usage").filter(([usage]) => usage.audio_seconds !== undefined).length === 3);
+});
+
+test("nothing but thanks is only what holds nothing else", () => {
+  for (const words of [
+    "Thank you.", "Thanks a lot!", "Okay, thank you so much, Sterling.", "Perfect, thanks, that's all.", "Thank you, that is all.", "Thank you, Vesper, that’s all for today.", "Great. Thanks for your help.", "Thank you very much for your help.",
+    "थैंक यू सो मच", "ठीक है, धन्यवाद जी।", "अच्छा, थैंक्स यार!", "आपका बहुत बहुत धन्यवाद।", "थैंक्यू।", "Bahut shukriya.",
+  ]) assert.ok(isThanks(words) && kindOf(words) === null, words);
+  for (const words of [
+    "No, thanks.", "Yes, thank you.", "And thank you?", "Okay, thanks. And then?", "Thanks. That's it?", "Great, thanks. Again!", "Okay, thank you. And…", "Okay, thank you. And...", "Thanks, and what about tomorrow?", "Thanks for nothing.", "Thank God.",
+    "Thanks, bye.", "Say thank you to Riya.", "Write a thank you note.", "थैंक यू लिखो।", "ठीक है, थैंक यू। बस?", "नहीं, शुक्रिया।", "Repeat after me: धन्यवाद।", "Okay, great.", "ठीक है।", "",
+  ]) assert.ok(!isThanks(words), words);
+});
+
+test("when the quick host is down, the other one speaks the English phrases, and nobody else the Hindi ones", async (t) => {
+  const only = (host: string): Answer => (call) => (call.body.provider.only[0] === host ? spoken()(call) : refused(503, "Service Unavailable")(call));
+  const server = await startOpenRouter({ hear: [heard("What is a crore?"), heard("एक करोड़ कितना होता है?")], think: [answered(["Ten million."]), answered(["सौ लाख।"])], speak: Object.fromEntries(PHRASES.map((phrase) => [phrase, only("deepinfra")])) });
+  t.after(() => server.close());
+  const voice = await connectTo(server, { settings: WHOLE }).connect({ ...OPTIONS, address: "sir" });
+  const events = listen(voice);
+  await until("all have been tried", () => server.of("speak").filter((call) => call.ended).length === PHRASES.length * 1.5);
+  await sleep(20);
+  for (const turn of [1, 2]) {
+    sayAndCommit(voice);
+    await events.until("turn-end", turn);
+  }
+  assert.deepEqual(events.finals(), ["One moment, sir. Ten million.", "सौ लाख।"]);
+  await voice.close();
+});
+
 test("without any actions a request is never answered with a yes, because it will be turned down", async (t) => {
   const opened = await openWhole(t, { hear: [heard("Open Chrome."), heard("Chrome खोल दो।"), heard("Yes.")], think: [answered(["I'm afraid I can't open anything yet, sir."]), answered(["यह मुझे अभी नहीं आता।"]), answered(["Good."])] }, { options: { tools: [] } });
   await turns(opened, 3);
@@ -148,7 +225,7 @@ test("a search is announced with ready-made words at once, and what the model wr
 
 test("the sentence that goes with an action is spoken meanwhile, heard once the action has worked, and saves a question to the model", async (t) => {
   const { server, voice, events } = await openWhole(t, {
-    hear: [heard("Chrome खोल दो।"), heard("Thanks.")], think: [answered([toolCalls({ id: "call_1", name: "app_open", args: { name: "Chrome" } }, doneCall("call_2", "जी, Chrome खुल गया, sir।"))]), answered(["Always."])],
+    hear: [heard("Chrome खोल दो।"), heard("Good night.")], think: [answered([toolCalls({ id: "call_1", name: "app_open", args: { name: "Chrome" } }, doneCall("call_2", "जी, Chrome खुल गया, sir।"))]), answered(["Sleep well."])],
   });
   sayAndCommit(voice);
   await events.until("tool-call");

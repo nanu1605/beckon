@@ -59,6 +59,8 @@ export interface Line {
   voice: string;
   /** By the rules of Hindi. English words in it are spoken by them as well. */
   hindi: boolean;
+  /** Somebody waits for it in silence. Otherwise it is made ready while the sentences before it are still heard. */
+  soon: boolean;
 }
 
 /** How something is asked. */
@@ -90,7 +92,7 @@ export interface Services {
   check(signal: AbortSignal): Promise<void>;
   /** Opens the connections of a turn before they are needed, unless they are still open. */
   warm(): void;
-  /** After a request was broken off. That has closed its connection, and the next one would have to wait for a new one. */
+  /** The same after requests were broken off. That has closed their connections, and the next ones would have to wait for new ones. */
   openAgain(): void;
 }
 

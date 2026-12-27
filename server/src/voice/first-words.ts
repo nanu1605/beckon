@@ -16,8 +16,8 @@ export type Kind =
   | "talk"
   /** A word or two, mostly the answer to a question of the assistant. */
   | "go_on";
-/** `look_up` comes after them, once the model has asked for something that takes a moment to find. */
-export type Phrase = Kind | "look_up";
+/** `look_up` comes after them, once the model has asked for something that takes a moment to find. `thanks` is the whole answer to nothing but thanks. */
+export type Phrase = Kind | "look_up" | "thanks";
 export type Phrases = Record<Phrase, string[]>;
 export type FirstWords = Record<"english" | "hindi", Phrases>;
 
@@ -27,8 +27,8 @@ const atStart = (list: string): RegExp => new RegExp(`^[^\\p{L}\\p{N}]*(?:${list
 
 /** The answer to these is itself a word or two. Only when little else is said. */
 const NONE = word(
-  "never ?mind|forget it|thanks?|thank you|good ?night|bye|goodbye|that'?s all|(?:can|do|did) you hear me|are you (?:there|listening)|" +
-  "रहने दो|छोड़ो|शुक्रिया|धन्यवाद|थैंक्स|थैंक यू|सुन (?:रहे|रही|पा) (?:हो|हैं|रहे|रही)|सुनाई",
+  "never ?mind|forget it|thanks?|thank ?you|good ?night|bye|goodbye|that'?s all|(?:can|do|did) you hear me|are you (?:there|listening)|" +
+  "रहने दो|छोड़ो|शुक्रिया|धन्यवाद|थैंक्स|थैंक यू|थैंक्यू|सुन (?:रहे|रही|पा) (?:हो|हैं|रहे|रही)|सुनाई",
 );
 const NONE_WORDS = 6;
 /**
@@ -40,11 +40,29 @@ const NONE_ALONE = new RegExp(
   "(?: (?:it|that|now|please|a (?:minute|second|moment)|there|sterling|vesper|करो|हो जाओ|रहो|स्टर्लिंग|वेस्पर))?(?: |$))+$", "iu",
 );
 const withoutSigns = (words: string): string => words.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+/**
+ * Nothing but thanks, in the order in which people say it: "Okay, thank you so much, Sterling. That's all." The answer to it is
+ * known, and nobody has to be asked for it. Anything else makes it something that only the model can answer, such as "And thank
+ * you?" after a translation, "No, thanks" and "Thanks, bye".
+ */
+const ONLY_THANKS = new RegExp((
+  "^(?:(?:ok|okay|all ?right|right|great|perfect|good|very good|nice|wonderful|lovely|excellent|super|cool|fine|got it|that s all|that is all|ओके|अच्छा|ठीक है|बढ़िया|बस) ){0,2}" +
+  "(?:आपका )?(?:बहुत |bahut ){0,2}(?:thanks|thank you|thankyou|थैंक्स|थैंक यू|थैंक्यू|शुक्रिया|धन्यवाद|shukriya|dhanyavaa?d)" +
+  "(?: (?:very much|so much|a lot|a million|सो मच|वेरी मच|आपका))?(?: for (?:that|this|everything|(?:your|the) help))?(?: (?:sir|dear|man|yaar|sterling|vesper|जी|यार|भाई|सर|स्टर्लिंग|वेस्पर))?" +
+  "(?: that s (?:all|it)| that is (?:all|it)| that (?:will|ll) be all)?(?: for (?:now|today))?$").normalize("NFD"), "iu");
+export const isThanks = (words: string): boolean => !/[?？…]|\.\.\./.test(words) && ONLY_THANKS.test(withoutSigns(words.normalize("NFD")));
 /** After these, any ready-made word would be the wrong one. */
 const GRAVE = word(
-  "died|dead|dying|death|passed away|funeral|suicide|kill(?:ing)? (?:me|myself)|want to die|cancer|accident|hospital|divorced?|miscarriage|depress(?:ed|ion)|hopeless|crying|cried|broke up|left me|lost my|fired|" +
-  "मर (?:गया|गई|गए|जाना|जाऊँ|जाऊं)|मौत|मृत्यु|(?:गुज़र|गुजर|चल) (?:गया|गई|गए|बसे|बसी)|नहीं रह[ेी]|आत्महत्या|हादसा|एक्सीडेंट|अस्पताल|हॉस्पिटल|कैंसर|तलाक़?|रो (?:रहा|रही)|नौकरी (?:चली गई|छूट गई)|छोड़ (?:गया|गई)",
+  "died|dead|dying|death|passed away|funeral|suicide|kill(?:ing)? (?:me|myself)|want to die|cancer|accident|hospital|divorced?|miscarriage|depress(?:ed|ion)|hopeless|crying|cried|broke up|left me|lost my|fired|laid off|(?:is|are) no more|" +
+  // "My father expired last week" is how many say it in India. A passport expires too.
+  "(?:father|mother|dad|mom|mum|papa|mummy|parents?|wife|husband|son|daughter|brother|sister|uncle|aunt|grand\\p{L}+|friend|baby|dog|cat) (?:has |had )?(?:just )?expired|" +
+  "मर (?:गया|गई|गए|गईं|जाना|जाऊँ|जाऊं)|मौत|मृत्यु|डेथ|एक्सपायर हो (?:गए|गईं)|देहांत|निधन|स्वर्गवास|(?:गुज़र|गुजर|चल) (?:गया|गई|गए|गईं|बसे|बसी|बसीं)|नहीं (?:रहे|रही|रहीं)|आत्महत्या|हादसा|एक्सीडेंट|अस्पताल|हॉस्पिटल|कैंसर|तलाक़?|रो (?:रहा|रही)|नौकरी (?:चली गई|छूट गई)|छोड़ (?:गया|गई)",
 );
+export const isGrave = (words: string): boolean => GRAVE.test(words);
+/** After these, "My pleasure" would sound strange: a regret, a refusal, and the word itself, which the user may only repeat. */
+const NO_PLEASURE = word("sorry|afraid|condolences|can['’]?t|cannot|beyond|thanks|thank ?you|दुख|दुःख|अफ़सोस|अफसोस|माफ़|माफ|खेद|सकत[ाीे]|शुक्रिया|धन्यवाद|थैंक्स|थैंक यू|थैंक्यू");
+/** Whether thanks for this reply have only one answer. After a question, they mean "yes" or "no". */
+export const deservesThanks = (reply: string): boolean => !/[?？]/.test(reply) && !NO_PLEASURE.test(reply);
 const GO_ON_WORDS = 3;
 /** Whoever says this tells something, also in two words: "She left." */
 const TELLS = atStart("i|i['’](?:m|ve|ll|d)|my|he|she|it|it['’]s|we|they|you|the|there|मैं|मैंने|मुझे|मेर[ाीे]|वह|वो|उसने|हम|हमने|हमार[ाीे]|यह|ये");
@@ -86,7 +104,7 @@ export const asksToAct = (words: string): boolean => ORDERS.test(words) || ORDER
 /** By rules, because asking a model would take longer than these words are meant to bridge. Null for none. */
 export const kindOf = (words: string): Kind | null => {
   const count = words.trim().split(/\s+/).length;
-  if ((count <= NONE_WORDS && NONE.test(words)) || NONE_ALONE.test(withoutSigns(words)) || GRAVE.test(words)) return null;
+  if ((count <= NONE_WORDS && NONE.test(words)) || isThanks(words) || NONE_ALONE.test(withoutSigns(words)) || GRAVE.test(words)) return null;
   // "Don't I have a meeting at four?" is a question.
   if (DO_NOT.test(words) && !/[?？]\s*$/.test(words)) return "request";
   if (CAN_YOU.test(words)) return "question";

@@ -31,6 +31,11 @@ export class Try<T> {
     }
   }
 
+  /** Reads it to its end, for nobody. */
+  async finish(): Promise<void> {
+    try { while (!(await this.next()).done); } catch { /* It does not matter any more. */ }
+  }
+
   /** Breaks it off. Its connection closes, and nothing more comes out of it. */
   stop(): void {
     if (this.over) return;
@@ -51,6 +56,9 @@ export class Book {
 
   close(job: Job<unknown>): void { if (this.#open.delete(job)) this.#count(job); }
 
+  /** Somebody else counts it. False if that has been done already. */
+  handOver(job: Job<unknown>): boolean { return this.#open.delete(job); }
+
   /** Counts all that are still running, and says how many there were. */
   closeAll(): number {
     const jobs = [...this.#open];
@@ -70,6 +78,8 @@ export interface Step<T> {
   book: Book;
   /** The first try, if it is running already. */
   begun?: Try<T> | undefined;
+  /** Takes the one that has lost, and counts it. Without this, it is broken off. */
+  onLost?: (one: Try<unknown>) => void;
 }
 
 /** With these, another try would end in the same way. */
@@ -77,10 +87,10 @@ const FINAL: ReadonlySet<ErrorKind> = new Set(["auth", "quota", "refused"]);
 
 /**
  * Asks, and asks a second time in parallel when nothing has come for a while or the first try has failed. The first piece
- * decides which of the two is used. The other one is broken off, and nobody ever sees anything of it. In Phase 0, all
+ * decides which of the two is used, and nobody ever sees anything of the other one. In Phase 0, all
  * conversations once waited 10 to 20 seconds because one host had fallen silent.
  */
-export async function* patiently<T>({ name, ask, patience, silentMs, signal, book, begun }: Step<T>): AsyncGenerator<T> {
+export async function* patiently<T>({ name, ask, patience, silentMs, signal, book, begun, onLost }: Step<T>): AsyncGenerator<T> {
   signal.throwIfAborted();
   const tries: Try<T>[] = [];
   const { promise: chosen, resolve, reject } = Promise.withResolvers<{ one: Try<T>; piece: T }>();
@@ -117,10 +127,15 @@ export async function* patiently<T>({ name, ask, patience, silentMs, signal, boo
     const { one, piece } = await chosen;
     clearTimeout(second);
     clearTimeout(last);
-    for (const other of tries) if (other !== one) {
-      other.stop();
-      book.close(other.job);
+    for (const other of tries.splice(0)) {
+      if (other === one) continue;
+      if (onLost && !other.over && book.handOver(other.job)) onLost(other);
+      else {
+        other.stop();
+        book.close(other.job);
+      }
     }
+    tries.push(one);
     yield piece;
     for (;;) {
       signal.throwIfAborted();

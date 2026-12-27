@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { dataLines } from "../../src/voice/dialect.ts";
 import { heardPart } from "../../src/voice/heard.ts";
+import { Book, patiently } from "../../src/voice/patience.ts";
+import { noUsage } from "../../src/voice/provider.ts";
 import { cutSentences, forSpeech } from "../../src/voice/sentences.ts";
+import { type Job, job } from "../../src/voice/services.ts";
 import { readSound, toSamples, withoutLead, withoutTail } from "../../src/voice/sound.ts";
 
 const from = async function* <T>(...pieces: T[]): AsyncGenerator<T> { yield* pieces; };
@@ -65,4 +69,35 @@ test("what was heard of a sentence is counted in whole words, and in doubt too f
   // Of one that is still being made nobody knows the length, so it is taken for long.
   assert.equal(heardPart({ ...sentence, ms: 500, complete: false }, 5_000), "The—");
   assert.equal(heardPart({ text: "", ms: 0, complete: true }, 0), "");
+});
+
+test("two requests are counted once each, whenever the turn ends after one of them has won", async () => {
+  // In between, the generator has a few steps to go. A few more than it needs are tried.
+  for (let steps = 0; steps < 12; steps += 1) {
+    const counted: string[] = [];
+    const names = new Map<Job<unknown>, string>();
+    const book = new Book((one) => counted.push(names.get(one)!));
+    const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const turn = new AbortController();
+    const ask = ({ signal, again }: { signal: AbortSignal; again: boolean }): Job<string> => {
+      const one = job(signal, () => noUsage("a"), async function* () { await (again ? second : first).promise; yield "Hello"; });
+      names.set(one, again ? "second" : "first");
+      return one;
+    };
+    const lost: Promise<void>[] = [];
+    const read = (async () => {
+      for await (const _ of patiently({ name: "think", ask, patience: { again_after_ms: 1, give_up_after_ms: 1_000 }, silentMs: 1_000, signal: turn.signal, book, onLost: (one) => lost.push(one.finish().then(() => { counted.push(names.get(one.job)!); })) }));
+    })().catch(() => {});
+    while (names.size < 2) await sleep(1);
+    first.resolve();
+    let step = Promise.resolve();
+    for (let i = 0; i < steps; i += 1) step = step.then(() => {});
+    await step;
+    turn.abort(new Error("over"));
+    book.closeAll();
+    await read;
+    second.resolve();
+    await Promise.all(lost);
+    assert.deepEqual(counted.sort(), ["first", "second"], `after ${steps} steps`);
+  }
 });

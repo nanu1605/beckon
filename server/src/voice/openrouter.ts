@@ -5,7 +5,7 @@ import { type Access, Connection, readJson, readWords } from "./connection.ts";
 import { createAsker, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
 import { noUsage, VoiceFailure } from "./provider.ts";
-import { aloneInHindi, failureOf, job, type Services, TurnedDown, voiceFor } from "./services.ts";
+import { aloneInHindi, failureOf, job, type Question, type Services, TurnedDown, voiceFor } from "./services.ts";
 import type { OpenRouterModels } from "./settings.ts";
 import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
 
@@ -56,6 +56,8 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
   const connection = new Connection(access, ADDRESS, "/key", refusal);
   /** Which host is asked first, and until when. */
   let first = { host: 0, until: 0 };
+  /** Questions that a host has answered. Whoever answers the same one after it is not the better host. */
+  const answered = new WeakSet<Question>();
 
   /** A low balance is not final: the next request only has to wait until the last ones are paid for. */
   const send = async (path: string, signal: AbortSignal, body: object): Promise<Response> => {
@@ -95,7 +97,8 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
       });
     },
 
-    think({ conversation, messages, tools, wordsOnly, most = MOST_TOKENS }, { signal, again }) {
+    think(asked, { signal, again }) {
+      const { conversation, messages, tools, wordsOnly, most = MOST_TOKENS } = asked;
       const { model, hosts, effort } = models.think;
       if (performance.now() > first.until) first = { host: 0, until: 0 };
       // The host that is asked every time still has the beginning of the conversation in memory: quicker, and a fifth of the cost.
@@ -108,24 +111,26 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
         // Not `require_parameters`: hardly any host lists `max_completion_tokens`, so it could leave none.
         provider: { ...PRIVATE, ...(order ? { order, allow_fallbacks: false } : { sort: "latency" }) },
       }, signal);
-      if (!again || !hosts) return reply;
+      if (!hosts) return reply;
       return {
         usage: () => reply.usage(),
         async *[Symbol.asyncIterator]() {
           for await (const part of reply) {
             // The chain asks again only when a host brings nothing. Now this one is known to be better.
-            if (first.host !== start % hosts.length) first = { host: start % hosts.length, until: performance.now() + AVOID_MS };
+            if (again && !answered.has(asked) && first.host !== start % hosts.length) first = { host: start % hosts.length, until: performance.now() + AVOID_MS };
+            answered.add(asked);
             yield part;
           }
         },
       };
     },
 
-    speak({ text, voice, hindi }, { signal, again, failed }) {
+    speak({ text, voice, hindi, soon }, { signal, again, failed }) {
       const { model, host, hindi_host } = models.speak;
       // Only one host blends two voices. When it fails, the Hindi one speaks alone at the other: somebody else's voice is better than none (8.7).
       const alone = hindi && again && failed;
-      const at = !alone && (hindi || again) ? hindi_host : host;
+      // It is also the quicker one, for four times the price. So it speaks English where somebody waits, or after the other one has let them down.
+      const at = !alone && (hindi || soon !== again) ? hindi_host : host;
       const name = voiceFor(voice, hindi);
       const body = { model, input: text, voice: alone ? aloneInHindi(name) : name, response_format: "pcm", provider: { ...PRIVATE, only: [at] } };
       // OpenRouter reports no cost for speech. The letters are what is paid for.

@@ -10,6 +10,8 @@ import { type Answer, answered, chunk, type Exchange, heard, inTurn, KEY, keyInf
 import { allRequestsOver, connectTo, DONE, type Events, forever, FAILED, joined, microphone, MODELS, open, OPTIONS, pause, sayAndCommit, speak, talk, TOOLS, until, WHOLE } from "./helpers/chain.ts";
 
 const [HEAR, HEAR_AGAIN, THINK, SPEAK] = [MODELS.hear.model, MODELS.hear.again!.model, MODELS.think.model, MODELS.speak.model];
+/** The host that is quick, and costs four times as much. So it has a price of its own. */
+const SPEAK_SOON = `${SPEAK}@${MODELS.speak.hindi_host}`;
 const usageFor = (all: [ProviderUsage][], model: string): ProviderUsage[] => all.map(([usage]) => usage).filter((usage) => usage.model === model);
 
 // -- Whole turns ----------------------------------------------------------------------------------
@@ -43,7 +45,7 @@ test("a spoken turn: the first sentence is spoken while the model still writes t
   const usage = events.of("usage");
   assert.deepEqual(usageFor(usage, HEAR).map((u) => [u.audio_seconds, u.reported_cost_usd, u.estimated]), [[1.6, 0.0000444, undefined]]);
   assert.deepEqual(usageFor(usage, THINK).map((u) => [u.input.text, u.input.cached_text, u.output.text, u.reported_cost_usd, u.estimated]), [[300, 7_900, 21, 0.00041, undefined]]);
-  assert.deepEqual(usageFor(usage, SPEAK).map((u) => [u.characters, u.reported_cost_usd, u.estimated]), [[15, undefined, true], [20, undefined, true]]);
+  assert.deepEqual(usageFor(usage, SPEAK_SOON).map((u) => [u.characters, u.reported_cost_usd, u.estimated]), [[15, undefined, true], [20, undefined, true]]);
   assert.equal(usage.length, 4);
 });
 
@@ -819,18 +821,19 @@ const impatient = { again_after_ms: 60, give_up_after_ms: 2_000 };
 const LINE = "Hello there.";
 
 test("a step that brings nothing is asked for a second time, and only one of the answers is used", async (t) => {
-  // The one that was broken off may be charged as well. Hearing has a second model, and English speech a second host.
+  // The one that was given up may be charged as well. Hearing has a second model, and English speech a second host.
   const cases: [string, Script, [string, true | undefined][]][] = [
-    ["hear", { hear: [silent, heard("Hello")], think: [answered([LINE])] }, [[HEAR, true], [HEAR_AGAIN, undefined]]], ["think", { hear: [heard("Hello")], think: [keepAlive, answered([LINE])] }, [[THINK, true], [THINK, undefined]]],
-    ["speak", { hear: [heard("Hello")], think: [answered([LINE])], speak: { [LINE]: inTurn(silent, spoken()) } }, [[SPEAK, true], [`${SPEAK}@together`, true]]],
+    ["hear", { hear: [silent, heard("Hello")], think: [answered([LINE])] }, [[HEAR_AGAIN, undefined], [HEAR, true]]], ["think", { hear: [heard("Hello")], think: [keepAlive, answered([LINE])] }, [[THINK, undefined], [THINK, true]]],
+    ["speak", { hear: [heard("Hello")], think: [answered([LINE])], speak: { [LINE]: inTurn(silent, spoken()) } }, [[SPEAK, true], [SPEAK_SOON, true]]],
   ];
   await Promise.all(cases.map(([step, script, paid]) => t.test(step, async (t) => {
-    const { server, voice, events } = await open(t, script, { patience: { [step]: impatient } });
+    const { server, voice, events } = await open(t, script, { patience: { [step]: impatient, silent_ms: 100 } });
     sayAndCommit(voice);
     await events.until("turn-end");
     await allRequestsOver(server);
+    await until("both are counted", () => events.of("usage").filter(([{ model }]) => paid.some(([one]) => one === model)).length === 2);
     const asked = server.of(step as "hear");
-    assert.deepEqual([asked.length, asked[0]!.dropped, asked[1]!.ended], [2, true, true], "the silent one is broken off");
+    assert.deepEqual([asked.length, asked[0]!.dropped, asked[1]!.ended], [2, true, true], "the one that stays silent is given up");
     assert.deepEqual(events.sound(), speechFor(LINE));
     assert.deepEqual(events.finals(), [LINE]);
     assert.deepEqual(events.of("error"), []);
@@ -849,19 +852,33 @@ test("the second question to the text model goes to another host, which is then 
   assert.deepEqual(events.finals(), ["One.", "Two.", "Three."]);
 });
 
-test("when the first answer comes after all, the second question is broken off, and no action is run twice", async (t) => {
+test("a second host that only comes in second is not asked first the next time", async (t) => {
+  const after = (ms: number, answer: Answer): Answer => async (call) => { await sleep(ms); await answer(call); };
+  const { server, voice, events } = await open(t, { think: [after(110, answered(["One."])), after(150, answered(["Another one."])), answered(["Two."])] }, { patience: { think: impatient } });
+  voice.sendText("Hello", false);
+  await events.until("turn-end");
+  await allRequestsOver(server);
+  await sleep(20);
+  voice.sendText("Hello", false);
+  await events.until("turn-end", 2);
+  const [a, b] = MODELS.think.hosts!;
+  assert.deepEqual(server.of("think").map((call) => call.body.provider.order[0]), [a, b, a]);
+  assert.deepEqual(events.finals(), ["One.", "Two."]);
+});
+
+test("when the first answer comes after all, nobody hears the second one, and no action is run twice", async (t) => {
   const call = toolCalls({ id: "call_1", name: "app_open", args: { name: "Chrome" } });
   const { promise: asked, resolve: again } = Promise.withResolvers<void>();
   const { server, voice, events } = await open(t, { think: [answered([() => asked, call]), async (exchange) => { again(); await answered([() => sleep(200), call])(exchange); }, answered(["It is open."])] }, { patience: { think: impatient } });
   voice.sendText("Open Chrome.", true);
   await events.until("tool-call");
-  await until("the second is broken off", () => server.of("think")[1]!.dropped);
+  await until("the second is over", () => server.of("think")[1]!.ended);
   voice.sendToolResult("call_1", DONE);
   await events.until("turn-end");
-  await sleep(250);
+  await sleep(50);
   assert.equal(events.of("tool-call").length, 1);
   assert.deepEqual([events.finals(), server.of("think").length], [["It is open."], 3]);
-  assert.deepEqual(usageFor(events.of("usage"), THINK).map((usage) => usage.estimated).sort(), [true, undefined, undefined]);
+  assert.deepEqual(usageFor(events.of("usage"), THINK).map((usage) => usage.estimated), [undefined, undefined, undefined]);
 });
 
 test("a step that fails at once is asked again at once, but not when that cannot help", async (t) => {
@@ -909,6 +926,26 @@ test("the second try for an early request comes as long after it as for any othe
   await events.until("turn-end");
   assert.ok(performance.now() - from < 190, "its time was up when the turn ended");
   assert.equal(server.of("hear").length, 2);
+});
+
+test("the one that comes second runs to its end unheard, so that its connection stays open for the next question", async (t) => {
+  const late = (text: string): Answer => async (call) => { await sleep(120); await heard(text)(call); };
+  const script: Script = { hear: [late("Goodbye"), late("Hello"), late("Goodbye"), late("Hello"), heard("Hello")], think: Array.from({ length: 3 }, () => answered([LINE])) };
+  const { server, voice, events } = await open(t, script, { patience: { hear: impatient } });
+  const quiet = (): boolean => server.calls.every((call) => call.ended);
+  await until("the first connections are open", () => server.of("key").length >= 3 && quiet());
+  const [asked, connections] = [server.of("key").length, server.opened()];
+  for (const turn of [1, 2, 3]) {
+    sayAndCommit(voice);
+    await events.until("turn-end", turn);
+    await until("the late one is over too", quiet);
+  }
+  assert.ok(server.calls.every((call) => !call.dropped));
+  assert.deepEqual([server.of("key").length, server.opened()], [asked, connections], "nothing had to be opened again");
+  assert.deepEqual(events.of("user-transcript"), [["Goodbye", true], ["Goodbye", true], ["Hello", true]]);
+  // Both are paid for, and both have said what they cost.
+  await until("all are counted", () => events.of("usage").filter(([usage]) => usage.audio_seconds !== undefined).length === 5);
+  assert.ok(events.of("usage").every(([usage]) => usage.audio_seconds === undefined || !usage.estimated));
 });
 
 test("an interruption while two answers are awaited leaves neither behind", async (t) => {
@@ -963,7 +1000,7 @@ test("after closing nothing is told but what the broken-off requests have cost",
   await events.until("audio");
   const before = events.all.length;
   await voice.close();
-  assert.deepEqual(events.all.slice(before).map(({ name, args: [usage] }) => [name, (usage as ProviderUsage).model]).sort(), [["usage", THINK], ["usage", SPEAK]].sort());
+  assert.deepEqual(events.all.slice(before).map(({ name, args: [usage] }) => [name, (usage as ProviderUsage).model]).sort(), [["usage", THINK], ["usage", SPEAK_SOON]].sort());
   voice.sendAudio(new Uint8Array(640), false);
   voice.commitUserTurn();
   voice.sendText("Hello?", true);
@@ -1006,9 +1043,17 @@ test("one voice for both languages: a second one, too faint to hear, lends it th
     await events.until("turn-end", turn);
   }
   const secret = { data_collection: "deny", zdr: true };
-  assert.deepEqual(server.of("speak").map((call) => [call.body.voice, call.body.provider]), [["bm_george", { ...secret, only: ["deepinfra"] }], ["hm_omega(1)+bm_george(9)", { ...secret, only: ["together"] }]]);
-  // The host that blends costs four times as much, so it has a price of its own.
-  assert.deepEqual(events.of("usage").map(([usage]) => usage).filter((usage) => usage.characters).map((usage) => usage.model), [SPEAK, `${SPEAK}@together`]);
+  assert.deepEqual(server.of("speak").map((call) => [call.body.voice, call.body.provider]), [["bm_george", { ...secret, only: ["together"] }], ["hm_omega(1)+bm_george(9)", { ...secret, only: ["together"] }]]);
+});
+
+test("the quick host speaks what the user waits for, and the cheap one what is made while they listen", async (t) => {
+  const answer = ["Of course.", "The highest mountain of India is Kangchenjunga.", "It stands on the border to Nepal.", "Very few people climb it."];
+  const { server, voice, events } = await open(t, { hear: [heard("Which is the highest mountain?")], think: [answered([answer.join(" ")])] });
+  sayAndCommit(voice);
+  await events.until("turn-end", 1);
+  // "Of course" is too short to cover the time that the next sentence needs.
+  assert.deepEqual(server.of("speak").map((call) => [call.body.input, call.body.provider.only[0]]), answer.map((text, i) => [text, i < 2 ? "together" : "deepinfra"]));
+  assert.deepEqual(events.of("usage").map(([usage]) => usage).filter((usage) => usage.characters).map((usage) => usage.model).sort(), [SPEAK, SPEAK, SPEAK_SOON, SPEAK_SOON]);
 });
 
 test("when the host that blends has failed, the Hindi voice speaks alone at the other one", async (t) => {

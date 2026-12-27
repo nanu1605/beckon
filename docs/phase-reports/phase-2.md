@@ -8,7 +8,7 @@
 
 **You can talk with Beckon.** Tap the shortcut or click the orb, ask something in English, Hindi or a mix of both, and Sterling or Vesper answers. You can go on without the shortcut, talk over the answer, hold the shortcut like a walkie-talkie, or type.
 
-**The answer is quick enough. The first sound, mostly "One moment", just misses its target.** Half of the answers should begin within 1 second, and here it took 1.1. The answer itself may come after 4 seconds, and it came after 2.7. I measured both with the real voice models, from a machine in the USA on which every request had to wait as long as the way from Mumbai to there and back takes. The way between your PC and your server comes on top, so for you everything comes a little later. How quick your own server is, one line in the guide shows. The third target, 2 seconds until an action, can only be measured in Phase 3.
+**The answer is quick enough. The first sound, mostly "One moment", just misses its target.** Half of the answers should begin within 1 second, and here it took 1.1. The other targets are met: 19 of 20 answers should begin within 1.8 seconds, and it took 1.5. The answer itself may come after 4 seconds, and it came after 2.3. I measured this with the real voice models, from a machine in the USA on which every request had to wait as long as the way from Mumbai to there and back takes. The way between your PC and your server comes on top, so for you everything comes a little later. How quick your own server is, one line in the guide shows. The target for an action, 2 seconds, can only be measured in Phase 3.
 
 **It is not proven on a real PC yet.** I have only a Windows machine at GitHub with a sound card that exists as a program, and a room that is calculated. Whether it hears you well in your room, and whether the conversation feels natural, only you can say. That is what Gate 2 is for.
 
@@ -32,15 +32,15 @@ It still can't do anything on the PC, look something up, or remember something f
 
 ## Measured
 
-With the real voice models, from this machine through your server's program to the app's own sound part, which ran on a copy of Windows' sound system. The questions were spoken by computer voices and by your recordings of Phase 0. "From Mumbai" means with the same waiting time as from Mumbai.
+With the real voice models, from this machine through your server's program to the app's own sound part, which ran on a copy of Windows' sound system. The questions were spoken by computer voices and by your recordings of Phase 0. Every request had to wait as long as from Mumbai.
 
-| What | Target | From Mumbai, 31 answers | Without that wait, 49 answers |
-|---|---|---|---|
-| Last word to the first sound, for half | 1.0 s | 1.1 s | 0.9 s |
-| The same, for 19 of 20 | 1.8 s | 3.2 s | 2.1 s |
-| Last word to the answer itself, for half | 4.0 s | 2.7 s | 1.9 s |
+| What | Target | Result, 32 answers |
+|---|---|---|
+| Last word to the first sound, for half | 1.0 s | 1.1 s |
+| The same, for 19 of 20 | 1.8 s | 1.5 s |
+| Last word to the answer itself, for half | 4.0 s | 2.3 s |
 
-Two of the 31 took about 4 seconds: the very first answer after a new start of the server, and one to a mere "Thank you". There, no short phrase such as "One moment" would fit, so you hear nothing until the answer comes. A voice minute cost ₹0.12 to ₹0.32, and the limits of the plans count with ₹0.42. Half of the answers have at most 22 words, about 9 seconds.
+The slowest of the 32 began after 1.7 seconds. Now and then it will take longer, because the companies are not always equally quick. A voice minute cost ₹0.27 to ₹0.33, and the limits of the plans count with ₹0.42. Half of the answers have at most 19 words, about 9 seconds.
 
 On GitHub's Windows machine, with the real app, real keys and a sound card that exists as a program, but with a program that only plays the part of the voice models:
 
@@ -74,13 +74,13 @@ Without anybody speaking, it stopped by itself twice in 18 minutes with a loudsp
 
 | What | How |
 |---|---|
-| The app on Windows | Two trials on Windows Server 2025, as a user without administrator rights. 37 steps with real keys and mouse, and 17 in which the test speaks into the microphone and listens to the loudspeaker: with an echo, with a film in the background, with a device that changes in the middle of an answer, and with a microphone that Windows does not allow |
+| The app on Windows | Two trials on Windows Server 2025, as a user without administrator rights. 39 steps with real keys and mouse, also the new installer over an older version. And 17 in which the test speaks into the microphone and listens to the loudspeaker: with an echo, with a film in the background, with a device that changes in the middle of an answer, and with a microphone that Windows does not allow |
 | The conversation, the ears and the mouth of the app | 113 tests, among them whole conversations with the real server |
 | The pages of the app | 44 tests, most of them in a browser |
-| The server | 365 tests with a real database, and programs that play both companies and refuse what the real ones refuse |
+| The server | 385 tests with a real database, and programs that play both companies and refuse what the real ones refuse |
 | The test server | The whole set-up once more, over the first version, with new keys, a wrong key and the way back |
-| Real conversations | About 140 spoken answers in nearly 40 rehearsals with the real models, in English, Hindi and Hinglish, with an echo and with interruptions. And 76 written conversations, in which I looked for wrong claims, wrong language and odd sentences |
-| Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong. Then the same once more, only for the repairs, and a last one for the hearing alone. About 80 points were real. All are repaired, almost each with a test that failed before. No person from outside has looked at the code |
+| Real conversations | About 400 spoken answers with the real models, in English, Hindi and Hinglish. About half of them came in 50 rehearsals with the app's own sound part, with an echo and with interruptions. And 76 written conversations, in which I looked for wrong claims, wrong language and odd sentences |
+| Everything again by others | Four more runs of Claude tried to break the code, and four others tried to prove them wrong. Then the same once more, only for the repairs, one for the hearing alone, and one for the last change that made the answers quicker. About 90 points were real. All are repaired, almost each with a test that failed before. No person from outside has looked at the code |
 
 The most important faults that were found: beside a loud fan, the app took a quiet loudspeaker for a headset. Then the assistant heard itself and answered its own words. With a headset and music, a part of what one said was lost. An email that it wrote for you was cut off as soon as "I have sent the invoice" stood in it, because the assistant itself may never claim such a thing falsely. And in some conversations, such a false claim could be heard.
 

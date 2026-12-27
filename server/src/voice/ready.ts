@@ -46,7 +46,7 @@ export class ReadyWords {
     const work = async (): Promise<void> => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const key = JSON.stringify([voice, job.hindi, job.text]);
-        const made = this.#made.get(key) ?? this.#speak(voice, job.text, job.hindi).catch(() => undefined);
+        const made = this.#made.get(key) ?? this.#speak(voice, job.text, job.hindi).catch(() => (job.hindi ? undefined : this.#speak(voice, job.text, false, true))).catch(() => undefined);
         this.#made.set(key, made);
         const sound = await made;
         if (sound) sounds.set(job.text, sound);
@@ -72,15 +72,16 @@ export class ReadyWords {
 
   /** The user can have changed the form of address. Without any, a phrase such as "Yes." could as well be the answer. */
   #without(reply: string, title: string): string {
-    const known = [title, "sir", "ma'am", "boss"].flatMap((name) => [name, inHindiLetters(name)]).flatMap((title) => [this.#phrases.english, this.#phrases.hindi].flatMap((phrases) => Object.values(phrases).flat().map((phrase) => addressed(phrase, title))));
+    const known = [title, "sir", "ma'am", "boss"].flatMap((name) => [name, inHindiLetters(name)]).flatMap((title) => [this.#phrases.english, this.#phrases.hindi].flatMap(({ thanks: _, ...phrases }) => Object.values(phrases).flat().map((phrase) => addressed(phrase, title))));
     let rest = reply;
     // "One moment, sir. I'm checking now." are two of them.
     for (let i = 0; i < 2; i += 1) rest = rest.slice(known.find((phrase) => rest.startsWith(phrase))?.length ?? 0).trimStart();
     return rest;
   }
 
-  async #speak(voice: string, text: string, hindi: boolean): Promise<Uint8Array> {
-    const job = this.#services.speak({ text: speakable(text, hindi), voice, hindi }, { signal: AbortSignal.timeout(LIMIT_MS), again: false });
+  /** The first conversation can begin at once, so the quick host is asked. The other one would speak Hindi with another voice. */
+  async #speak(voice: string, text: string, hindi: boolean, again = false): Promise<Uint8Array> {
+    const job = this.#services.speak({ text: speakable(text, hindi), voice, hindi, soon: true }, { signal: AbortSignal.timeout(LIMIT_MS), again });
     try {
       const pieces: Uint8Array[] = [];
       for await (const piece of withoutLead(job)) pieces.push(piece);
