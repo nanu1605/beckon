@@ -3,11 +3,25 @@
 
 pub mod api;
 pub mod browser;
+pub mod chimes;
+pub mod devices;
+pub mod ears;
+pub mod echo;
+pub mod gain;
+pub mod level;
 pub mod link;
 pub mod log;
+pub mod mouth;
 pub mod place;
+pub mod preferences;
+pub mod rate;
+pub mod reference;
 pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod shortcut;
 pub mod sign_in;
+pub mod silero;
+pub mod speech;
+pub mod talk;
+pub mod tray;

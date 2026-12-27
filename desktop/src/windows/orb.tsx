@@ -1,27 +1,31 @@
 import { render } from "preact";
-import { useRef } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { dragOrb, dropOrb, openMain, openQuickBar } from "../bridge.ts";
 import { OrbView } from "../orb/orb.tsx";
-import { useApp } from "../state.ts";
+import { level, useApp } from "../state.ts";
 
 /** Moving the mouse this far with the button down means dragging, and not a click. */
 const DRAG_PX = 4;
 const DOUBLE_CLICK_MS = 400;
+const DOES = { idle: "", listening: " is listening", working: " is working", speaking: " is speaking" };
 
-/** The floating orb (13.1). A click opens the quick bar, a double click the main window, and it can be dragged anywhere. */
+/** The floating orb (13.1). A click opens the quick bar, which listens, a double click the main window, and it can be dragged. */
 const FloatingOrb = () => {
-  const state = useApp();
+  const [pulses, setPulses] = useState(false);
+  const state = useApp((event) => { if (event.kind === "pulse") setPulses(true); });
   const pressed = useRef<{ x: number; y: number } | undefined>(undefined);
   const dragging = useRef(false);
   const lastClick = useRef(-Infinity);
   if (!state) return null;
+  const { mode, muted, microphone } = state.talking;
 
   return (
     <button
       type="button"
-      class={`floating${state.online ? "" : " offline"}`}
-      aria-label={state.online ? SHORT_NAME : `${SHORT_NAME} is offline`}
+      class={`floating${state.online ? "" : " offline"}${pulses ? " pulses" : ""}`}
+      onAnimationEnd={() => setPulses(false)}
+      aria-label={!state.online ? `${SHORT_NAME} is offline` : muted && mode === "idle" ? `${SHORT_NAME}, microphone muted` : `${SHORT_NAME}${DOES[mode]}`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         // From now on every move and the release come here, also from outside the orb.
@@ -54,7 +58,7 @@ const FloatingOrb = () => {
         void (double ? openMain() : openQuickBar());
       }}
     >
-      <OrbView character={state.account?.character ?? "sterling"} size={58} mini />
+      <OrbView character={state.account?.character ?? "sterling"} mode={mode} muted={muted} microphone={microphone} level={level} size={58} mini />
     </button>
   );
 };

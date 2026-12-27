@@ -10,6 +10,7 @@ use std::{
 
 use crate::link::now;
 
+/// One old file of this size is kept, so that both together hardly grow beyond a megabyte.
 const LARGEST: u64 = 512 * 1024;
 
 pub struct Log {
@@ -21,12 +22,21 @@ impl Log {
     pub fn open(folder: &Path) -> Self {
         let file = folder.join("beckon.log");
         let _ = fs::create_dir_all(folder);
-        // One old file is kept, so that the log never grows beyond a megabyte.
-        if fs::metadata(&file).is_ok_and(|m| m.len() > LARGEST) {
-            let _ = fs::rename(&file, folder.join("beckon-old.log"));
+        let log = Self { file, open: Mutex::new(None) };
+        log.begin(&mut log.open.lock().expect("nobody else has it yet"));
+        log
+    }
+
+    /// Opens the file, or a new one if it has grown too large.
+    fn begin(&self, open: &mut Option<File>) {
+        if fs::metadata(&self.file).is_ok_and(|file| file.len() > LARGEST) {
+            // Windows gives no other name to a file that is open.
+            *open = None;
+            let _ = fs::rename(&self.file, self.file.with_file_name("beckon-old.log"));
         }
-        let open = OpenOptions::new().create(true).append(true).open(&file).ok();
-        Self { file, open: Mutex::new(open) }
+        if open.is_none() {
+            *open = OpenOptions::new().create(true).append(true).open(&self.file).ok();
+        }
     }
 
     pub fn event(&self, name: &'static str) {
@@ -42,7 +52,10 @@ impl Log {
     }
 
     fn write(&self, name: &str, code: &str) {
-        if let Some(file) = self.open.lock().expect("no other thread has failed with the log").as_mut() {
+        let open = &mut *self.open.lock().expect("no other thread has failed with the log");
+        // The app can run for weeks.
+        self.begin(open);
+        if let Some(file) = open {
             let _ = writeln!(file, "{} {name}{}{code}", now(), if code.is_empty() { "" } else { " " });
         }
     }
@@ -74,9 +87,16 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("beckon-log-{}", crate::secret::random_text(6)));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("beckon.log"), vec![b'x'; usize::try_from(LARGEST).unwrap() + 1]).unwrap();
-        Log::open(&folder).event("app.started");
+        let log = Log::open(&folder);
+        log.event("app.started");
         assert!(fs::metadata(folder.join("beckon.log")).unwrap().len() < 100);
-        assert!(folder.join("beckon-old.log").exists());
+        assert_eq!(fs::metadata(folder.join("beckon-old.log")).unwrap().len(), LARGEST + 1);
+        // Also while the app is running.
+        for _ in 0..=LARGEST / 40 {
+            log.event("speaker.problem");
+        }
+        let sizes = ["beckon.log", "beckon-old.log"].map(|name| fs::metadata(folder.join(name)).unwrap().len());
+        assert!(sizes[0] < 100 * 1024 && (LARGEST..LARGEST + 100).contains(&sizes[1]), "{sizes:?}");
         fs::remove_dir_all(folder).unwrap();
     }
 }

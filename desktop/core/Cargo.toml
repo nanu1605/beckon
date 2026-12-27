@@ -22,6 +22,9 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "native-tls"] }
 url = "2"
+sonora = "0.3"
+sonora-common-audio = "0.3"
+sonora-fft = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

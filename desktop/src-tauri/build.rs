@@ -8,6 +8,9 @@ const COMMANDS: &[&str] = &[
     "hide_quick_bar",
     "size_quick_bar",
     "size_nudge",
+    "typing",
+    "mute",
+    "help",
     "ask",
     "open_main",
     "minimise_main",
@@ -25,7 +28,9 @@ const COMMANDS: &[&str] = &[
     "sign_out",
     "record_shortcut",
     "check_shortcut",
-    "save_talk_shortcut",
+    "save_shortcut",
+    "set_preference",
+    "sound_devices",
 ];
 
 fn main() {

@@ -30,9 +30,19 @@ impl Default for Pkce {
     }
 }
 
-/// The id of a message or a conversation.
+/// The id of a message.
 pub fn new_id() -> String {
     random_text(12)
+}
+
+/// The id of a conversation. With sound it has to be a UUID, because it stands in front of every piece of sound.
+pub fn new_uuid() -> String {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
 }
 
 #[cfg(test)]
@@ -45,6 +55,15 @@ mod tests {
         assert_eq!(a.len(), 43);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+
+    #[test]
+    fn a_conversation_gets_a_uuid() {
+        let (a, b) = (new_uuid(), new_uuid());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 36);
+        assert_eq!((&a[8..9], &a[14..15]), ("-", "4"));
+        assert!("89ab".contains(&a[19..20]) && a.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
     }
 
     #[test]

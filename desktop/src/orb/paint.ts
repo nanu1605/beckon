@@ -6,8 +6,11 @@ export const IVORY = "#F4F1E8";
 
 const withAlpha = (hex: string, alpha: number): string => `${hex}${Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, "0")}`;
 
-/** Draws the orb over the whole canvas. */
-export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string): void => {
+const MUTED = "#B9C6BC";
+const AMBER = "#FFD166";
+
+/** Draws the orb over the whole canvas. With a muted microphone, its bars are grey and crossed out. */
+export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted = false): void => {
   const context = canvas.getContext("2d");
   if (!context) return;
   const size = canvas.width;
@@ -55,10 +58,18 @@ export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string): void
   context.arc(CENTRE, CENTRE, orb.ring.radius, orb.ring.from, orb.ring.from + orb.ring.length);
   context.stroke();
 
-  context.fillStyle = accent;
+  context.fillStyle = muted ? MUTED : accent;
   for (const { x, y, width, height } of orb.bars) {
     context.beginPath();
     context.roundRect(x, y, width, height, width / 2);
     context.fill();
   }
+  if (!muted) return;
+  const reach = orb.ring.radius * 0.56;
+  context.strokeStyle = AMBER;
+  context.lineWidth = orb.ring.width * 0.8;
+  context.beginPath();
+  context.moveTo(CENTRE - reach, CENTRE - reach);
+  context.lineTo(CENTRE + reach, CENTRE + reach);
+  context.stroke();
 };

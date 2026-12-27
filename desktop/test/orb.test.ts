@@ -23,13 +23,15 @@ const point = (radius: number, angle: number): string => `${(220 + Math.cos(angl
 
 test("the orb is the one of the design, in every state and at every moment", () => {
   for (const [mode, modeName] of MODES) for (const [shape, shapeName] of SHAPES) for (const mini of [false, true]) for (const time of [0, 0.37, 1.3, 7.77, 123.456]) {
-    const orb = orbAt({ mode, shape, mini, time, level: loudness(mode, time) });
+    const orb = orbAt({ mode, shape, mini, time, level: loudness(mode, time), microphone: mode === "listening" });
     const wanted = design(modeName, shapeName, mini ? "mini" : "full", time);
     const where = `${mode} ${shape} ${mini ? "mini" : "full"} ${time}`;
     assert.deepEqual(orb.marks.map(({ angle, from, to, twist, opacity, width }) => ({
       d: twist ? `M${point(from, angle)} Q${point(from + (to - from) * 0.7, angle)} ${point(to, angle + twist)}` : `M${point(from, angle)} L${point(to, angle)}`, o: opacity.toFixed(2), w: width,
     })), [...wanted.ticks].map((tick) => ({ ...tick })), where);
-    assert.deepEqual(orb.arcs.filter((arc) => arc.opacity > 0).map(({ radius, from, length, opacity, width }) => ({ d: `M${point(radius, from)} A${radius} ${radius} 0 ${length > Math.PI ? 1 : 0} 1 ${point(radius, from + length)}`, o: opacity, w: width })), [...wanted.arcs].map((arc) => ({ ...arc })), where);
+    // The design has nothing on the small orb that says that the microphone is open while nobody speaks. The product has a ring (17.7).
+    if (mini && mode === "listening") assert.deepEqual(orb.arcs.map(({ radius, length }) => [radius, length]), [[192, Math.PI * 2]]);
+    else assert.deepEqual(orb.arcs.filter((arc) => arc.opacity > 0).map(({ radius, from, length, opacity, width }) => ({ d: `M${point(radius, from)} A${radius} ${radius} 0 ${length > Math.PI ? 1 : 0} 1 ${point(radius, from + length)}`, o: opacity, w: width })), [...wanted.arcs].map((arc) => ({ ...arc })), where);
     assert.equal(`M${point(orb.ring.radius, orb.ring.from)} A${orb.ring.radius.toFixed(1)} ${orb.ring.radius.toFixed(1)} 0 1 1 ${point(orb.ring.radius, orb.ring.from + orb.ring.length)}`, wanted.ringD, where);
     assert.equal(orb.ring.width, wanted.ringW);
     assert.deepEqual(orb.bars.map(({ x, y, width, height }) => ({ x: x.toFixed(1), y: y.toFixed(1), w: width.toFixed(1), h: height.toFixed(1), r: (width / 2).toFixed(1) })), [...wanted.bars].map((bar) => ({ ...bar })), where);
@@ -46,4 +48,13 @@ test("one state glides into the next without a jump", () => {
   assert.ok(Math.abs(end.marks[7]!.to - b.marks[7]!.to) < 1e-9 && Math.abs(end.bars[1]!.height - b.bars[1]!.height) < 1e-9);
   const middle = mix(a, b, 0.5);
   assert.ok(middle.marks[0]!.from > a.marks[0]!.from && middle.marks[0]!.from < b.marks[0]!.from);
+});
+
+test("the small orb shows in every state whether the microphone is open", () => {
+  for (const mode of ["listening", "working", "speaking"] as const) for (const level of [0, 0.8]) {
+    const seen = (microphone: boolean): number => orbAt({ mode, shape: "ticks", mini: true, time: 1, level, microphone }).arcs[0]!.opacity;
+    assert.equal(seen(false), 0, mode);
+    assert.ok(seen(true) >= 0.45, mode);
+    if (mode !== "listening") assert.equal(seen(true), 0.45, "it does not move with the assistant's voice");
+  }
 });

@@ -7,6 +7,7 @@ use beckon_protocol::{
     protocol::{
         AppToServer, Codec, HelloMessage, PROTOCOL_VERSION, PingMessage, Platform, ServerToApp, WelcomeMessage,
     },
+    sound::SoundFrame,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::{
@@ -26,6 +27,8 @@ const HEARTBEAT: Duration = Duration::from_secs(20);
 const SILENCE: Duration = Duration::from_secs(50);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_MESSAGE: usize = 1024 * 1024;
+/// What can wait for a slow connection: 20 seconds of speech.
+const MOST_WAITING: usize = 1_024;
 
 /// What the rest of the app hears from the connection.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,12 +38,16 @@ pub enum LinkEvent {
     /// This PC is signed out, and the user has to sign in again. The connection has ended for good.
     SignedOut,
     Message(Box<ServerToApp>),
+    /// A piece of what the assistant says.
+    Sound(SoundFrame),
 }
 
 /// What the rest of the app tells the connection.
 #[derive(Debug)]
 pub enum LinkCommand {
     Send(Box<AppToServer>),
+    /// A piece of what the user says.
+    Sound(SoundFrame),
     /// The PC has woken up, or the network has changed: do not wait any longer.
     TryNow,
 }
@@ -95,7 +102,7 @@ impl Link {
         app_version: &str,
     ) -> (Self, mpsc::Sender<LinkCommand>, mpsc::UnboundedReceiver<LinkEvent>) {
         let (events, heard) = mpsc::unbounded_channel();
-        let (tell, commands) = mpsc::channel(64);
+        let (tell, commands) = mpsc::channel(MOST_WAITING);
         (Self { session, app_version: app_version.to_owned(), events, commands, last_message_id: None }, tell, heard)
     }
 
@@ -127,7 +134,7 @@ impl Link {
                 () = tokio::time::sleep_until(until) => return true,
                 command = self.commands.recv() => match command {
                     Some(LinkCommand::TryNow) => return true,
-                    Some(LinkCommand::Send(_)) => {}
+                    Some(LinkCommand::Send(_) | LinkCommand::Sound(_)) => {}
                     None => return false,
                 },
             }
@@ -213,11 +220,21 @@ impl Link {
                         }
                         break ended;
                     }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        heard = Instant::now();
+                        // A kind of sound that this version does not know is skipped, like a message.
+                        let Some(frame) = SoundFrame::read(&bytes) else { continue };
+                        if self.events.send(LinkEvent::Sound(frame)).is_err() { break Ended::Dropped; }
+                    }
                     Some(Ok(_)) => heard = Instant::now(),
                     Some(Err(_)) | None => break ended,
                 },
                 command = self.commands.recv() => match command {
                     Some(LinkCommand::Send(message)) => if send(&mut socket, &message).await.is_err() { break ended },
+                    Some(LinkCommand::Sound(frame)) => {
+                        let Some(bytes) = frame.pack() else { continue };
+                        if hand_over(&mut socket, Message::binary(bytes)).await.is_err() { break ended }
+                    }
                     // The connection may look alive although the network under it has changed, so it is made anew.
                     Some(LinkCommand::TryNow) => break ended,
                     None => break Ended::Dropped,
@@ -235,8 +252,11 @@ impl Link {
 }
 
 async fn send(socket: &mut Socket, message: &AppToServer) -> Result<(), ()> {
-    let text = serde_json::to_string(message).map_err(|_| ())?;
-    match timeout(Duration::from_secs(10), socket.send(Message::text(text))).await {
+    hand_over(socket, Message::text(serde_json::to_string(message).map_err(|_| ())?)).await
+}
+
+async fn hand_over(socket: &mut Socket, message: Message) -> Result<(), ()> {
+    match timeout(Duration::from_secs(10), socket.send(message)).await {
         Ok(Ok(())) => Ok(()),
         _ => Err(()),
     }

@@ -2,7 +2,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
@@ -10,25 +13,30 @@ use beckon_core::{
     api::Api,
     link::{Link, LinkCommand, LinkEvent, envelope},
     log::Log,
+    preferences::{Change, Preferences},
     session::{Account, Session},
     settings::Settings,
     shortcut::{Pressed, Shortcut, Verdict, judge},
     sign_in::{Failure, SignIn, Step, Ways},
+    talk::{self, Event, Mode, Talk},
 };
 use beckon_protocol::{
     identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
-        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, Platform, ServerToApp, TextInputMessage,
+        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, PcStatusMessage, Platform, ServerToApp,
+        TextInputMessage, Usage, WelcomeMessage,
     },
     short_name,
 };
-use serde::Serialize;
+use beckon_sound::{Chosen, Sound};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, async_runtime::spawn, ipc::Channel};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
-    hotkeys,
+    hotkeys::{self, Each, Name},
     surfaces::{MAIN, ORB_WINDOW, QUICK_BAR, Surfaces},
+    talker::Talker,
     tray,
     vault::CredentialManager,
     win,
@@ -39,11 +47,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUILD: Option<&str> = option_env!("APP_BUILD");
 /// The version of the specification (docs/) that this app follows.
 const SPECIFICATION: &str = "1.1";
-const OFFLINE: &str = "I'm offline. I'll be back when the connection returns.";
+pub const OFFLINE: &str = "I'm offline. I'll be back when the connection returns.";
 const SIGNED_OUT: &str =
     concat!("You were signed out on this PC. ", short_name!(), " may be in use on another one now.");
 const LONGEST_TEXT: usize = 4_000;
 const NUDGE: Duration = Duration::from_secs(20);
+/// Where the app remembers that the user has switched the microphone off.
+const MUTED: &str = "muted";
 
 /// Who is signed in, for the pages.
 #[derive(Clone, PartialEq, Serialize)]
@@ -62,10 +72,48 @@ impl From<Account> for Person {
 }
 
 #[derive(Clone, PartialEq, Serialize)]
-pub struct Talk {
+pub struct Keys {
     keys: Vec<String>,
     /// Why the shortcut does not work.
     problem: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Shortcuts {
+    talk: Keys,
+    mute: Keys,
+    stop: Keys,
+}
+
+impl Shortcuts {
+    fn new(chosen: &Each<Shortcut>) -> Self {
+        let [talk, mute, stop] = chosen.each_ref().map(|shortcut| Keys { keys: shortcut.labels(), problem: None });
+        Self { talk, mute, stop }
+    }
+
+    fn each(&mut self) -> Each<&mut Keys> {
+        [&mut self.talk, &mut self.mute, &mut self.stop]
+    }
+
+    fn note(&mut self, problems: Each<Option<String>>) {
+        for (keys, problem) in self.each().into_iter().zip(problems) {
+            keys.problem = problem;
+        }
+    }
+}
+
+/// Voice minutes: what is left today, and what the plan gives for a day (8.9).
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Minutes {
+    left: i64,
+    of: i64,
+}
+
+impl Minutes {
+    fn left(usage: &Usage) -> i64 {
+        // As long as anything is left, it is not nothing.
+        usage.voice_seconds_left_today.max(0).unsigned_abs().div_ceil(60).cast_signed()
+    }
 }
 
 /// Everything that the pages show. They get it anew whenever something changes.
@@ -73,7 +121,12 @@ pub struct Talk {
 pub struct View {
     account: Option<Person>,
     online: bool,
-    talk: Talk,
+    /// Whether the assistant can talk. Without that, one can only type.
+    can_talk: bool,
+    talking: talk::View,
+    shortcuts: Shortcuts,
+    preferences: Preferences,
+    minutes: Option<Minutes>,
     /// Whether the main window may let the desktop shine through (13.3).
     glass: bool,
     /// Why the user has to sign in again.
@@ -88,16 +141,34 @@ pub struct View {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppEvent {
     State {
-        state: View,
+        state: Box<View>,
     },
     /// The quick bar has just opened, and its answer can be this high.
     Opened {
         longest_answer: f64,
     },
     Closed,
+    /// The orb shows once that it is there, because a greeting would disturb now (7.4).
+    Pulse,
+    /// The answer to something typed, or something that the user should know.
     Answer {
         text: String,
+        help: Option<Help>,
     },
+    /// How loud it is now, from 0 to 1.
+    Level {
+        level: f32,
+    },
+}
+
+/// What a button under a message can do.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Help {
+    /// Opens the privacy settings of Windows.
+    Privacy,
+    /// Opens the main window, where one can choose the microphone.
+    Microphone,
 }
 
 /// What the recorder has to know about the keys that were pressed.
@@ -118,6 +189,15 @@ pub struct App {
     view: Mutex<View>,
     watchers: Mutex<HashMap<String, Channel<AppEvent>>>,
     link: Mutex<Option<mpsc::Sender<LinkCommand>>>,
+    /// What happens in the conversation goes in here.
+    talk: mpsc::UnboundedSender<Event>,
+    sound: Sound,
+    /// Counts the bubbles, so that the end of one does not end the next.
+    nudges: AtomicU32,
+    /// The orb is to pulse as soon as its page is there.
+    pulses: AtomicBool,
+    /// Whether Windows is locked.
+    locked: AtomicBool,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -139,11 +219,38 @@ impl App {
             name: win::computer_name(),
             app_version: VERSION.to_owned(),
         };
-        let talk = settings.get("talk").and_then(|saved| Shortcut::parse(&saved)).unwrap_or_else(hotkeys::standard);
+        let chosen = Name::ALL.map(|name| {
+            settings.get(name.key()).and_then(|saved| Shortcut::parse(&saved)).unwrap_or_else(|| name.standard())
+        });
+        let preferences = Preferences::open(&settings);
+        let muted = settings.get(MUTED).is_some();
+
+        let start = Instant::now();
+        let (talk, events) = mpsc::unbounded_channel();
+        let levels = handle.clone();
+        let show_level = move |mode, level| {
+            if let Some(app) = levels.try_state::<Self>() {
+                app.show_level(mode, level);
+            }
+        };
+        let notes = handle.clone();
+        let note = move |event: &'static str, what: &str| {
+            if let Some(app) = notes.try_state::<Self>() {
+                app.log.event_with(event, what);
+            }
+        };
+        let sound = Sound::new(Chosen::from(&preferences), start, talk.clone(), show_level, note);
+        let conversation = Talk::new(Talker::new(handle, sound.clone()), preferences.follow_up, muted);
+        spawn(talk::run(conversation, events, start));
+
         let view = View {
             account: None,
             online: true,
-            talk: Talk { keys: talk.labels(), problem: None },
+            can_talk: false,
+            talking: talk::View { muted, ..talk::View::default() },
+            shortcuts: Shortcuts::new(&chosen),
+            preferences,
+            minutes: None,
             glass: !win::no_glass(),
             signed_out: None,
             nudge: None,
@@ -152,7 +259,10 @@ impl App {
                 BUILD.map(|build| format!(", build {build}")).unwrap_or_default()
             ),
         };
-        hotkeys::prepare(handle, talk);
+        let hear = talk.clone();
+        hotkeys::prepare(chosen, move |event| {
+            let _ = hear.send(event);
+        });
         Ok(Self {
             surfaces: Surfaces::new(handle),
             settings,
@@ -163,12 +273,18 @@ impl App {
             view: Mutex::new(view),
             watchers: Mutex::default(),
             link: Mutex::default(),
+            talk,
+            sound,
+            nudges: AtomicU32::new(0),
+            pulses: AtomicBool::new(false),
+            locked: AtomicBool::new(false),
         })
     }
 
-    /// Shows what there is to show at the start.
+    /// Shows what there is to show at the start, and lets the assistant say hello (7.4).
     pub async fn start(&self) {
         if let Some(account) = self.session.account().await {
+            self.talk(Event::Started);
             self.enter(account).await;
         }
         self.surfaces.open_main();
@@ -178,10 +294,19 @@ impl App {
 
     /// A page has loaded and wants to know what happens from now on.
     pub fn watch(&self, page: &str, channel: Channel<AppEvent>) {
-        let _ = channel.send(AppEvent::State { state: locked(&self.view).clone() });
-        locked(&self.watchers).insert(page.to_owned(), channel);
+        {
+            // Nothing can change between the first state and the next one that the page hears of.
+            let view = locked(&self.view);
+            let _ = channel.send(AppEvent::State { state: Box::new(view.clone()) });
+            locked(&self.watchers).insert(page.to_owned(), channel);
+        }
         match page {
-            ORB_WINDOW => self.surfaces.place_orb(),
+            ORB_WINDOW => {
+                self.surfaces.place_orb();
+                if self.pulses.swap(false, SeqCst) {
+                    self.tell(ORB_WINDOW, AppEvent::Pulse);
+                }
+            }
             QUICK_BAR => self.surfaces.tell_whether_bar_is_open(),
             _ => {}
         }
@@ -202,19 +327,17 @@ impl App {
         }
     }
 
-    /// Changes what the pages show, and tells all of them.
+    /// Changes what the pages show, and tells all of them. Nobody else changes anything until they have been told, or the older
+    /// state could arrive last.
     fn change(&self, change: impl FnOnce(&mut View)) {
-        let state = {
-            let mut view = locked(&self.view);
-            let before = view.clone();
-            change(&mut view);
-            if *view == before {
-                return;
-            }
-            view.clone()
-        };
+        let mut view = locked(&self.view);
+        let before = view.clone();
+        change(&mut view);
+        if *view == before {
+            return;
+        }
         for channel in locked(&self.watchers).values() {
-            let _ = channel.send(AppEvent::State { state: state.clone() });
+            let _ = channel.send(AppEvent::State { state: Box::new(view.clone()) });
         }
     }
 
@@ -283,7 +406,7 @@ impl App {
         if self.surfaces.create_small().is_err() {
             self.log.event("window.small_failed");
         }
-        self.listen_for_the_shortcut();
+        self.listen_for_the_shortcuts();
 
         let (link, tell, mut events) = Link::new(self.session.clone(), VERSION);
         let in_use = tell.downgrade();
@@ -304,14 +427,20 @@ impl App {
 
     /// Nobody is signed in any more.
     fn leave(&self, because: Option<&'static str>) {
+        self.talk(Event::StopEverything);
+        self.talk(Event::Offline);
         // Without anybody who could tell it something, the connection ends.
         locked(&self.link).take();
         let _ = self.handle.run_on_main_thread(hotkeys::rest);
         self.surfaces.remove_small();
+        Preferences::forget(&self.settings);
         self.change(|view| {
             view.account = None;
+            view.can_talk = false;
+            view.minutes = None;
             view.nudge = None;
             view.signed_out = because;
+            view.preferences = Preferences::open(&self.settings);
         });
     }
 
@@ -326,19 +455,28 @@ impl App {
     async fn hear(&self, event: LinkEvent) {
         match event {
             LinkEvent::Online(welcome) => {
-                let account = self.session.update(&welcome.user).await;
+                let WelcomeMessage { user, settings, plan, usage, listening, features, .. } = *welcome;
+                // The user may have signed out in this moment. Then nothing of them comes back to this PC.
+                let Some(account) = self.session.update(&user).await else { return };
+                // A server from before the voice does not say how the app is to listen, and would refuse every sound.
+                let can_talk = listening.is_some() && features.get("voice").copied().unwrap_or(false);
                 self.change(|view| {
                     view.online = true;
-                    if let Some(account) = account {
-                        view.account = Some(account.into());
-                    }
+                    view.can_talk = can_talk;
+                    view.preferences.hear(&self.settings, &settings);
+                    view.minutes = Some(Minutes { left: Minutes::left(&usage), of: plan.limits.voice_minutes_a_day });
+                    view.account = Some(account.into());
                 });
-                tray::set_online(&self.handle, true);
+                // The server has to know it before it greets the user, and forgets it with every connection.
+                self.send_status();
+                self.talk(Event::Online { listening, can_talk });
+                self.refresh_tray();
                 self.log.event("link.online");
             }
             LinkEvent::Offline => {
                 self.change(|view| view.online = false);
-                tray::set_online(&self.handle, false);
+                self.talk(Event::Offline);
+                self.refresh_tray();
                 self.log.event("link.offline");
             }
             LinkEvent::SignedOut => {
@@ -347,52 +485,194 @@ impl App {
                 self.surfaces.open_main();
             }
             LinkEvent::Message(message) => match *message {
-                ServerToApp::AnswerPanel(answer) => self.tell(QUICK_BAR, AppEvent::Answer { text: answer.text }),
-                ServerToApp::Notice(notice) => self.tell(QUICK_BAR, AppEvent::Answer { text: notice.text }),
-                _ => {}
+                ServerToApp::AnswerPanel(answer) => {
+                    self.tell(QUICK_BAR, AppEvent::Answer { text: answer.text, help: None });
+                }
+                ServerToApp::Usage(usage) => self.change(|view| {
+                    if let Some(minutes) = &mut view.minutes {
+                        minutes.left = Minutes::left(&usage.usage);
+                    }
+                }),
+                other => self.talk(Event::Server(Box::new(other))),
             },
+            LinkEvent::Sound(frame) => self.talk(Event::Sound(frame)),
         }
     }
 
-    fn send(&self, command: LinkCommand) -> bool {
+    pub fn send(&self, command: LinkCommand) -> bool {
         locked(&self.link).as_ref().is_some_and(|link| link.try_send(command).is_ok())
     }
 
-    /// Sends what the user has typed.
+    /// What the greeting can speak of (7.4).
+    fn send_status(&self) {
+        let status = win::status(self.locked.load(SeqCst));
+        let percent = |known: Option<i64>| known.map_or("unknown".to_owned(), |percent| percent.to_string());
+        let battery = percent(status.battery.as_ref().map(|battery| battery.percent));
+        self.log.event_with("pc.status", &format!("disk {} battery {battery}", percent(status.disk_percent)));
+        let (id, v, ts) = envelope();
+        self.send(LinkCommand::Send(Box::new(AppToServer::PcStatus(PcStatusMessage { id, v, ts, status }))));
+    }
+
+    /// Sends what the user has typed. The conversation does it, because the server has to know first what was heard until then.
     pub fn ask(&self, text: &str) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > LONGEST_TEXT {
             return Err("This is too long. Say it in fewer words.".to_owned());
         }
+        if !locked(&self.view).online {
+            return Err(OFFLINE.to_owned());
+        }
         let (id, v, ts) = envelope();
-        let typed = AppToServer::TextInput(TextInputMessage { id, v, ts, session_id: None, text: text.to_owned() });
-        let online = locked(&self.view).online;
-        if online && self.send(LinkCommand::Send(Box::new(typed))) { Ok(()) } else { Err(OFFLINE.to_owned()) }
+        self.talk(Event::Sent(Box::new(TextInputMessage { id, v, ts, session_id: None, text: text.to_owned() })));
+        Ok(())
     }
 
-    /// The PC has woken up, so the old connection is worth nothing.
+    /// The PC has woken up, so the old connection is worth nothing. A conversation from before is over, and nobody has to hear
+    /// that the app was offline for a moment.
     pub fn awake(&self) {
+        self.talk(Event::Escape);
         self.send(LinkCommand::TryNow);
     }
 
-    // The shortcut.
+    /// Windows is locked, or open again.
+    pub fn lock(&self, locked: bool) {
+        self.locked.store(locked, SeqCst);
+        self.talk(Event::Locked(locked));
+    }
 
-    fn listen_for_the_shortcut(&self) {
+    // The conversation.
+
+    /// Something has happened that a conversation has to know.
+    pub fn talk(&self, event: Event) {
+        let _ = self.talk.send(event);
+    }
+
+    /// What is said has changed, or who is speaking.
+    pub fn show_talking(&self, talking: &talk::View) {
+        let was_muted = {
+            let view = locked(&self.view);
+            view.talking.muted
+        };
+        self.change(|view| view.talking = talking.clone());
+        if was_muted != talking.muted {
+            // It stays as the user has left it, also after a restart.
+            if talking.muted {
+                self.settings.set(MUTED, "");
+            } else {
+                self.settings.remove(MUTED);
+            }
+            self.refresh_tray();
+        }
+    }
+
+    /// The orb moves with the real sound (8.1): with the microphone while it listens, and with the assistant while it speaks.
+    fn show_level(&self, mode: Mode, level: f32) {
+        if locked(&self.view).talking.mode != mode {
+            return;
+        }
+        for page in [ORB_WINDOW, QUICK_BAR, MAIN] {
+            self.tell(page, AppEvent::Level { level });
+        }
+    }
+
+    pub fn wants_sounds(&self) -> bool {
+        locked(&self.view).preferences.sounds
+    }
+
+    /// Tells the user something: under the quick bar if it is open, and otherwise beside the orb. The bar may only be about to
+    /// open, and it does so on the main thread, so this waits there for its turn.
+    pub fn inform_next(&self, text: &str, help: Option<Help>) {
+        let text = text.to_owned();
+        self.surfaces.on_main_thread(move |surfaces| surfaces.state().inform(text, help));
+    }
+
+    fn inform(&self, text: String, help: Option<Help>) {
+        if self.surfaces.bar_is_open() {
+            self.tell(QUICK_BAR, AppEvent::Answer { text, help });
+        } else {
+            self.nudge(text);
+        }
+    }
+
+    pub fn help(&self, help: Help) {
+        match help {
+            Help::Privacy => {
+                win::open_microphone_settings();
+            }
+            Help::Microphone => self.open_main(),
+        }
+    }
+
+    fn refresh_tray(&self) {
+        let (online, muted) = {
+            let view = locked(&self.view);
+            (view.online, view.talking.muted)
+        };
+        tray::show(&self.handle, online, muted);
+    }
+
+    // What the user has set.
+
+    /// Changes one setting. What belongs to the user has to reach the server first, because it counts on all devices.
+    pub async fn set_preference(&self, change: Change) -> Result<(), String> {
+        let mut preferences = locked(&self.view).preferences.clone();
+        if let Some(change) = preferences.change(&self.settings, change) {
+            let me = self.session.change_settings(&change).await.map_err(|error| error.message().to_owned())?;
+            // The user can have signed out before the answer came.
+            if let Some(account) = self.session.update(&me.user).await {
+                self.change(|view| {
+                    view.preferences.hear(&self.settings, &me.settings);
+                    view.account = Some(account.into());
+                });
+            }
+            return Ok(());
+        }
+        self.talk(Event::FollowUp(preferences.follow_up));
+        self.sound.choose(Chosen::from(&preferences));
+        self.change(|view| view.preferences = preferences);
+        Ok(())
+    }
+
+    // The shortcuts.
+
+    fn listen_for_the_shortcuts(&self) {
         let handle = self.handle.clone();
         let _ = self.handle.run_on_main_thread(move || {
-            let problem = hotkeys::listen().err();
+            let problems = hotkeys::listen();
             let app = handle.state::<Self>();
-            app.change(|view| view.talk.problem.clone_from(&problem));
-            if let Some(problem) = problem {
+            let first = problems.iter().flatten().next().cloned();
+            app.change(|view| view.shortcuts.note(problems));
+            if let Some(problem) = first {
                 app.log.event("shortcut.taken");
                 app.nudge(problem);
             }
         });
     }
 
+    /// Whether the assistant may speak by itself. If not, the orb shows once that it is there (7.4).
+    pub fn may_greet(&self) -> bool {
+        if !win::wants_quiet() {
+            return true;
+        }
+        if locked(&self.watchers).contains_key(ORB_WINDOW) {
+            self.tell(ORB_WINDOW, AppEvent::Pulse);
+        } else {
+            self.pulses.store(true, SeqCst);
+        }
+        false
+    }
+
+    /// What the assistant says by itself. It grows while it is said, and never takes the place of another message.
+    pub fn greet(&self, text: &str) {
+        if locked(&self.view).nudge.as_deref().is_none_or(|now| text.starts_with(now)) {
+            self.nudge(text.to_owned());
+        }
+    }
+
     /// Says a few words beside the orb for a short while (13.1).
-    fn nudge(&self, text: String) {
+    pub fn nudge(&self, text: String) {
         self.change(|view| view.nudge = Some(text));
+        let number = self.nudges.fetch_add(1, SeqCst) + 1;
         let handle = self.handle.clone();
         spawn(async move {
             let app = handle.state::<Self>();
@@ -400,7 +680,9 @@ impl App {
                 app.log.event("window.nudge_failed");
             }
             tokio::time::sleep(NUDGE).await;
-            app.end_nudge();
+            if app.nudges.load(SeqCst) == number {
+                app.end_nudge();
+            }
         });
     }
 
@@ -409,16 +691,18 @@ impl App {
         self.surfaces.remove_nudge();
     }
 
-    /// While a new shortcut is recorded, the present one sleeps. Has to be called on the main thread.
+    /// While a new shortcut is recorded, the present ones sleep. Has to be called on the main thread.
     pub fn record_shortcut(&self, on: bool) {
-        let problem = hotkeys::record(on).err();
+        // If the user holds one of them at this moment, Windows does not say any more when it is let go.
+        self.talk(Event::KeyUp);
+        let problems = hotkeys::record(on);
         if !on {
-            self.change(|view| view.talk.problem = problem);
+            self.change(|view| view.shortcuts.note(problems));
         }
     }
 
     /// Judges the keys that were pressed in the recorder. Has to be called on the main thread.
-    pub fn check_shortcut(&self, pressed: &Pressed) -> Checked {
+    pub fn check_shortcut(&self, name: Name, pressed: &Pressed) -> Checked {
         let Some(shortcut) = pressed.shortcut() else {
             let unknown = || Verdict::Refused("This key can't be used. Choose another one.".to_owned());
             let verdict = if pressed.is_unknown() { unknown() } else { Verdict::Good };
@@ -426,20 +710,23 @@ impl App {
         };
         let verdict = match judge(&shortcut) {
             refused @ Verdict::Refused(_) => refused,
-            other => hotkeys::try_out(&shortcut).map_or_else(Verdict::Refused, |()| other),
+            other => hotkeys::try_out(name, &shortcut).map_or_else(Verdict::Refused, |()| other),
         };
         Checked { saved: Some(shortcut.saved()), keys: shortcut.labels(), verdict }
     }
 
-    /// Uses a new shortcut for Talk from now on. Has to be called on the main thread.
-    pub fn save_talk_shortcut(&self, saved: &str) -> Result<(), String> {
+    /// Uses a new shortcut from now on. Has to be called on the main thread.
+    pub fn save_shortcut(&self, name: Name, saved: &str) -> Result<(), String> {
         let shortcut = Shortcut::parse(saved).ok_or("Choose another shortcut.")?;
         if let Verdict::Refused(why) = judge(&shortcut) {
             return Err(why);
         }
-        hotkeys::change(shortcut.clone())?;
-        self.settings.set("talk", &shortcut.saved());
-        self.change(|view| view.talk = Talk { keys: shortcut.labels(), problem: None });
+        let problems = hotkeys::change(name, shortcut.clone())?;
+        self.settings.set(name.key(), &shortcut.saved());
+        self.change(|view| {
+            view.shortcuts.each()[name as usize].keys = shortcut.labels();
+            view.shortcuts.note(problems);
+        });
         self.end_nudge();
         self.log.event("shortcut.changed");
         Ok(())
@@ -448,7 +735,7 @@ impl App {
     /// The screens, the taskbar or the colours of Windows have changed. Has to be called on the main thread.
     pub fn desktop_has_changed(&self) {
         self.surfaces.place_orb();
-        tray::refresh(&self.handle);
+        self.refresh_tray();
         self.change(|view| view.glass = !win::no_glass());
     }
 

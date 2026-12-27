@@ -3,26 +3,53 @@
 //! Commands without `async` run on the main thread. Everything that touches the shortcuts or a window has to.
 
 use beckon_core::{
+    preferences::Change,
     shortcut::Pressed,
     sign_in::{Step, Ways},
+    talk::Event,
 };
 use tauri::{State, WebviewWindow, ipc::Channel};
 
-use crate::app::{App, AppEvent, Checked};
+use beckon_sound::Devices;
+
+use crate::{
+    app::{App, AppEvent, Checked, Help},
+    hotkeys::Name,
+    surfaces::ORB_WINDOW,
+};
 
 #[tauri::command]
 pub fn watch(window: WebviewWindow, app: State<'_, App>, channel: Channel<AppEvent>) {
     app.watch(window.label(), channel);
 }
 
+/// A click on the orb is the same as a tap on the shortcut (13.2).
 #[tauri::command]
 pub fn open_quick_bar(app: State<'_, App>) {
-    app.surfaces.open_quick_bar();
+    app.talk(Event::OrbClicked);
 }
 
 #[tauri::command]
-pub fn close_quick_bar(app: State<'_, App>) {
+pub fn close_quick_bar(app: State<'_, App>, by_escape: bool) {
     app.surfaces.close_quick_bar();
+    if by_escape {
+        app.talk(Event::Escape);
+    }
+}
+
+#[tauri::command]
+pub fn typing(app: State<'_, App>) {
+    app.talk(Event::Typing);
+}
+
+#[tauri::command]
+pub fn mute(app: State<'_, App>) {
+    app.talk(Event::Mute);
+}
+
+#[tauri::command]
+pub fn help(app: State<'_, App>, what: Help) {
+    app.help(what);
 }
 
 #[tauri::command]
@@ -46,7 +73,11 @@ pub fn ask(app: State<'_, App>, text: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_main(app: State<'_, App>) {
+pub fn open_main(window: WebviewWindow, app: State<'_, App>) {
+    // The first click of a double click has begun to listen, which nobody wanted.
+    if window.label() == ORB_WINDOW {
+        app.talk(Event::Escape);
+    }
     app.open_main();
 }
 
@@ -122,11 +153,22 @@ pub fn record_shortcut(app: State<'_, App>, on: bool) {
 }
 
 #[tauri::command]
-pub fn check_shortcut(app: State<'_, App>, pressed: Pressed) -> Checked {
-    app.check_shortcut(&pressed)
+pub fn check_shortcut(app: State<'_, App>, name: Name, pressed: Pressed) -> Checked {
+    app.check_shortcut(name, &pressed)
 }
 
 #[tauri::command]
-pub fn save_talk_shortcut(app: State<'_, App>, saved: &str) -> Result<(), String> {
-    app.save_talk_shortcut(saved)
+pub fn save_shortcut(app: State<'_, App>, name: Name, saved: &str) -> Result<(), String> {
+    app.save_shortcut(name, saved)
+}
+
+#[tauri::command]
+pub async fn set_preference(app: State<'_, App>, change: Change) -> Result<(), String> {
+    app.set_preference(change).await
+}
+
+/// Asking for the devices can take a while, so it happens away from the main thread.
+#[tauri::command]
+pub async fn sound_devices() -> Devices {
+    beckon_sound::devices()
 }

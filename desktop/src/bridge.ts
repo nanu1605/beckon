@@ -1,18 +1,64 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Character } from "../../shared/generated/typescript/protocol.ts";
+import type { Character, GreetingMode, HindiScript } from "../../shared/generated/typescript/protocol.ts";
 
 /**
  * Everything that a window can ask of the program behind it. The names are those of the commands in src-tauri/src/commands.rs,
  * and each window may call only the ones that it needs (src-tauri/capabilities). Tokens never come here.
  */
 
+/** What the orb shows (15.6). */
+export type Mode = "idle" | "listening" | "working" | "speaking";
+
+/** The conversation, as the windows show it. */
+export interface Talking {
+  mode: Mode;
+  /** The user has switched the microphone off. */
+  muted: boolean;
+  /** Somebody speaks, or the microphone is open. */
+  live: boolean;
+  /** The microphone is open, also while the assistant works or speaks. */
+  microphone: boolean;
+  /** What the user is saying, and what the assistant says. */
+  hears: string;
+  says: string;
+}
+
+/** The three shortcuts of 7.9. */
+export type ShortcutName = "talk" | "mute" | "stop";
+
+export interface Preferences {
+  // These belong to the user, and are the same on all devices.
+  character: Character;
+  /** How the assistant addresses the user. Empty for not at all. */
+  address: string;
+  /** The user's first name, if it is known. */
+  name: string | null;
+  greeting: GreetingMode;
+  hindi_script: HindiScript;
+  // These belong to this PC.
+  /** Whether the microphone stays open for a moment after a reply. */
+  follow_up: boolean;
+  sounds: boolean;
+  /** The devices that the user has picked. Null for the ones that Windows uses. */
+  microphone: Device | null;
+  speaker: Device | null;
+}
+
+export interface Device { id: string; name: string }
+
 export interface AppState {
   /** Who is signed in. */
   account: { email: string; character: Character } | null;
   /** Whether the server can be reached. */
   online: boolean;
-  /** The shortcut for Talk, key by key, such as ["Ctrl", "Alt", "Space"]. `problem` says why it does not work. */
-  talk: { keys: string[]; problem: string | null };
+  /** Whether the assistant can talk. Without that, one can only type. */
+  can_talk: boolean;
+  talking: Talking;
+  /** The shortcuts, key by key, such as ["Ctrl", "Alt", "Space"]. `problem` says why one does not work. */
+  shortcuts: Record<ShortcutName, { keys: string[]; problem: string | null }>;
+  preferences: Preferences;
+  /** Voice minutes: what is left today, and what the plan gives for a day. */
+  minutes: { left: number; of: number } | null;
   /** Whether the main window may let the desktop shine through. */
   glass: boolean;
   /** Why the user has to sign in again. */
@@ -29,7 +75,15 @@ export type AppEvent =
   | { kind: "opened"; longest_answer: number }
   /** The bar closes. Its page empties itself, and then asks for its window to be hidden. */
   | { kind: "closed" }
-  | { kind: "answer"; text: string };
+  /** The orb shows once that it is there, because a greeting would disturb now. */
+  | { kind: "pulse" }
+  /** The answer to something typed, or something that the user should know. `help` names what a button under it can do. */
+  | { kind: "answer"; text: string; help?: Help | null }
+  /** How loud it is now, from 0 to 1. About 50 times a second while somebody speaks. */
+  | { kind: "level"; level: number };
+
+/** Opens the privacy settings of Windows, or the main window, where the microphone can be chosen. */
+export type Help = "privacy" | "microphone";
 
 export type SignInStep =
   | { step: "done" }
@@ -69,15 +123,26 @@ export const signOut = (): Promise<void> => invoke("sign_out");
 
 /** While a new shortcut is being recorded, the present ones do nothing. */
 export const recordShortcut = (on: boolean): Promise<void> => invoke("record_shortcut", { on });
-export const checkShortcut = (pressed: Pressed): Promise<CheckedShortcut> => invoke("check_shortcut", { pressed });
-export const saveTalkShortcut = (saved: string): Promise<void> => invoke("save_talk_shortcut", { saved });
+export const checkShortcut = (name: ShortcutName, pressed: Pressed): Promise<CheckedShortcut> => invoke("check_shortcut", { name, pressed });
+export const saveShortcut = (name: ShortcutName, saved: string): Promise<void> => invoke("save_shortcut", { name, saved });
+
+/** Changes one setting. It counts from the next words on. */
+export const setPreference = <K extends keyof Preferences>(name: K, value: Preferences[K]): Promise<void> => invoke("set_preference", { change: { [name]: value } });
+/** The microphones and speakers of this PC. */
+export const soundDevices = (): Promise<Record<"microphones" | "speakers", Device[]>> => invoke("sound_devices");
 
 export const minimiseMain = (): Promise<void> => invoke("minimise_main");
 export const maximiseMain = (): Promise<void> => invoke("maximise_main");
 export const closeMain = (): Promise<void> => invoke("close_main");
 
+/** A click on the orb is the same as a tap on the shortcut: the bar opens and listens. */
 export const openQuickBar = (): Promise<void> => invoke("open_quick_bar");
-export const closeQuickBar = (): Promise<void> => invoke("close_quick_bar");
+/** With Esc, the assistant falls silent too (13.2). */
+export const closeQuickBar = (byEscape = false): Promise<void> => invoke("close_quick_bar", { byEscape });
+/** The user has begun to type, so the microphone can close. */
+export const tellTyping = (): Promise<void> => invoke("typing");
+export const mute = (): Promise<void> => invoke("mute");
+export const help = (what: Help): Promise<void> => invoke("help", { what });
 export const hideQuickBar = (): Promise<void> => invoke("hide_quick_bar");
 /** How high the bar is together with the answer under it, so that the window ends where they end. */
 export const sizeQuickBar = (height: number): Promise<void> => invoke("size_quick_bar", { height });

@@ -15,6 +15,7 @@ tauri-build = "2.8"
 [dependencies]
 beckon-core = { path = "../core" }
 beckon-protocol = { path = "../../shared/generated/rust" }
+beckon-sound = { path = "../sound" }
 global-hotkey = "0.11"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13", features = ["tray-icon"] }
@@ -25,14 +26,17 @@ tokio = { version = "1", features = ["macros", "sync", "time"] }
 [dependencies.windows]
 version = "0.62"
 features = [
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
     "Win32_System_LibraryLoader",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_WindowsProgramming",
     "Win32_UI_Accessibility",

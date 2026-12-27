@@ -3,7 +3,9 @@
 use std::{ffi::c_void, mem::size_of, sync::LazyLock};
 
 use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
+use beckon_protocol::protocol::{Battery, PcStatus};
 use windows::{
+    UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
         Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1},
@@ -11,16 +13,17 @@ use windows::{
             CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
             HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
         },
+        Storage::FileSystem::GetDiskFreeSpaceExW,
         System::{
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
             Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
-            SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW},
+            SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW, GetSystemWindowsDirectoryW},
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
-            Shell::ShellExecuteW,
+            Shell::{QUNS_ACCEPTS_NOTIFICATIONS, SHQueryUserNotificationState, ShellExecuteW},
             WindowsAndMessaging::{
                 GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
                 GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON,
@@ -31,7 +34,7 @@ use windows::{
             },
         },
     },
-    core::{BOOL, HSTRING, PWSTR, w},
+    core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
 /// All screens of the desktop.
@@ -203,14 +206,60 @@ pub fn give_back(window: HWND) {
     }
 }
 
-/// Opens a page in the user's browser. Only pages of Google's sign-in come here.
-pub fn open_in_browser(address: &str) -> bool {
-    if !address.starts_with("https://accounts.google.com/") {
-        return false;
-    }
+/// Asks Windows to open an address with whatever belongs to it.
+fn open(address: &str) -> bool {
     // SAFETY: both texts live until the call returns.
     let result = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
     result.0 as usize > 32
+}
+
+/// Opens a page in the user's browser. Only pages of Google's sign-in come here.
+pub fn open_in_browser(address: &str) -> bool {
+    address.starts_with("https://accounts.google.com/") && open(address)
+}
+
+/// Opens the page in the settings of Windows that says which apps may use the microphone (13.5, 13.13).
+pub fn open_microphone_settings() -> bool {
+    open("ms-settings:privacy-microphone")
+}
+
+/// Whether nothing should speak by itself now: a game or another full-screen app is in front, somebody gives a presentation,
+/// or the user does not want to be disturbed (7.4).
+pub fn wants_quiet() -> bool {
+    // SAFETY: the call takes nothing and returns a number.
+    let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state != QUNS_ACCEPTS_NOTIFICATIONS);
+    // Older versions of Windows do not tell. Then nothing speaks against it.
+    let mode = ToastNotificationManager::GetDefault().and_then(|notifications| notifications.NotificationMode());
+    busy || mode.is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
+}
+
+/// How the PC is doing, as far as a greeting speaks of it (7.4). The rest comes with the actions of Phase 3.
+pub fn status(locked: bool) -> PcStatus {
+    let mut folder = [0; 260];
+    let (mut size, mut free) = (0_u64, 0_u64);
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: each call writes only into the place given to it, and the first one no more than it can hold.
+    let (disk_is_known, power_is_known) = unsafe {
+        let length = GetSystemWindowsDirectoryW(Some(&mut folder)) as usize;
+        let on_its_disk = PCWSTR(folder.as_ptr());
+        let asked = (1..folder.len()).contains(&length)
+            && GetDiskFreeSpaceExW(on_its_disk, None, Some(&raw mut size), Some(&raw mut free)).is_ok();
+        (asked && size > 0, GetSystemPowerStatus(&raw mut power).is_ok())
+    };
+    let free_percent = u128::from(free.min(size)) * 100 / u128::from(size.max(1));
+    // 128 means that there is no battery, and 255 that nothing is known about it.
+    let has_battery = power_is_known && power.BatteryFlag & 128 == 0 && power.BatteryLifePercent <= 100;
+    PcStatus {
+        online: true,
+        locked,
+        processor_percent: None,
+        memory_percent: None,
+        disk_percent: disk_is_known.then(|| 100 - i64::try_from(free_percent).unwrap_or_default()),
+        battery: has_battery
+            .then(|| Battery { percent: power.BatteryLifePercent.into(), charging: power.ACLineStatus == 1 }),
+        foreground_app: None,
+        untrusted_content: false,
+    }
 }
 
 /// The name of this PC, as the user sees it in the settings of Windows.
@@ -328,10 +377,14 @@ pub mod listen {
     use windows::{
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-            System::LibraryLoader::GetModuleHandleW,
+            System::{
+                LibraryLoader::GetModuleHandleW,
+                RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
+            },
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, RegisterClassW,
-                WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
         core::w,
@@ -343,6 +396,8 @@ pub mod listen {
         Desktop,
         /// The PC has woken up.
         Awake,
+        /// The user has locked Windows, or opened it again.
+        Locked(bool),
     }
 
     type Hear = Box<dyn Fn(Change)>;
@@ -368,7 +423,22 @@ pub mod listen {
                 ..Default::default()
             };
             RegisterClassW(&raw const class);
-            CreateWindowExW(WS_EX_TOOLWINDOW, name, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(app.into()), None)?;
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                name,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(app.into()),
+                None,
+            )?;
+            // Without it, only the microphone would stay open when the user locks Windows in the middle of a conversation.
+            let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         }
         Ok(())
     }
@@ -379,6 +449,8 @@ pub mod listen {
                 Some(Change::Desktop)
             }
             (WM_POWERBROADCAST, Ok(PBT_APMRESUMEAUTOMATIC)) => Some(Change::Awake),
+            (WM_WTSSESSION_CHANGE, Ok(WTS_SESSION_LOCK)) => Some(Change::Locked(true)),
+            (WM_WTSSESSION_CHANGE, Ok(WTS_SESSION_UNLOCK)) => Some(Change::Locked(false)),
             _ => None,
         };
         if let Some(change) = change {

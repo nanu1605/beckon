@@ -17,9 +17,11 @@
     "allow-sign-out",
     "allow-record-shortcut",
     "allow-check-shortcut",
-    "allow-save-talk-shortcut",
     "allow-minimise-main",
     "allow-maximise-main",
-    "allow-close-main"
+    "allow-close-main",
+    "allow-save-shortcut",
+    "allow-set-preference",
+    "allow-sound-devices"
   ]
 }

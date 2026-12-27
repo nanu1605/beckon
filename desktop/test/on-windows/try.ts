@@ -1,151 +1,18 @@
 /**
  * Tries the installed app on a real Windows with real key presses, as a user without administrator rights. It takes a picture
- * of every step and measures what the specification sets limits for.
+ * of every step and measures what the specification sets limits for. The voice has a trial of its own, talk.ts.
  *
  *   node test/on-windows/try.ts path/to/setup.exe folder/for/pictures
- *
- * prepare.ps1 has to run first. It is made for the machines of GitHub and changes the PC, so do not run it on your own.
  */
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { connect } from "node:net";
-import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createServer as createSecureServer } from "node:tls";
-
-/** Playwright is installed on the machine and not a package of this project, so its types are not known here. */
-type Page = any;
-const { chromium } = createRequire(import.meta.url)("playwright-core") as Page;
-
-const [setup, pictures] = [resolve(process.argv[2]!), resolve(process.argv[3]!)];
-const HERE = import.meta.dirname;
-const PROFILE = "C:\\Users\\asha";
-const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
-const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
-const [ENTER, SHIFT, CTRL, ALT, SPACE, ESCAPE, J, F4] = [0x0d, 0x10, 0x11, 0x12, 0x20, 0x1b, 0x4a, 0x73];
-const TALK = [ALT, SHIFT, SPACE];
-mkdirSync(pictures, { recursive: true });
-
-// Helpers.
-
-interface Seen { handle: number; title: string; process: string; left: number; top: number; right: number; bottom: number; visible: boolean; style: number }
-
-/** The job runs in PowerShell 7, whose modules the older one of Windows cannot load. Without this variable, it takes its own. */
-const { PSModulePath: _, ...env } = process.env;
-const POWERSHELL = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"];
-
-const helper = spawn("powershell", [...POWERSHELL, join(HERE, "hands.ps1")], { stdio: ["pipe", "pipe", "inherit"], env });
-const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
-/** What happens stands in the log of GitHub and beside the pictures. */
-const say = (text: string): void => { console.log(text); appendFileSync(join(pictures, "trial.txt"), `${text}\n`); };
-
-/** Asks the helper to do something. The questions run one after the other. */
-let turn: Promise<unknown> = Promise.resolve();
-const hands = <T = boolean>(what: string, more: Record<string, unknown> = {}): Promise<T> => {
-  const mine = turn.then(async () => {
-    helper.stdin.write(`${JSON.stringify({ do: what, ...more })}\n`);
-    const { value } = await lines.next();
-    const { answer, error } = JSON.parse(value as string) as { answer: T; error?: string };
-    if (error) throw new Error(`hands: ${what}: ${error}`);
-    return answer;
-  });
-  turn = mine.catch(() => undefined);
-  return mine;
-};
-
-const until = async <T>(what: string, look: () => Promise<T | undefined | false>, seconds = 15): Promise<T> => {
-  const end = performance.now() + seconds * 1000;
-  for (;;) {
-    const found = await look();
-    if (found) return found;
-    if (performance.now() > end) throw new Error(`waited ${seconds} s for: ${what}`);
-    await sleep(50);
-  }
-};
-
-const asUser = (program: string, given = "", wait = true): number | null =>
-  spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
-
-const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
-const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
-/** The small windows and the main one have the same name for people. They differ in their size. */
-const orb = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 92 && w.bottom - w.top === 92 && w.left > -20_000);
-const mainWindow = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left >= 960);
-const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top < 80 && w.left > -20_000 && w.right - w.left > 100);
-const bar = (visible = true): Promise<Seen | undefined> => windowNamed("Beckon quick bar", visible);
-const middle = (window: Seen): { x: number; y: number } => ({ x: Math.round((window.left + window.right) / 2), y: Math.round((window.top + window.bottom) / 2) });
-
-/** Around the circle of the orb, one sees only the desktop: no frame and no title bar of its window. */
-const orbIsClean = async (): Promise<void> => {
-  const window = (await orb())!;
-  const { x, y } = middle(window);
-  for (const [name, inside, beside] of [["above", [x, window.top + 2], [x, window.top - 3]], ["on the left", [window.left + 2, y], [window.left - 3, y]]] as const) {
-    const [one, other] = [await hands<number[]>("pixel", { x: inside[0], y: inside[1] }), await hands<number[]>("pixel", { x: beside[0], y: beside[1] })];
-    assert.ok(one.every((value, i) => Math.abs(value - other[i]!) < 40), `${name} of the orb: ${one} and beside it ${other}`);
-  }
-};
-
-let number = 0;
-const picture = async (name: string): Promise<void> => {
-  await sleep(350);
-  number += 1;
-  await hands("picture", { file: join(pictures, `${String(number).padStart(2, "0")}-${name}.png`), left: 0, top: 0, width: 1920, height: 1080 });
-};
-
-let browser: Page;
-/** As long as Playwright listens, the pages of hidden windows stay awake. So it goes before anything is measured. */
-const letGo = async (): Promise<void> => {
-  await browser?.close().catch(() => undefined);
-  browser = undefined;
-  await sleep(500);
-};
-/** The page in one of the windows, for reading and for clicking on what has a name. */
-const page = (name: string): Promise<Page> => until(`the page ${name}`, async () => {
-  if (!browser?.isConnected()) browser = await chromium.connectOverCDP("http://127.0.0.1:9222").catch(() => undefined);
-  return browser?.contexts().flatMap((context: Page) => context.pages()).find((p: Page) => p.url().endsWith(`/${name}.html`));
-});
-
-let server: { process: ChildProcess; url: string; control: string };
-const control = async (path: string, body: unknown = {}): Promise<any> => (await fetch(server.control + path, { method: "POST", body: JSON.stringify(body) })).json();
-const codeFor = async (email: string): Promise<string> => {
-  const mails = (await control("/mails")) as { to: string; subject: string }[];
-  return mails.findLast((mail) => mail.to === email && /^\d{6}/.test(mail.subject))!.subject.slice(0, 6);
-};
-
-const start = async (): Promise<void> => {
-  assert.equal(asUser(APP, "", false), 0);
-};
-/** How long it took from the start of the app until now. */
-const age = async (): Promise<number> => Date.now() - (await hands<number>("started", { process: "beckon" }));
-const stop = async (): Promise<void> => {
-  await letGo();
-  spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
-  await until("the app to end", async () => (await windows()).length === 0);
-  await sleep(1_000);
-};
-
-const measures: Record<string, unknown> = {};
-let failed = 0;
-let installing = false;
-const step = async (name: string, work: () => Promise<void>): Promise<void> => {
-  const began = performance.now();
-  try {
-    await work();
-    say(`ok      ${name} (${((performance.now() - began) / 1000).toFixed(1)} s)`);
-  } catch (error) {
-    failed += 1;
-    await hands("press", { keys: [ESCAPE], hold: 30 }).catch(() => undefined); // so that an open menu does not spoil the next step
-    say(`FAILED  ${name}: ${(error as Error).stack}`);
-    await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch((e: unknown) => say(`        no picture: ${String(e)}`));
-    // Without the app there is nothing to try.
-    if (!existsSync(APP) && installing) process.exit(1);
-  }
-};
-
-// The test.
+import {
+  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, ENTER, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
+  server, setup, SHIFT, signIn, SPACE, start, startServer, step, stop, TALK, theAppIsNeeded, until,
+} from "./pc.ts";
 
 const EMAIL = "asha@example.com";
 
@@ -155,7 +22,7 @@ await step("the user has no administrator rights", async () => {
 });
 
 await step("the installer needs no administrator", async () => {
-  installing = true;
+  theAppIsNeeded(true);
   const installer = readFileSync(setup);
   assert.ok(installer.includes('level="asInvoker"') && !installer.includes("requireAdministrator"));
   measures["installer_mb"] = +(statSync(setup).size / 1024 / 1024).toFixed(1);
@@ -170,21 +37,7 @@ await step("the installer needs no administrator", async () => {
   assert.ok(!/DisplayName\s+REG_SZ\s+Beckon/.test(machineWide.stdout));
 });
 
-await step("the test server starts", async () => {
-  const process_ = spawn("node", [join(HERE, "../../core/tests/server.ts")], { stdio: ["pipe", "pipe", "inherit"] });
-  const { value } = await createInterface({ input: process_.stdout! })[Symbol.asyncIterator]().next();
-  server = { process: process_, ...(JSON.parse(value as string) as { url: string; control: string }) };
-  // The app calls it by its real name, with the certificate from prepare.ps1. On the real server, Caddy stands in this place.
-  const port = Number(new URL(server.url).port);
-  const files = (name: string): Buffer => readFileSync(`C:\\beckon-test\\${name}.pem`);
-  const front = createSecureServer({ cert: files("server"), key: files("server-key") }, (socket) => {
-    const onward = connect(port, "127.0.0.1");
-    socket.pipe(onward).pipe(socket);
-    for (const [one, other] of [[socket, onward], [onward, socket]] as const) one.on("error", () => other.destroy()).on("close", () => other.destroy());
-  });
-  front.on("tlsClientError", (error) => say(`        ${String(error)}`));
-  await new Promise<void>((resolve, reject) => { front.on("error", reject).listen(443, "127.0.0.1", resolve); });
-});
+await step("the test server starts", () => startServer());
 
 await step("the first start shows where one signs in", async () => {
   assert.ok(await hands("animate"));
@@ -201,23 +54,11 @@ await step("the first start shows where one signs in", async () => {
   await picture("sign-in");
 });
 
-const signIn = async (main: Page): Promise<void> => {
-  await main.getByRole("button", { name: "Continue with email" }).click();
-  await main.getByLabel("Email address").waitFor();
-  // Real keys, so that the test finds out whether the window has the focus.
-  await hands("type", { text: EMAIL });
-  await until("the address in the field", async () => (await main.getByLabel("Email address").inputValue()) === EMAIL, 5);
-  await main.getByRole("button", { name: "Send the code" }).click();
-  await main.getByLabel("Code with six digits").waitFor();
-  await hands("type", { text: await codeFor(EMAIL) });
-  await main.getByRole("button", { name: "Sign in" }).click();
-};
-
 await step("signing in with a code from the email", async () => {
   const main = await page("main");
   const { left, top } = (await mainWindow())!;
   await hands("click", { x: left + 300, y: top + 24, times: 1 });
-  await signIn(main);
+  await signIn(EMAIL);
   await main.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor({ timeout: 15_000 });
   await main.locator("kbd", { hasText: "Shift" }).waitFor();
   await until("the orb", orb);
@@ -370,6 +211,20 @@ await step("the shortcut does not switch the keyboard language, although Alt and
   }
 });
 
+await step("a space that is still held types nothing, and the next ones do", async () => {
+  await until("Notepad in front", inNotepad);
+  await hands("press_and_release", { down: TALK, up: [ALT, SHIFT], hold: 40 });
+  await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 5);
+  // The keyboard repeats a key that stays down.
+  await hands("press_and_release", { down: [SPACE], up: [SPACE], hold: 40 });
+  await hands("type", { text: "open chrome" });
+  const box = (await page("quick-bar")).getByRole("textbox");
+  await until("the words", async () => (await box.inputValue()).endsWith("chrome"), 5);
+  assert.equal(await box.inputValue(), "open chrome");
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  await until("the bar to go", async () => !(await bar()));
+});
+
 await step("a click on the orb opens the bar", async () => {
   await until("Notepad in front", inNotepad);
   await hands("point", middle((await orb())!));
@@ -395,19 +250,6 @@ await step("a double click on the orb opens the main window", async () => {
   assert.deepEqual(await hands<number[]>("pixel", { x: left + 40, y: top + 600 }), [12, 31, 26], "solid, because this PC has no graphics card and shows no glass");
 });
 
-const closeMain = async (): Promise<void> => {
-  await (await page("main")).getByRole("button", { name: "Close to tray" }).click();
-  await until("the main window to go", async () => !(await mainWindow()));
-};
-const openMain = async (): Promise<Page> => {
-  await sleep(700);
-  await hands("click", { ...middle((await orb())!), times: 2 });
-  await until("the main window", mainWindow);
-  const main = await page("main");
-  await main.getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
-  return main;
-};
-
 await step("the main window comes back as it was, again and again", async () => {
   const size = ({ left, top, right, bottom }: Seen): number[] => [left, top, right - left, bottom - top];
   const first = size((await mainWindow())!);
@@ -429,7 +271,7 @@ await step("it can be moved by its title bar, also after a short tap on it", asy
 });
 
 await step("while the recorder waits or its window is closed, the present shortcut works elsewhere", async () => {
-  await (await page("main")).getByRole("button", { name: "Change" }).click();
+  await (await page("main")).getByRole("button", { name: "Change the shortcut for Talk" }).click();
   // As long as Playwright listens, a page believes that it always has the focus.
   await letGo();
   await hands("front", { handle: notepad.handle });
@@ -450,7 +292,7 @@ await step("while the recorder waits or its window is closed, the present shortc
 await step("the recorder warns of a shortcut that another app has", async () => {
   const main = await page("main");
   assert.ok(await hands("take", { modifiers: 3, key: J }));
-  await main.getByRole("button", { name: "Change" }).click();
+  await main.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
   await main.getByText("Ctrl + Alt + J is used by another app").waitFor({ timeout: 5_000 });
@@ -461,7 +303,7 @@ await step("the recorder warns of a shortcut that another app has", async () => 
 
 await step("the recorder takes a new shortcut", async () => {
   const main = await page("main");
-  await main.getByRole("button", { name: "Change" }).click();
+  await main.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: TALK, hold: 60 });
   await main.locator(".recorder kbd", { hasText: "Space" }).waitFor({ timeout: 5_000 });
@@ -472,7 +314,7 @@ await step("the recorder takes a new shortcut", async () => {
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
   await main.locator("kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });
   await main.getByRole("button", { name: "Use this shortcut" }).click();
-  await main.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await main.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor({ timeout: 5_000 });
   await closeMain();
   await hands("press", { keys: TALK, hold: 60 });
   await sleep(500);
@@ -484,12 +326,12 @@ await step("the recorder takes a new shortcut", async () => {
 
   // And back to the one that Beckon comes with, which Windows would like to keep for the menu of the window.
   const again = await openMain();
-  await again.getByRole("button", { name: "Change" }).click();
+  await again.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await again.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: TALK, hold: 60 });
   await again.locator(".recorder kbd", { hasText: "Space" }).waitFor({ timeout: 5_000 });
   await again.getByRole("button", { name: "Use this shortcut" }).click();
-  await again.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await again.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor({ timeout: 5_000 });
   await closeMain();
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar", bar);
@@ -498,12 +340,12 @@ await step("the recorder takes a new shortcut", async () => {
 
   // The other one once more, for the steps that follow.
   const last = await openMain();
-  await last.getByRole("button", { name: "Change" }).click();
+  await last.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await last.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
   await last.locator(".recorder kbd", { hasText: "J" }).waitFor({ timeout: 5_000 });
   await last.getByRole("button", { name: "Use this shortcut" }).click();
-  await last.getByRole("button", { name: "Change" }).waitFor({ timeout: 5_000 });
+  await last.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor({ timeout: 5_000 });
   await closeMain();
 });
 
@@ -679,12 +521,13 @@ await step("a newer installer goes over the running app, and the user is still s
 await step("the log says nothing about the user", async () => {
   const log = readFileSync(`${DATA}\\beckon.log`, "utf8");
   assert.ok(log.includes("sign_in.done") && log.includes("link.online") && log.includes("shortcut.taken"));
+  assert.match(log, /pc\.status disk \d+ battery (\d+|unknown)/, "what the greeting can speak of");
   assert.ok(!/asha|example\.com|kholo|half a sentence|HOME-PC/.test(log), "no address, no name and no text");
   writeFileSync(join(pictures, "beckon.log"), log);
 });
 
 await step("the uninstaller leaves nothing behind if the user wants that", async () => {
-  installing = false;
+  theAppIsNeeded(false);
   await letGo();
   const keys = (): string => { asUser("cmd.exe", "/c \"cmdkey /list > C:\\Users\\Public\\keys.txt\""); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
   assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
@@ -699,10 +542,4 @@ await step("the limits of the specification hold (8.8, 13.10)", async () => {
   assert.deepEqual(beyond.map(([name, limit]) => `${name}: ${String(measures[name])}, and the limit is ${limit}`), []);
 });
 
-writeFileSync(join(pictures, "measures.json"), JSON.stringify(measures, null, 2));
-say(JSON.stringify(measures, null, 2));
-say(failed ? `${failed} steps failed` : "everything works");
-helper.kill();
-server!?.process.stdin?.end();
-spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
-process.exit(failed ? 1 : 0);
+finish();

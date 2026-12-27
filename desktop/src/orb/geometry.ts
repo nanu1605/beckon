@@ -26,12 +26,14 @@ export interface Moment {
   time: number;
   /** How loud it is, from 0 to 1. Only used while listening and speaking. */
   level: number;
+  /** The microphone is open. Only the small orb shows it. */
+  microphone?: boolean;
 }
 
 const CENTRE = 220;
 const TURN = Math.PI * 2;
 
-export const orbAt = ({ mode, shape, mini, time: t, level }: Moment): Orb => {
+export const orbAt = ({ mode, shape, mini, time: t, level, microphone = false }: Moment): Orb => {
   const petals = shape === "petals";
   const inward = mode === "listening";
   const amp = mode === "listening" || mode === "speaking" ? level : 0;
@@ -54,7 +56,10 @@ export const orbAt = ({ mode, shape, mini, time: t, level }: Moment): Orb => {
 
   // The arcs are always there, but only seen while working, so that they can fade in and out.
   const seen = mode === "working" ? 1 : 0;
-  const arcs: Arc[] = mini ? [] : [
+  // The small orb has no marks, so by the design it would look the same at rest and while it listens. A ring in the colour of the
+  // character says that the microphone is open (17.7), also while the assistant speaks. It grows clearer with the user's voice.
+  const voice = mode === "listening" ? amp : 0;
+  const arcs: Arc[] = mini ? [{ radius: 192, from: 0, length: TURN, opacity: microphone ? 0.45 + 0.55 * voice : 0, width: 12 + 8 * voice }] : [
     { radius: 148, from: t * 1.8, length: 1.6, opacity: 0.95 * seen, width: 4 },
     { radius: 148, from: t * 1.8 + 3.4, length: 0.7, opacity: 0.6 * seen, width: 4 },
     { radius: 161, from: 2 - t * 1.2, length: 2.4, opacity: 0.5 * seen, width: 2.5 },

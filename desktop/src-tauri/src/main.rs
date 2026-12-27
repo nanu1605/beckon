@@ -6,6 +6,7 @@ mod app;
 mod commands;
 mod hotkeys;
 mod surfaces;
+mod talker;
 mod tray;
 mod vault;
 mod win;
@@ -31,6 +32,9 @@ fn main() {
             commands::hide_quick_bar,
             commands::size_quick_bar,
             commands::size_nudge,
+            commands::typing,
+            commands::mute,
+            commands::help,
             commands::ask,
             commands::open_main,
             commands::close_main,
@@ -48,7 +52,9 @@ fn main() {
             commands::sign_out,
             commands::record_shortcut,
             commands::check_shortcut,
-            commands::save_talk_shortcut,
+            commands::save_shortcut,
+            commands::set_preference,
+            commands::sound_devices,
         ])
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
@@ -97,6 +103,7 @@ fn listen_to_windows(handle: &tauri::AppHandle) -> Result<(), windows::core::Err
     let count = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     win::listen::start(move |change| match change {
         Change::Awake => handle.state::<App>().awake(),
+        Change::Locked(locked) => handle.state::<App>().lock(locked),
         Change::Desktop => {
             use std::sync::atomic::Ordering::SeqCst;
             let (handle, count) = (handle.clone(), count.clone());

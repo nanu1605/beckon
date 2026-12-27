@@ -5,7 +5,7 @@ import { paint } from "./paint.ts";
 
 export const ACCENT: Record<Character, string> = { sterling: "#2FE0A0", vesper: "#FFB48A" };
 const SHAPE: Record<Character, Shape> = { sterling: "ticks", vesper: "petals" };
-const NAME: Record<Mode, string> = { idle: "Ready", listening: "Listening", working: "Working", speaking: "Speaking" };
+export const NAME: Record<Mode, string> = { idle: "Ready", listening: "Listening", working: "Working", speaking: "Speaking" };
 
 /** How long one state takes to become the next (15.6). */
 const CHANGE_MS = 250;
@@ -25,15 +25,19 @@ interface Props {
   mode?: Mode;
   size: number;
   mini?: boolean;
+  /** The microphone is switched off. */
+  muted?: boolean;
+  /** The microphone is open. */
+  microphone?: boolean;
   /** How loud it is, from 0 to 1. Asked for every picture. */
   level?: () => number;
 }
 
-export const OrbView = ({ character, mode = "idle", size, mini = false, level }: Props) => {
+export const OrbView = ({ character, mode = "idle", size, mini = false, muted = false, microphone = false, level }: Props) => {
   const canvas = useRef<HTMLCanvasElement>(null);
   // The drawing goes on while the properties change, so it reads them from here.
-  const now = useRef({ mode, character, level });
-  now.current = { mode, character, level };
+  const now = useRef({ mode, character, level, muted, microphone });
+  now.current = { mode, character, level, muted, microphone };
   const wake = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -42,7 +46,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
     const started = performance.now();
     let from: Orb | undefined;
     let shown: Orb | undefined;
-    let to: Mode = now.current.mode;
+    let { mode: to, microphone: open } = now.current;
     let changedAt = -Infinity;
     let frame = 0;
     let rest: ReturnType<typeof setTimeout> | undefined;
@@ -50,18 +54,19 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
     const draw = (at: number): void => {
       const pixels = Math.round(size * devicePixelRatio);
       if (element.width !== pixels) element.width = element.height = pixels;
-      const { mode: wanted, character: who, level: loudness } = now.current;
-      if (wanted !== to) {
+      const { mode: wanted, character: who, level: loudness, muted: silent, microphone: opens } = now.current;
+      if (wanted !== to || opens !== open) {
         from = shown;
-        to = wanted;
-        changedAt = at;
+        [to, open, changedAt] = [wanted, opens, at];
       }
-      const progress = Math.min(1, (at - changedAt) / CHANGE_MS);
+      // A clock that is set back must not turn the orb inside out.
+      const since = at - changedAt;
+      const progress = since >= 0 && since < CHANGE_MS ? since / CHANGE_MS : 1;
       // Under reduced motion the orb stands still, and only fades from one state to the next (13.12).
       const moment = { shape: SHAPE[who], mini, time: still.matches ? 1.3 : (at - started) / 1000, level: still.matches ? 0.8 : (loudness?.() ?? 0) };
-      const target = orbAt({ ...moment, mode: to });
+      const target = orbAt({ ...moment, mode: to, microphone: open });
       shown = progress < 1 && from?.marks.length === target.marks.length ? mix(from, target, ease(progress)) : target;
-      paint(element, shown, ACCENT[who]);
+      paint(element, shown, ACCENT[who], silent);
       if (to === "idle" && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : mini ? REST_MS.small : REST_MS.large);
       else next();
     };
@@ -83,7 +88,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, level }:
   }, [size, mini]);
 
   // What changes is shown at once.
-  useEffect(() => wake.current(), [mode, character]);
+  useEffect(() => wake.current(), [mode, character, muted, microphone]);
 
-  return <canvas ref={canvas} class="orb" role="img" aria-label={NAME[mode]} style={{ width: `${size}px`, height: `${size}px` }} />;
+  return <canvas ref={canvas} class="orb" role="img" aria-label={muted && mode === "idle" ? "Microphone muted" : NAME[mode]} style={{ width: `${size}px`, height: `${size}px` }} />;
 };

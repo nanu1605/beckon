@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["core", "src-tauri"]
+members = ["core", "sound", "src-tauri"]
 default-members = ["core"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.101"
 publish = false
@@ -17,8 +17,17 @@ unused_must_use = "deny"
 all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
+# The speech detection adds up a few million numbers a second. Without this, a test build could not keep up.
+[profile.dev.package.beckon-core]
+opt-level = 3
+
+# The packages of others are built to be small. Ours have to be quick, and so the whole has to be: at the end, everything is
+# optimised once more with the settings of the last package, and with "s" the speech detection takes three times as long.
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = 3
 strip = true
+
+[profile.release.package."*"]
+opt-level = "s"

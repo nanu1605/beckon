@@ -51,7 +51,13 @@ interface Fake {
   complaints: string[];
 }
 
-const STATE: AppState = { account: null, online: true, talk: { keys: ["Alt", "Shift", "Space"], problem: null }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.1.0, protocol 1, specification 1.1" };
+const keys = (...keys: string[]) => ({ keys, problem: null });
+const QUIET: AppState["talking"] = { mode: "idle", muted: false, live: false, microphone: false, hears: "", says: "" };
+const STATE: AppState = {
+  account: null, online: true, can_talk: true, talking: QUIET, shortcuts: { talk: keys("Alt", "Shift", "Space"), mute: keys("Ctrl", "Alt", "Shift", "M"), stop: keys("Ctrl", "Alt", "Shift", "Backspace") },
+  preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", follow_up: true, sounds: true, microphone: null, speaker: null },
+  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.2.0, protocol 1, specification 1.1",
+};
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
 const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light" } = {}): Promise<Fake> => {
@@ -103,6 +109,15 @@ const picture = async ({ page }: Fake, name: string): Promise<void> => {
 
 const MAIN = { width: 1120, height: 720 };
 const commands = (fake: Fake): string[] => fake.calls.map((call) => call.command).filter((command) => command !== "watch");
+/** What the page tells the program takes a moment to come here, longer on a busy machine. */
+const soon = async (look: () => void): Promise<void> => {
+  for (let waited = 0; ; waited += 10) {
+    try { return look(); } catch (error) { if (waited >= 3_000) throw error; }
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+};
+const called = (fake: Fake, command: string): Promise<void> => soon(() => assert.ok(commands(fake).includes(command), `${command} is missing: ${commands(fake).join(", ")}`));
+const lastCalled = (fake: Fake, command: string): Promise<void> => soon(() => assert.equal(commands(fake).at(-1), command));
 
 describe("the windows", { concurrency: 5 }, () => {
 
@@ -159,6 +174,7 @@ test("signing in with a code, with a wrong one first, and then moving Beckon to 
   await page.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor();
   await picture(fake, "6-first-time");
   await page.getByRole("button", { name: "Done" }).click();
+  await lastCalled(fake, "close_main");
   assert.deepEqual(commands(fake), ["sign_in_ways", "send_code", "sign_in_with_code", "sign_in_with_code", "move_here", "close_main"]);
   assert.deepEqual(fake.calls.find((call) => call.command === "sign_in_with_code")!.given, { code: "123456" });
   assert.deepEqual(fake.complaints, []);
@@ -182,13 +198,13 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
       if (code === "F12") return { saved: "ctrl+F12", keys: ["Ctrl", "F12"], verdict: { kind: "refused", text: "Windows needs this shortcut itself. Choose another one." } };
       return { saved: null, keys: ["Ctrl"], verdict: { kind: "good" } };
     },
-    save_talk_shortcut: new Error("Another app already uses this shortcut. Choose another one."),
+    save_shortcut: new Error("Another app already uses this shortcut. Choose another one."),
   });
   const { page } = fake;
   await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
   await page.getByText("asha@example.com").waitFor();
   await picture(fake, "8-home");
-  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   const save = page.getByRole("button", { name: "Use this shortcut" });
   await page.keyboard.down("Control");
   await page.locator("kbd", { hasText: "Ctrl" }).waitFor();
@@ -204,17 +220,17 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
   await page.keyboard.up("Control");
   await picture(fake, "9-recorder");
   const sleeps = (): unknown[] => fake.calls.filter((call) => call.command === "record_shortcut").map((call) => call.given["on"]);
-  assert.deepEqual(sleeps(), [true], "the present shortcut sleeps while a new one is recorded");
+  await soon(() => assert.deepEqual(sleeps(), [true], "the present shortcut sleeps while a new one is recorded"));
   await save.click();
   await page.getByText("Another app already uses this shortcut").waitFor();
-  assert.equal(sleeps().at(-1), false, "and it works again as soon as one is somewhere else");
+  await soon(() => assert.equal(sleeps().at(-1), false, "and it works again as soon as one is somewhere else"));
   await page.getByRole("textbox", { name: "Press the new shortcut" }).focus();
-  assert.equal(sleeps().at(-1), true);
-  fake.answers("save_talk_shortcut", null);
+  await soon(() => assert.equal(sleeps().at(-1), true));
+  fake.answers("save_shortcut", null);
   await save.click();
-  await page.getByRole("button", { name: "Change" }).waitFor();
-  assert.equal(sleeps().at(-1), false);
-  assert.deepEqual(fake.calls.find((call) => call.command === "save_talk_shortcut")!.given, { saved: "ctrl+alt+KeyM" });
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor();
+  await soon(() => assert.equal(sleeps().at(-1), false));
+  assert.deepEqual(fake.calls.find((call) => call.command === "save_shortcut")!.given, { name: "talk", saved: "ctrl+alt+KeyM" });
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -228,7 +244,7 @@ test("the recorder notices a shortcut that another app has, although Windows hid
     },
   });
   const { page } = fake;
-  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.keyboard.down("Control");
   await page.keyboard.down("Alt");
   // The other app gets the press, and only the release comes here.
@@ -248,7 +264,7 @@ test("the recorder notices a shortcut that another app has, although Windows hid
 test("the recorder says when it does not hear", async () => {
   const fake = await open("main", signedIn, MAIN);
   const { page } = fake;
-  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.getByText("Press the new shortcut", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Beckon is ready" }).click();
   await page.getByText("Click here, then press the new shortcut").click();
@@ -257,16 +273,17 @@ test("the recorder says when it does not hear", async () => {
 });
 
 test("Escape leaves the recorder, and a problem with the shortcut is shown", async () => {
-  const fake = await open("main", { ...signedIn, online: false, talk: { keys: ["Alt", "Shift", "Space"], problem: "Alt + Shift + Space is used by another app. Choose a different shortcut." } }, MAIN);
+  const fake = await open("main", { ...signedIn, online: false, shortcuts: { ...STATE.shortcuts, talk: { keys: ["Alt", "Shift", "Space"], problem: "Alt + Shift + Space is used by another app. Choose a different shortcut." } } }, MAIN);
   const { page } = fake;
   await page.getByRole("heading", { name: "Beckon is offline" }).waitFor();
   await page.getByText("I'm offline.").waitFor();
   await page.getByText("Alt + Shift + Space is used by another app").waitFor();
-  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Change" }).waitFor();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor();
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByRole("button", { name: "Close to tray" }).click();
+  await lastCalled(fake, "close_main");
   assert.deepEqual(commands(fake).slice(-2), ["sign_out", "close_main"]);
 });
 
@@ -279,7 +296,7 @@ test("the quick bar: one types, sees the answer, and the bar goes away by itself
   await page.waitForTimeout(30);
   assert.ok(await input.evaluate((element: Element) => element === document.activeElement));
   const heights = () => calls.filter((call) => call.command === "size_quick_bar").map((call) => call.given["height"]);
-  assert.deepEqual(heights().at(-1), 76);
+  await soon(() => assert.equal(heights().at(-1), 76));
   await picture(fake, "10-quick-bar");
   await input.fill("Open Chrome");
   await page.keyboard.press("Enter");
@@ -287,20 +304,21 @@ test("the quick bar: one types, sees the answer, and the bar goes away by itself
   assert.equal(await input.inputValue(), "");
   await fake.tell({ kind: "answer", text: "Your message has reached the server. I can't answer yet: that comes with the next version." });
   await page.getByRole("status").getByText("can't answer yet").waitFor();
-  assert.ok((heights().at(-1) as number) > 140);
+  await soon(() => assert.ok((heights().at(-1) as number) > 140));
   await picture(fake, "11-answer");
   assert.deepEqual(calls.find((call) => call.command === "ask")!.given, { text: "Open Chrome" });
   await fake.tell({ kind: "answer", text: "word ".repeat(400) });
-  assert.equal(heights().at(-1), 76 + 12 + 220, "a long answer scrolls");
+  await soon(() => assert.equal(heights().at(-1), 76 + 12 + 220, "a long answer scrolls"));
 
   // It stays while the mouse is on it, and goes six seconds after it has been read.
   await fake.tell({ kind: "answer", text: "Done." });
+  await page.mouse.move(300, 105);
   await page.mouse.move(300, 110);
   await page.waitForTimeout(7_100);
   assert.ok(!commands(fake).includes("close_quick_bar"));
   await page.mouse.move(300, 290);
   await page.waitForTimeout(7_100);
-  assert.ok(commands(fake).includes("close_quick_bar"));
+  await called(fake, "close_quick_bar");
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -324,7 +342,7 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   await fake.tell({ kind: "closed" });
   assert.equal(await shown(), false, "the last picture of the window is an empty one");
   await page.waitForFunction(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); }));
-  assert.equal(commands(fake).at(-1), "hide_quick_bar", "and then the window goes");
+  await lastCalled(fake, "hide_quick_bar"); // and then the window goes
   await fake.tell({ kind: "answer", text: "Too late." });
   await fake.tell({ kind: "opened", longest_answer: 220 });
   assert.equal(await shown(), true);
@@ -343,7 +361,7 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   // Escape throws it away. The bar can say its new size right after it.
   fake.calls.length = 0;
   await page.keyboard.press("Escape");
-  assert.ok(commands(fake).includes("close_quick_bar"));
+  await called(fake, "close_quick_bar");
   await fake.tell({ kind: "closed" });
   await fake.tell({ kind: "opened", longest_answer: 220 });
   assert.equal(await input.inputValue(), "");
@@ -382,9 +400,330 @@ test("the quick bar: keys count wherever one has clicked, and a very early quest
     await place.click();
     fake.calls.length = 0;
     await page.keyboard.press("Escape");
-    assert.ok(commands(fake).includes("close_quick_bar"));
+    await called(fake, "close_quick_bar");
   }
   assert.equal(await input.inputValue(), "");
+});
+
+const talking = (more: Partial<AppState["talking"]>): AppEvent => ({ kind: "state", state: { ...signedIn, talking: { ...QUIET, live: true, ...more } } });
+
+test("the quick bar listens: the words of the user stand in it, and the reply under it, as long as it is spoken and a little longer", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page, calls } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell(talking({ mode: "listening" }));
+  await page.getByRole("img", { name: "Listening" }).waitFor();
+  await fake.tell({ kind: "level", level: 0.7 });
+  await picture(fake, "20-listening");
+  const input = page.getByRole("textbox", { name: "Ask Sterling" });
+  assert.equal(await input.getAttribute("placeholder"), "Ask Sterling, or type", "one can still type");
+  await fake.tell(talking({ mode: "working", hears: "What is wrong on my screen?" }));
+  await page.getByText("What is wrong on my screen?").waitFor();
+  assert.equal(await input.getAttribute("placeholder"), "");
+  await fake.tell(talking({ mode: "speaking", hears: "What is wrong on my screen?", says: "Line 14 in your editor is missing a closing bracket, sir." }));
+  await page.getByRole("status").getByText("Line 14 in your editor").waitFor();
+  await page.getByRole("img", { name: "Speaking" }).waitFor();
+  await picture(fake, "21-speaking");
+  // Long words show their end, because that is what was just said.
+  const long = `${"word ".repeat(60)}and the end`;
+  await fake.tell(talking({ mode: "listening", hears: long }));
+  const [box, end] = [await page.locator(".caption").boundingBox(), await page.locator(".caption span").boundingBox()];
+  assert.ok(Math.abs(box.x + box.width - end.x - end.width) < 2 && end.x < box.x, "the end is in sight");
+
+  // Six seconds after the last word the answer fades. The bar stays while the microphone is open, and goes with it.
+  await page.clock.install();
+  await fake.tell(talking({ mode: "speaking", says: "Done, sir." }));
+  await page.clock.runFor(20_000);
+  assert.equal(await page.getByText("Done, sir.").count(), 1, "nothing fades while it is spoken");
+  await fake.tell(talking({ mode: "listening", says: "Done, sir." }));
+  await page.clock.runFor(5_900);
+  assert.equal(await page.getByText("Done, sir.").count(), 1);
+  await page.clock.runFor(500);
+  assert.equal(await page.getByText("Done, sir.").count(), 0);
+  assert.ok(!commands(fake).includes("close_quick_bar"));
+  await fake.tell(talking({ mode: "idle", live: false, says: "Done, sir." }));
+  await page.clock.runFor(50);
+  assert.deepEqual(calls.filter((call) => call.command === "close_quick_bar").map((call) => call.given), [{ byEscape: false }]);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the quick bar: nobody has said anything, so it stays open for typing, and typing closes the microphone", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await page.clock.install();
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell(talking({ mode: "listening" }));
+  await fake.tell({ kind: "state", state: signedIn });
+  await page.clock.runFor(60_000);
+  assert.ok(!commands(fake).includes("close_quick_bar"));
+  await fake.tell(talking({ mode: "listening", hears: "half a sent" }));
+  await page.keyboard.type("Hello");
+  await called(fake, "typing");
+  assert.equal(commands(fake).filter((command) => command === "typing").length, 1, "said once");
+  assert.equal(await page.locator(".caption").count(), 0, "what is typed counts now");
+  assert.equal(await page.getByRole("textbox").inputValue(), "Hello");
+  // Escape silences the assistant too.
+  await page.keyboard.press("Escape");
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "close_quick_bar", given: { byEscape: true } }));
+});
+
+test("the quick bar: the microphone can be switched off, and everybody can see it", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  const button = page.getByRole("button", { name: "Mute microphone" });
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+  assert.deepEqual((({ width, height }) => [width, height].map(Math.round))(await button.boundingBox()), [48, 48]);
+  await button.click();
+  await lastCalled(fake, "mute");
+  assert.ok(await page.getByRole("textbox").evaluate((element: Element) => element === document.activeElement), "one can go on typing");
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, muted: true } } });
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  await page.getByRole("img", { name: "Microphone muted" }).waitFor();
+  await picture(fake, "22-muted");
+  // Without a voice there is nothing to mute.
+  await fake.tell({ kind: "state", state: { ...signedIn, can_talk: false } });
+  assert.equal(await button.count(), 0);
+});
+
+test("the quick bar: what the user should know stands under it, with a button that helps", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell({ kind: "answer", text: "I can't hear you. Windows does not let me use the microphone.", help: "privacy" });
+  await picture(fake, "23-help");
+  await page.getByRole("button", { name: "Open Windows settings" }).click();
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "help", given: { what: "privacy" } }));
+  // It goes when a conversation begins, and stands beside the reply when it comes in the middle of one.
+  await fake.tell(talking({ mode: "listening" }));
+  await page.getByText("I can't hear you").waitFor({ state: "detached" });
+  await fake.tell(talking({ mode: "speaking", says: "It is four." }));
+  await fake.tell({ kind: "answer", text: "Backup voice in use. Replies may be a little slower." });
+  await page.getByText("It is four.").waitFor();
+  await page.getByText("Backup voice in use.").waitFor();
+  await picture(fake, "24-aside");
+});
+
+test("the quick bar: a microphone that fails at once says so, and the message stays", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  // All of it can come before the page is drawn once.
+  await fake.page.evaluate(([live, over]: unknown[]) => {
+    const { tell } = window as unknown as { tell(event: unknown): void };
+    for (const event of [{ kind: "opened", longest_answer: 220 }, live, { kind: "answer", text: "I can't hear you. This PC has no microphone, or it is not connected.", help: "microphone" }, over]) tell(event);
+  }, [talking({ mode: "idle" }), { kind: "state", state: signedIn }]);
+  await fake.page.waitForTimeout(100);
+  await fake.page.getByText("I can't hear you.").waitFor();
+  await fake.page.getByRole("button", { name: "Choose a microphone" }).waitFor();
+});
+
+test("the quick bar: a remark fades, and the user can still type. With an answer the bar goes too", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await page.clock.install();
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell({ kind: "answer", text: "Your microphone is muted." });
+  await page.clock.runFor(1_000);
+  assert.equal(await page.getByText("Your microphone is muted.").count(), 1);
+  await page.clock.runFor(60_000);
+  assert.equal(await page.getByText("Your microphone is muted.").count(), 0);
+  assert.ok(!commands(fake).includes("close_quick_bar"));
+  await page.getByRole("textbox").fill("Hello");
+  await page.keyboard.press("Enter");
+  await fake.tell({ kind: "answer", text: "Good evening." });
+  await page.clock.runFor(8_000);
+  await called(fake, "close_quick_bar");
+});
+
+test("the quick bar: whoever talks gives up what was typed before, and whoever types over it closes the microphone", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  const input = page.getByRole("textbox");
+  const leaveSomething = async (): Promise<void> => {
+    await fake.tell({ kind: "opened", longest_answer: 220 });
+    await input.fill("half a sentence");
+    await fake.tell({ kind: "closed" });
+    await fake.tell({ kind: "opened", longest_answer: 220 });
+    await fake.tell(talking({ mode: "listening" }));
+  };
+  await leaveSomething();
+  assert.equal(await input.inputValue(), "half a sentence");
+  await page.keyboard.type("x");
+  await called(fake, "typing");
+  assert.equal(await input.inputValue(), "x");
+  // What comes late for something that was said does not take away what is being typed.
+  await fake.tell(talking({ mode: "working", hears: "What is the time" }));
+  assert.equal(await input.inputValue(), "x");
+  await input.fill("");
+  await fake.tell({ kind: "state", state: signedIn });
+
+  await leaveSomething();
+  await page.clock.install();
+  await fake.tell(talking({ mode: "listening", hears: "What is the time" }));
+  await page.locator(".caption").getByText("What is the time").waitFor();
+  assert.equal(await input.inputValue(), "");
+  await fake.tell(talking({ mode: "speaking", hears: "What is the time", says: "It is four, sir." }));
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, says: "It is four, sir." } } });
+  await page.clock.runFor(7_000);
+  await called(fake, "close_quick_bar");
+});
+
+test("the quick bar: whoever types something and then speaks does not wait for the typed answer any more", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page, calls } = fake;
+  const input = page.getByRole("textbox", { name: "Ask Sterling" });
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await input.fill("How old is Sterling?");
+  await page.keyboard.press("Enter");
+  await page.getByRole("img", { name: "Working" }).waitFor();
+  const talks = (more: Partial<AppState["talking"]>): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, live: true, microphone: true, mode: "listening", ...more } } });
+  await talks({});
+  await page.getByRole("img", { name: "Listening" }).waitFor();
+  await talks({ mode: "working", hears: "What time is it?" });
+  await page.getByText("What time is it?").waitFor();
+  await talks({ mode: "speaking", hears: "What time is it?", says: "It is four." });
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, says: "It is four." } } });
+  await page.getByText("It is four.").waitFor();
+  await input.fill("Are you there?");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.equal(calls.filter((call) => call.command === "ask").length, 2));
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the quick bar: a key of the shortcut that is still held types nothing", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  const input = page.getByRole("textbox", { name: "Ask Sterling" });
+  await input.waitFor();
+  /** Windows repeats a key that is held, and says so. */
+  const repeat = async (key: string, code: string): Promise<void> => {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, text: key, autoRepeat: true });
+  };
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await repeat(" ", "Space");
+  await repeat("j", "KeyJ");
+  assert.equal(await input.inputValue(), "");
+  assert.ok(!commands(fake).includes("typing"));
+  // Whoever really holds a key in the field gets what they want.
+  await page.keyboard.down("a");
+  await repeat("a", "KeyA");
+  await page.keyboard.up("a");
+  assert.equal(await input.inputValue(), "aa");
+});
+
+test("the quick bar: a mouse that nobody touches does not hold it open, and a reply that nobody can hear stays longer", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await page.getByRole("textbox", { name: "Ask Sterling" }).waitFor();
+  await page.mouse.move(300, 110);
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  const says = "word ".repeat(30).trim(); // nine seconds to read
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, live: true, mode: "working", says } } });
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, says } } });
+  await page.waitForTimeout(8_000);
+  assert.ok(await page.getByText("word word").isVisible());
+  await page.waitForTimeout(8_000);
+  await called(fake, "close_quick_bar");
+});
+
+test("the quick bar: where nothing may move, a word says what the assistant does", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 }, {}, { reducedMotion: "reduce" });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.getByText("Esc to close").waitFor();
+  for (const [mode, word] of [["listening", "Listening"], ["working", "Working"], ["speaking", "Speaking"]] as const) {
+    await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, live: true, mode } } });
+    await page.locator(".bar .does").getByText(word).waitFor();
+    assert.equal(await page.getByText("Esc to close").isVisible(), false);
+  }
+});
+
+test("the quick bar: its buttons can be pressed with the space bar", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell({ kind: "answer", text: "I can't hear you. Windows does not let me use the microphone.", help: "privacy" });
+  for (const [name, command] of [["Mute microphone", "mute"], ["Open Windows settings", "help"]] as const) {
+    await page.keyboard.press("Tab");
+    assert.ok(await page.getByRole("button", { name }).evaluate((element: Element) => element === document.activeElement), name);
+    await page.keyboard.press("Space");
+    await lastCalled(fake, command);
+  }
+  await page.keyboard.type("a");
+  assert.equal(await page.getByRole("textbox").inputValue(), "a", "a letter still goes into the field");
+});
+
+test("the floating orb shows what the assistant does, also in words", async () => {
+  const fake = await open("orb", signedIn, { width: 92, height: 92 });
+  const { page } = fake;
+  for (const [mode, name] of [["listening", "Beckon is listening"], ["working", "Beckon is working"], ["speaking", "Beckon is speaking"]] as const) {
+    await fake.tell(talking({ mode }));
+    await fake.tell({ kind: "level", level: 0.6 });
+    await page.getByRole("button", { name }).waitFor();
+    await picture(fake, `25-orb-${mode}`);
+  }
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, muted: true } } });
+  await page.getByRole("button", { name: "Beckon, microphone muted" }).waitFor();
+  await picture(fake, "25-orb-muted");
+});
+
+test("the settings of the assistant: each one is sent by itself, and what is not there now is still shown", async () => {
+  const fake = await open("main", { ...signedIn, preferences: { ...STATE.preferences, microphone: { id: "gone", name: "Old headset" } } }, MAIN, {
+    sound_devices: { microphones: [{ id: "mic-1", name: "Headset (USB Audio)" }], speakers: [{ id: "speaker-1", name: "Speakers (Realtek)" }] },
+  });
+  const { page } = fake;
+  await page.getByText("9 of 10 voice minutes left today.").waitFor();
+  await page.getByRole("combobox", { name: "Microphone" }).getByRole("option", { name: "Headset (USB Audio)" }).waitFor({ state: "attached" });
+  assert.equal(await page.getByRole("combobox", { name: "Microphone" }).evaluate((element: HTMLSelectElement) => element.selectedOptions[0]!.text), "Old headset, not connected");
+  await picture(fake, "26-settings");
+  await page.getByText("Vesper", { exact: true }).click();
+  await page.getByLabel("How to address me").selectOption("Asha");
+  await page.getByLabel("Greeting").selectOption("Text only");
+  await page.getByLabel("Hindi in writing").selectOption("devanagari");
+  await page.getByRole("combobox", { name: "Microphone" }).selectOption("");
+  await page.getByRole("combobox", { name: "Speaker" }).selectOption("speaker-1");
+  await page.getByRole("switch", { name: "Keep listening after a reply" }).click();
+  await page.getByRole("switch", { name: "Sounds" }).click();
+  await soon(() => assert.deepEqual(fake.calls.filter((call) => call.command === "set_preference").map((call) => call.given["change"]), [
+    { character: "vesper" }, { address: "Asha" }, { greeting: "text" }, { hindi_script: "devanagari" }, { microphone: null }, { speaker: { id: "speaker-1", name: "Speakers (Realtek)" } }, { follow_up: false }, { sounds: false },
+  ]));
+  fake.answers("set_preference", new Error("I'm offline. I'll be back when the connection returns."));
+  await page.getByLabel("Greeting").selectOption("Off");
+  await page.getByRole("alert").getByText("I'm offline.").waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the main window sees a headset that is plugged in while it is open, and a microphone that is switched off", async () => {
+  const devices = { microphones: [] as { id: string; name: string }[], speakers: [] };
+  const fake = await open("main", signedIn, MAIN, { sound_devices: () => devices });
+  const { page } = fake;
+  const choices = (): Promise<string[]> => page.getByRole("combobox", { name: "Microphone" }).locator("option").allTextContents();
+  await page.getByRole("combobox", { name: "Microphone" }).waitFor();
+  assert.deepEqual(await choices(), ["As in Windows"]);
+  devices.microphones.push({ id: "usb", name: "Headset" });
+  await page.evaluate(() => { dispatchEvent(new Event("focus")); });
+  await page.getByRole("combobox", { name: "Microphone" }).locator("option", { hasText: "Headset" }).waitFor({ state: "attached" });
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, muted: true } } });
+  await page.getByRole("img", { name: "Microphone muted" }).waitFor();
+  // The ring of the focus is not cut off.
+  await page.getByRole("radio", { name: "Sterling" }).focus();
+  await page.keyboard.press("ArrowRight");
+  const ring = await page.getByRole("radiogroup").evaluate((element: Element) => getComputedStyle(element).outlineStyle);
+  assert.equal(ring, "solid");
+});
+
+test("the floating orb shows once that it is there, in place of a greeting that would disturb", async () => {
+  const fake = await open("orb", signedIn, { width: 76, height: 76 });
+  const { page } = fake;
+  const orb = page.getByRole("button", { name: "Beckon" });
+  await orb.waitFor();
+  const moves = (): Promise<number> => orb.evaluate((element: Element) => element.getAnimations().length);
+  assert.equal(await moves(), 0);
+  await fake.tell({ kind: "pulse" });
+  await page.waitForTimeout(50);
+  assert.equal(await moves(), 1);
+  await page.waitForTimeout(1_600);
+  assert.equal(await moves(), 0);
 });
 
 test("the bubble beside the orb says how large it is, and a click opens the main window", async () => {
@@ -397,7 +736,7 @@ test("the bubble beside the orb says how large it is, and a click opens the main
   await page.setViewportSize({ width, height });
   await picture(fake, "15-nudge");
   await page.getByRole("button").click();
-  assert.equal(commands(fake).at(-1), "open_main");
+  await lastCalled(fake, "open_main");
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -407,19 +746,48 @@ test("who was signed out elsewhere learns why", async () => {
   await picture(fake, "16-signed-out");
   assert.equal(await fake.page.locator(".window").evaluate((element: Element) => getComputedStyle(element).backgroundColor), "rgb(12, 31, 26)", "solid where Windows shows no glass");
   await fake.page.getByRole("button", { name: "Maximise" }).click();
-  assert.equal(commands(fake).at(-1), "maximise_main");
+  await lastCalled(fake, "maximise_main");
 });
 
 test("in a small window, everything can still be reached", async () => {
   const fake = await open("main", signedIn, { width: 960, height: 460 });
   const { page } = fake;
-  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.keyboard.press("Tab");
   const orb = page.getByRole("img", { name: "Ready" });
   await orb.scrollIntoViewIfNeeded();
   assert.ok((await orb.boundingBox()).y >= 48, "the top is not cut off");
   await page.getByText("specification 1.1").scrollIntoViewIfNeeded();
   assert.ok((await page.getByText("specification 1.1").boundingBox()).y < 440);
+});
+
+test("the settings of the assistant: whoever is quicker than the server loses nothing", async () => {
+  let state = { ...signedIn, preferences: { ...STATE.preferences, microphone: { id: "old", name: "Microphone (USB Audio)" } } };
+  const fake: Fake = await open("main", state, MAIN, {
+    sound_devices: { microphones: [{ id: "new", name: "Microphone (2- USB Audio)" }], speakers: [] },
+    set_preference: async ({ change }: Record<string, unknown>) => {
+      await new Promise((resolve) => { setTimeout(resolve, 120); });
+      state = { ...state, preferences: { ...state.preferences, ...(change as object) } };
+      await fake.tell({ kind: "state", state });
+      return null;
+    },
+  });
+  const { page } = fake;
+  const microphone = page.getByRole("combobox", { name: "Microphone" });
+  await microphone.getByRole("option", { name: "2- USB Audio" }).waitFor({ state: "attached" });
+  assert.equal(await microphone.evaluate((element: HTMLSelectElement) => element.selectedOptions[0]!.text), "Microphone (2- USB Audio)", "in another socket, it is still the same one");
+  // Two steps down with the arrow keys, and at once something else.
+  const how = page.getByLabel("How to address me");
+  await how.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("switch", { name: "Sounds" }).click();
+  assert.deepEqual([await how.inputValue(), await page.getByRole("switch", { name: "Sounds" }).isChecked()], ["boss", false]);
+  await soon(() => assert.deepEqual([state.preferences.address, state.preferences.sounds], ["boss", false]));
+  assert.deepEqual(fake.calls.filter((call) => call.command === "set_preference").map((call) => call.given["change"]), [{ address: "ma'am" }, { address: "boss" }, { sounds: false }]);
+  await page.waitForTimeout(100);
+  assert.deepEqual([await how.inputValue(), await page.getByRole("switch", { name: "Sounds" }).isChecked()], ["boss", false]);
+  assert.equal(await page.getByRole("alert").count(), 0);
 });
 
 test("the floating orb: click, double click and dragging", async () => {
@@ -438,6 +806,7 @@ test("the floating orb: click, double click and dragging", async () => {
   await page.mouse.move(60, 60);
   await page.mouse.up();
   await page.waitForTimeout(50);
+  await lastCalled(fake, "drop_orb");
   assert.deepEqual(commands(fake), ["open_quick_bar", "open_quick_bar", "open_main", "drag_orb", "drop_orb"]);
 
   // Near the edge the first small move already leaves the orb. It follows all the same, and only while the button is down.
@@ -449,6 +818,7 @@ test("the floating orb: click, double click and dragging", async () => {
   await page.mouse.up();
   await page.mouse.move(40, 40);
   await page.mouse.move(60, 60);
+  await lastCalled(fake, "drop_orb");
   assert.deepEqual(commands(fake), ["drag_orb", "drop_orb"]);
   await fake.tell({ kind: "state", state: { ...signedIn, online: false } });
   await page.getByRole("button", { name: "Beckon is offline" }).waitFor();
@@ -464,7 +834,7 @@ test("the title bar is one that Windows knows, except for its buttons", async ()
   assert.deepEqual([await region(".titlebar"), await region(".titlebar div")], ["drag", "no-drag"]);
   for (const [name, command] of [["Minimise", "minimise_main"], ["Maximise", "maximise_main"], ["Close to tray", "close_main"]]) {
     await page.getByRole("button", { name }).click();
-    assert.equal(commands(fake).at(-1), command);
+    await lastCalled(fake, command!);
   }
 });
 
@@ -484,21 +854,22 @@ test("the orb does not jump when an answer comes quickly", async () => {
   await page.getByRole("textbox").waitFor();
   // How high the middle bar of the orb is in each picture.
   await page.evaluate(() => {
-    const heights: number[] = [];
-    (window as unknown as { heights: number[] }).heights = heights;
+    const heights: [at: number, height: number][] = [];
+    (window as unknown as { heights: typeof heights }).heights = heights;
     const context = document.querySelector("canvas")!.getContext("2d")!;
     const round = context.roundRect.bind(context);
     let count = 0;
-    context.roundRect = ((x: number, y: number, width: number, height: number, radii: number) => { if (count % 3 === 1) heights.push(height); count += 1; round(x, y, width, height, radii); }) as typeof context.roundRect;
+    context.roundRect = ((x: number, y: number, width: number, height: number, radii: number) => { if (count % 3 === 1) heights.push([performance.now(), height]); count += 1; round(x, y, width, height, radii); }) as typeof context.roundRect;
   });
   await page.getByRole("textbox").fill("Hello");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(80);
   await fake.tell({ kind: "answer", text: "Done." });
   await page.waitForTimeout(500);
-  const heights = await page.evaluate(() => (window as unknown as { heights: number[] }).heights) as number[];
-  const steps = heights.slice(1).map((height, i) => Math.abs(height - heights[i]!));
-  assert.ok(heights.length > 15 && Math.max(...steps) < 25, `the largest step is ${Math.max(...steps).toFixed(1)} of ${Math.max(...heights).toFixed(0)}`);
+  const heights = await page.evaluate(() => (window as unknown as { heights: [number, number][] }).heights) as [number, number][];
+  // On a busy machine some pictures are left out, and the next one is further away. That is no jump.
+  const steps = heights.slice(1).map(([at, height], i) => Math.abs(height - heights[i]![1]) / Math.max(1, (at - heights[i]![0]) / 17));
+  assert.ok(heights.length > 10 && Math.max(...steps) < 25, `${heights.length} pictures, and the largest step is ${Math.max(...steps).toFixed(1)} of ${Math.max(...heights.map(([, height]) => height)).toFixed(0)}`);
 });
 
 test("the orb draws little at rest, and nothing while its window is hidden", async () => {

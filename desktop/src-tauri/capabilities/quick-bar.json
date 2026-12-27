@@ -10,6 +10,9 @@
     "allow-ask",
     "allow-close-quick-bar",
     "allow-hide-quick-bar",
-    "allow-size-quick-bar"
+    "allow-size-quick-bar",
+    "allow-typing",
+    "allow-mute",
+    "allow-help"
   ]
 }

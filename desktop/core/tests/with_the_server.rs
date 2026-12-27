@@ -1,136 +1,21 @@
 //! The app against the real server: signing in, moving to this PC, staying signed in and coming back. It needs Node and the
 //! programs of PostgreSQL, and `npm ci` in `server/`.
 
-use std::{
-    io::{BufRead, BufReader},
-    path::Path,
-    process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+mod common;
+
+use std::{sync::Arc, time::Duration};
 
 use beckon_core::{
     api::{Api, ApiError},
     browser::BrowserSignIn,
     link::{Link, LinkCommand, LinkEvent, envelope},
-    secret::random_text,
     session::{Session, Vault},
     sign_in::{SignIn, Step, Ways},
 };
-use beckon_protocol::protocol::{
-    AppToServer, DeviceInfo, DeviceKind, EmailVerify, GoogleSignIn, Platform, ServerToApp, SignInResult, SignedIn,
-    TextInputMessage,
-};
-use serde_json::{Value, json};
+use beckon_protocol::protocol::{AppToServer, EmailVerify, GoogleSignIn, ServerToApp, SignInResult, TextInputMessage};
+use common::{Memory, TestServer, pc, sign_in, signed_in};
+use serde_json::json;
 use tokio::{sync::mpsc, time::timeout};
-
-struct TestServer {
-    process: Child,
-    url: String,
-    control: String,
-}
-
-impl TestServer {
-    fn start() -> Self {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/server.ts");
-        let mut process = Command::new("node")
-            .arg(script)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("Node is installed");
-        let mut line = String::new();
-        BufReader::new(process.stdout.take().unwrap()).read_line(&mut line).unwrap();
-        let addresses: Value =
-            serde_json::from_str(&line).expect("the server has started. Is `npm ci` done in server/?");
-        Self {
-            process,
-            url: addresses["url"].as_str().unwrap().into(),
-            control: addresses["control"].as_str().unwrap().into(),
-        }
-    }
-
-    async fn control(&self, path: &str, body: Value) -> Value {
-        reqwest::Client::new()
-            .post(format!("{}{path}", self.control))
-            .json(&body)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap()
-    }
-
-    async fn code_for(&self, email: &str) -> String {
-        let mails = self.control("/mails", json!({})).await;
-        let mail = mails
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|m| m["to"] == email && m["subject"].as_str().unwrap().contains("code"))
-            .unwrap();
-        mail["subject"].as_str().unwrap()[..6].to_owned()
-    }
-
-    async fn notice(&self, device_id: &str, text: &str) {
-        self.control(
-            "/send",
-            json!({ "device_id": device_id, "message": { "type": "notice", "kind": "backup_voice", "text": text } }),
-        )
-        .await;
-    }
-}
-
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        drop(self.process.stdin.take());
-        let _ = self.process.wait();
-    }
-}
-
-#[derive(Default, Clone)]
-struct Memory(Arc<Mutex<Option<String>>>);
-
-impl Vault for Memory {
-    fn load(&self) -> Option<String> {
-        self.0.lock().unwrap().clone()
-    }
-    fn save(&self, secret: &str) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(secret.to_owned());
-        Ok(())
-    }
-    fn clear(&self) {
-        *self.0.lock().unwrap() = None;
-    }
-}
-
-fn pc(name: &str) -> DeviceInfo {
-    DeviceInfo {
-        installation: random_text(16),
-        kind: DeviceKind::Pc,
-        platform: Platform::Windows,
-        name: name.into(),
-        app_version: "0.1.0".into(),
-    }
-}
-
-async fn sign_in(server: &TestServer, api: &Api, email: &str, device: DeviceInfo) -> SignInResult {
-    server
-        .control("/sql", json!({ "text": "UPDATE email_codes SET created_at = created_at - interval '2 hours'" }))
-        .await;
-    let started = api.email_start(email).await.unwrap();
-    let code = server.code_for(email).await;
-    api.email_verify(&EmailVerify { code_id: started.code_id, code, device, adult_confirmed: true }).await.unwrap()
-}
-
-fn signed_in(result: SignInResult) -> SignedIn {
-    match result {
-        SignInResult::SignedIn(signed_in) => signed_in,
-        other => panic!("not signed in: {other:?}"),
-    }
-}
 
 async fn next(events: &mut mpsc::UnboundedReceiver<LinkEvent>) -> LinkEvent {
     timeout(Duration::from_secs(10), events.recv())
@@ -158,7 +43,7 @@ fn text_of(event: LinkEvent) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_app_and_the_server_work_together() {
-    let server = TestServer::start();
+    let server = TestServer::start(false);
     let api = Api::new(&server.url);
     let config = api.config().await.unwrap();
     assert!(config.email_sign_in && config.google_client_id.is_some());
@@ -239,12 +124,13 @@ async fn the_app_and_the_server_work_together() {
     assert!(api.sign_out(&access).await.unwrap_err().is_signed_out());
 
     // What stands in front of the server may turn away a caller that does not say what it is.
-    assert_eq!(server.control("/callers", json!({})).await, json!(["request Beckon/0.1.0", "upgrade Beckon/0.1.0"]));
+    let me = concat!("Beckon/", env!("CARGO_PKG_VERSION"));
+    assert_eq!(server.control("/callers", json!({})).await, json!([format!("request {me}"), format!("upgrade {me}")]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn google_signs_in_through_the_browser() {
-    let server = TestServer::start();
+    let server = TestServer::start(false);
     let api = Api::new(&server.url);
     let sign_in = BrowserSignIn::start(&api.config().await.unwrap().google_client_id.unwrap()).await.unwrap();
     let page = url::Url::parse(sign_in.page()).unwrap();
@@ -281,7 +167,7 @@ async fn google_signs_in_through_the_browser() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_signs_in_step_by_step() {
-    let server = TestServer::start();
+    let server = TestServer::start(false);
     let api = Api::new(&server.url);
     let office = Session::open(api.clone(), Arc::new(Memory::default()));
     let steps = Arc::new(SignIn::new(api.clone(), office.clone(), pc("OFFICE-PC")));
@@ -339,7 +225,7 @@ async fn the_page_signs_in_step_by_step() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_server_the_app_is_offline_and_keeps_its_sign_in() {
-    let server = TestServer::start();
+    let server = TestServer::start(false);
     let api = Api::new(&server.url);
     let vault = Memory::default();
     let session = Session::open(api.clone(), Arc::new(vault.clone()));
@@ -359,4 +245,27 @@ async fn without_the_server_the_app_is_offline_and_keeps_its_sign_in() {
     );
     assert_eq!(api.config().await.map(|_| ()), Err(ApiError::Offline));
     drop(tell);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_forgets_everything_at_once_also_when_the_network_does_not_answer() {
+    let server = TestServer::start(false);
+    let api = Api::new(&server.url);
+    let vault = Memory::default();
+    let account = signed_in(sign_in(&server, &api, "hotel@example.com", pc("LAPTOP")).await);
+    Session::open(api, Arc::new(vault.clone())).begin(account.clone()).await.unwrap();
+    // It takes connections and says nothing, as many networks do that want a click in the browser first.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", silent.local_addr().unwrap());
+    let session = Session::open(Api::new(&address), Arc::new(vault.clone()));
+    assert!(session.account().await.is_some());
+    let of_task = session.clone();
+    let ending = tokio::spawn(async move { of_task.end().await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!ending.is_finished());
+    assert!(vault.load().is_none() && session.account().await.is_none());
+    // Somebody else can sign in, without waiting for that.
+    timeout(Duration::from_secs(1), session.begin(account)).await.unwrap().unwrap();
+    assert!(vault.load().is_some());
+    ending.abort();
 }

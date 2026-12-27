@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use beckon_protocol::protocol::{Character, SignedIn, User};
+use beckon_protocol::protocol::{ChangeSettings, Character, Me, SignedIn, User};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -133,11 +133,36 @@ impl Session {
         }
     }
 
-    /// Signs this PC out. It is forgotten here even if the server cannot be reached.
+    /// Changes what the user has set, for all devices. Returns what counts from now on.
+    pub async fn change_settings(&self, change: &ChangeSettings) -> ApiResult<Me> {
+        let access = self.access().await?;
+        match self.api.change_settings(&access, change).await {
+            // The server may have forgotten the token, for example after a move to another database. Once is enough.
+            Err(error) if error.is_signed_out() => {
+                self.distrust(&access).await;
+                self.api.change_settings(&self.access().await?, change).await
+            }
+            result => result,
+        }
+    }
+
+    /// Signs this PC out. It is forgotten here at once, and only then the server hears of it, which can take a while: the user may
+    /// switch the PC off now, and somebody else may sign in.
     pub async fn end(&self) {
-        let access = self.access().await;
-        self.forget(&mut *self.inside.lock().await);
-        if let Ok(access) = access {
+        // Also before the lock, because a refresh may hold it that waits for the network.
+        self.vault.clear();
+        let (kept, access) = {
+            let mut inside = self.inside.lock().await;
+            let known = (inside.kept.take(), inside.access.take());
+            self.forget(&mut inside);
+            known
+        };
+        let access = match (access, kept) {
+            (Some((token, ends)), _) if Instant::now() < ends => Some(token),
+            (_, Some(kept)) => self.api.refresh(&kept.refresh_token).await.ok().map(|tokens| tokens.access_token),
+            _ => None,
+        };
+        if let Some(access) = access {
             let _ = self.api.sign_out(&access).await;
         }
     }

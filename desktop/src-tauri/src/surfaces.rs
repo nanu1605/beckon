@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use beckon_core::place::{self, BAR, ORB, ORB_EDGE, Rect};
+use beckon_core::{
+    place::{self, BAR, ORB, ORB_EDGE, Rect},
+    talk::Event,
+};
 use beckon_protocol::{identity::SHORT_NAME, short_name};
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -77,12 +80,12 @@ impl Surfaces {
         Some((window, handle))
     }
 
-    fn state(&self) -> tauri::State<'_, App> {
+    pub fn state(&self) -> tauri::State<'_, App> {
         self.app.state::<App>()
     }
 
     /// Does something with a window on the main thread, where all windows live.
-    fn on_main_thread(&self, work: impl FnOnce(&Self) + Send + 'static) {
+    pub fn on_main_thread(&self, work: impl FnOnce(&Self) + Send + 'static) {
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || work(&app.state::<App>().surfaces));
     }
@@ -129,6 +132,7 @@ impl Surfaces {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     app.state::<App>().surfaces.close_quick_bar();
+                    app.state::<App>().talk(Event::Escape);
                 }
                 _ => {}
             });
@@ -249,6 +253,10 @@ impl Surfaces {
         }
         win::may_come_to_the_front();
         let _ = window.set_focus();
+    }
+
+    pub fn bar_is_open(&self) -> bool {
+        self.bar_is_open.load(SeqCst)
     }
 
     /// Its page shows nothing until it hears this. If it was opened before the page was ready, the page hears it then.

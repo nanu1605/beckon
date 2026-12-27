@@ -54,6 +54,11 @@ impl Settings {
             .is_ok()
     }
 
+    pub fn remove(&self, key: &str) {
+        let database = self.0.lock().expect("no other thread has failed with the database");
+        let _ = database.execute("DELETE FROM settings WHERE key = ?1", params![key]);
+    }
+
     /// Tells this installation from all others, so that the server knows the same PC again (12.3).
     pub fn installation(&self) -> String {
         self.get("installation").unwrap_or_else(|| {

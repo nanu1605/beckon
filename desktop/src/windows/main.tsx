@@ -2,12 +2,12 @@ import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import {
-  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, maximiseMain, messageOf, minimiseMain, moveHere, type Pressed, recordShortcut, reopenBrowser, saveTalkShortcut, sendCode, signInWays,
-  type SignInStep, signInWithCode, signInWithGoogle, signOut,
+  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut, reopenBrowser, saveShortcut, sendCode,
+  setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices,
 } from "../bridge.ts";
 import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
 import { OrbView } from "../orb/orb.tsx";
-import { useApp } from "../state.ts";
+import { level, useApp } from "../state.ts";
 
 const Note = ({ children }: { children: ComponentChildren }) => <p class="note" role="alert"><WarningIcon /><span>{children}</span></p>;
 
@@ -27,6 +27,26 @@ const useRequest = () => {
   };
   return { busy, problem, run, clear: () => setProblem(undefined) };
 };
+
+/** Sends one change after another, so that none gets lost. What was chosen is shown at once, also while the server takes its time. */
+const useChanges = (known: Preferences) => {
+  const [chosen, setChosen] = useState<Partial<Preferences>>({});
+  const [problem, setProblem] = useState<string>();
+  const last = useRef(Promise.resolve());
+  const change = <K extends keyof Preferences>(key: K, value: Preferences[K]): void => {
+    setProblem(undefined);
+    setChosen((now) => ({ ...now, [key]: value }));
+    last.current = last.current.then(() => setPreference(key, value)).catch((error: unknown) => setProblem(messageOf(error))).then(() => {
+      // From now on the program's own word counts, unless something else was chosen meanwhile.
+      setChosen(({ [key]: mine, ...others }) => (mine === value ? (others as Partial<Preferences>) : { ...others, [key]: mine } as Partial<Preferences>));
+    });
+  };
+  return { shown: { ...known, ...chosen }, problem, change };
+};
+
+/** Windows gives a device a new id and a number when it sits in another socket: "Microphone (2- USB Audio)". The app knows it all the same (core/src/devices.rs). */
+const withoutNumber = (name: string): string => name.replace(/\(\d+- /, "(");
+const present = (list: Device[], picked: Device | null): Device | null => (picked && (list.find(({ id }) => id === picked.id) ?? list.find(({ name }) => withoutNumber(name) === withoutNumber(picked.name)))) ?? picked;
 
 /** Counts the seconds down until a new code can be sent. */
 const useCountdown = (): [number, (seconds: number) => void] => {
@@ -132,7 +152,7 @@ const SignIn = ({ signedOut }: { signedOut: string | null }) => {
 };
 
 /** Records a new shortcut (7.9, 13.6). It shows the keys while they are pressed, and says what speaks against them. */
-const Recorder = ({ onDone }: { onDone: () => void }) => {
+const Recorder = ({ name, onDone }: { name: ShortcutName; onDone: () => void }) => {
   const [checked, setChecked] = useState<CheckedShortcut>();
   const [hears, setHears] = useState(true);
   const { busy, problem, run } = useRequest();
@@ -158,13 +178,13 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
     if (event.repeat) return;
     down.current.add(event.code);
     held.current = { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, win: event.metaKey, alt_graph: event.getModifierState("AltGraph") };
-    void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
+    void checkShortcut(name, { ...held.current, code: event.code, key: event.key }).then(setChecked);
   };
   // If another app has the shortcut, Windows gives it the press of the last key, and only the release comes here. The
   // program finds out that it is taken, and says so.
   const release = (event: KeyboardEvent): void => {
     const missed = !down.current.delete(event.code);
-    if (missed && held.current && (held.current.ctrl || held.current.alt || held.current.shift || held.current.alt_graph)) void checkShortcut({ ...held.current, code: event.code, key: event.key }).then(setChecked);
+    if (missed && held.current && (held.current.ctrl || held.current.alt || held.current.shift || held.current.alt_graph)) void checkShortcut(name, { ...held.current, code: event.code, key: event.key }).then(setChecked);
   };
   const verdict = checked?.verdict;
 
@@ -177,39 +197,141 @@ const Recorder = ({ onDone }: { onDone: () => void }) => {
       {problem && <Note>{problem}</Note>}
       <div class="actions">
         <button type="button" class="button" onClick={onDone}>Cancel</button>
-        <button type="button" class="button main" disabled={busy || !checked?.saved || verdict?.kind === "refused"} onClick={() => void run(async () => { await saveTalkShortcut(checked!.saved!); onDone(); })}>Use this shortcut</button>
+        <button type="button" class="button main" disabled={busy || !checked?.saved || verdict?.kind === "refused"} onClick={() => void run(async () => { await saveShortcut(name, checked!.saved!); onDone(); })}>Use this shortcut</button>
       </div>
     </>
   );
 };
 
-/** What there is to set in this version: the Talk shortcut and the account. The full window comes in Phase 5. */
+const SHORTCUTS: [ShortcutName, string, string][] = [
+  ["talk", "Talk", "Tap it to talk or type. Hold it to speak."],
+  ["mute", "Mute microphone", "Switches the microphone off and on."],
+  ["stop", "Stop everything", "Silences the assistant and closes the bar."],
+];
+
+/** The three shortcuts. While one is recorded, the others step aside. */
+const Shortcuts = ({ state, only, onRecord }: { state: AppState; only?: ShortcutName; onRecord?: (on: boolean) => void }) => {
+  const [recording, setRecording] = useState<ShortcutName>();
+  const record = (name?: ShortcutName): void => { setRecording(name); onRecord?.(name !== undefined); };
+  return (
+    <section class="card" aria-label="Shortcuts">
+      {SHORTCUTS.filter(([name]) => (!only || name === only) && (!recording || name === recording)).map(([name, title, does]) => {
+        const { keys, problem } = state.shortcuts[name];
+        return (
+          <div key={name} class="stacked">
+            <div class="row">
+              <div>
+                <h2>{title}</h2>
+                <p>{name === "talk" && !state.can_talk ? "Opens the bar where you can type." : does}</p>
+                {recording !== name && <Keys keys={keys} />}
+              </div>
+              {recording !== name && <button type="button" class="button" aria-label={`Change the shortcut for ${title}`} onClick={() => record(name)}>Change</button>}
+            </div>
+            {recording === name && <Recorder name={name} onDone={() => record()} />}
+            {recording !== name && problem && <Note>{problem}</Note>}
+          </div>
+        );
+      })}
+    </section>
+  );
+};
+
+interface Choice { value: string; text: string }
+
+/** One setting with a few values to choose from. */
+const Choose = ({ title, value, choices, onChoose }: { title: string; value: string; choices: Choice[]; onChoose: (value: string) => void }) => (
+  <label class="row">
+    <span>{title}</span>
+    <select class="choose" value={value} onChange={(event) => onChoose(event.currentTarget.value)}>
+      {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.text}</option>)}
+    </select>
+  </label>
+);
+
+const Switch = ({ title, on, onChange }: { title: string; on: boolean; onChange: (on: boolean) => void }) => (
+  <label class="row"><span>{title}</span><input type="checkbox" role="switch" class="switch" checked={on} onChange={(event) => onChange(event.currentTarget.checked)} /></label>
+);
+
+/** The settings of the assistant that this version needs. The whole list comes in Phase 5 (13.6). */
+const Assistant = ({ state }: { state: AppState }) => {
+  const { shown, problem, change } = useChanges(state.preferences);
+  const [devices, setDevices] = useState<Awaited<ReturnType<typeof soundDevices>>>({ microphones: [], speakers: [] });
+  // The user may have plugged something in while another window was in front.
+  useEffect(() => {
+    const look = (): void => { soundDevices().then(setDevices, () => undefined); };
+    look();
+    addEventListener("focus", look);
+    return () => removeEventListener("focus", look);
+  }, []);
+  const { character, address, name, greeting, hindi_script, follow_up, sounds } = shown;
+  const [microphone, speaker] = [present(devices.microphones, shown.microphone), present(devices.speakers, shown.speaker)];
+  const set = <K extends keyof Preferences>(key: K) => (value: unknown): void => change(key, value as Preferences[K]);
+
+  // What was chosen elsewhere, or is unplugged now, stays in the list, or the page would show something else than what counts.
+  const withPresent = (choices: Choice[], value: string, text: string): Choice[] => (choices.some((choice) => choice.value === value) ? choices : [...choices, { value, text }]);
+  const addresses = withPresent([
+    { value: "sir", text: "Sir" }, { value: "ma'am", text: "Ma'am" }, { value: "boss", text: "Boss" }, ...(name && !["sir", "ma'am", "boss"].includes(name) ? [{ value: name, text: name }] : []), { value: "", text: "Nothing" },
+  ], address, address);
+  const device = (list: Device[], picked: Device | null): Choice[] =>
+    withPresent([{ value: "", text: "As in Windows" }, ...list.map(({ id, name: text }) => ({ value: id, text }))], picked?.id ?? "", `${picked?.name}, not connected`);
+  const pick = (key: "microphone" | "speaker", list: Device[]) => (id: string): void => set(key)(list.find((one) => one.id === id) ?? null);
+
+  return (
+    <section class="card" aria-label="Assistant">
+      <div class="row">
+        <span id="character">Character</span>
+        <div class="pair" role="radiogroup" aria-labelledby="character">
+          {(["sterling", "vesper"] as const).map((who) => (
+            <label key={who} class={who === character ? "chosen" : undefined}>
+              <input type="radio" name="character" value={who} checked={who === character} onChange={() => set("character")(who)} />{who === "vesper" ? "Vesper" : "Sterling"}
+            </label>
+          ))}
+        </div>
+      </div>
+      <Choose title="How to address me" value={address} choices={addresses} onChoose={set("address")} />
+      <Choose title="Greeting" value={greeting} choices={[{ value: "spoken", text: "Spoken" }, { value: "text", text: "Text only" }, { value: "off", text: "Off" }]} onChoose={set("greeting")} />
+      <Choose title="Hindi in writing" value={hindi_script} choices={[{ value: "roman", text: "Theek hai" }, { value: "devanagari", text: "ठीक है" }]} onChoose={set("hindi_script")} />
+      <Choose title="Microphone" value={microphone?.id ?? ""} choices={device(devices.microphones, microphone)} onChoose={pick("microphone", devices.microphones)} />
+      <Choose title="Speaker" value={speaker?.id ?? ""} choices={device(devices.speakers, speaker)} onChoose={pick("speaker", devices.speakers)} />
+      <Switch title="Keep listening after a reply" on={follow_up} onChange={set("follow_up")} />
+      <Switch title="Sounds" on={sounds} onChange={set("sounds")} />
+      {problem && <Note>{problem}</Note>}
+    </section>
+  );
+};
+
+/** What there is to set in this version. The full window comes in Phase 5. */
 const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   const [recording, setRecording] = useState(false);
   const { busy, run } = useRequest();
-  const { account, talk } = state;
+  const { account, minutes, can_talk, talking } = state;
   const name = account!.character === "vesper" ? "Vesper" : "Sterling";
   return (
-    <main class="page">
-      <OrbView character={account!.character} size={recording ? 120 : 180} />
-      <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
-      <p class="lead">{first ? "Press this shortcut anywhere in Windows. You can also click the orb at the bottom right of your screen." : state.online ? "Press the shortcut anywhere in Windows, or click the orb." : "I'm offline. I'll be back when the connection returns."}</p>
-      <section class="card">
-        {recording ? <Recorder onDone={() => setRecording(false)} /> : (
-          <div class="row">
-            <div><h2>Talk</h2><p>Opens the bar where you can type. Talking comes with the next version.</p></div>
-            <Keys keys={talk.keys} />
-            <button type="button" class="button" onClick={() => setRecording(true)}>Change</button>
+    <main class={`page${first ? "" : " wide"}`}>
+      <header>
+        <OrbView character={account!.character} mode={talking.mode} muted={talking.muted} level={level} size={!first ? 96 : recording ? 120 : 180} />
+        <div>
+          <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
+          <p class="lead">{first ? "Press this shortcut anywhere in Windows. You can also click the orb at the bottom right of your screen."
+            : !state.online ? "I'm offline. I'll be back when the connection returns."
+            : !can_talk ? "The voice is not set up on this server yet. You can type."
+            : minutes ? `${minutes.left} of ${minutes.of} voice minutes left today.` : "Press the shortcut anywhere in Windows, or click the orb."}</p>
+        </div>
+      </header>
+      {first ? <Shortcuts state={state} only="talk" onRecord={setRecording} /> : (
+        <div class="columns">
+          <div>
+            <Shortcuts state={state} />
+            <section class="card" aria-label="Account">
+              <div class="row">
+                <div><h2>Account</h2><p>{account!.email}</p></div>
+                <button type="button" class="button" disabled={busy} onClick={() => void run(signOut)}>Sign out</button>
+              </div>
+            </section>
           </div>
-        )}
-        {!recording && talk.problem && <Note>{talk.problem}</Note>}
-        {!first && (
-          <div class="row">
-            <div><h2>Account</h2><p>{account!.email}</p></div>
-            <button type="button" class="button" disabled={busy} onClick={() => void run(signOut)}>Sign out</button>
-          </div>
-        )}
-      </section>
+          <Assistant state={state} />
+        </div>
+      )}
       {first && !recording && <div class="stack"><button type="button" class="button main" onClick={() => void closeMain()}>Done</button></div>}
       <p class="footer">{state.version}</p>
     </main>

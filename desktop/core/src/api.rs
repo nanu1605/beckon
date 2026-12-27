@@ -4,8 +4,8 @@ use std::{fmt, time::Duration};
 
 use beckon_protocol::{
     protocol::{
-        AppConfig, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, MoveDevice, Refresh, SignInResult,
-        Tokens,
+        AppConfig, ChangeSettings, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice,
+        Refresh, SignInResult, Tokens,
     },
     short_name,
 };
@@ -127,6 +127,10 @@ impl Api {
 
     pub async fn refresh(&self, refresh_token: &str) -> ApiResult<Tokens> {
         self.post("/v1/auth/refresh", &Refresh { refresh_token: refresh_token.to_owned() }).await
+    }
+
+    pub async fn change_settings(&self, access_token: &str, change: &ChangeSettings) -> ApiResult<Me> {
+        self.send(self.request(Method::PATCH, "/v1/me").bearer_auth(access_token).json(change)).await
     }
 
     pub async fn sign_out(&self, access_token: &str) -> ApiResult<()> {
