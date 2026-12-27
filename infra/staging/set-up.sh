@@ -134,7 +134,12 @@ ask() {
   done
 }
 
-missing() { for name in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET MAIL_API_KEY BACKUP_BUCKET BACKUP_ENDPOINT BACKUP_KEY_ID BACKUP_SECRET BACKUP_PING_URL; do have "$name" || return 0; done; return 1; }
+missing() {
+  for name in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET MAIL_API_KEY BACKUP_BUCKET BACKUP_ENDPOINT BACKUP_KEY_ID BACKUP_SECRET BACKUP_PING_URL OPENROUTER_API_KEY TOGETHER_API_KEY OWNER_EMAIL; do
+    have "$name" || return 0
+  done
+  return 1
+}
 title "2. YOUR KEYS"
 if [ "$ASK_AGAIN" = --ask-again ]; then echo "  Paste each one and press Enter. Where you press only Enter, the present one stays."
 elif missing; then echo "  Paste each one and press Enter. If you do not have it yet, press only Enter, and start this again later."
@@ -153,6 +158,9 @@ if ! have BACKUP_ENDPOINT || ! have BACKUP_KEY_ID || ! have BACKUP_SECRET; then
   unset 'NEW[BACKUP_BUCKET]' 'NEW[BACKUP_ENDPOINT]' 'NEW[BACKUP_KEY_ID]' 'NEW[BACKUP_SECRET]'
 fi
 ask BACKUP_PING_URL "Healthchecks.io, address of the check" '^https://hc-ping\.com/[A-Za-z0-9/_-]+$' "an address that starts with https://hc-ping.com/" hidden
+ask OPENROUTER_API_KEY "OpenRouter, API key" '^sk-or-v1-[A-Za-z0-9]{32,}$' "a word that starts with sk-or-v1-" hidden
+ask TOGETHER_API_KEY "Together AI, API key" '^[A-Za-z0-9_-]{32,}$' "a long word, which mostly starts with tgp_" hidden
+ask OWNER_EMAIL "Your email address, for news about the voice" '^[^@]+@[^@]+\.[A-Za-z]{2,}$' "an address like name@example.com"
 if [ -n "${NEW[BACKUP_ENDPOINT]:-}" ]; then
   endpoint=${NEW[BACKUP_ENDPOINT]#https://}
   NEW[BACKUP_ENDPOINT]=https://${endpoint%/}
@@ -210,7 +218,7 @@ alone --exclusive --nonblock || {
   alone --exclusive
 }
 install -m 644 "$HERE"/{compose.yml,settings.sh} .
-install -m 755 "$HERE"/{update.sh,backup.sh,restore.sh} .
+install -m 755 "$HERE"/{update.sh,backup.sh,restore.sh,times.sh} .
 [ -f .env ] || (umask 077 && : > .env)
 [ -n "$(get DATABASE_PASSWORD)" ] || put DATABASE_PASSWORD "$(openssl rand -hex 24)"
 [ -n "$(get TOKEN_KEY)" ] || put TOKEN_KEY "$(openssl rand -base64 32)"
@@ -301,7 +309,7 @@ else
   BACKUP="missing. Start this again when you have the storage"
 fi
 
-# Whether Google and the email service know the keys.
+# Whether those that the keys belong to know them.
 line "" "Checking your keys ..."
 CHECKED=$(docker compose exec --no-TTY beckon-staging node src/check-keys.ts < /dev/null 2> /dev/null || true)
 checked() { sed -n "s/^$1 //p" <<< "$CHECKED" | grep . || echo "could not be checked"; }
@@ -351,6 +359,8 @@ else
 fi
 line "Google" "$(checked google)"
 line "Emails" "$(checked mail)"
+line "Voice" "$(checked openrouter)"
+line "Reserve voice" "$(checked together)"
 line "Backup" "$BACKUP"
 line "Watcher" "$([ -n "$(get BACKUP_PING_URL)" ] && echo "set" || echo "missing")"
 line "Updates" "$TIMERS"

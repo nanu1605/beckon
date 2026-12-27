@@ -62,7 +62,7 @@ publish() { docker tag "$1" "$IMAGE_NAME:staging" && docker push --quiet "$IMAGE
 [ -n "${BASE_IMAGE:-}" ] || { BASE_IMAGE=try-base && docker build --quiet --file "$ROOT/server/Dockerfile" --tag "$BASE_IMAGE" "$ROOT" > /dev/null; }
 # Nothing goes to Google or to the email service from here, so a stand-in plays the check of the keys.
 # shellcheck disable=SC2016 # this is JavaScript
-check='const { GOOGLE_CLIENT_ID: google, MAIL_API_KEY: mail } = process.env; console.log(`google ${google ? "works" : "missing"}\nmail ${mail ? "does not work: the domain is not verified" : "missing"}`);'
+check='const { GOOGLE_CLIENT_ID: google, MAIL_API_KEY: mail, OPENROUTER_API_KEY: voice, OWNER_EMAIL: owner } = process.env; console.log(`google ${google ? "works" : "missing"}\nmail ${mail ? "does not work: the domain is not verified" : "missing"}\nopenrouter ${voice ? `works for ${owner}` : "missing"}`);'
 version_of_server() {
   printf 'FROM %s\nENV %s\nUSER root\nRUN echo %s | base64 --decode > src/check-keys.ts\nUSER node\n' "$BASE_IMAGE" "$2" "$(printf '%s' "$check" | base64 --wrap=0)" |
     docker build --quiet --tag "try-server:$1" - > /dev/null
@@ -120,14 +120,14 @@ for _ in $(seq 1 20); do [ "$(web other.example / || true)" = "another project" 
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
 
 # Without a yes, nothing happens.
-said=$(printf '\n\n\n\nno\n' | set_up || true)
+said=$(printf '\n\n\n\n\n\n\nno\n' | set_up || true)
 has "$said" "you did not say yes" "it stops without a yes"
 { [ ! -e "$FOLDER" ] && [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ]; } || bad "it changed something without a yes"
 ok "without a yes, nothing is changed"
 
 # If the very first version does not start, it says so, and the next try takes a newer one.
 publish try-server:broken
-said=$(printf '\n\n\n\nyes\n' | set_up) && bad "a first version that does not start"
+said=$(printf '\n\n\n\n\n\n\nyes\n' | set_up) && bad "a first version that does not start"
 has "$said" "The server does not start" "it says that the first version does not start"
 has "$said" "It is not finished yet" "it says how to go on"
 [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] || bad "the web server was changed for a server that does not run"
@@ -137,7 +137,7 @@ ok "a first version that does not start is no dead end"
 # With what the owner has on the first day: only the key for the emails, and first a wrong one. The web address leads past
 # Cloudflare, straight to this machine.
 leads_to "$(hostname -I | cut -d ' ' -f 1)"
-said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' 'what?' Yes | set_up) || { printf '%s\n' "$said"; bad "set-up"; }
+said=$(printf '%s\n' '' 'wrong key' 're_test_123' '' '' '' '' '' 'what?' Yes | set_up) || { printf '%s\n' "$said"; bad "set-up"; }
 has "$said" "It is a word that starts with re_" "a wrong key is noticed"
 has "$said" "Server         runs, version first" "the server runs"
 has "$said" "Emails         does not work: the domain is not verified" "the key is checked"
@@ -166,12 +166,12 @@ reload
 printf '%s {\n\trespond taken\n}\n' "$HOST" > "$WORK/caddy/Caddyfile.taken"
 reload
 before=$(sha256sum < "$WORK/caddy/Caddyfile")
-said=$(printf '\n\n\n\nyes\n' | set_up) && bad "a web server that refuses the new lines"
+said=$(printf '\n\n\n\n\n\nyes\n' | set_up) && bad "a web server that refuses the new lines"
 has "$said" "ambiguous site definition" "it says why the web server refuses"
 { [ "$(sha256sum < "$WORK/caddy/Caddyfile")" = "$before" ] && [ "$(web third.example /)" = third ]; } || bad "the old lines are not back"
 rm "$WORK/caddy/Caddyfile.taken"
 reload
-said=$(printf '\n\n\n\nyes\n' | set_up) || { printf '%s\n' "$said"; bad "set-up with a former address"; }
+said=$(printf '\n\n\n\n\n\nyes\n' | set_up) || { printf '%s\n' "$said"; bad "set-up with a former address"; }
 has "$said" "in the place of Beckon's former ones" "it says that the former lines go"
 has "$said" "Web address    works, through Cloudflare" "the address works through Cloudflare"
 { ! grep former.example "$WORK/caddy/Caddyfile" && [ "$(web third.example /)" = third ] && [ "$(web other.example /)" = "another project" ]; } > /dev/null || bad "the lines of the web server"
@@ -179,12 +179,12 @@ has "$said" "Web address    works, through Cloudflare" "the address works throug
 cp "$WORK/caddy/Caddyfile.other" "$WORK/other"
 printf 'other.example {\n\treverse_proxy server:8080\n}\n' > "$WORK/caddy/Caddyfile.other"
 reload
-said=$(printf '\n\n\n\nyes\n' | PATIENCE=1 set_up)
+said=$(printf '\n\n\n\n\n\nyes\n' | PATIENCE=1 set_up)
 has "$said" "Cloudflare does not accept the certificate of your web server (526)" "it says what Cloudflare does not like"
 has "$said" "Details        inside 200, certificate of Caddy Local Authority" "it says what helps to find the reason"
 cat "$WORK/other" > "$WORK/caddy/Caddyfile.other"
 reload
-has "$(printf '\n\n\n\nyes\n' | set_up)" "Web address    works, through Cloudflare" "the address works again"
+has "$(printf '\n\n\n\n\n\nyes\n' | set_up)" "Web address    works, through Cloudflare" "the address works again"
 ok "the address works through Cloudflare, and if not, the reason is said"
 
 # Once more, with everything: it asks only for what is missing and changes nothing else. The storage in this answer is played
@@ -194,8 +194,12 @@ docker run --detach --name try-storage --network beckon-staging_outside --networ
 docker exec try-storage mkdir -p /data/copies
 password=$(grep DATABASE_PASSWORD "$FOLDER/.env")
 said=$(printf '%s\n' 123-abc.apps.googleusercontent.com GOCSPX-abcdefghijklmnop beckon-copies s3.eu-central-003.backblazeb2.com/ \
-  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one yes '' Saved | set_up) || { printf '%s\n' "$said"; bad "set-up, second time"; }
+  003abcdef0123450000000001 K003abcdefghijklmnopqrstuvwxyz0 https://hc-ping.com/not-a-real-one \
+  "sk-or-v1-$(printf 'a%.0s' {1..64})" '' owner@example.com yes '' Saved | set_up) || { printf '%s\n' "$said"; bad "set-up, second time"; }
 has "$said" "Google         works" "the second time, Google is added"
+has "$said" "Voice          works for owner@example.com" "the key for the voice reaches the server, and so does the address of the owner"
+has "$said" "Reserve voice  could not be checked" "the reserve is still missing"
+! grep -F sk-or-v1- <<< "$said" > /dev/null || bad "the key for the voice was printed"
 has "$said" "Beckon is already here" "the second time, it does not say that everything is new"
 has "$said" "already knows Beckon and stays as it is" "the web server needs no change any more"
 has "$said" "Backup         did not work: " "it says that the storage does not work"

@@ -50,6 +50,9 @@ services:
       MAIL_PROVIDER: ${MAIL_PROVIDER:-none}
       MAIL_API_KEY: ${MAIL_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+      OWNER_EMAIL: ${OWNER_EMAIL:-}
     depends_on:
       beckon-staging-database: { condition: service_healthy }
     networks: [inside, outside, web]
