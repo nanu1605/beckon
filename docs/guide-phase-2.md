@@ -52,7 +52,7 @@ Try these first. Each one shows something else.
 | **Ctrl + Alt + Shift + M** | The microphone is off, and the orb and the icon beside the clock are crossed out. The same keys switch it on again |
 | **Ctrl + Alt + Shift + Backspace** while it speaks | It falls silent, and the bar closes |
 | In the main window, choose **Vesper** | The next conversation is with her |
-| Quit the app with a right click on its icon, and start it again | It greets you, and does not listen afterwards |
+| Quit the app with a right click on its icon, and start it again | It greets you, and does not listen afterwards. If "Do not disturb" is on in Windows, it only moves the orb once |
 
 **Then talk with it as you really would, for ten minutes or more,** in English and in Hinglish. Best once with the loudspeaker of the PC and once with a headset.
 

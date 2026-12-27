@@ -651,9 +651,8 @@ impl App {
 
     /// Whether the assistant may speak by itself. If not, the orb shows once that it is there (7.4).
     pub fn may_greet(&self) -> bool {
-        if !win::wants_quiet() {
-            return true;
-        }
+        let Some(why) = win::wants_quiet() else { return true };
+        self.log.event_with("greeting.waits", &why);
         if locked(&self.watchers).contains_key(ORB_WINDOW) {
             self.tell(ORB_WINDOW, AppEvent::Pulse);
         } else {

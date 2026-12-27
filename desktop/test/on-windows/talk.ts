@@ -78,11 +78,13 @@ await step("the next start greets, and does not listen", async () => {
   await start();
   await until("the orb", orb, 60);
   const first = await room.sound_after(began, 20_000);
-  assert.ok(first, "the greeting is heard");
+  const waits = /greeting\.waits (.+)/.exec(readFileSync(`${DATA}\\beckon.log`, "utf8"))?.[1];
+  if (waits) say(`        Windows does not want to be disturbed (${waits.trim()}), so the orb only pulses`);
+  assert.equal(first === null, waits !== undefined, "the greeting is heard, unless Windows does not want to be disturbed");
   await sleep(2_000);
   assert.equal(await bar(), undefined, "it opens no bar");
   assert.ok(!readFileSync(`${DATA}\\beckon.log`, "utf8").includes("microphone.open"), "the microphone stays closed");
-  measures["greeting_after_orb_ms"] = Math.round(first - began);
+  if (first) measures["start_to_greeting_ms"] = Math.round(first - began);
   await picture("greeting");
   await until("the main window", mainWindow, 5).then(closeMain).catch(() => undefined);
 });
@@ -220,12 +222,11 @@ await step("a film in the background asks nothing, and the user is heard over it
 await step("with the key held, it listens exactly as long", async () => {
   await room.sounds_like({});
   const before = (await asked()).length;
-  const holding = hands("press", { keys: TALK, hold: 4_000 });
+  const holding = hands("press", { keys: TALK, hold: 4_000 }).then(() => Date.now());
   await sleep(900);
   const { from_ms, to_ms } = await room.say(QUESTION);
   await picture("held").catch(() => undefined);
-  await holding;
-  const released = Date.now();
+  const released = await holding;
   const first = await room.sound_after(released - 50, 5_000);
   assert.ok(first, "an answer is heard");
   measures["key_released_to_first_sound_ms"] = Math.round(first - released);
@@ -308,9 +309,15 @@ await step("another microphone while it listens is used at once", async () => {
 });
 
 await step("if Windows does not allow the microphone, the app says so and helps", async () => {
-  await letGo();
-  asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Deny");
-  await sleep(1_000);
+  // Windows asks only when a program that has never had the microphone opens it. So it is a new start.
+  await stop();
+  assert.equal(asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Deny"), 0);
+  const began = Date.now();
+  await start();
+  await until("the orb", orb, 60);
+  const greeting = await room.sound_after(began, 6_000);
+  if (greeting) await room.silence_after(greeting, 1_500, 30_000);
+  await until("the main window", mainWindow, 3).then(closeMain).catch(() => undefined);
   await tap();
   const answer = (await quickBar()).getByRole("status");
   const said = await until("the reason", async () => (await answer.innerText({ timeout: 500 }).catch(() => "")) || undefined, 12);
@@ -318,7 +325,7 @@ await step("if Windows does not allow the microphone, the app says so and helps"
   await picture("not-allowed");
   assert.match(said, /I can't hear you/);
   await hands("press", { keys: [ESCAPE], hold: 30 });
-  asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Allow");
+  assert.equal(asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Allow"), 0);
   await sleep(1_000);
   await quiet(5);
   await tap();

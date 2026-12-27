@@ -23,7 +23,7 @@ use windows::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
-            Shell::{QUNS_ACCEPTS_NOTIFICATIONS, SHQueryUserNotificationState, ShellExecuteW},
+            Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME, SHQueryUserNotificationState, ShellExecuteW},
             WindowsAndMessaging::{
                 GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
                 GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON,
@@ -223,14 +223,19 @@ pub fn open_microphone_settings() -> bool {
     open("ms-settings:privacy-microphone")
 }
 
-/// Whether nothing should speak by itself now: a game or another full-screen app is in front, somebody gives a presentation,
-/// or the user does not want to be disturbed (7.4).
-pub fn wants_quiet() -> bool {
+/// Why nothing should speak by itself now, if so: a game or another full-screen app is in front, somebody gives a presentation,
+/// or the user does not want to be disturbed (7.4). It is a word and the number that Windows has for it.
+pub fn wants_quiet() -> Option<String> {
     // SAFETY: the call takes nothing and returns a number.
-    let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state != QUNS_ACCEPTS_NOTIFICATIONS);
+    let state = unsafe { SHQueryUserNotificationState() }.unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
+    // The first hour of a new user is quiet too, but whoever starts this app then wants to see what it does.
+    if ![QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME].contains(&state) {
+        return Some(format!("busy {}", state.0));
+    }
     // Older versions of Windows do not tell. Then nothing speaks against it.
     let mode = ToastNotificationManager::GetDefault().and_then(|notifications| notifications.NotificationMode());
-    busy || mode.is_ok_and(|mode| mode != ToastNotificationMode::Unrestricted)
+    let mode = mode.ok().filter(|mode| *mode != ToastNotificationMode::Unrestricted);
+    mode.map(|mode| format!("do-not-disturb {}", mode.0))
 }
 
 /// How the PC is doing, as far as a greeting speaks of it (7.4). The rest comes with the actions of Phase 3.
