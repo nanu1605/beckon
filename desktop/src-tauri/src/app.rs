@@ -54,6 +54,8 @@ const LONGEST_TEXT: usize = 4_000;
 const NUDGE: Duration = Duration::from_secs(20);
 /// Where the app remembers that the user has switched the microphone off.
 const MUTED: &str = "muted";
+/// The app has started again by itself, and nobody has asked for its window.
+const QUIETLY: &str = "starts_quietly";
 
 /// Who is signed in, for the pages.
 #[derive(Clone, PartialEq, Serialize)]
@@ -198,6 +200,8 @@ pub struct App {
     pulses: AtomicBool,
     /// Whether Windows is locked.
     locked: AtomicBool,
+    /// The user has not allowed the microphone, and the app waits for that.
+    waits: AtomicBool,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -278,6 +282,7 @@ impl App {
             nudges: AtomicU32::new(0),
             pulses: AtomicBool::new(false),
             locked: AtomicBool::new(false),
+            waits: AtomicBool::new(false),
         })
     }
 
@@ -287,7 +292,31 @@ impl App {
             self.talk(Event::Started);
             self.enter(account).await;
         }
-        self.surfaces.open_main();
+        let quietly = self.settings.get(QUIETLY).is_some();
+        self.settings.remove(QUIETLY);
+        if !quietly {
+            self.surfaces.open_main();
+        }
+    }
+
+    /// Windows lets a program use the microphone or not from the moment on when it first wants to. What the user changes in the
+    /// settings afterwards counts for its next start. So the app starts again by itself when they have allowed it.
+    pub fn wait_for_the_microphone(&self) {
+        if win::microphone_is_allowed() || self.waits.swap(true, SeqCst) {
+            return;
+        }
+        let handle = self.handle.clone();
+        spawn(async move {
+            let app = handle.state::<Self>();
+            while !win::microphone_is_allowed() || app.surfaces.bar_is_open() || locked(&app.view).talking.live {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            app.log.event("app.starts_again");
+            if !app.surfaces.main_is_open() {
+                app.settings.set(QUIETLY, "");
+            }
+            handle.request_restart();
+        });
     }
 
     // The pages.

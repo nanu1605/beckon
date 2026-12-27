@@ -16,21 +16,23 @@ use windows::{
         Storage::FileSystem::GetDiskFreeSpaceExW,
         System::{
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-            Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
+            Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW, GetSystemWindowsDirectoryW},
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
-            Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME, SHQueryUserNotificationState, ShellExecuteW},
+            Shell::{
+                QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_QUIET_TIME, SHQueryUserNotificationState, ShellExecuteW,
+            },
             WindowsAndMessaging::{
-                GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-                GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON,
-                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-                WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+                GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+                GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION,
+                SM_SWAPBUTTON, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+                SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW,
+                WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
             },
         },
     },
@@ -228,14 +230,33 @@ pub fn open_microphone_settings() -> bool {
 pub fn wants_quiet() -> Option<String> {
     // SAFETY: the call takes nothing and returns a number.
     let state = unsafe { SHQueryUserNotificationState() }.unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
-    // The first hour of a new user is quiet too, but whoever starts this app then wants to see what it does.
-    if ![QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME].contains(&state) {
+    let busy = match state {
+        // The first hour of a new user is quiet too, but whoever starts this app then wants to see what it does.
+        QUNS_ACCEPTS_NOTIFICATIONS | QUNS_QUIET_TIME => false,
+        // On some machines, Windows says so although nothing fills the screen.
+        QUNS_BUSY => something_fills_a_screen(),
+        _ => true,
+    };
+    if busy {
         return Some(format!("busy {}", state.0));
     }
     // Older versions of Windows do not tell. Then nothing speaks against it.
     let mode = ToastNotificationManager::GetDefault().and_then(|notifications| notifications.NotificationMode());
     let mode = mode.ok().filter(|mode| *mode != ToastNotificationMode::Unrestricted);
     mode.map(|mode| format!("do-not-disturb {}", mode.0))
+}
+
+/// Whether the window in front covers a whole screen, as a film or a game does. The desktop does so too, and is none.
+fn something_fills_a_screen() -> bool {
+    let window = foreground();
+    let mut class = [0; 32];
+    // SAFETY: Windows checks the handle itself, and writes no more than there is room for.
+    let length = usize::try_from(unsafe { GetClassNameW(window, &mut class) }).unwrap_or(0);
+    let is_desktop = ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&class[..length]).as_str());
+    let covers = |place: Rect, all: Rect| {
+        place.left <= all.left && place.top <= all.top && place.right >= all.right && place.bottom >= all.bottom
+    };
+    !is_desktop && place_of(window).is_some_and(|place| screens().iter().any(|screen| covers(place, screen.all)))
 }
 
 /// How the PC is doing, as far as a greeting speaks of it (7.4). The rest comes with the actions of Phase 3.
@@ -285,24 +306,33 @@ pub fn computer_name() -> String {
     if name.is_empty() { "Windows PC".to_owned() } else { name }
 }
 
-/// The build of Windows, such as 26100. 0 if Windows does not say.
-fn build() -> u32 {
+/// A short text from the registry.
+fn setting(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
     let mut text = [0_u16; 16];
     let mut size = u32::try_from(size_of_val(&text)).unwrap_or_default();
     // SAFETY: Windows writes at most `size` bytes into `text`, and ends the text with a zero.
     let result = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
-            w!("CurrentBuildNumber"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(text.as_mut_ptr().cast()),
-            Some(&raw mut size),
-        )
+        RegGetValueW(root, key, name, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&raw mut size))
     };
     let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-    if result.is_ok() { String::from_utf16_lossy(&text[..end]).parse().unwrap_or(0) } else { 0 }
+    result.is_ok().then(|| String::from_utf16_lossy(&text[..end]))
+}
+
+/// The build of Windows, such as 26100. 0 if Windows does not say.
+fn build() -> u32 {
+    let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    setting(HKEY_LOCAL_MACHINE, key, w!("CurrentBuildNumber")).and_then(|build| build.parse().ok()).unwrap_or(0)
+}
+
+/// Whether the switches for the microphone in the settings of Windows are on: the one for the whole PC, that of this user, and
+/// that for desktop apps.
+pub fn microphone_is_allowed() -> bool {
+    let all = w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone");
+    let desktop = w!(
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged"
+    );
+    let switches = [(HKEY_LOCAL_MACHINE, all), (HKEY_CURRENT_USER, all), (HKEY_CURRENT_USER, desktop)];
+    switches.into_iter().all(|(root, key)| setting(root, key, w!("Value")).as_deref() != Some("Deny"))
 }
 
 /// Whether a see-through window can do without a picture of its own in Windows. From Windows 11 22H2 on it can, and then no

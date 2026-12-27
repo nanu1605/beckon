@@ -325,9 +325,18 @@ await step("if Windows does not allow the microphone, the app says so and helps"
   await picture("not-allowed");
   assert.match(said, /I can't hear you/);
   await hands("press", { keys: [ESCAPE], hold: 30 });
-  assert.equal(asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Allow"), 0);
-  await sleep(1_000);
+  // As soon as it is allowed, the app starts again by itself, without its window.
   await quiet(5);
+  const before = readFileSync(`${DATA}\\beckon.log`, "utf8").split("app.started").length;
+  assert.equal(asUser("cmd.exe", "/c C:\\Users\\Public\\microphone.cmd Allow"), 0);
+  const allowed = Date.now();
+  await until("the new start", async () => readFileSync(`${DATA}\\beckon.log`, "utf8").split("app.started").length > before, 20);
+  await letGo();
+  await until("the orb", orb, 60);
+  measures["allowed_to_orb_ms"] = Date.now() - allowed;
+  const hello = await room.sound_after(allowed, 8_000);
+  if (hello) await room.silence_after(hello, 1_500, 30_000);
+  assert.equal(await mainWindow(), undefined, "nobody has asked for the main window");
   await tap();
   await shows("Listening");
   await sleep(300);
@@ -356,7 +365,7 @@ await step("the main window shows the devices and what is left of the day", asyn
   await main.getByText(/voice minutes left today/).waitFor({ timeout: 10_000 });
   // It was opened with a double click on the orb, and the first of the two clicks has begun to listen. That must not go on.
   await until("the orb to rest", async () => (await (await page("orb")).getByRole("button").getAttribute("aria-label")) === "Beckon", 3);
-  const choices: string[] = await main.getByLabel("Microphone", { exact: true }).locator("option").allInnerTexts();
+  const choices: string[] = await main.getByRole("combobox", { name: "Microphone" }).locator("option").allTextContents();
   say(`        microphones: ${choices.join(", ")}`);
   assert.ok(choices.some((name) => name.includes(MICROPHONE)), "the microphone can be picked by its name");
   await picture("settings");

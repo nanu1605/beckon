@@ -313,6 +313,10 @@ impl Surfaces {
 
     // The main window.
 
+    pub fn main_is_open(&self) -> bool {
+        self.window(MAIN).is_some()
+    }
+
     /// Opens the main window, or brings it to the front. It is made anew each time, because a hidden one would cost memory
     /// (13.10).
     pub fn open_main(&self) {

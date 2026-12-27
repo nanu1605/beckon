@@ -118,6 +118,9 @@ impl Body for Talker {
             Deaf::SwitchedOff => (SWITCHED_OFF, Help::Microphone),
         };
         self.app().log.event_with("microphone.deaf", &format!("{why:?}"));
+        if why == Deaf::Blocked {
+            self.app().wait_for_the_microphone();
+        }
         self.app().inform_next(text, Some(help));
     }
 }
