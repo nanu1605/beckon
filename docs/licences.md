@@ -2,11 +2,11 @@
 
 Every outside package, model and other work that Beckon uses, with its licence (spec 17.9). Nothing with a non-commercial licence may ship. Each line was read from the package itself.
 
-**No package below has a non-commercial licence.** The first part is about Phase 1, the app and its server, read on 26 December 2026. The rest is about the voice lab, the test tool of Phase 0. That runs on the owner's own server and is not given to customers.
+**No package below has a non-commercial licence.** The first part is about the app and its server, read on 26 December 2026. The rest is about the voice lab, the test tool of Phase 0. That runs on the owner's own server and is not given to customers.
 
 ## The Windows app
 
-The installer holds 265 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0. Nothing in them was changed, so Beckon's own code can stay closed. But everybody who gets the app has to be told where the source of these five is, so `licences.txt` begins with their addresses.
+The installer holds 277 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0. Nothing in them was changed, so Beckon's own code can stay closed. But everybody who gets the app has to be told where the source of these five is, so `licences.txt` begins with their addresses.
 
 These are used directly:
 
@@ -15,7 +15,9 @@ These are used directly:
 | `tauri` | 2.13.1 | Apache-2.0 or MIT | The windows and the tray icon |
 | `tauri-plugin-single-instance` | 2.5.5 | Apache-2.0 or MIT | A second start brings the first one to the front |
 | `global-hotkey` | 0.11.0 | Apache-2.0 or MIT | The shortcuts |
-| `windows` | 0.62.2 | MIT or Apache-2.0 | Windows itself |
+| `windows`, `windows-core` | 0.62.2 | MIT or Apache-2.0 | Windows itself, also the microphone and the loudspeaker |
+| `sonora`, `sonora-common-audio`, `sonora-fft` | 0.3.0 | BSD-3-Clause | The echo canceller of WebRTC, written anew in Rust. One of its parts, `sonora-aec3`, brings no licence text. So the text stands in `desktop/licences/webrtc.txt`, together with Google's grant for its patents |
+| Silero VAD, `silero_vad_16k.safetensors` | 6.3 | MIT | Notices when somebody speaks. The app calculates the model by itself, without ONNX Runtime ([decision 0011](decisions/0011-phase-2-working-choices.md)) |
 | `reqwest`, `tokio-tungstenite`, `url` | 0.13.5, 0.30.0, 2.5.9 | MIT or Apache-2.0, MIT | The connection to the server |
 | `tokio`, `futures-util` | 1.55.0, 0.3.34 | MIT, MIT or Apache-2.0 | Doing several things at the same time |
 | `rusqlite` with SQLite | 0.44.0 | MIT, SQLite is in the public domain | The settings on the PC |
@@ -23,7 +25,7 @@ These are used directly:
 | `preact` | 11.3.0 | MIT | The pages |
 | `@tauri-apps/api` | 2.13.0 | Apache-2.0 or MIT | The pages talk to the program |
 | Outfit, a font | 6.0.0 of `@fontsource/outfit` | OFL-1.1 | All texts |
-| Lucide, icons | 1.96.0 | ISC | Two icons: the letter and the warning |
+| Lucide, icons | 1.96.0 | ISC | Four icons: the letter, the warning, and the microphone on and off |
 | Shortcut lists of Microsoft PowerToys | commit 22ea44f | MIT | The recorder warns of known shortcuts |
 | Loader of Microsoft WebView2 | 1.0.3800.47, in `webview2-com-sys` 0.39.1 | BSD-3-Clause | Starts the browser part of Windows |
 
@@ -41,9 +43,10 @@ The installer is made with NSIS 3.13 (zlib licence).
 | `pg` | 8.23.1 | MIT | The database |
 | `pino` | 10.4.0 | MIT | The log |
 | `age-encryption` | 0.4.0 | BSD-3-Clause | Locks the nightly copies |
+| `undici` | 8.14.1 | MIT | Keeps the connections to the voice models open |
 | List of throwaway email addresses | commit a7b03dbc | CC0-1.0 | No trial for these addresses |
 
-The image holds 87 packages: 74 under MIT, 7 under ISC and 6 under BSD-3-Clause. All but one bring their licence text: `abstract-logging` only names its licence, MIT. Node.js (MIT) and the parts of Debian that it needs are the same as in the image of the voice lab below. PostgreSQL 19 runs beside it in an image of its own (PostgreSQL licence).
+The image holds 88 packages: 75 under MIT, 7 under ISC and 6 under BSD-3-Clause. All but one bring their licence text: `abstract-logging` only names its licence, MIT. Node.js (MIT) and the parts of Debian that it needs are the same as in the image of the voice lab below. PostgreSQL 19 runs beside it in an image of its own (PostgreSQL licence).
 
 ## The voice lab
 
@@ -60,7 +63,7 @@ Everything from here on is only about the test tool of Phase 0.
 
 The page shows the fonts of the PC. No font, icon or sound of anybody else is in it.
 
-The `.wasm` file of `onnxruntime-web` holds parts of other projects, all free for commercial use: Eigen (MPL-2.0), ONNX, Abseil and FlatBuffers (Apache-2.0), Protocol Buffers and RE2 (BSD-3-Clause), nlohmann/json, SafeInt and Microsoft GSL (MIT). The npm package does not carry their notices. ONNX Runtime's Python package of the same version does, in `ThirdPartyNotices.txt`. If this runtime ships in Phase 2, those notices belong in Settings > General (17.9).
+The `.wasm` file of `onnxruntime-web` holds parts of other projects, all free for commercial use: Eigen (MPL-2.0), ONNX, Abseil and FlatBuffers (Apache-2.0), Protocol Buffers and RE2 (BSD-3-Clause), nlohmann/json, SafeInt and Microsoft GSL (MIT). The npm package does not carry their notices. ONNX Runtime's Python package of the same version does, in `ThirdPartyNotices.txt`. This runtime is not in the app. If Phase 7 brings it for the wake word, those notices belong in Settings > General (17.9).
 
 ## The voices of the backup chain
 
