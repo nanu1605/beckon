@@ -6,5 +6,16 @@
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     System::Call 'advapi32::CredDeleteW(w "${BUNDLEID}/session", i 1, i 0)'
+    ; If the app was running, the part of Edge that shows its pages ends a moment after it, and holds its files until then.
+    ; Tauri has tried to delete them once. So this tries again, for ten seconds at most.
+    Push $0
+    ${For} $0 1 20
+      ${IfNot} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 500
+      RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ${Next}
+    Pop $0
   ${EndIf}
 !macroend

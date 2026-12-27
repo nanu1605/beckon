@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -552,8 +552,14 @@ await step("the uninstaller leaves nothing behind if the user wants that", async
   await letGo();
   const keys = (): string => { asUser("cmd.exe", "/c \"cmdkey /list > C:\\Users\\Public\\keys.txt\""); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
   assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
-  assert.equal(asUser(`${PROFILE}\\AppData\\Local\\Beckon\\uninstall.exe`, "/S /DELETEAPPDATA"), 0);
-  await until("the files to go", async () => !existsSync(APP) && !existsSync(DATA), 30);
+  // The part of Edge that shows the pages can hold its files for a moment longer than the app runs. Here, one is held on purpose.
+  const held = openSync(`${DATA}\\beckon.log`, "r");
+  assert.equal(asUser(`${PROFILE}\\AppData\\Local\\Beckon\\uninstall.exe`, "/S /DELETEAPPDATA", false), 0);
+  await until("the app to go", async () => !existsSync(APP), 30);
+  await sleep(3_000);
+  assert.ok(existsSync(DATA), "nobody can delete it as long as it is held");
+  closeSync(held);
+  await until("the files to go", async () => !existsSync(DATA), 30);
   assert.ok(!keys().includes("beckon"), "and the sign-in is gone too");
 });
 
