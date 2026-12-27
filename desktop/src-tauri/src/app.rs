@@ -54,8 +54,9 @@ const LONGEST_TEXT: usize = 4_000;
 const NUDGE: Duration = Duration::from_secs(20);
 /// Where the app remembers that the user has switched the microphone off.
 const MUTED: &str = "muted";
-/// The app has started again by itself, and nobody has asked for its window.
-const QUIETLY: &str = "starts_quietly";
+/// The app starts again by itself. It is `WITH_ITS_WINDOW` if the main window was open.
+const AGAIN: &str = "starts_again";
+const WITH_ITS_WINDOW: &str = "with_its_window";
 
 /// Who is signed in, for the pages.
 #[derive(Clone, PartialEq, Serialize)]
@@ -181,6 +182,15 @@ pub struct Checked {
     verdict: Verdict,
 }
 
+/// What the assistant says by itself, beside the orb.
+#[derive(Default)]
+struct Greeting {
+    /// The number of the bubble that shows it.
+    bubble: u32,
+    /// Its words, as long as another message stands there.
+    waits: Option<String>,
+}
+
 pub struct App {
     pub surfaces: Surfaces,
     pub settings: Settings,
@@ -196,6 +206,7 @@ pub struct App {
     sound: Sound,
     /// Counts the bubbles, so that the end of one does not end the next.
     nudges: AtomicU32,
+    greeting: Mutex<Greeting>,
     /// The orb is to pulse as soon as its page is there.
     pulses: AtomicBool,
     /// Whether Windows is locked.
@@ -280,6 +291,7 @@ impl App {
             talk,
             sound,
             nudges: AtomicU32::new(0),
+            greeting: Mutex::default(),
             pulses: AtomicBool::new(false),
             locked: AtomicBool::new(false),
             waits: AtomicBool::new(false),
@@ -288,13 +300,16 @@ impl App {
 
     /// Shows what there is to show at the start, and lets the assistant say hello (7.4).
     pub async fn start(&self) {
+        // When the app has started again by itself, nobody expects to be greeted, nor a window that was not there.
+        let again = self.settings.get(AGAIN);
+        self.settings.remove(AGAIN);
         if let Some(account) = self.session.account().await {
-            self.talk(Event::Started);
+            if again.is_none() {
+                self.talk(Event::Started);
+            }
             self.enter(account).await;
         }
-        let quietly = self.settings.get(QUIETLY).is_some();
-        self.settings.remove(QUIETLY);
-        if !quietly {
+        if again.is_none_or(|how| how == WITH_ITS_WINDOW) {
             self.surfaces.open_main();
         }
     }
@@ -312,9 +327,7 @@ impl App {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             app.log.event("app.starts_again");
-            if !app.surfaces.main_is_open() {
-                app.settings.set(QUIETLY, "");
-            }
+            app.settings.set(AGAIN, if app.surfaces.main_is_open() { WITH_ITS_WINDOW } else { "" });
             handle.request_restart();
         });
     }
@@ -462,6 +475,7 @@ impl App {
         locked(&self.link).take();
         let _ = self.handle.run_on_main_thread(hotkeys::rest);
         self.surfaces.remove_small();
+        locked(&self.greeting).waits = None;
         Preferences::forget(&self.settings);
         self.change(|view| {
             view.account = None;
@@ -690,15 +704,19 @@ impl App {
         false
     }
 
-    /// What the assistant says by itself. It grows while it is said, and never takes the place of another message.
+    /// What the assistant says by itself. It grows while it is said, and begins anew when a model fails. It never takes the place
+    /// of another message, but comes after it.
     pub fn greet(&self, text: &str) {
-        if locked(&self.view).nudge.as_deref().is_none_or(|now| text.starts_with(now)) {
-            self.nudge(text.to_owned());
+        let mut greeting = locked(&self.greeting);
+        if locked(&self.view).nudge.is_some() && self.nudges.load(SeqCst) != greeting.bubble {
+            greeting.waits = Some(text.to_owned());
+        } else {
+            greeting.bubble = self.nudge(text.to_owned());
         }
     }
 
-    /// Says a few words beside the orb for a short while (13.1).
-    pub fn nudge(&self, text: String) {
+    /// Says a few words beside the orb for a short while (13.1). Returns the number of this bubble.
+    pub fn nudge(&self, text: String) -> u32 {
         self.change(|view| view.nudge = Some(text));
         let number = self.nudges.fetch_add(1, SeqCst) + 1;
         let handle = self.handle.clone();
@@ -712,11 +730,16 @@ impl App {
                 app.end_nudge();
             }
         });
+        number
     }
 
     pub fn end_nudge(&self) {
         self.change(|view| view.nudge = None);
-        self.surfaces.remove_nudge();
+        let waits = locked(&self.greeting).waits.take();
+        match waits {
+            Some(text) => self.greet(&text),
+            None => self.surfaces.remove_nudge(),
+        }
     }
 
     /// While a new shortcut is recorded, the present ones sleep. Has to be called on the main thread.

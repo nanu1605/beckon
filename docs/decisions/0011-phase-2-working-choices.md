@@ -55,6 +55,8 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 |---|---|
 | While the microphone is open, the small orb has a bright ring, also while the assistant speaks. When it is muted, its bars are grey and crossed out, and so is the icon beside the clock | 17.7 promises that one can always see it. The pictures of the design do not show it |
 | The greeting comes only within a minute after the start of the app, and never while the PC is locked | Later, for example when the internet comes back after an hour, it would only disturb |
+| When Windows says that the user is busy, the app also looks whether something really fills a screen | On some PCs, Windows always says so. The greeting would never come there |
+| If the microphone was forbidden and the user allows it, the app starts again by itself, without a greeting | Windows decides once for a program that is running. Otherwise, the user would have to quit the app first |
 | While Windows is locked, the microphone is closed and the assistant is silent | Nobody expects it to listen then |
 | "Mute" is remembered when the app starts again | Whoever has muted the microphone expects it to stay so |
 | The quick bar stays open as long as the conversation goes on. A click elsewhere closes only the bar, and Esc also silences the assistant | 7.9 and 13.2 |

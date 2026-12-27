@@ -308,6 +308,23 @@ await step("another microphone while it listens is used at once", async () => {
   await quiet(5);
 });
 
+await step("nobody is greeted while something fills a screen, also behind the app's own window", async () => {
+  await stop();
+  const times = (): number => readFileSync(`${DATA}\\beckon.log`, "utf8").split("greeting.waits").length;
+  const before = times();
+  const black = "Add-Type -AssemblyName System.Windows.Forms; $f = [System.Windows.Forms.Form]::new(); $f.FormBorderStyle = 'None'; $f.StartPosition = 'Manual'; $f.BackColor = 'Black'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; [void]$f.ShowDialog()";
+  const fills = spawn("powershell", ["-NoProfile", "-Command", black], { stdio: "ignore", env });
+  try {
+    await sleep(5_000);
+    const began = Date.now();
+    await start();
+    await until("the orb", orb, 60);
+    assert.equal(await room.sound_after(began, 6_000), null, "it says nothing");
+    assert.equal(times(), before + 1, "and the log says why");
+    await picture("something-fills-the-screen");
+  } finally { fills.kill(); }
+});
+
 await step("if Windows does not allow the microphone, the app says so and helps", async () => {
   // Windows asks only when a program that has never had the microphone opens it. So it is a new start.
   await stop();
@@ -334,8 +351,7 @@ await step("if Windows does not allow the microphone, the app says so and helps"
   await letGo();
   await until("the orb", orb, 60);
   measures["allowed_to_orb_ms"] = Date.now() - allowed;
-  const hello = await room.sound_after(allowed, 8_000);
-  if (hello) await room.silence_after(hello, 1_500, 30_000);
+  assert.equal(await room.sound_after(allowed, 6_000), null, "it does not greet once more");
   assert.equal(await mainWindow(), undefined, "nobody has asked for the main window");
   await tap();
   await shows("Listening");

@@ -8,6 +8,7 @@ use windows::{
     UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
+        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1},
         Graphics::Gdi::{
             CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
@@ -27,12 +28,13 @@ use windows::{
                 QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_QUIET_TIME, SHQueryUserNotificationState, ShellExecuteW,
             },
             WindowsAndMessaging::{
-                GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
-                GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsWindow, MONITORINFOF_PRIMARY, SM_REMOTESESSION,
-                SM_SWAPBUTTON, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-                SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW,
-                WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+                EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
+                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsWindow, IsWindowVisible,
+                MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
+                SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
             },
         },
     },
@@ -246,17 +248,37 @@ pub fn wants_quiet() -> Option<String> {
     mode.map(|mode| format!("do-not-disturb {}", mode.0))
 }
 
-/// Whether the window in front covers a whole screen, as a film or a game does. The desktop does so too, and is none.
+/// Whether a window covers a whole screen, as a film, a game or a presentation does. It need not be in front: the app has
+/// perhaps just opened its own window on another screen.
 fn something_fills_a_screen() -> bool {
-    let window = foreground();
+    unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the address of the vector below, which lives until the enumeration returns, and nobody else uses it
+        // meanwhile.
+        unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
+        TRUE
+    }
+    let mut windows = Vec::new();
+    // SAFETY: the function above has the form that Windows wants, and the vector outlives the call.
+    let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut windows as isize)) };
+    let screens = screens();
+    let fills = |window: HWND| place_of(window).is_some_and(|place| screens.iter().any(|s| place.covers(&s.all)));
+    windows.into_iter().any(|window| fills(window) && is_looked_at(window))
+}
+
+/// Whether a window is there for somebody to look at. The desktop is none of these, nor what some drivers lay over everything
+/// without anybody seeing it.
+fn is_looked_at(window: HWND) -> bool {
     let mut class = [0; 32];
+    let mut hidden = 0_u32;
+    let size = u32::try_from(size_of_val(&hidden)).unwrap_or_default();
     // SAFETY: Windows checks the handle itself, and writes no more than there is room for.
-    let length = usize::try_from(unsafe { GetClassNameW(window, &mut class) }).unwrap_or(0);
-    let is_desktop = ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&class[..length]).as_str());
-    let covers = |place: Rect, all: Rect| {
-        place.left <= all.left && place.top <= all.top && place.right >= all.right && place.bottom >= all.bottom
+    let (is_there, style, length) = unsafe {
+        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut hidden).cast(), size);
+        (IsWindowVisible(window).as_bool(), GetWindowLongPtrW(window, GWL_EXSTYLE), GetClassNameW(window, &mut class))
     };
-    !is_desktop && place_of(window).is_some_and(|place| screens().iter().any(|screen| covers(place, screen.all)))
+    let aside = (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize;
+    let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+    is_there && hidden == 0 && style & aside == 0 && !["Progman", "WorkerW"].contains(&class.as_str())
 }
 
 /// How the PC is doing, as far as a greeting speaks of it (7.4). The rest comes with the actions of Phase 3.

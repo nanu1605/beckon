@@ -144,6 +144,12 @@ impl Sound {
         let open = &mut *locked(&self.0.open);
         // The loudspeaker first: the ears have to know from the beginning what comes out of it.
         self.open_speaker(open);
+        // One that had a problem is tried again now, while the user is still speaking.
+        if self.0.voiceless.load(SeqCst)
+            && let Some(speaker) = &open.speaker
+        {
+            speaker.hurry();
+        }
         self.open_microphone(open);
     }
 
@@ -278,9 +284,12 @@ impl Sound {
                 }
                 FromSpeaker::News(news) => news.into_iter().for_each(|one| inside.tell(one.into())),
                 FromSpeaker::Problem(problem) => {
-                    (inside.note)("speaker.problem", &problem.code());
-                    inside.voiceless.store(true, SeqCst);
+                    if !inside.voiceless.swap(true, SeqCst) {
+                        (inside.note)("speaker.problem", &problem.code());
+                    }
                     inside.speak_without_a_speaker();
+                    // Otherwise it would try for hours what nobody needs any more.
+                    inside.rest_if_nothing_is_said(&mut used);
                 }
             }
         };

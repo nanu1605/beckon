@@ -89,7 +89,7 @@ I could not find out whether your card from India is accepted. If it is not, tel
 | Voice: "does not work: the company does not know this key" | Do step 2 again with ` --ask-again` at the end of the line, and paste the key once more. Where you press only Enter, the present one stays |
 | Voice: "there is no money left in the account, or the limit of the key is reached" | Add credit at OpenRouter, or raise the limit of the key |
 | "The voice is not set up on this server yet" in the app | Step 2 is still missing, or the server has restarted a moment ago. Look at RESULT |
-| "I can't hear you. Windows does not let me use the microphone." | Click the button beside it. In the settings that open, allow the microphone, also for desktop apps |
+| "I can't hear you. Windows does not let me use the microphone." | Click the button beside it. In the settings that open, allow the microphone, also for desktop apps. The app then starts again by itself, and you can talk a few seconds later |
 | "I can't hear you. The microphone is switched off ..." | Many laptops have a key for it, often with a crossed-out microphone |
 | It hears you badly, or not at all | In the main window, choose the microphone by its name. Then tell me which one it is |
 | Loud music comes from the loudspeaker, and it does not hear you | Hold the shortcut while you speak. With a headset, a tap is enough |

@@ -29,6 +29,11 @@ impl Rect {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }
 
+    /// Whether nothing of `other` can be seen beside it.
+    pub fn covers(&self, other: &Self) -> bool {
+        self.left <= other.left && self.top <= other.top && self.right >= other.right && self.bottom >= other.bottom
+    }
+
     fn touches(&self, other: &Self) -> bool {
         self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
     }
@@ -202,6 +207,15 @@ mod tests {
             scale,
             primary: left == 0 && top == 0,
         }
+    }
+
+    #[test]
+    fn a_film_covers_the_whole_screen_and_a_large_window_leaves_the_taskbar() {
+        let second = screen(1920, 0, 2560, 1440, 48, 1.0);
+        assert!(second.all.covers(&second.all) && Rect::at(1919, -1, 2562, 1442).covers(&second.all));
+        // What Windows makes as large as possible is a little wider than the free part of the screen.
+        assert!(!Rect::at(1912, -8, 2576, 1408).covers(&second.all));
+        assert!(!Rect::at(0, 0, 1920, 1080).covers(&second.all));
     }
 
     #[test]

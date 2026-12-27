@@ -529,8 +529,8 @@ impl Worker {
                         if matches!(problem, Problem::Other(_)) && failures == 1 {
                             SOON
                         } else {
-                            // Once is enough, however long it lasts.
-                            if reported.replace(problem) != Some(problem) {
+                            // Once is enough for a microphone. A loudspeaker says before every try that it is open.
+                            if reported.replace(problem) != Some(problem) || side == Side::Speaker {
                                 report(&mut tell, problem);
                             }
                             match problem {
@@ -542,7 +542,9 @@ impl Worker {
                     }
                 };
                 // Windows tells of changes for as long as `devices` is there, so a new one ends the wait.
-                of_thread.wait(None, wait);
+                if of_thread.wait(None, wait) == Sign::Changed {
+                    failures = 0;
+                }
                 drop(devices);
             }
             if let Ok(priority) = priority {
