@@ -196,7 +196,7 @@ export const STANDARD_VOICE: VoiceSettings = {
     looks_up: ["files.find", "files.read", "web.live_answer", "screen.explain", "clipboard:read", "pc.status", "pc.slow"],
     patience: {
       connect_ms: 5_000,
-      hear: { again_after_ms: 1_600, give_up_after_ms: 8_000 },
+      hear: { again_after_ms: 1_000, give_up_after_ms: 8_000 }, // it usually takes half a second, and is cheap
       think: { again_after_ms: 1_600, give_up_after_ms: 9_000 },
       speak: { again_after_ms: 1_600, give_up_after_ms: 8_000 },
       silent_ms: 8_000,

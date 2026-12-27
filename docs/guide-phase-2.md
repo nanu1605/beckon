@@ -43,7 +43,7 @@ Try these first. Each one shows something else.
 
 | Do this | This should happen |
 |---|---|
-| Tap **Alt + Shift + Space**. After the short sound, ask something: "What is the tallest mountain in India?" | About a second after your last word, you hear "One moment, sir." or something like it, and a second later the answer |
+| Tap **Alt + Shift + Space**. After the short sound, ask something: "What is the tallest mountain in India?" | About a second after your last word, you hear "One moment, sir." or something like it, and one or two seconds later the answer |
 | Then just go on talking, without the shortcut: "And how long does it take to climb it?" | It knows what "it" is. After each answer, it listens for 8 more seconds |
 | Hinglish: "Mujhe raat ko neend nahin aati, kya karun?" | It answers in Hinglish |
 | Talk over the answer: "Wait, make it shorter." Then once more, with only: "Stop." | It gets quieter at once, then stops. After "Stop", it says nothing |

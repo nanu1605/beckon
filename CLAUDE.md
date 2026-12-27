@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Current phase | **Phase 2: voice on Windows** (spec section 19.1), started on 26 December 2026 |
-| Gate | **Gate 2.** The owner has a fluent conversation in English and Hinglish, judges how good the Hinglish of George and Isabella is, and the speed targets of `docs/decisions/0004-gate-0-the-voice.md` are met. The report will be `docs/phase-reports/phase-2.md` |
+| Gate | **Gate 2.** The owner has a fluent conversation in English and Hinglish, judges how good the Hinglish of George and Isabella is, and the speed targets of `docs/decisions/0004-gate-0-the-voice.md` are met. The report is `docs/phase-reports/phase-2.md`. Now the owner tries it |
 | Not allowed yet | Anything of Phase 3 or later |
 | Done | Phase 0, the voice test, and Phase 1, the foundations. Both gates were decided on 26 December 2026. The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
 
