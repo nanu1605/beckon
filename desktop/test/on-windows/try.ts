@@ -6,11 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { copyFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, DOWN, ENTER, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
+  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, DOWN, ENTER, env, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
   server, setup, SHIFT, signIn, SPACE, start, startServer, step, stop, TALK, theAppIsNeeded, until,
 } from "./pc.ts";
 
@@ -552,14 +553,18 @@ await step("the uninstaller leaves nothing behind if the user wants that", async
   await letGo();
   const keys = (): string => { asUser("cmd.exe", "/c \"cmdkey /list > C:\\Users\\Public\\keys.txt\""); return readFileSync("C:\\Users\\Public\\keys.txt", "latin1"); };
   assert.ok(keys().includes("in.jainavinfotech.beckon"), "the sign-in is in the Credential Manager");
-  // The part of Edge that shows the pages can hold its files for a moment longer than the app runs. Here, one is held on purpose.
-  const held = openSync(`${DATA}\\beckon.log`, "r");
+  // The part of Edge that shows the pages can hold its files for a moment longer than the app runs. Here, somebody holds one on purpose and lets nobody delete it. Node would allow that.
+  const holder = spawn("powershell", ["-NoProfile", "-Command", `$held = [IO.File]::Open('${DATA}\\beckon.log', 'Open', 'Read', 'ReadWrite'); 'held'; Start-Sleep 60`], { stdio: ["ignore", "pipe", "inherit"], env });
+  await once(holder.stdout, "data");
   assert.equal(asUser(`${PROFILE}\\AppData\\Local\\Beckon\\uninstall.exe`, "/S /DELETEAPPDATA", false), 0);
   await until("the app to go", async () => !existsSync(APP), 30);
-  await sleep(3_000);
-  assert.ok(existsSync(DATA), "nobody can delete it as long as it is held");
-  closeSync(held);
-  await until("the files to go", async () => !existsSync(DATA), 30);
+  await sleep(2_000);
+  assert.ok(existsSync(DATA), "it can't be deleted as long as it is held");
+  holder.kill();
+  await until("the files to go", async () => !existsSync(DATA), 30).catch((error: unknown) => {
+    say(`left behind: ${readdirSync(DATA, { recursive: true }).slice(0, 12).join(", ")}`);
+    throw error;
+  });
   assert.ok(!keys().includes("beckon"), "and the sign-in is gone too");
 });
 
