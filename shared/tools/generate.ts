@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dart } from "./dart.ts";
 import { readActions, readJson, readProtocol } from "./model.ts";
 import { rust, rustActions } from "./rust.ts";
+import { soundDart, type SoundLayout, soundRust, soundTypescript } from "./sound.ts";
 import { typescript, typescriptActions } from "./typescript.ts";
 
 const SHARED = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,16 +53,19 @@ export const generated = (): Map<string, string> => {
   const model = readProtocol(join(SHARED, "protocol"));
   const { actions, version, model: actionModel } = readActions(join(SHARED, "actions", "catalogue.json"));
   const { version: protocol } = readJson(join(SHARED, "protocol", "version.json")) as { version: number };
+  const sound = readJson(join(SHARED, "protocol", "sound-frame.json")) as SoundLayout;
   const versionDoc = "Version of the protocol. It goes up when an older app would misunderstand a message.";
   return new Map([
     ["generated/typescript/protocol.ts", `${typescript(FROM_PROTOCOL, model)}\n/** ${versionDoc} */\nexport const PROTOCOL_VERSION = ${protocol};\n`],
+    ["generated/typescript/sound.ts", soundTypescript(FROM_PROTOCOL, sound)],
     ["generated/typescript/samples.ts", typedSamples()],
     ["generated/typescript/identity.ts", identity.typescript],
     ["generated/rust/src/identity.rs", identity.rust],
     ["generated/typescript/actions.ts", typescriptActions(FROM_ACTIONS, actionModel, actions, version)],
     ["generated/rust/src/protocol.rs", `${rust(FROM_PROTOCOL, model)}\n/// ${versionDoc}\npub const PROTOCOL_VERSION: i64 = ${protocol};\n`],
+    ["generated/rust/src/sound.rs", soundRust(FROM_PROTOCOL, sound)],
     ["generated/rust/src/actions.rs", rustActions(FROM_ACTIONS, actionModel, actions, version)],
-    ["generated/dart/lib/beckon_protocol.dart", `${dart(FROM_PROTOCOL, model, actions, version)}\n/// ${versionDoc}\nconst int protocolVersion = ${protocol};\n`],
+    ["generated/dart/lib/beckon_protocol.dart", `${dart(FROM_PROTOCOL, model, actions, version)}\n${soundDart(sound)}\n/// ${versionDoc}\nconst int protocolVersion = ${protocol};\n`],
   ]);
 };
 

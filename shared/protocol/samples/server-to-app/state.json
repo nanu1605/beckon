@@ -3,6 +3,7 @@
   "type": "state",
   "v": 1,
   "ts": "2026-12-26T09:30:00.000Z",
-  "session_id": "conv-0001",
+  "session_id": "0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b",
+  "turn": 1,
   "state": "speaking"
 }

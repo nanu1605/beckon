@@ -9,3 +9,5 @@ pub mod actions;
 pub mod identity;
 #[rustfmt::skip]
 pub mod protocol;
+#[rustfmt::skip]
+pub mod sound;

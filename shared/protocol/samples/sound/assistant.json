@@ -1,0 +1,10 @@
+{
+  "bytes": "01020200 ffffffffffff4fffbfffffffffffffff fffffffe ffffffff f8",
+  "session_id": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+  "turn": 4294967294,
+  "number": 4294967295,
+  "codec": "opus",
+  "quiet": false,
+  "first_words": true,
+  "sound": "f8"
+}

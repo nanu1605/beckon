@@ -29,6 +29,11 @@
       "maxLength": 64,
       "pattern": "^[A-Za-z0-9_-]+$"
     },
+    "session_id": {
+      "type": "string",
+      "description": "Id of a conversation. It also stands in every frame of its sound, in 16 bytes, so it has to be a UUID.",
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+    },
     "platform": {
       "type": "string",
       "description": "What the app runs on.",
@@ -40,11 +45,16 @@
     },
     "codec": {
       "type": "string",
-      "description": "How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.",
+      "description": "How sound is packed. pcm16 is plain sound with 16 bits, mono, in pieces of 20 ms. The user is sent with 16 kHz, and session.ready names the rate of the assistant.",
       "enum": [
         "pcm16",
         "opus"
       ]
+    },
+    "turn": {
+      "type": "integer",
+      "description": "Which turn of the conversation, counted by the app from 1. A turn is what the user says and the reply to it. 0 is what the assistant says by itself, such as a greeting.",
+      "minimum": 0
     },
     "character": {
       "type": "string",
@@ -678,9 +688,41 @@
         "playful"
       ]
     },
+    "greeting_mode": {
+      "type": "string",
+      "description": "How the assistant greets when the app starts (7.4).",
+      "enum": [
+        "spoken",
+        "text",
+        "off"
+      ]
+    },
+    "listening": {
+      "type": "object",
+      "description": "How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.",
+      "properties": {
+        "silence_ms": {
+          "type": "integer",
+          "description": "So much silence ends what the user says.",
+          "minimum": 100,
+          "maximum": 5000
+        },
+        "follow_up_ms": {
+          "type": "integer",
+          "description": "So long the microphone stays open after a reply.",
+          "minimum": 0,
+          "maximum": 60000
+        }
+      },
+      "required": [
+        "silence_ms",
+        "follow_up_ms"
+      ],
+      "additionalProperties": false
+    },
     "settings": {
       "type": "object",
-      "description": "Settings of the user that are the same on all devices (13.6).",
+      "description": "Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.",
       "properties": {
         "character": {
           "$ref": "#/definitions/character"
@@ -710,6 +752,9 @@
         },
         "hindi_script": {
           "$ref": "#/definitions/hindi_script"
+        },
+        "greeting": {
+          "$ref": "#/definitions/greeting_mode"
         }
       },
       "required": [

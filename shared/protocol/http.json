@@ -333,6 +333,9 @@
         },
         "hindi_script": {
           "$ref": "common.json#/definitions/hindi_script"
+        },
+        "greeting": {
+          "$ref": "common.json#/definitions/greeting_mode"
         }
       },
       "required": [],

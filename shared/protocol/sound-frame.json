@@ -1,0 +1,17 @@
+{
+  "description": "A piece of sound on the connection between an app and the server (8.2). It is binary: a head of fixed length, and after it the sound. In a number, the highest byte comes first.",
+  "version": 1,
+  "head_bytes": 28,
+  "at": { "version": 0, "codec": 1, "flags": 2, "session_id": 4, "turn": 20, "number": 24 },
+  "codecs": { "pcm16": 1, "opus": 2 },
+  "fields": {
+    "session_id": "The conversation. Its id has to be a UUID.",
+    "turn": "The turn that it belongs to.",
+    "number": "Number of the piece within the conversation, counted from 0, for each direction by itself.",
+    "codec": "How the sound is packed."
+  },
+  "flags": {
+    "quiet": { "bit": 0, "description": "From the app: nobody speaks in this piece, as far as the app can tell. The user may have finished." },
+    "first_words": { "bit": 1, "description": "From the server: a few words that were spoken beforehand. The answer itself still follows." }
+  }
+}

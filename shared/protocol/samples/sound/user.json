@@ -1,0 +1,10 @@
+{
+  "bytes": "01010100 0b7e1f0a3c5d4e2f8a9b6c1d2e3f4a5b 00000002 00000131 0100ff7f0080",
+  "session_id": "0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b",
+  "turn": 2,
+  "number": 305,
+  "codec": "pcm16",
+  "quiet": true,
+  "first_words": false,
+  "sound": "0100ff7f0080"
+}

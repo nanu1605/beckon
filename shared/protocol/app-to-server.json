@@ -19,6 +19,9 @@
       "$ref": "#/definitions/interrupt_message"
     },
     {
+      "$ref": "#/definitions/turn_heard_message"
+    },
+    {
       "$ref": "#/definitions/session_end_message"
     },
     {
@@ -129,17 +132,18 @@
           "$ref": "common.json#/definitions/time"
         },
         "session_id": {
-          "$ref": "common.json#/definitions/id"
+          "$ref": "common.json#/definitions/session_id"
         },
         "trigger": {
           "type": "string",
-          "description": "What started it.",
+          "description": "What started it. app_start means that the app has just been opened, and the assistant may greet.",
           "enum": [
             "hotkey",
             "wake_word",
             "orb",
             "typed",
-            "phone"
+            "phone",
+            "app_start"
           ]
         },
         "codec": {
@@ -180,7 +184,16 @@
           "$ref": "common.json#/definitions/time"
         },
         "session_id": {
-          "$ref": "common.json#/definitions/id"
+          "$ref": "common.json#/definitions/session_id"
+        },
+        "turn": {
+          "$ref": "common.json#/definitions/turn"
+        },
+        "silence_ms": {
+          "type": "integer",
+          "description": "How long the last word is ago. 0 for a key that was let go.",
+          "minimum": 0,
+          "maximum": 60000
         }
       },
       "required": [
@@ -188,7 +201,9 @@
         "type",
         "v",
         "ts",
-        "session_id"
+        "session_id",
+        "turn",
+        "silence_ms"
       ],
       "additionalProperties": false
     },
@@ -210,7 +225,7 @@
           "$ref": "common.json#/definitions/time"
         },
         "session_id": {
-          "$ref": "common.json#/definitions/id"
+          "$ref": "common.json#/definitions/session_id"
         },
         "text": {
           "type": "string",
@@ -231,7 +246,7 @@
     "interrupt_message": {
       "type": "object",
       "title": "interrupt",
-      "description": "The user spoke over the assistant.",
+      "description": "The user spoke over the assistant, or stopped it. The app has already fallen silent.",
       "properties": {
         "id": {
           "$ref": "common.json#/definitions/message_id"
@@ -246,7 +261,10 @@
           "$ref": "common.json#/definitions/time"
         },
         "session_id": {
-          "$ref": "common.json#/definitions/id"
+          "$ref": "common.json#/definitions/session_id"
+        },
+        "turn": {
+          "$ref": "common.json#/definitions/turn"
         },
         "heard_ms": {
           "type": "integer",
@@ -260,6 +278,58 @@
         "v",
         "ts",
         "session_id",
+        "turn",
+        "heard_ms"
+      ],
+      "additionalProperties": false
+    },
+    "turn_heard_message": {
+      "type": "object",
+      "title": "turn.heard",
+      "description": "A reply has been heard, and how long the user waited for it (8.8).",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "turn.heard"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "session_id": {
+          "$ref": "common.json#/definitions/session_id"
+        },
+        "turn": {
+          "$ref": "common.json#/definitions/turn"
+        },
+        "first_sound_ms": {
+          "type": "integer",
+          "description": "From the last word of the user to the first sound from the speakers.",
+          "minimum": 0
+        },
+        "answer_ms": {
+          "type": "integer",
+          "description": "From the last word of the user to the first sound of the answer itself, if something ready-made came before it.",
+          "minimum": 0
+        },
+        "heard_ms": {
+          "type": "integer",
+          "description": "How much of the reply was heard.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "session_id",
+        "turn",
+        "first_sound_ms",
         "heard_ms"
       ],
       "additionalProperties": false
@@ -282,7 +352,7 @@
           "$ref": "common.json#/definitions/time"
         },
         "session_id": {
-          "$ref": "common.json#/definitions/id"
+          "$ref": "common.json#/definitions/session_id"
         }
       },
       "required": [

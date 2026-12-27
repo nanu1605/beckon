@@ -6,6 +6,7 @@ import { Ajv, type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import { ACTION_IDS } from "../generated/typescript/actions.ts";
 import { APP_TO_SERVER_SAMPLES, SERVER_TO_APP_SAMPLES } from "../generated/typescript/samples.ts";
+import { packSound, readSound, type SoundFrame } from "../generated/typescript/sound.ts";
 import { generated } from "../tools/generate.ts";
 
 const SHARED = join(import.meta.dirname, "..");
@@ -34,6 +35,10 @@ for (const [folder, file, validate] of [["app-to-server", "app-to-server.json", 
   });
 }
 
+test("a server that has been set back to an older version can still be understood", () => {
+  for (const [name, message] of samples("older-server")) assert.ok(fromServer(message), `${name}: ${ajv.errorsText(fromServer.errors)}`);
+});
+
 test("the server refuses what is not a message", () => {
   for (const [name, message] of samples("refused")) assert.equal(fromApps(message), false, name);
 });
@@ -41,6 +46,23 @@ test("the server refuses what is not a message", () => {
 test("the typed samples are the samples", () => {
   assert.deepEqual(APP_TO_SERVER_SAMPLES, samples("app-to-server").sort(([a], [b]) => (a < b ? -1 : 1)).map(([, m]) => m));
   assert.deepEqual(SERVER_TO_APP_SAMPLES, samples("server-to-app").sort(([a], [b]) => (a < b ? -1 : 1)).map(([, m]) => m));
+});
+
+test("a piece of sound survives the way there and back, and says where it belongs", () => {
+  for (const [name, sample] of samples("sound") as [string, SoundFrame & { bytes: string; sound: string }][]) {
+    const { bytes: hex, sound, quiet, first_words, ...rest } = sample as unknown as { bytes: string; sound: string; quiet: boolean; first_words: boolean } & Omit<SoundFrame, "sound">;
+    const bytes = new Uint8Array(Buffer.from(hex.replaceAll(" ", ""), "hex"));
+    const frame: SoundFrame = { ...rest, ...(quiet ? { quiet } : {}), ...(first_words ? { first_words } : {}), sound: new Uint8Array(Buffer.from(sound, "hex")) };
+    assert.deepEqual(packSound(frame), bytes, name);
+    const read = readSound(bytes)!;
+    assert.deepEqual({ ...read, sound: new Uint8Array(read.sound) }, frame, name);
+    // Part of a larger piece of memory, as a WebSocket hands it over.
+    assert.equal(readSound(new Uint8Array([9, ...bytes, 9]).subarray(1, bytes.length + 1))?.number, frame.number);
+    assert.equal(readSound(bytes.subarray(0, 28)), undefined, "a head without any sound");
+    assert.equal(readSound(new Uint8Array([2, ...bytes.subarray(1)])), undefined, "a newer layout");
+    assert.equal(readSound(new Uint8Array([1, 9, ...bytes.subarray(2)])), undefined, "an unknown codec");
+  }
+  assert.throws(() => packSound({ session_id: "conv-0001", turn: 1, number: 0, codec: "pcm16", sound: new Uint8Array(2) }), /UUID/);
 });
 
 test("the generated files are up to date", () => {

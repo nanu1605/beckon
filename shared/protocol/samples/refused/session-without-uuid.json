@@ -1,0 +1,10 @@
+{
+  "id": "msg-0002-sample",
+  "type": "session.start",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "session_id": "conv-0001",
+  "trigger": "hotkey",
+  "codec": "pcm16",
+  "push_to_talk": false
+}

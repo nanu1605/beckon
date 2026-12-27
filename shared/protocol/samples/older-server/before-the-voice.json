@@ -1,0 +1,42 @@
+{
+  "id": "msg-0001",
+  "v": 1,
+  "ts": "2026-12-26T19:57:48.983Z",
+  "type": "welcome",
+  "user": {
+    "id": "9f2c8a57-5327-4a30-8f21-9ec32d1bce5a",
+    "email": "asha@example.com",
+    "address": "",
+    "character": "sterling"
+  },
+  "settings": {
+    "address": "",
+    "character": "sterling",
+    "humour": "light",
+    "hindi_script": "roman",
+    "time_zone": "Asia/Kolkata"
+  },
+  "plan": {
+    "id": "trial",
+    "name": "Trial",
+    "ends_at": "2027-01-02T19:57:48.921Z",
+    "limits": {
+      "voice_minutes_a_day": 10,
+      "typed_messages_a_day": 15,
+      "live_answers_a_day": 1,
+      "complex_tasks_a_day": 1,
+      "hard_tasks_a_month": 0
+    }
+  },
+  "usage": {
+    "voice_seconds_left_today": 600,
+    "top_up_seconds_left": 0,
+    "typed_messages_left_today": 15
+  },
+  "features": {
+    "voice": false,
+    "typed_chat": false
+  },
+  "min_app_version": "0.1.0",
+  "resumed": false
+}

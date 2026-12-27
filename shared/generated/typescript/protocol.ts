@@ -12,11 +12,17 @@ export type Time = string;
 /** Id of a user, device, conversation, task or other thing. */
 export type Id = string;
 
+/** Id of a conversation. It also stands in every frame of its sound, in 16 bytes, so it has to be a UUID. */
+export type SessionId = string;
+
 /** What the app runs on. */
 export type Platform = "windows" | "android" | "ios";
 
-/** How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms. */
+/** How sound is packed. pcm16 is plain sound with 16 bits, mono, in pieces of 20 ms. The user is sent with 16 kHz, and session.ready names the rate of the assistant. */
 export type Codec = "pcm16" | "opus";
+
+/** Which turn of the conversation, counted by the app from 1. A turn is what the user says and the reply to it. 0 is what the assistant says by itself, such as a greeting. */
+export type Turn = number;
 
 /** Who the assistant is. */
 export type Character = "sterling" | "vesper";
@@ -238,7 +244,18 @@ export type HindiScript = "roman" | "devanagari";
 /** How much of it. */
 export type Humour = "serious" | "light" | "playful";
 
-/** Settings of the user that are the same on all devices (13.6). */
+/** How the assistant greets when the app starts (7.4). */
+export type GreetingMode = "spoken" | "text" | "off";
+
+/** How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them. */
+export interface Listening {
+  /** So much silence ends what the user says. */
+  silence_ms: number;
+  /** So long the microphone stays open after a reply. */
+  follow_up_ms: number;
+}
+
+/** Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting. */
 export interface Settings {
   character: Character;
   /** How the assistant addresses the user. Empty means not at all. */
@@ -251,6 +268,7 @@ export interface Settings {
   city?: string;
   humour: Humour;
   hindi_script: HindiScript;
+  greeting?: GreetingMode;
 }
 
 /** The first message after connecting. From the PC and the phone. */
@@ -270,8 +288,8 @@ export interface HelloMessage {
   last_message_id?: MessageId;
 }
 
-/** What started it. */
-export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone";
+/** What started it. app_start means that the app has just been opened, and the assistant may greet. */
+export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone" | "app_start";
 
 /** A conversation begins. */
 export interface SessionStartMessage {
@@ -279,8 +297,8 @@ export interface SessionStartMessage {
   type: "session.start";
   v: Version;
   ts: Time;
-  session_id: Id;
-  /** What started it. */
+  session_id: SessionId;
+  /** What started it. app_start means that the app has just been opened, and the assistant may greet. */
   trigger: SessionStartTrigger;
   codec: Codec;
   /** True while the key is held to talk. */
@@ -293,7 +311,10 @@ export interface SpeechEndMessage {
   type: "speech.end";
   v: Version;
   ts: Time;
-  session_id: Id;
+  session_id: SessionId;
+  turn: Turn;
+  /** How long the last word is ago. 0 for a key that was let go. */
+  silence_ms: number;
 }
 
 /** The user has typed something. */
@@ -302,19 +323,36 @@ export interface TextInputMessage {
   type: "text.input";
   v: Version;
   ts: Time;
-  session_id?: Id;
+  session_id?: SessionId;
   /** What was typed. */
   text: string;
 }
 
-/** The user spoke over the assistant. */
+/** The user spoke over the assistant, or stopped it. The app has already fallen silent. */
 export interface InterruptMessage {
   id: MessageId;
   type: "interrupt";
   v: Version;
   ts: Time;
-  session_id: Id;
+  session_id: SessionId;
+  turn: Turn;
   /** How much of the answer was heard. */
+  heard_ms: number;
+}
+
+/** A reply has been heard, and how long the user waited for it (8.8). */
+export interface TurnHeardMessage {
+  id: MessageId;
+  type: "turn.heard";
+  v: Version;
+  ts: Time;
+  session_id: SessionId;
+  turn: Turn;
+  /** From the last word of the user to the first sound from the speakers. */
+  first_sound_ms: number;
+  /** From the last word of the user to the first sound of the answer itself, if something ready-made came before it. */
+  answer_ms?: number;
+  /** How much of the reply was heard. */
   heard_ms: number;
 }
 
@@ -324,7 +362,7 @@ export interface SessionEndMessage {
   type: "session.end";
   v: Version;
   ts: Time;
-  session_id: Id;
+  session_id: SessionId;
 }
 
 /** What an action did. From the PC. */
@@ -412,6 +450,7 @@ export type AppToServer =
   | SpeechEndMessage
   | TextInputMessage
   | InterruptMessage
+  | TurnHeardMessage
   | SessionEndMessage
   | ActionResultMessage
   | ActionProgressMessage
@@ -434,6 +473,7 @@ export interface WelcomeMessage {
   settings: Settings;
   plan: Plan;
   usage: Usage;
+  listening?: Listening;
   /** Switches for features, set on the server. */
   features: Record<string, boolean>;
   /** Older apps have to update. */
@@ -448,9 +488,11 @@ export interface SessionReadyMessage {
   type: "session.ready";
   v: Version;
   ts: Time;
-  session_id: Id;
+  session_id: SessionId;
   /** True while the replacement speaks. */
   backup_voice: boolean;
+  /** How many samples a second the speech of the assistant has. */
+  speech_rate: number;
 }
 
 /** Who says it. */
@@ -462,7 +504,8 @@ export interface CaptionMessage {
   type: "caption";
   v: Version;
   ts: Time;
-  session_id: Id;
+  session_id: SessionId;
+  turn: Turn;
   /** Who says it. */
   who: CaptionWho;
   /** The words so far. */
@@ -471,13 +514,14 @@ export interface CaptionMessage {
   final: boolean;
 }
 
-/** What the orb shows. */
+/** What the orb shows. Once a reply is complete, listening or idle follows with the number of its turn: no more sound comes for it. */
 export interface StateMessage {
   id: MessageId;
   type: "state";
   v: Version;
   ts: Time;
-  session_id?: Id;
+  session_id?: SessionId;
+  turn?: Turn;
   state: OrbState;
 }
 
@@ -531,7 +575,7 @@ export interface AnswerPanelMessage {
   type: "answer.panel";
   v: Version;
   ts: Time;
-  session_id?: Id;
+  session_id?: SessionId;
   /** The answer. */
   text: string;
   /** Where it comes from. */
@@ -550,7 +594,7 @@ export interface UsageMessage {
 }
 
 /** What it is about. */
-export type NoticeKind = "backup_voice" | "minutes_used_up" | "plan_ended" | "moved_to_phone" | "signed_in_elsewhere" | "update_required" | "fair_use_limit";
+export type NoticeKind = "backup_voice" | "minutes_used_up" | "plan_ended" | "moved_to_phone" | "signed_in_elsewhere" | "update_required" | "fair_use_limit" | "voice_down";
 
 /** Something the user should know. */
 export interface NoticeMessage {
@@ -743,6 +787,7 @@ export interface ChangeSettings {
   city?: string;
   humour?: Humour;
   hindi_script?: HindiScript;
+  greeting?: GreetingMode;
 }
 
 /** GET /v1/me. */

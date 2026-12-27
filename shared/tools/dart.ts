@@ -138,6 +138,8 @@ final class Unknown${d.name} implements ${d.name} {
 
   return `// ${intro}
 
+import 'dart:typed_data';
+
 ${model.definitions.map(definition).filter(Boolean).join("\n")}
 /// Version of the action list, which the app names in its first message.
 const int catalogueVersion = ${version};

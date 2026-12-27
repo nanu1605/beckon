@@ -1,5 +1,7 @@
 // Generated from shared/protocol by "npm run generate" in shared/. Do not edit.
 
+import 'dart:typed_data';
+
 /// What the app runs on.
 enum Platform {
   windows('windows'),
@@ -16,7 +18,7 @@ enum Platform {
   static Platform fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
 }
 
-/// How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.
+/// How sound is packed. pcm16 is plain sound with 16 bits, mono, in pieces of 20 ms. The user is sent with 16 kHz, and session.ready names the rate of the assistant.
 enum Codec {
   pcm16('pcm16'),
   opus('opus'),
@@ -700,9 +702,45 @@ enum Humour {
   static Humour fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
 }
 
-/// Settings of the user that are the same on all devices (13.6).
+/// How the assistant greets when the app starts (7.4).
+enum GreetingMode {
+  spoken('spoken'),
+  text('text'),
+  off('off'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const GreetingMode(this.wire);
+
+  final String wire;
+
+  static GreetingMode fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.
+final class Listening {
+  const Listening({required this.silenceMs, required this.followUpMs});
+
+  factory Listening.fromJson(Map<String, Object?> json) => Listening(
+        silenceMs: json['silence_ms'] as int,
+        followUpMs: json['follow_up_ms'] as int,
+      );
+
+  /// So much silence ends what the user says.
+  final int silenceMs;
+  /// So long the microphone stays open after a reply.
+  final int followUpMs;
+
+  Map<String, Object?> toJson() => {
+        'silence_ms': silenceMs,
+        'follow_up_ms': followUpMs,
+      };
+}
+
+/// Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.
 final class Settings {
-  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript});
+  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript, this.greeting});
 
   factory Settings.fromJson(Map<String, Object?> json) => Settings(
         character: Character.fromWire(json['character'] as String),
@@ -712,6 +750,7 @@ final class Settings {
         city: json['city'] == null ? null : json['city'] as String,
         humour: Humour.fromWire(json['humour'] as String),
         hindiScript: HindiScript.fromWire(json['hindi_script'] as String),
+        greeting: json['greeting'] == null ? null : GreetingMode.fromWire(json['greeting'] as String),
       );
 
   final Character character;
@@ -725,6 +764,7 @@ final class Settings {
   final String? city;
   final Humour humour;
   final HindiScript hindiScript;
+  final GreetingMode? greeting;
 
   Map<String, Object?> toJson() => {
         'character': character.wire,
@@ -734,6 +774,7 @@ final class Settings {
         if (city != null) 'city': city,
         'humour': humour.wire,
         'hindi_script': hindiScript.wire,
+        if (greeting != null) 'greeting': greeting!.wire,
       };
 }
 
@@ -781,13 +822,14 @@ final class HelloMessage implements AppToServer {
       };
 }
 
-/// What started it.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet.
 enum SessionStartTrigger {
   hotkey('hotkey'),
   wakeWord('wake_word'),
   orb('orb'),
   typed('typed'),
   phone('phone'),
+  appStart('app_start'),
 
   /// A value that this version does not know yet.
   unknown('unknown');
@@ -817,7 +859,7 @@ final class SessionStartMessage implements AppToServer {
   final int v;
   final String ts;
   final String sessionId;
-  /// What started it.
+  /// What started it. app_start means that the app has just been opened, and the assistant may greet.
   final SessionStartTrigger trigger;
   final Codec codec;
   /// True while the key is held to talk.
@@ -838,19 +880,24 @@ final class SessionStartMessage implements AppToServer {
 
 /// The user has stopped speaking.
 final class SpeechEndMessage implements AppToServer {
-  const SpeechEndMessage({required this.id, required this.v, required this.ts, required this.sessionId});
+  const SpeechEndMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.silenceMs});
 
   factory SpeechEndMessage.fromJson(Map<String, Object?> json) => SpeechEndMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
+        turn: json['turn'] as int,
+        silenceMs: json['silence_ms'] as int,
       );
 
   final String id;
   final int v;
   final String ts;
   final String sessionId;
+  final int turn;
+  /// How long the last word is ago. 0 for a key that was let go.
+  final int silenceMs;
 
   @override
   Map<String, Object?> toJson() => {
@@ -859,6 +906,8 @@ final class SpeechEndMessage implements AppToServer {
         'v': v,
         'ts': ts,
         'session_id': sessionId,
+        'turn': turn,
+        'silence_ms': silenceMs,
       };
 }
 
@@ -892,15 +941,16 @@ final class TextInputMessage implements AppToServer {
       };
 }
 
-/// The user spoke over the assistant.
+/// The user spoke over the assistant, or stopped it. The app has already fallen silent.
 final class InterruptMessage implements AppToServer {
-  const InterruptMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.heardMs});
+  const InterruptMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.heardMs});
 
   factory InterruptMessage.fromJson(Map<String, Object?> json) => InterruptMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
+        turn: json['turn'] as int,
         heardMs: json['heard_ms'] as int,
       );
 
@@ -908,6 +958,7 @@ final class InterruptMessage implements AppToServer {
   final int v;
   final String ts;
   final String sessionId;
+  final int turn;
   /// How much of the answer was heard.
   final int heardMs;
 
@@ -918,6 +969,48 @@ final class InterruptMessage implements AppToServer {
         'v': v,
         'ts': ts,
         'session_id': sessionId,
+        'turn': turn,
+        'heard_ms': heardMs,
+      };
+}
+
+/// A reply has been heard, and how long the user waited for it (8.8).
+final class TurnHeardMessage implements AppToServer {
+  const TurnHeardMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.firstSoundMs, this.answerMs, required this.heardMs});
+
+  factory TurnHeardMessage.fromJson(Map<String, Object?> json) => TurnHeardMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        sessionId: json['session_id'] as String,
+        turn: json['turn'] as int,
+        firstSoundMs: json['first_sound_ms'] as int,
+        answerMs: json['answer_ms'] == null ? null : json['answer_ms'] as int,
+        heardMs: json['heard_ms'] as int,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String sessionId;
+  final int turn;
+  /// From the last word of the user to the first sound from the speakers.
+  final int firstSoundMs;
+  /// From the last word of the user to the first sound of the answer itself, if something ready-made came before it.
+  final int? answerMs;
+  /// How much of the reply was heard.
+  final int heardMs;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'turn.heard',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'session_id': sessionId,
+        'turn': turn,
+        'first_sound_ms': firstSoundMs,
+        if (answerMs != null) 'answer_ms': answerMs,
         'heard_ms': heardMs,
       };
 }
@@ -1194,6 +1287,7 @@ sealed class AppToServer {
         'speech.end' => SpeechEndMessage.fromJson(json),
         'text.input' => TextInputMessage.fromJson(json),
         'interrupt' => InterruptMessage.fromJson(json),
+        'turn.heard' => TurnHeardMessage.fromJson(json),
         'session.end' => SessionEndMessage.fromJson(json),
         'action.result' => ActionResultMessage.fromJson(json),
         'action.progress' => ActionProgressMessage.fromJson(json),
@@ -1227,7 +1321,7 @@ final class UnknownAppToServer implements AppToServer {
 
 /// The answer to hello.
 final class WelcomeMessage implements ServerToApp {
-  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.settings, required this.plan, required this.usage, required this.features, required this.minAppVersion, required this.resumed});
+  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.settings, required this.plan, required this.usage, this.listening, required this.features, required this.minAppVersion, required this.resumed});
 
   factory WelcomeMessage.fromJson(Map<String, Object?> json) => WelcomeMessage(
         id: json['id'] as String,
@@ -1237,6 +1331,7 @@ final class WelcomeMessage implements ServerToApp {
         settings: Settings.fromJson(json['settings'] as Map<String, Object?>),
         plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
         usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
+        listening: json['listening'] == null ? null : Listening.fromJson(json['listening'] as Map<String, Object?>),
         features: {for (final e in (json['features'] as Map<String, Object?>).entries) e.key: e.value as bool},
         minAppVersion: json['min_app_version'] as String,
         resumed: json['resumed'] as bool,
@@ -1249,6 +1344,7 @@ final class WelcomeMessage implements ServerToApp {
   final Settings settings;
   final Plan plan;
   final Usage usage;
+  final Listening? listening;
   /// Switches for features, set on the server.
   final Map<String, bool> features;
   /// Older apps have to update.
@@ -1266,6 +1362,7 @@ final class WelcomeMessage implements ServerToApp {
         'settings': settings.toJson(),
         'plan': plan.toJson(),
         'usage': usage.toJson(),
+        if (listening != null) 'listening': listening!.toJson(),
         'features': features,
         'min_app_version': minAppVersion,
         'resumed': resumed,
@@ -1274,7 +1371,7 @@ final class WelcomeMessage implements ServerToApp {
 
 /// The voice is connected.
 final class SessionReadyMessage implements ServerToApp {
-  const SessionReadyMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.backupVoice});
+  const SessionReadyMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.backupVoice, required this.speechRate});
 
   factory SessionReadyMessage.fromJson(Map<String, Object?> json) => SessionReadyMessage(
         id: json['id'] as String,
@@ -1282,6 +1379,7 @@ final class SessionReadyMessage implements ServerToApp {
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
         backupVoice: json['backup_voice'] as bool,
+        speechRate: json['speech_rate'] as int,
       );
 
   final String id;
@@ -1290,6 +1388,8 @@ final class SessionReadyMessage implements ServerToApp {
   final String sessionId;
   /// True while the replacement speaks.
   final bool backupVoice;
+  /// How many samples a second the speech of the assistant has.
+  final int speechRate;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1299,6 +1399,7 @@ final class SessionReadyMessage implements ServerToApp {
         'ts': ts,
         'session_id': sessionId,
         'backup_voice': backupVoice,
+        'speech_rate': speechRate,
       };
 }
 
@@ -1319,13 +1420,14 @@ enum CaptionWho {
 
 /// What is being said, as text.
 final class CaptionMessage implements ServerToApp {
-  const CaptionMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.who, required this.text, required this.final_});
+  const CaptionMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.who, required this.text, required this.final_});
 
   factory CaptionMessage.fromJson(Map<String, Object?> json) => CaptionMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] as String,
+        turn: json['turn'] as int,
         who: CaptionWho.fromWire(json['who'] as String),
         text: json['text'] as String,
         final_: json['final'] as bool,
@@ -1335,6 +1437,7 @@ final class CaptionMessage implements ServerToApp {
   final int v;
   final String ts;
   final String sessionId;
+  final int turn;
   /// Who says it.
   final CaptionWho who;
   /// The words so far.
@@ -1349,21 +1452,23 @@ final class CaptionMessage implements ServerToApp {
         'v': v,
         'ts': ts,
         'session_id': sessionId,
+        'turn': turn,
         'who': who.wire,
         'text': text,
         'final': final_,
       };
 }
 
-/// What the orb shows.
+/// What the orb shows. Once a reply is complete, listening or idle follows with the number of its turn: no more sound comes for it.
 final class StateMessage implements ServerToApp {
-  const StateMessage({required this.id, required this.v, required this.ts, this.sessionId, required this.state});
+  const StateMessage({required this.id, required this.v, required this.ts, this.sessionId, this.turn, required this.state});
 
   factory StateMessage.fromJson(Map<String, Object?> json) => StateMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
         sessionId: json['session_id'] == null ? null : json['session_id'] as String,
+        turn: json['turn'] == null ? null : json['turn'] as int,
         state: OrbState.fromWire(json['state'] as String),
       );
 
@@ -1371,6 +1476,7 @@ final class StateMessage implements ServerToApp {
   final int v;
   final String ts;
   final String? sessionId;
+  final int? turn;
   final OrbState state;
 
   @override
@@ -1380,6 +1486,7 @@ final class StateMessage implements ServerToApp {
         'v': v,
         'ts': ts,
         if (sessionId != null) 'session_id': sessionId,
+        if (turn != null) 'turn': turn,
         'state': state.wire,
       };
 }
@@ -1585,6 +1692,7 @@ enum NoticeKind {
   signedInElsewhere('signed_in_elsewhere'),
   updateRequired('update_required'),
   fairUseLimit('fair_use_limit'),
+  voiceDown('voice_down'),
 
   /// A value that this version does not know yet.
   unknown('unknown');
@@ -2064,7 +2172,7 @@ final class Refresh {
 
 /// PATCH /v1/me. Only what changes.
 final class ChangeSettings {
-  const ChangeSettings({this.character, this.address, this.name_, this.timeZone, this.city, this.humour, this.hindiScript});
+  const ChangeSettings({this.character, this.address, this.name_, this.timeZone, this.city, this.humour, this.hindiScript, this.greeting});
 
   factory ChangeSettings.fromJson(Map<String, Object?> json) => ChangeSettings(
         character: json['character'] == null ? null : Character.fromWire(json['character'] as String),
@@ -2074,6 +2182,7 @@ final class ChangeSettings {
         city: json['city'] == null ? null : json['city'] as String,
         humour: json['humour'] == null ? null : Humour.fromWire(json['humour'] as String),
         hindiScript: json['hindi_script'] == null ? null : HindiScript.fromWire(json['hindi_script'] as String),
+        greeting: json['greeting'] == null ? null : GreetingMode.fromWire(json['greeting'] as String),
       );
 
   final Character? character;
@@ -2087,6 +2196,7 @@ final class ChangeSettings {
   final String? city;
   final Humour? humour;
   final HindiScript? hindiScript;
+  final GreetingMode? greeting;
 
   Map<String, Object?> toJson() => {
         if (character != null) 'character': character!.wire,
@@ -2096,6 +2206,7 @@ final class ChangeSettings {
         if (city != null) 'city': city,
         if (humour != null) 'humour': humour!.wire,
         if (hindiScript != null) 'hindi_script': hindiScript!.wire,
+        if (greeting != null) 'greeting': greeting!.wire,
       };
 }
 
@@ -2312,6 +2423,70 @@ const List<String> actionIds = [
   'undo_last',
   'beckon.control',
 ];
+
+/// A piece of sound on the connection between an app and the server (8.2). It is binary: a head of fixed length, and after it the sound. In a number, the highest byte comes first.
+final class SoundFrame {
+  const SoundFrame({required this.sessionId, required this.turn, required this.number, required this.codec, this.quiet = false, this.firstWords = false, required this.sound});
+
+  /// The conversation. Its id has to be a UUID.
+  final String sessionId;
+  /// The turn that it belongs to.
+  final int turn;
+  /// Number of the piece within the conversation, counted from 0, for each direction by itself.
+  final int number;
+  /// How the sound is packed.
+  final Codec codec;
+  /// From the app: nobody speaks in this piece, as far as the app can tell. The user may have finished.
+  final bool quiet;
+  /// From the server: a few words that were spoken beforehand. The answer itself still follows.
+  final bool firstWords;
+  final Uint8List sound;
+
+  /// Throws a [FormatException] if the id of the conversation is no UUID, or if the codec is unknown.
+  Uint8List pack() {
+    final id = sessionId.replaceAll('-', '');
+    if (id.length != 32) throw const FormatException('A conversation with sound needs a UUID as its id');
+    final bytes = Uint8List(28 + sound.length);
+    final view = ByteData.sublistView(bytes);
+    bytes[0] = 1;
+    bytes[1] = switch (codec) {
+      Codec.pcm16 => 1,
+      Codec.opus => 2,
+      Codec.unknown => throw const FormatException('This codec cannot be sent'),
+    };
+    bytes[2] = (quiet ? 1 : 0) | (firstWords ? 2 : 0);
+    for (var i = 0; i < 16; i++) {
+      bytes[4 + i] = int.parse(id.substring(2 * i, 2 * i + 2), radix: 16);
+    }
+    view.setUint32(20, turn);
+    view.setUint32(24, number);
+    bytes.setAll(28, sound);
+    return bytes;
+  }
+
+  /// Null if this is no piece of sound, or one of a kind that this version does not know.
+  static SoundFrame? read(Uint8List bytes) {
+    if (bytes.length <= 28 || bytes[0] != 1) return null;
+    final codec = switch (bytes[1]) {
+      1 => Codec.pcm16,
+      2 => Codec.opus,
+      _ => null,
+    };
+    if (codec == null) return null;
+    final view = ByteData.sublistView(bytes);
+    final hex = [for (final byte in bytes.sublist(4, 20)) byte.toRadixString(16).padLeft(2, '0')].join();
+    final flags = bytes[2];
+    return SoundFrame(
+      sessionId: [hex.substring(0, 8), hex.substring(8, 12), hex.substring(12, 16), hex.substring(16, 20), hex.substring(20)].join('-'),
+      turn: view.getUint32(20),
+      number: view.getUint32(24),
+      codec: codec,
+      quiet: flags & 1 != 0,
+      firstWords: flags & 2 != 0,
+      sound: Uint8List.sublistView(bytes, 28),
+    );
+  }
+}
 
 /// Version of the protocol. It goes up when an older app would misunderstand a message.
 const int protocolVersion = 1;

@@ -14,6 +14,9 @@ pub type Time = String;
 /// Id of a user, device, conversation, task or other thing.
 pub type Id = String;
 
+/// Id of a conversation. It also stands in every frame of its sound, in 16 bytes, so it has to be a UUID.
+pub type SessionId = String;
+
 /// What the app runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Platform {
@@ -28,7 +31,7 @@ pub enum Platform {
     Unknown,
 }
 
-/// How sound is packed. pcm16 is 16 kHz, mono, in pieces of 20 ms.
+/// How sound is packed. pcm16 is plain sound with 16 bits, mono, in pieces of 20 ms. The user is sent with 16 kHz, and session.ready names the rate of the assistant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Codec {
     #[serde(rename = "pcm16")]
@@ -39,6 +42,9 @@ pub enum Codec {
     #[serde(other, skip_serializing)]
     Unknown,
 }
+
+/// Which turn of the conversation, counted by the app from 1. A turn is what the user says and the reply to it. 0 is what the assistant says by itself, such as a greeting.
+pub type Turn = i64;
 
 /// Who the assistant is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -548,7 +554,36 @@ pub enum Humour {
     Unknown,
 }
 
-/// Settings of the user that are the same on all devices (13.6).
+/// How the assistant greets when the app starts (7.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GreetingMode {
+    #[serde(rename = "spoken")]
+    Spoken,
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "off")]
+    Off,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listening {
+    /// So much silence ends what the user says.
+    pub silence_ms: i64,
+    /// So long the microphone stays open after a reply.
+    pub follow_up_ms: i64,
+}
+
+impl std::fmt::Debug for Listening {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Listening")
+    }
+}
+
+/// Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub character: Character,
@@ -564,6 +599,8 @@ pub struct Settings {
     pub city: Option<String>,
     pub humour: Humour,
     pub hindi_script: HindiScript,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting: Option<GreetingMode>,
 }
 
 impl std::fmt::Debug for Settings {
@@ -596,7 +633,7 @@ impl std::fmt::Debug for HelloMessage {
     }
 }
 
-/// What started it.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SessionStartTrigger {
     #[serde(rename = "hotkey")]
@@ -609,6 +646,8 @@ pub enum SessionStartTrigger {
     Typed,
     #[serde(rename = "phone")]
     Phone,
+    #[serde(rename = "app_start")]
+    AppStart,
     /// A value that this version does not know yet. It can be read, but never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -620,8 +659,8 @@ pub struct SessionStartMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
-    /// What started it.
+    pub session_id: SessionId,
+    /// What started it. app_start means that the app has just been opened, and the assistant may greet.
     pub trigger: SessionStartTrigger,
     pub codec: Codec,
     /// True while the key is held to talk.
@@ -640,7 +679,10 @@ pub struct SpeechEndMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
+    pub session_id: SessionId,
+    pub turn: Turn,
+    /// How long the last word is ago. 0 for a key that was let go.
+    pub silence_ms: i64,
 }
 
 impl std::fmt::Debug for SpeechEndMessage {
@@ -656,7 +698,7 @@ pub struct TextInputMessage {
     pub v: Version,
     pub ts: Time,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<Id>,
+    pub session_id: Option<SessionId>,
     /// What was typed.
     pub text: String,
 }
@@ -667,13 +709,14 @@ impl std::fmt::Debug for TextInputMessage {
     }
 }
 
-/// The user spoke over the assistant.
+/// The user spoke over the assistant, or stopped it. The app has already fallen silent.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct InterruptMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
+    pub session_id: SessionId,
+    pub turn: Turn,
     /// How much of the answer was heard.
     pub heard_ms: i64,
 }
@@ -684,13 +727,36 @@ impl std::fmt::Debug for InterruptMessage {
     }
 }
 
+/// A reply has been heard, and how long the user waited for it (8.8).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurnHeardMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub session_id: SessionId,
+    pub turn: Turn,
+    /// From the last word of the user to the first sound from the speakers.
+    pub first_sound_ms: i64,
+    /// From the last word of the user to the first sound of the answer itself, if something ready-made came before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_ms: Option<i64>,
+    /// How much of the reply was heard.
+    pub heard_ms: i64,
+}
+
+impl std::fmt::Debug for TurnHeardMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TurnHeardMessage")
+    }
+}
+
 /// The user has closed the conversation.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionEndMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
+    pub session_id: SessionId,
 }
 
 impl std::fmt::Debug for SessionEndMessage {
@@ -865,6 +931,8 @@ pub enum AppToServer {
     TextInput(TextInputMessage),
     #[serde(rename = "interrupt")]
     Interrupt(InterruptMessage),
+    #[serde(rename = "turn.heard")]
+    TurnHeard(TurnHeardMessage),
     #[serde(rename = "session.end")]
     SessionEnd(SessionEndMessage),
     #[serde(rename = "action.result")]
@@ -901,6 +969,7 @@ impl AppToServer {
             Self::SpeechEnd(_) => "speech.end",
             Self::TextInput(_) => "text.input",
             Self::Interrupt(_) => "interrupt",
+            Self::TurnHeard(_) => "turn.heard",
             Self::SessionEnd(_) => "session.end",
             Self::ActionResult(_) => "action.result",
             Self::ActionProgress(_) => "action.progress",
@@ -924,6 +993,7 @@ impl AppToServer {
             Self::SpeechEnd(m) => Some(&m.id),
             Self::TextInput(m) => Some(&m.id),
             Self::Interrupt(m) => Some(&m.id),
+            Self::TurnHeard(m) => Some(&m.id),
             Self::SessionEnd(m) => Some(&m.id),
             Self::ActionResult(m) => Some(&m.id),
             Self::ActionProgress(m) => Some(&m.id),
@@ -957,6 +1027,8 @@ pub struct WelcomeMessage {
     pub settings: Settings,
     pub plan: Plan,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening: Option<Listening>,
     /// Switches for features, set on the server.
     pub features: std::collections::BTreeMap<String, bool>,
     /// Older apps have to update.
@@ -977,9 +1049,11 @@ pub struct SessionReadyMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
+    pub session_id: SessionId,
     /// True while the replacement speaks.
     pub backup_voice: bool,
+    /// How many samples a second the speech of the assistant has.
+    pub speech_rate: i64,
 }
 
 impl std::fmt::Debug for SessionReadyMessage {
@@ -1006,7 +1080,8 @@ pub struct CaptionMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub session_id: Id,
+    pub session_id: SessionId,
+    pub turn: Turn,
     /// Who says it.
     pub who: CaptionWho,
     /// The words so far.
@@ -1021,14 +1096,16 @@ impl std::fmt::Debug for CaptionMessage {
     }
 }
 
-/// What the orb shows.
+/// What the orb shows. Once a reply is complete, listening or idle follows with the number of its turn: no more sound comes for it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<Id>,
+    pub session_id: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Turn>,
     pub state: OrbState,
 }
 
@@ -1128,7 +1205,7 @@ pub struct AnswerPanelMessage {
     pub v: Version,
     pub ts: Time,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<Id>,
+    pub session_id: Option<SessionId>,
     /// The answer.
     pub text: String,
     /// Where it comes from.
@@ -1175,6 +1252,8 @@ pub enum NoticeKind {
     UpdateRequired,
     #[serde(rename = "fair_use_limit")]
     FairUseLimit,
+    #[serde(rename = "voice_down")]
+    VoiceDown,
     /// A value that this version does not know yet. It can be read, but never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -1577,6 +1656,8 @@ pub struct ChangeSettings {
     pub humour: Option<Humour>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hindi_script: Option<HindiScript>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting: Option<GreetingMode>,
 }
 
 impl std::fmt::Debug for ChangeSettings {
