@@ -39,6 +39,9 @@ const SURELY: Duration = Duration::from_millis(200);
 /// While something is played and nothing is known about the room, it takes up to two seconds until it is clear who speaks. In
 /// most cases it takes one.
 const UNCLEAR: Duration = Duration::from_secs(2);
+/// If nothing is played any more after this time, it was no film, but only a short sound, such as the one with which the app
+/// begins to listen. Half a second of it is the time in which a sound can still be heard in the room.
+const A_SHORT_SOUND: Duration = Duration::from_millis(900);
 /// After this silence it was only a cough.
 const ONLY_A_COUGH: Duration = Duration::from_millis(300);
 /// A sound this short is no word.
@@ -563,8 +566,8 @@ impl<B: Body> Talk<B> {
             self.body.chime(Chime::Listening);
         }
         // A film can also make a pause meanwhile.
-        let unclear = piece.room == Room::Unknown && (piece.over || !session.unclear.is_empty());
-        if unclear && !session.impatient && matches!(session.phase, Phase::Quiet) {
+        let film = piece.over || session.unclear.len() > pieces(A_SHORT_SOUND);
+        if film && piece.room == Room::Unknown && !session.impatient && matches!(session.phase, Phase::Quiet) {
             session.unclear.push((piece, at));
             session.impatient = session.unclear.len() >= pieces(UNCLEAR);
             if session.impatient {
@@ -1572,13 +1575,14 @@ mod tests {
 
     #[test]
     fn over_music_it_first_has_to_be_clear_who_speaks_and_nothing_is_lost() {
-        let hear = |pc: &mut Pc, room: Room, voice: f32, ms: u64| {
+        let hear_while = |over: bool, pc: &mut Pc, room: Room, voice: f32, ms: u64| {
             for _ in 0..ms / PIECE_MS {
                 pc.pass(PIECE_MS);
-                let piece = Piece { sound: vec![1; 320], voice, new: true, over: true, room, ..Piece::default() };
+                let piece = Piece { sound: vec![1; 320], voice, new: true, over, room, ..Piece::default() };
                 pc.on(Event::Heard { piece, at: pc.now });
             }
         };
+        let hear = |pc: &mut Pc, room: Room, voice: f32, ms: u64| hear_while(true, pc, room, voice, ms);
         // Something plays while the user taps, and somebody speaks at once.
         let mut pc = Pc::new();
         pc.tap();
@@ -1605,6 +1609,21 @@ mod tests {
         hear(&mut pc, Room::Echoes, 0.9, 300);
         assert_eq!(pc.shown().mode, Mode::Listening);
         assert!((300 / 20..=700 / 20).contains(&pc.talk.body().sent.len()));
+        // A film that makes a pause is still one. It waits two seconds at the most.
+        let mut pc = Pc::new();
+        pc.tap();
+        hear(&mut pc, Room::Unknown, 0.9, 1_000);
+        hear_while(false, &mut pc, Room::Unknown, 0.05, 900);
+        assert!(pc.talk.body().sent.is_empty());
+        hear_while(false, &mut pc, Room::Unknown, 0.9, 300);
+        assert!(!pc.talk.body().sent.is_empty());
+        // The app's own short sound is none, and whoever speaks at once is heard as soon as it is over.
+        let mut pc = Pc::new();
+        pc.tap();
+        hear(&mut pc, Room::Unknown, 0.05, 200);
+        hear(&mut pc, Room::Unknown, 0.9, 500);
+        hear_while(false, &mut pc, Room::Unknown, 0.9, 40);
+        assert!(pc.talk.body().sent.len() >= 540 / 20);
         // Whoever holds the key says by themselves when they speak.
         let mut pc = Pc::new();
         pc.on(Event::KeyDown);

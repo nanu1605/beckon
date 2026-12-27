@@ -132,7 +132,7 @@ impl Ears {
     /// Judges the next 10 ms. Every second time, a piece is complete.
     fn take(&mut self, mut block: [f32; BLOCK], dead: bool, at: Ticks) -> Option<Piece> {
         let (heard, before) = (block, self.echo.room());
-        self.echo.remove(&mut block, at);
+        self.echo.remove(&mut block, at, self.can_hear_itself());
         // It is clear only now that the voice came from the loudspeaker.
         if self.echo.room() == Room::Echoes && before != Room::Echoes {
             self.model.reset();
@@ -397,6 +397,29 @@ mod tests {
         let pieces = room.play(&film, 0, &[]);
         assert!(pieces.iter().all(|piece| piece.room == echo::Room::Echoes));
         assert!(voices(&pieces) < 6, "{}", voices(&pieces));
+    }
+
+    #[test]
+    fn a_headset_that_is_pulled_out_is_noticed_at_once_while_the_assistant_speaks() {
+        let reply = say("aeiouaeiouaeiouaeiou", 0.4);
+        let mut room = Room::new();
+        let walls = std::mem::replace(&mut room.walls, vec![0.0]);
+        room.pass(&[], &[quiet(300), say("oiaeuoiaeu", 0.1), quiet(700)].concat());
+        let pieces = room.pass(&reply, &quiet(3_600));
+        assert_eq!(pieces.last().unwrap().room, echo::Room::Silent);
+        room.pass(&[], &quiet(800));
+        // Now the loudspeaker plays, and Windows says nothing about it.
+        room.walls = walls;
+        let pieces = room.pass(&reply, &[]);
+        let clear = pieces.iter().position(|piece| piece.room == echo::Room::Echoes).unwrap();
+        assert!(clear <= 40, "clear after {clear} pieces");
+        assert!(pieces[clear..].iter().all(|piece| piece.room == echo::Room::Echoes && piece.voice < 0.8));
+        // And the headset again. That takes longer, but the user is not cut off by it.
+        room.walls = vec![0.0];
+        for _ in 0..4 {
+            room.pass(&reply, &quiet(3_600));
+        }
+        assert_eq!(room.pass(&reply, &quiet(3_600)).last().unwrap().room, echo::Room::Silent);
     }
 
     #[test]

@@ -55,7 +55,8 @@ const AFTER_LONG: f32 = 0.55;
 /// If both are less alike than this after a second, it counts as a headset for the time being.
 const UNLIKE: f32 = 0.4;
 /// The user can plug in a headset, and Windows takes it for the same loudspeaker. That shows when there has been hardly any
-/// likeness for six seconds.
+/// likeness for six seconds. The other way round, when the headset is pulled out while the assistant speaks, the last 0.8 s
+/// have to be enough, because it must not hear itself. Then all is judged anew.
 const GONE: f32 = 0.35;
 const LONG_GONE: usize = 60;
 
@@ -133,8 +134,9 @@ impl Echo {
         self.reference.is_there(at)
     }
 
-    /// Takes the echo out of the next 10 ms from the microphone, which were recorded from `at` on.
-    pub fn remove(&mut self, block: &mut [f32; BLOCK], at: Ticks) {
+    /// Takes the echo out of the next 10 ms from the microphone, which were recorded from `at` on. `itself` says that the
+    /// assistant's voice is among what is played.
+    pub fn remove(&mut self, block: &mut [f32; BLOCK], at: Ticks, itself: bool) {
         let (mut source, jumped) = self.reference.take(at);
         let again = std::mem::take(&mut self.again);
         if jumped && !again && self.sounds() {
@@ -157,8 +159,12 @@ impl Echo {
         if self.sounds() {
             self.together.add(&self.heard.bands, &self.source.bands);
             if self.count.is_multiple_of(EVERY) {
-                self.find_the_way();
-                self.find_the_room();
+                let likeness = self.find_the_way();
+                if itself && self.room == Room::Silent && likeness >= AT_FIRST {
+                    (self.room, self.together, self.learned) = (Room::Echoes, Together::new(), 0);
+                } else {
+                    self.find_the_room();
+                }
             }
         }
     }
@@ -205,14 +211,15 @@ impl Echo {
         self.room = match self.room {
             _ if likeness >= AT_FIRST + (AFTER_LONG - AT_FIRST) * part => Room::Echoes,
             Room::Unknown if likeness < UNLIKE => Room::Silent,
+            Room::Echoes if likeness < UNLIKE && blocks < 3 * A_SECOND => Room::Silent,
             Room::Echoes if self.unlike > LONG_GONE => Room::Silent,
             room => room,
         };
     }
 
-    /// Looks where the microphone goes up and down together with what is played. A new way counts only when it is found
-    /// three times in a row.
-    fn find_the_way(&mut self) {
+    /// Looks where the microphone goes up and down together with what is played, and says how much. A new way counts only when
+    /// it is found three times in a row.
+    fn find_the_way(&mut self) -> f32 {
         let best = self.heard.alike(&self.source, LONG, 0..LATEST + 1, true);
         self.found.rotate_right(1);
         self.found[0] = best.filter(|(_, likeness)| *likeness > SURE).map(|(way, _)| way);
@@ -222,6 +229,7 @@ impl Echo {
         {
             self.way = Some(way);
         }
+        best.map_or(0.0, |(_, likeness)| likeness)
     }
 }
 
