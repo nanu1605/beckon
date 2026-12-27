@@ -171,18 +171,18 @@ export const STANDARD_VOICE: VoiceSettings = {
     hear_after_ms: 160,
     first_words: {
       english: {
-        request: ["Yes, {address}."],
         question: ["One moment, {address}.", "Just a moment, {address}."],
-        personal: ["Well, {address}."],
         talk: ["I see, {address}."],
+        personal: ["Well, {address}."],
+        request: ["Yes, {address}."],
         go_on: ["All right, {address}."],
         look_up: ["I'm checking now."],
       },
       hindi: {
-        request: ["जी, {address}।"],
         question: ["एक पल, {address}।", "बस एक पल, {address}।"],
-        personal: ["देखिए, {address}।"],
         talk: ["अच्छा, {address}।"], // "जी अच्छा" takes an order, and would be wrong after "आज mood बहुत खराब है"
+        personal: ["देखिए, {address}।"],
+        request: ["जी, {address}।"],
         go_on: ["ठीक है, {address}।"],
         look_up: ["अभी देखते हैं।"],
       },

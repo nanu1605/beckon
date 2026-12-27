@@ -40,7 +40,9 @@ export class ReadyWords {
     };
     const [english, hindi] = [mine(false), mine(true)];
     const sounds = new Map<string, Uint8Array>();
-    const jobs = [english, hindi].flatMap((phrases) => [...new Set(Object.values(phrases).flat())].map((text) => ({ text, hindi: phrases === hindi })));
+    // The first turn can come before all are there. So the languages take turns, and a second phrase for the same comes last.
+    const lists = (Object.keys(english) as Phrase[]).flatMap((kind) => [english, hindi].map((phrases) => phrases[kind].map((text) => ({ text, hindi: phrases === hindi }))));
+    const jobs = Array.from({ length: Math.max(...lists.map(({ length }) => length)) }, (_, i) => lists.flatMap((list) => list[i] ?? [])).flat();
     const work = async (): Promise<void> => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const key = JSON.stringify([voice, job.hindi, job.text]);

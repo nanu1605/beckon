@@ -47,6 +47,15 @@ test("the first words are heard before the model has written anything, and the a
   assert.deepEqual(talk(server.of("think")[1]!).map(([, words]) => words), ["Chrome खोल दो।", "यह मुझसे नहीं होगा।", "What is a crore?"]);
 });
 
+test("what the first turn needs most is made first, in both languages", async (t) => {
+  const { server } = await openWhole(t, {});
+  const made = server.of("speak").map((call) => call.body.input as string);
+  const both = (english: string, hindi: string): string[] => [speakable(english, false), speakable(hindi, true)].sort();
+  assert.deepEqual(made.slice(0, 2).sort(), both("One moment, sir.", "एक पल, सर।"));
+  assert.deepEqual(made.slice(2, 4).sort(), both("I see, sir.", "अच्छा, सर।"));
+  assert.deepEqual(made.slice(-2).sort(), both("Just a moment, sir.", "बस एक पल, सर।"), "a second one for the same comes last");
+});
+
 test("the phrases take turns, and are spoken once for all conversations with a voice", async (t) => {
   const spent: ProviderUsage[] = [];
   const script: Script = { hear: [heard("What time is it?"), heard("Which day is it?"), heard("What time is it?")], think: [answered(["It is noon."]), answered(["It is Friday."]), answered(["It is noon."])] };
