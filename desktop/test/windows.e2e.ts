@@ -597,7 +597,7 @@ test("the quick bar: a key of the shortcut that is still held types nothing", as
   /** Windows repeats a key that is held, and says so. */
   const repeat = async (key: string, code: string): Promise<void> => {
     const client = await page.context().newCDPSession(page);
-    await client.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, text: key, autoRepeat: true });
+    await client.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, ...(key.length === 1 ? { text: key } : {}), autoRepeat: true });
   };
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await repeat(" ", "Space");
@@ -609,6 +609,10 @@ test("the quick bar: a key of the shortcut that is still held types nothing", as
   await repeat("a", "KeyA");
   await page.keyboard.up("a");
   assert.equal(await input.inputValue(), "aa");
+  // Escape has closed the bar a moment ago, and its release went to another window. The browser takes the next one for a repeated key.
+  assert.ok(!commands(fake).includes("close_quick_bar"));
+  await repeat("Escape", "Escape");
+  await called(fake, "close_quick_bar");
 });
 
 test("the quick bar: a mouse that nobody touches does not hold it open, and a reply that nobody can hear stays longer", async () => {

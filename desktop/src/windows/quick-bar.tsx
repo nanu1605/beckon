@@ -107,10 +107,12 @@ const QuickBar = () => {
   // Keys count wherever the focus is: a click on the answer or on the hint takes it out of the field.
   useEffect(() => {
     const press = (event: KeyboardEvent): void => {
+      // This one counts in any case. When it has closed the bar, its release goes to another window. If it is pressed again within two
+      // seconds, the browser takes it for a key that is still held.
+      if (event.key === "Escape") { setText(""); void closeQuickBar(true); return; }
       // The shortcut is still held when the bar opens. Whoever lets go of Alt first has the last key repeated here, as if they typed it.
       if (!event.repeat) pressed.current.add(event.code);
       else if (!pressed.current.has(event.code)) { event.preventDefault(); return; }
-      if (event.key === "Escape") { setText(""); void closeQuickBar(true); return; }
       // The space bar presses the button that has the focus.
       if (event.key === " " && document.activeElement instanceof HTMLButtonElement) return;
       if (event.key.length === 1 && !event.ctrlKey && !event.altKey) input.current?.focus();

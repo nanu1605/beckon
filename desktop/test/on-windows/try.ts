@@ -234,7 +234,7 @@ await step("a click on the orb opens the bar", async () => {
   const clicked = Date.now();
   await until("the bar", bar);
   await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 5);
-  // The keyboard comes a moment later than after a shortcut, because the click has given it to the page of the orb.
+  // Escape has closed the bar a second ago, and has to do so again.
   await until("the keyboard in the bar", async () => (await page("quick-bar")).evaluate("document.hasFocus()"), 3);
   measures["click_to_keyboard_ms"] = Date.now() - clicked;
   await hands("press", { keys: [ESCAPE], hold: 30 });
