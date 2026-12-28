@@ -276,36 +276,37 @@ said=$(printf '%s\nreplace\n' "$secret" | bash restore.sh "$WORK/$file" 2>&1) ||
 [ "$(version)" = first ] || bad "the server is not back"
 ok "a copy can be looked at, and can take the place of the database"
 
-# New versions.
-./update.sh > "$WORK/said"
+# New versions. A part of Docker can hold the lock a moment longer than the script that has started it. The timer simply comes back then.
+update() { flock .lock true; ./update.sh "$@"; }
+update > "$WORK/said"
 [ ! -s "$WORK/said" ] || bad "an update without a new version"
 publish try-server:second
-./update.sh > /dev/null
+update > /dev/null
 [ "$(version)" = second ] || bad "the new version"
 for broken in broken broken-later; do
   publish "try-server:$broken"
-  if ./update.sh > "$WORK/said"; then bad "a version that does not start: $broken"; fi
+  if update > "$WORK/said"; then bad "a version that does not start: $broken. It said: $(cat "$WORK/said")"; fi
   grep "does not start, so" "$WORK/said" > /dev/null || bad "it does not say that it went back: $broken"
   [ "$(version)" = second ] || bad "the way back: $broken"
 done
-./update.sh > "$WORK/said"
+update > "$WORK/said"
 [ ! -s "$WORK/said" ] || bad "the broken version is tried again and again"
 publish try-server:third
-./update.sh > /dev/null
+update > /dev/null
 [ "$(version)" = third ] || bad "a version that changes the database"
 kept=$(docker image ls --all --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_NAME" | sort -u | grep -c sha256)
 [ "$kept" = 2 ] || bad "$kept versions are kept, and not two"
 docker stop --time 1 try-registry > /dev/null
-./update.sh --back > /dev/null
+update --back > /dev/null
 [ "$(version)" = second ] || bad "going back by hand, without the registry"
 docker start try-registry > /dev/null
 sleep 1
-./update.sh > "$WORK/said"
+update > "$WORK/said"
 [ "$(version)" = second ] || bad "a version that was sent away came back"
 # Something was cut off, and the web server was made anew.
 docker stop beckon-staging > /dev/null
 docker network disconnect beckon-staging-web try-caddy
-./update.sh > /dev/null
+update > /dev/null
 [ "$(version)" = second ] || bad "the server stays off after something was cut off"
 [ "$(sql "SELECT count(*) FROM users")" = 1 ] || bad "the data is gone"
 ok "new versions come by themselves, and one that does not work goes back by itself"
