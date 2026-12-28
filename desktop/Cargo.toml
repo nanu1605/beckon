@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "sound", "src-tauri"]
+members = ["core", "pc", "sound", "src-tauri"]
 default-members = ["core"]
 
 [workspace.package]
