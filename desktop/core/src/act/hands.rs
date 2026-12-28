@@ -85,6 +85,9 @@ pub trait Outside: Send + 'static {
     fn found(&self, items: Vec<Shown>);
     /// Something that the user should know although nobody waits for it any more.
     fn tell(&self, text: &str);
+    /// This request is being worked on. As long as what this returns lives, the server hears that the PC is still at it: moving a film to
+    /// another disk takes minutes.
+    fn working(&self, request: &str) -> Box<dyn Send>;
     /// The name of the app that the user works in. Never the title of its window, which can name a document or a person.
     fn front(&self, app: Option<String>);
     /// The app itself: its window, the character, the microphone (10.6).
@@ -460,7 +463,9 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     fn begin(&mut self, wish: For, act: Act<P, O>) {
         let Some(Countdown { text, lasts, result }) = act.countdown else {
+            let still = if let For::Server { request, .. } = &wish { Some(self.app.working(request)) } else { None };
             let result = (act.work)(self);
+            drop(still);
             return self.answer(&wish, result);
         };
         // Two at a time make no sense: whoever wants to shut down now does not want to sleep any more.

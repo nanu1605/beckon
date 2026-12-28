@@ -39,13 +39,13 @@ use beckon_protocol::{
     },
     identity::{APP_ID, SHORT_NAME},
     protocol::{
-        Acting, ActionResult, ActivityItem, AppToServer, Character, ReminderAnswerAnswer,
+        Acting, ActionProgressMessage, ActionResult, ActivityItem, AppToServer, Character, ReminderAnswerAnswer,
         ReminderAnswerMessage, ReminderShownMessage, ResultCode, UpcomingReminder,
     },
 };
 use tauri::{
     AppHandle, Manager,
-    async_runtime::{block_on, spawn, spawn_blocking},
+    async_runtime::{JoinHandle, block_on, spawn, spawn_blocking},
 };
 use tokio::time::Instant;
 
@@ -59,6 +59,8 @@ use crate::{
 const SNOOZE_MINUTES: i64 = 10;
 /// The clock of Windows can be changed, and a PC can sleep. So the app looks at least this often when a reminder is waiting.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// The server waits 15 seconds for a result, unless it hears that the PC is still at it.
+const STILL_AT_IT: Duration = Duration::from_secs(5);
 /// Files that are opened in the program for mail are kept here for a day.
 const DRAFTS: &str = "drafts";
 /// Windows shows this picture beside every notification.
@@ -121,12 +123,33 @@ impl Outside for Near {
         self.app().inform_next(text, None);
     }
 
+    fn working(&self, request: &str) -> Box<dyn Send> {
+        let (app, request) = (self.app.clone(), request.to_owned());
+        Box::new(Still(spawn(async move {
+            loop {
+                tokio::time::sleep(STILL_AT_IT).await;
+                let (id, v, ts) = envelope();
+                let progress = ActionProgressMessage { id, v, ts, request_id: request.clone(), done: 0, total: 1 };
+                app.state::<App>().send(LinkCommand::Send(Box::new(AppToServer::ActionProgress(progress))));
+            }
+        })))
+    }
+
     fn front(&self, app: Option<String>) {
         self.app().tell_what_is_in_front(app);
     }
 
     fn control(&self, wish: &BeckonControlParameters) -> ActionResult {
         self.app().control(wish)
+    }
+}
+
+/// Tells the server that an action goes on, until this is dropped.
+struct Still(JoinHandle<()>);
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

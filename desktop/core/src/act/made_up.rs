@@ -67,6 +67,9 @@ pub struct World {
     pub found: Vec<Shown>,
     pub told: Vec<String>,
     pub front: Option<String>,
+    /// The requests that are being worked on now, and how many there were in all.
+    pub at_work: Vec<String>,
+    pub worked: usize,
     pub uploads: Vec<(String, Content, Vec<u8>)>,
     /// The glow is on.
     pub glows: bool,
@@ -77,6 +80,16 @@ pub struct World {
 
 #[derive(Clone)]
 pub struct MadeUp(pub Arc<Mutex<World>>);
+
+struct AtWork(MadeUp);
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        let mut world = self.0.world();
+        world.at_work.pop();
+        world.worked += 1;
+    }
+}
 
 pub struct Desk {
     pub pc: MadeUp,
@@ -438,6 +451,10 @@ impl Outside for MadeUp {
     }
     fn found(&self, items: Vec<Shown>) {
         self.world().found = items;
+    }
+    fn working(&self, request: &str) -> Box<dyn Send> {
+        self.world().at_work.push(request.to_owned());
+        Box::new(AtWork(self.clone()))
     }
     fn front(&self, app: Option<String>) {
         self.world().front = app;

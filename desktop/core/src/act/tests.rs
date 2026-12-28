@@ -351,6 +351,12 @@ fn moving_asks_once_for_all_and_can_be_undone() {
             && !desk.has(r"Downloads\Invoice 0412.pdf")
             && desk.pc.world().card.is_none()
     );
+    // Two searches and this one. While nobody has answered the card, nothing is at work.
+    let (worked, at_work) = {
+        let world = desk.pc.world();
+        (world.worked, world.at_work.len())
+    };
+    assert_eq!((worked, at_work), (3, 0));
     // The same reference means the same file, and the list knows it at once.
     assert_eq!(desk.does("files.open", json!({ "ref": one })).summary, "Opened Invoice 0412.pdf.");
     assert_eq!(

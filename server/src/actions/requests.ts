@@ -8,8 +8,8 @@ import { not } from "./results.ts";
 const RESULT_MS = 15_000;
 /** The PC gives the user two minutes for an answer, and says so by itself. This is for the case that it says nothing. */
 const APPROVAL_MS = 130_000;
-/** Whoever holds a request for longer than this is not working on it any more. */
-const LONGEST_MS = 10 * 60_000;
+/** Whoever holds a request for longer than this is not working on it any more. Moving a film to a slow disk can take minutes. */
+const LONGEST_MS = 15 * 60_000;
 
 /** A text or a picture that belongs to a result, and is too large for a message. It is held here until the request is over, and never written down. */
 export interface Content {
@@ -44,6 +44,8 @@ interface Open extends Request {
   stop: AbortController;
   content?: Content;
   approval?: ApprovalQuestion;
+  /** The user has answered it. */
+  answered?: true;
   tell: (first: First) => void;
   /** The result, when the user has to approve it first. */
   later: PromiseWithResolvers<ActionResult>;
@@ -113,7 +115,7 @@ export class Requests {
 
   progress(deviceId: string, { request_id: id }: ActionProgressMessage): void {
     const open = this.#of(deviceId, id);
-    if (open && !open.approval && performance.now() - open.since < LONGEST_MS) this.#wait(id, open, this.#resultMs);
+    if (open && (!open.approval || open.answered) && performance.now() - open.since < LONGEST_MS) this.#wait(id, open, this.#resultMs);
   }
 
   approval(deviceId: string, { approval }: ApprovalOpenMessage): void {
@@ -126,7 +128,11 @@ export class Requests {
 
   /** The user has answered, so from now on the PC works on it. Its result says what the answer was. */
   resolved(deviceId: string, approvalId: string): void {
-    for (const [id, open] of this.#open) if (open.deviceId === deviceId && open.approval?.approval_id === approvalId) this.#wait(id, open, this.#resultMs * 2);
+    for (const [id, open] of this.#open) {
+      if (open.deviceId !== deviceId || open.approval?.approval_id !== approvalId) continue;
+      open.answered = true;
+      this.#wait(id, open, this.#resultMs * 2);
+    }
   }
 
   /** Takes what belongs to a request. False if nobody has asked for it. It returns when the content is not needed any more. */
