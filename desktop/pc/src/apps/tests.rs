@@ -490,6 +490,9 @@ fn opens(apps: &Apps, list: &[App], app: &App, target: Option<&str>) -> Option<W
     let comes = |window: &Window| wait(Duration::from_secs(3), || number(main_window_of(in_front())) == window.handle);
     let is_in_front = window.as_ref().is_some_and(comes);
     println!("  its window after {took} ms, in front: {is_in_front}, {window:?}");
+    if !is_in_front {
+        println!("  in front is {:?}, and all of them are {:?}", describe(in_front()), all(&[], None));
+    }
     window.filter(|_| is_in_front)
 }
 

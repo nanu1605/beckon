@@ -356,6 +356,7 @@ await step("what was approved with the mouse is typed into the window below the 
   // A document was read before, and these words do not ask for typing.
   assert.equal((await act("type_text", { text: "Reference 4711" }, "yes please")).code, "waiting_for_user");
   await until("the card", card, 10);
+  await sleep(700);
   await picture("typing-asks");
   await holdButton("Hold to allow once");
   const typed = await later(count);

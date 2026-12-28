@@ -18,6 +18,7 @@ export const needsApproval = ({ code, data }: ActionResult): boolean => code ===
 const HINT = /^(?:Ask (?:whether|which|what|the user|them)\b|Say so\b|Do not call it\b|Offer (?:to|a web search)\b|Look for (?:it|the files)\b|If it is a website\b|After a yes\b|Write (?:it like |")|Try again )/;
 const OF_THE_USER: [RegExp, string][] = [
   [/\bthe user's\b/g, "your"], [/\bThe user's\b/g, "Your"], [/\bthe user has\b/g, "you have"], [/\bThe user has\b/g, "You have"], [/\bthe user is\b/g, "you are"], [/\bThe user is\b/g, "You are"],
+  [/\bthe user was\b/g, "you were"], [/\bThe user was\b/g, "You were"], [/\bthe user stops\b/g, "you stop"], [/\bthe user finds\b/g, "you find"], [/\bThe user finds\b/g, "You find"],
   [/\bthe user does\b/g, "you do"], [/\bThe user does\b/g, "You do"], [/\bthe user wants\b/g, "you want"], [/\bthe user works\b/g, "you work"], [/\bthe user asks\b/g, "you ask"], [/\bthe user themselves\b/g, "you"],
   [/\bThe user\b/g, "You"], [/\bthe user\b/g, "you"], [/\bThey can\b/g, "You can"], [/\bthey can\b/g, "you can"], [/\bthey have\b/g, "you have"], [/\bfor it themselves\b/g, "for it yourself"],
 ];

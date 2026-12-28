@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { forTheUser } from "../src/actions/results.ts";
 import { type Acting, eventually, startActing } from "./helpers/acting.ts";
@@ -344,6 +346,18 @@ test("the user reads their own version, and not what is meant for the model", as
   await eventually(() => assert.equal(panels(me).at(-1), "All right, I've left it."));
   await eventually(async () => assert.equal((await lines(me))[0]![1], "You have not allowed this, so nothing was done: Open the program setup.exe from Downloads?"));
   me.close();
+});
+
+test("every sentence about the user is right when they read it themselves, also those of the PC", () => {
+  const sources = ["server/src/actions", "desktop/core/src/act", "desktop/pc/src"].flatMap((folder) => {
+    const path = join(import.meta.dirname, "../..", folder);
+    return readdirSync(path, { recursive: true, encoding: "utf8" }).filter((name) => /\.(?:ts|rs)$/.test(name)).map((name) => readFileSync(join(path, name), "utf8"));
+  });
+  const lines = sources.flatMap((text) => text.split("\n")).filter((line) => !/^\s*(?:\/[/*]|\*)/.test(line));
+  const verbs = new Set(lines.flatMap((line) => [...line.matchAll(/\b[Tt]he user ([a-z]*s)\b/g)].map(([, verb]) => verb!)));
+  assert.ok(verbs.has("stops") && verbs.has("was"), [...verbs].join(", "));
+  // "The user stops it" has to become "You stop it", and not "You stops it".
+  assert.deepEqual([...verbs].filter((verb) => forTheUser(`If the user ${verb} it.`) === `If you ${verb} it.`), []);
 });
 
 test("the model knows what the clock of the user shows, also late in a conversation", async () => {

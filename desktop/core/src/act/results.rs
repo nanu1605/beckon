@@ -121,13 +121,18 @@ pub fn for_the_user(summary: &str) -> String {
         "If it is a website, ",
         "After a yes, ",
     ];
-    const WORDS: [(&str, &str); 18] = [
+    const WORDS: [(&str, &str); 23] = [
         ("the user's", "your"),
         ("The user's", "Your"),
         ("the user has", "you have"),
         ("The user has", "You have"),
         ("the user is", "you are"),
         ("The user is", "You are"),
+        ("the user was", "you were"),
+        ("The user was", "You were"),
+        ("the user stops", "you stop"),
+        ("the user finds", "you find"),
+        ("The user finds", "You find"),
         ("the user does", "you do"),
         ("The user does", "You do"),
         ("the user wants", "you want"),
@@ -171,6 +176,8 @@ pub fn listed(names: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::Path};
+
     use super::*;
 
     #[test]
@@ -202,6 +209,37 @@ mod tests {
             ("There is no folder Bills in Documents. Offer to make it.", "There is no folder Bills in Documents."),
         ] {
             assert_eq!(for_the_user(theirs), ours);
+        }
+    }
+
+    /// "The user stops it" has to become "you stop it", and not "you stops it". So this looks at every sentence in the source.
+    #[test]
+    fn every_verb_after_the_user_is_known() {
+        fn sources(folder: &Path, all: &mut Vec<String>) {
+            for entry in fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, all);
+                } else if path.extension().is_some_and(|ending| ending == "rs") {
+                    all.push(fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let (home, mut all) = (Path::new(env!("CARGO_MANIFEST_DIR")), Vec::new());
+        for folder in ["src/act", "../pc/src"] {
+            sources(&home.join(folder), &mut all);
+        }
+        let lines = all.iter().flat_map(|text| text.lines()).filter(|line| !line.trim_start().starts_with("//"));
+        let mut verbs = Vec::new();
+        for part in lines.flat_map(|line| line.split("he user ").skip(1)) {
+            let word = part.split(|letter: char| !letter.is_ascii_lowercase()).next().unwrap();
+            if word.ends_with('s') && !verbs.contains(&word) {
+                verbs.push(word);
+            }
+        }
+        assert!(verbs.contains(&"stops") && verbs.contains(&"was"), "{verbs:?}");
+        for verb in verbs {
+            assert_ne!(for_the_user(&format!("If the user {verb} it.")), format!("If you {verb} it."));
         }
     }
 
