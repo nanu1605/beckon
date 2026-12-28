@@ -5,6 +5,7 @@
  *   OPENROUTER_API_KEY=... node commands/run.ts
  *   --sound <folder>   says the commands with these recordings, <id>.wav with 16 or 48 thousand samples a second. Without it, they are typed
  *   --only <ids>       only these, with commas between them
+ *   --set <file>       other commands than those of the test set, such as commands/traps.yaml
  *   --times <n>        so often. Without it: once
  *   --together <n>     so many in one conversation, because some models get careless in a longer one. Without it: a new one for each
  *   --at-once <n>      so many conversations at the same time. Without it: 8
@@ -36,14 +37,15 @@ import { FakePc } from "../test/helpers/pc.ts";
 import { call, connect, type Line, pc, signedIn, startServer, wait } from "../test/helpers/server.ts";
 
 const { values: options } = parseArgs({
-  options: { sound: { type: "string" }, only: { type: "string" }, times: { type: "string", default: "1" }, together: { type: "string", default: "1" }, "at-once": { type: "string", default: "8" }, report: { type: "string" } },
+  options: { sound: { type: "string" }, only: { type: "string" }, set: { type: "string" }, times: { type: "string", default: "1" }, together: { type: "string", default: "1" }, "at-once": { type: "string", default: "8" }, report: { type: "string" } },
 });
 const key = process.env["OPENROUTER_API_KEY"];
 if (!key) throw new Error("OPENROUTER_API_KEY is missing.");
 const TOP_FIVE = ["apps", "play", "sound", "find", "reminders"];
 const [LONGEST_TURN_MS, STEP_MS] = [60_000, 20];
 
-const set = parse(readFileSync(new URL("../../voice-lab/commands.yaml", import.meta.url), "utf8")) as CommandSet;
+const usual = parse(readFileSync(new URL("../../voice-lab/commands.yaml", import.meta.url), "utf8")) as CommandSet;
+const set: CommandSet = options.set ? { ...usual, ...(parse(readFileSync(options.set, "utf8")) as Partial<CommandSet>) } : usual;
 const known = new Set(TOOLS.map(({ name }) => name));
 /** As long as the app cannot do something, saying so is right. */
 const asItIsNow = (command: TestCommand): TestCommand => {
