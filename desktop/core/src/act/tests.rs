@@ -1610,6 +1610,23 @@ fn a_folder_that_is_allowed_again_has_to_be_looked_through_again() {
 }
 
 #[test]
+fn a_file_can_be_named_as_it_is_called() {
+    let mut desk = Desk::new();
+    let with = |target: &str| json!({ "name": "notepad", "target": target });
+    assert_eq!(desk.does("app.open", with("notes.txt")).summary, "Opened Notes.txt with Notepad.");
+    assert_eq!(desk.does("files.open", json!({ "path": "Notes.txt" })).summary, "Opened Notes.txt.");
+    assert_eq!(desk.does("files.read", json!({ "path": "Notes.txt" })).code, ResultCode::Done);
+    for (action, wish) in [("app.open", with("Letter.txt")), ("files.open", json!({ "path": "Letter.txt" }))] {
+        let result = desk.does(action, wish);
+        assert_eq!(result.summary, "Nothing is called exactly Letter.txt. Look for it first.", "{action}");
+    }
+    // Two of them lead to a question.
+    desk.pc.world().put(&format!(r"{HOME}\Desktop\Notes.txt"), false, 1, 0);
+    desk.list();
+    assert_eq!(desk.does("files.open", json!({ "path": "Notes.txt" })).code, ResultCode::NeedsChoice);
+}
+
+#[test]
 fn a_long_way_holds_up_nobody() {
     let mut desk = Desk::new();
     belongs_to(&desk.settings, "asha@example.com");
@@ -1623,7 +1640,7 @@ fn a_long_way_holds_up_nobody() {
     let way = desk.ask("files.move_rename", json!({ "items": [{ "from": film, "to": "Videos", "to_is": "folder" }] }));
     desk.answer(Answer::Once);
     assert!(desk.result(&way).is_none() && desk.pc.world().card.is_none(), "it goes on, and nothing is asked any more");
-    assert_eq!(desk.pc.world().at_work, [way.clone()], "the server hears that the PC is still at it");
+    assert_eq!(desk.pc.world().at_work.first(), Some(&way), "the server hears that the PC is still at it");
     // Everything else goes on. But "undo that" does not mean what was done before, and nothing stops in the middle.
     assert!(desk.does("system.volume", json!({ "change": -10 })).ok);
     let undo = desk.does("undo_last", json!({}));

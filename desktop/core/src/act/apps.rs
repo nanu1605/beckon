@@ -119,7 +119,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 }
             }));
         }
-        let path = self.folder_meant(target)?;
+        let path = self.path_meant(Some(target), None)?;
         let item = self.item(&path)?;
         // Whatever the app is: a program or a script asks for the same approval here as when it is opened by itself (10.4).
         let runs = !item.folder && self.pc.opening(&item) != Opening::Shows;

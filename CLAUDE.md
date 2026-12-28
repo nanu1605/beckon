@@ -43,27 +43,28 @@ The full layout is in section 5.2. What exists so far:
 
 | Folder | Contents |
 |---|---|
-| `docs/` | The spec, the design references, the spec review, decisions and gate reports. `guide-phase-2.md` is the owner's part of this phase |
+| `docs/` | The spec, the design references, the spec review, decisions and gate reports. `guide-phase-3.md` is the owner's part of this phase |
 | `brand/` | The logo pack, unchanged |
 | `shared/` | What the server and the apps have in common: the names of the product, the messages (`protocol/`) and the action list (`actions/`). The types in `generated/` are written by `npm run generate` |
-| `server/` | Accounts, devices and the connection to the apps. `src/voice/` asks the voice models of two companies, `src/conversation/` holds a conversation, `prompts/` says who the assistant is |
-| `desktop/` | The Windows app. `core/` needs no Windows: what happens in a conversation (`talk.rs`), the ears and the mouth. `sound/` is the microphone and the loudspeaker of Windows, `src-tauri/` the windows and shortcuts, `src/` holds the pages |
+| `server/` | Accounts, devices and the connection to the apps. `src/voice/` asks the voice models of two companies, `src/conversation/` holds a conversation, `src/actions/` does what the model calls or sends it to the PC, `prompts/` says who the assistant is, `commands/` tries the real models with the command test set |
+| `desktop/` | The Windows app. `core/` needs no Windows: what happens in a conversation (`talk.rs`), the ears and the mouth, and in `act/` everything that decides about an action: folders, approvals, undo, the list of files, reminders. `pc/` does it on Windows with direct calls, `documents/` reads and writes files of Office and PDFs in a process of its own, `sound/` is the microphone and the loudspeaker, `src-tauri/` the windows and shortcuts, `src/` holds the pages |
 | `infra/` | `look-and-report.sh` looks at the owner's server and changes nothing (12.12). `staging/` sets up the test server, updates it and makes the nightly copies |
 | `voice-lab/` | The Phase 0 test tool and the command test set. Its `README.md` is the owner's guide |
 
 ## Tests
 
-No test needs a key. Outside services are played by stand-ins that turn down what the real ones do not allow. GitHub runs a part when its files change, except where the table says otherwise.
+No test needs a key, but the one that asks the real models. Outside services are played by stand-ins that turn down what the real ones do not allow. GitHub runs a part when its files change, except where the table says otherwise.
 
 | Where | Command | What it checks |
 |---|---|---|
 | `shared/` | `npm test`, `npm run check` | The messages and their samples, and whether the generated types are up to date. In `generated/rust` also `cargo test`, in `generated/dart` also `dart test` |
-| `server/` | `npm run typecheck`, `npm test` | Everything, with a real PostgreSQL that the tests start themselves. The voice models are played by `test/standins/`. About 20 seconds |
+| `server/` | `npm run typecheck`, `npm test` | Everything, with a real PostgreSQL that the tests start themselves. The voice models are played by `test/standins/`. About 45 seconds |
+| `server/` | `node commands/run.ts` | Needs `OPENROUTER_API_KEY` and costs about 2 cents: the 100 commands with the real models and a made-up PC. `--set commands/traps.yaml` holds the texts from strangers with hidden orders, and `--sound` says the commands with recordings. To be run whenever a prompt, a model, the action list or `claims.ts` changes (18.3) |
 | `desktop/` | `npm run typecheck`, `npm test` | The orb against the design file, names and rights of the windows |
-| `desktop/` | `cargo test -p beckon-core` | Conversations, the echo in a made-up room, signing in, the connection, shortcuts and places, partly with the real server. Needs `npm ci` in `server/` |
+| `desktop/` | `cargo test -p beckon-core -p beckon-documents -p beckon-pc` | Conversations, the echo in a made-up room, signing in, the connection, shortcuts and places, partly with the real server. All actions on a made-up PC (`core/src/act/tests.rs`), and documents that were made to break readers. Needs `npm ci` in `server/`. On Windows, `beckon-pc` also moves real files and windows, so only on a machine for tests |
 | `desktop/` | `npm run build`, then `node --test test/windows.e2e.ts` | The pages in a real browser. Needs Playwright with Chromium |
-| `desktop/` | `cargo clippy --target x86_64-pc-windows-msvc -p beckon -p beckon-sound` | The Windows part, also on Linux |
-| `desktop/test/on-windows/` | Only on GitHub | `try.ts` installs the app on Windows Server 2025 as a normal user, uses it with real keys and takes pictures. `talk.ts` speaks into its microphone and hears its loudspeaker. The pictures are kept with the run. The machine plays the real server, with its name and a certificate, and gets a virtual sound card that is built there from Microsoft's own example (`sound/`) |
+| `desktop/` | `cargo clippy --target x86_64-pc-windows-msvc -p beckon -p beckon-sound -p beckon-pc -p beckon-documents` | The Windows part, also on Linux |
+| `desktop/test/on-windows/` | Only on GitHub | `try.ts` installs the app on Windows Server 2025 as a normal user, uses it with real keys and takes pictures. `act.ts` lets it do every action there, once as a normal user with a desktop of their own and once as an administrator. `talk.ts` speaks into its microphone and hears its loudspeaker. The pictures are kept with the run. The machine plays the real server, with its name and a certificate, and gets a virtual sound card that is built there from Microsoft's own example (`sound/`) |
 | `infra/staging/` | `sudo bash test/try.sh` | The whole test server beside a stand-in for the owner's other projects and behind one for Cloudflare. Needs Docker, `age` and the internet for the images, about two minutes |
 | `voice-lab/` | `npm run typecheck`, `npm run check:content`, `npm test` | The test tool of Phase 0 |
 | `voice-lab/` | `node --test test/page.e2e.ts` | Its page in a real browser, in about a minute. GitHub does not run this one |
@@ -71,5 +72,7 @@ No test needs a key. Outside services are played by stand-ins that turn down wha
 The owner's server answers nobody but Cloudflare on port 443. So a web address of Beckon on it has to go through Cloudflare, and may stand only one level below the domain.
 
 What is easy to break: on Windows, never call Tauri's `show()` or `hide()` for the small windows, because they would take the focus (`desktop/src-tauri/src/surfaces.rs`). A small window shows its last picture for a moment when it comes back, so its page has to empty itself before it goes. A database change only adds what the version before can do without. No text spells out the product's name (`shared/app-identity.json`).
+
+And in the actions: the PC decides, whatever the server or a model says. It checks every request against the action list, the allowed folders and the rules for approvals (`core/src/act/`), and holds a file from the look until the action is over. Text from a file, the screen, the web or the clipboard marks the conversation, and from then on more is asked (`untrusted_content`, `asked.ts`). A new action needs an answer to the question how it could be misused by such a text. The app never stops in the middle of an action: whoever ends it or starts it anew has to look at `busy`. A sentence in a result is for the model and for the page Activity at the same time (`for_the_user`), and it never holds a whole path.
 
 And in the voice: the voices read Hindi only in Devanagari, so the model writes it so, and whatever a user sees goes through `romanise`. Every sentence that claims an action goes through `claims.ts` before anybody hears it. `desktop/Cargo.toml` optimises the whole app for speed, because with `"s"` the speech detection takes three times as long. `core/src/reference.rs` counts samples and only corrects itself by the times of the sound cards: whoever trusts these times more brings the echo back. `core/src/echo.rs` finds out by itself whether there is an echo (`Room`), and with a headset the sound goes past the canceller: whoever takes that away loses the user's voice as soon as music is on. Its limits belong together. Whoever changes one has to try a quiet loudspeaker beside a loud fan, a headset over music, a film from the loudspeaker, and a volume that is turned up.

@@ -87,13 +87,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         Ok(None)
     }
 
-    /// The file or folder behind a reference, a path or the name of a folder.
-    fn path_meant(&self, reference: Option<&str>, path: Option<&str>) -> Or<String> {
+    /// The file or folder behind a reference, a path, the name of a folder or exactly the name of a file.
+    pub(super) fn path_meant(&self, reference: Option<&str>, path: Option<&str>) -> Or<String> {
         let said = reference.or(path).map(str::trim).filter(|said| !said.is_empty());
         let Some(said) = said else {
             return Err(not(ResultCode::Failed, "It is not clear which file is meant. Look for it first."));
         };
-        self.folder_meant(said)
+        match self.folder_meant(said) {
+            Err(result) if result.code == ResultCode::NotFound && self.referred(said)?.is_none() => {
+                if said.contains([':', '\\', '/']) { Err(result) } else { self.exactly(said) }
+            }
+            found => found,
+        }
     }
 
     /// What is to be moved or deleted: by its reference, its whole path or exactly its name. Something that is only called alike is not

@@ -14,13 +14,16 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | A document with macros needs the button if it comes from the internet. One of your own opens at once | Windows marks what comes from the internet. In all others, Excel and Word ask by themselves before a macro runs |
 | While a card waits, everything else goes on. One card is shown after another | A question that nobody answers must not hold up the volume |
 | The assistant says at once that an approval is needed, and later tells what came of it. If you press Cancel, it says so in a few words. If nobody answers for two minutes, it says nothing | 10.4 says that no answer is a no. By then, nobody is waiting for a reply |
-| What takes longer than 14 seconds goes on in the background, and the assistant tells how it ended | A copy to a USB stick can take minutes. Nobody wants to wait in silence |
+| What takes longer than 14 seconds goes on in the background, and the assistant tells how it ended. Meanwhile, you can ask for anything else | A copy to a USB stick can take minutes. Nobody wants to wait in silence |
 | If a file was changed or replaced while the card was waiting, it is not opened, moved or deleted | You have said yes to another one |
 | After text from outside was read, every risky action asks again until the conversation is over. It is over after 12 hours without a word, or after a day at the next pause of half an hour | 10.4, rule 2 |
 | **An addition:** then an address asks too if you have not named it and no search has brought it. The same goes for looking at the screen, reading what was copied, typing, and changing reminders, if your last sentence did not ask for that | 10.4, rule 2, goes this far only for risky actions. But an address can carry away what was read |
 | **An addition:** what is to be remembered, or to become a routine, is read out to you word for word first. The server writes this question, and only a yes right after it counts. What is too long to be read out is not saved | Something false that is remembered, or that runs every morning, would work for months |
 | Names count as information as well, such as those of files and videos. But they do not make every later action ask | Otherwise every search for a file would end "always allow". A name that wants something is no order, and an address in it is seen by you before it opens |
-| **An addition:** everybody who signs in on this PC has their own list of what is always allowed, their own folders and their own undo list. They stay when somebody else signs in for a while | Nobody should find what another person has allowed |
+| What was approved with a click is typed into the window that was used last before the card, and that is also the one that is looked at. The main window of Beckon is never touched | The click itself has made the card the window in front |
+| Closing the card with Alt + F4 is a no | Otherwise the question would wait on where nobody sees it |
+| "Stop", spoken, typed or with the shortcut, ends a routine too: what has begun is finished, and the rest is left out. After 30 seconds, or with your next sentence, the routine can run again | A stop that opens three more apps is none |
+| **An addition:** everybody who signs in on this PC has their own list of what is always allowed, their own folders and their own undo list. They stay when somebody else signs in for a while. The list of the page Activity goes when you sign out, and comes back from the server | Nobody should find what another person has allowed or done |
 
 ## Files (10.5, 10.7, 13.9)
 
@@ -32,6 +35,7 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Only what you have named exactly, or what was found before, is moved or deleted. A name that only looks alike leads to a question | "Delete budget" must not take the folder "Budget old" |
 | "Move it to Rent" and "Call it Rent" are two different wishes. If there is no folder Rent but one with a similar name, the assistant asks which one is meant | Otherwise a file would get the name of a folder that does not exist. For this, the list of an action in 10.3 has one more field, `to_is` |
 | "Undo" takes a file back with whatever you have changed in it meanwhile, and says so. It leaves alone another file that has its name now | 10.7 |
+| A move to another disk has no limit of time as long as it goes on. If nothing happens for three minutes, it is stopped, and all of it goes back. Until it is over, "undo that" and "shut down" say so, and Windows is asked to wait with a shutdown. You can still insist | A film of 20 GB takes more than half an hour to a slow stick. Half of it here and half of it there is the worst end |
 | "Undo that" asks first if the last change is more than an hour old | By then, you may have something else in mind |
 | The two folders in Documents from which PowerShell starts scripts are out of reach, also if somebody adds Documents | A file placed there would run by itself at the next start. No action may run a script (10.1) |
 | Files that are hidden, that belong to Windows or that lie behind a link out of the allowed folders can't be seen or touched | 10.5 |
@@ -45,10 +49,12 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | `type_text` presses Enter only if your own words want it. A line break in the text never sends a message | In most chats, Enter sends |
 | While the PC counts down to sleep or to shutting down, the assistant can still speak, and "cancel" works by voice and on the card. A routine that locks the PC counts down too | Otherwise it could come in the middle of a sentence |
 | Shutting down never forces an app to close. If one asks whether to save, the PC stays on, and the assistant says why | 10.3 |
+| "Next window" and "previous window" both begin with the window that was used just before, as Alt + Tab does. Said again, they go further, and the other word leads back | Whoever says "previous window" means the one from which they have come |
 | Brightness changes all screens | Nobody can know which one is meant |
 | If the PC doesn't let apps switch Bluetooth, the right page of the Windows settings opens. For everything else that the PC can't do, the assistant says what is missing | 10.3 asks for the page for Bluetooth |
 | Without a program for mail, the draft opens in Gmail in the browser, and the assistant says so. The setting "Write emails in" changes it | Many people have no mail app. A link to nothing would only show an error |
 | The PC shows reminders and timers by itself, also without a connection, for the next seven days. One that was missed while the PC was off is shown afterwards for up to a day, with the time at which it was due | 10.3 wants it for timers. For reminders it is the same work |
+| A reminder and a timer always come with the sound of Windows' own notification. The voice of the assistant comes on top, if it may speak | The server can refuse the voice, for example when the minutes of the day are used up. Nobody may miss a timer for that |
 | "At four" means the time zone of the PC | Whoever travels means the clock on the wall |
 | "Quit" waits until the action that is running is done, and then the app ends by itself | A move to another disk that stopped in the middle would leave half of the files here and half of them there |
 | "Lock the PC in ten minutes" is a routine that runs once and is then forgotten. A routine that comes more than 5 minutes late is left out | Nobody wants the PC to lock an hour later |
@@ -74,7 +80,8 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 |---|---|
 | A second model reads the page, the picture or the document, and its short answer is spoken as it is. Only the facts for it stay in the conversation | The answer comes one to two seconds sooner. And a whole document would have to be paid for again with every later sentence |
 | A document of up to 6,000 letters goes into the conversation as a whole if you want something done with it, as in "Read this letter and make a note of the date" | The model that carries out the note has to know the text |
-| Numbers in an answer from the web are checked against the pages. A number that stands on none of them is not spoken | A wrong price or score is worse than none |
+| Numbers in an answer from the web are checked against the pages. A number that stands on none of them is not spoken. It may be rounded, and numbers that are written as words are not checked | A wrong price or score is worse than none |
+| A page that somebody has made at a well-known site, such as a document at Google or a page at Notion, is asked about like any other address if text from outside is in play | Everybody can put something there |
 | Pictures of the screen are made smaller before they are sent (1568 points, and 2560 for very wide screens). They are never stored, on the PC or on the server | 10.3. On a wide screen, small letters could not be read otherwise |
 
 **Who sees what (12.10).** All requests go through OpenRouter, which keeps no texts and no pictures of ours. The only exception is anything that shows the abuse of children: the law lets OpenRouter keep that. Every request names the companies that may answer it, and asks for those that neither keep it nor train with it.
@@ -95,6 +102,8 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | The card takes no focus by itself. After a click on it, its buttons can also be held with the keyboard. It stands in the main window too, if that is open | 13.1 and 13.12 |
 | What was found stands under the answer in the quick bar, and one click opens it. The sources of an answer from the web stand there as well | 10.3 says "the links appear on screen" |
 | The main window has two pages for now, Settings and Activity. The page Activity shows everything of the last 30 days, day by day, with Undo where it still works | The whole window with all its pages comes in Phase 5 |
+| The orb and all small windows grow with "Text size" in the settings of Windows | Otherwise somebody with weak eyes would see only a part of the card |
+| What was found goes with the bar. It does not stand there again when the bar opens the next time | Somebody else may be looking on by then |
 | Settings: folders, what is always allowed, where emails are written, and the city for the weather | These belong to the actions of this phase. The rest of 13.6 comes in Phase 5 |
 | "Quiet mode" and "game mode" are named in 10.6, but the assistant says that they come later | They are part of Phase 5 |
 | The two suggestion buttons under an answer (16.3) come with the finished windows in Phase 5 | What they are for, such as "Switch to the editor", already works by voice |
