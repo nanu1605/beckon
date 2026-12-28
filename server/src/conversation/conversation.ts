@@ -561,9 +561,9 @@ export class Conversation {
       return this.#touch();
     }
     await this.#writes; // the last greeting may only just have been said
-    const { first, recent } = await lastGreetings(database, this.#userId);
+    const [{ first, recent }, today] = await Promise.all([lastGreetings(database, this.#userId), this.#mayAct ? this.#parts.desk!.today(this.#userId, this.#mine!.time_zone) : []]);
     if (this.#place !== place) return;
-    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: attention(status), recent });
+    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: [...today, ...attention(status)], recent });
     this.#with(() => this.#ready(place));
     const turn = this.#begin("greeting", 0, place);
     [turn.order, turn.aloud, turn.isHello] = [order, greeting === "spoken", true];
@@ -692,7 +692,7 @@ export class Conversation {
   async #act(session: VoiceSession, { callId, name, arguments: parameters, unreadable }: ToolCall, turn: Turn | undefined): Promise<void> {
     if (!this.#parts.desk || !this.#acts || !turn) return session.sendToolResult(callId, not("not_supported", "This action does not exist yet."));
     if (name === "type_text" && this.#dictating) return session.sendToolResult(callId, not("cancelled", "Nothing was typed yet. From now on, the app types everything that the user says. Tell them in a few words that they can begin."));
-    const { result, later, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable);
+    const { result, later, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable);
     if (outside) this.#markOutside();
     if (sources?.length) {
       for (const { url } of sources) this.#links.add(plainAddress(url));
@@ -703,7 +703,7 @@ export class Conversation {
       turn.actedMs = performance.now() - turn.from;
       if (waitedMs !== undefined) turn.heardActedMs = waitedMs;
     }
-    session.sendToolResult(callId, result);
+    session.sendToolResult(callId, result, say);
     if (!later) return;
     this.#approvals += 1;
     const answer = await later;

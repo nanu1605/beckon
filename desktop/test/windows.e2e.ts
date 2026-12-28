@@ -56,7 +56,7 @@ const QUIET: AppState["talking"] = { mode: "idle", muted: false, live: false, mi
 const STATE: AppState = {
   account: null, online: true, can_talk: true, talking: QUIET, shortcuts: { talk: keys("Alt", "Shift", "Space"), mute: keys("Ctrl", "Alt", "Shift", "M"), stop: keys("Ctrl", "Alt", "Shift", "Backspace") },
   preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", follow_up: true, sounds: true, microphone: null, speaker: null },
-  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, version: "Beckon 0.2.0, protocol 1, specification 1.1",
+  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, card: null, version: "Beckon 0.2.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
@@ -928,6 +928,107 @@ test("everything can be reached with the keyboard, and every control has a name"
   }
   assert.deepEqual(names, ["Minimise", "Maximise", "Close to tray", "Continue with Google", "Continue with email"]);
   assert.ok(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle !== "none"), "one sees where one is");
+});
+
+const CARD = { width: 400, height: 460 };
+const QUESTION: AppState["card"] = {
+  kind: "question", id: "q1", text: "Move 6 files from Downloads into Documents\\Invoices?", details: Array.from({ length: 6 }, (_, i) => `Invoice 04${12 + i}.pdf`),
+  always: "Moving and renaming files", note: null, dangerous: false,
+};
+const answers = (fake: Fake): unknown[] => fake.calls.filter((call) => call.command === "answer_question").map((call) => call.given);
+
+test("an approval needs a button that is held, and a short press does nothing", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  await page.getByRole("alertdialog", { name: "This needs your approval" }).waitFor();
+  await page.getByText("Move 6 files from Downloads into Documents\\Invoices?").waitFor();
+  await page.getByText("Always allow covers: moving and renaming files. You can change this in the settings.").waitFor();
+  await called(fake, "size_card");
+  await picture(fake, "30-approval");
+  await page.getByText("Show all 6").click();
+  await page.getByText("Invoice 0417.pdf").waitFor();
+  await picture(fake, "31-approval-all");
+  await soon(() => assert.ok(new Set(fake.calls.filter((call) => call.command === "size_card").map((call) => call.given["height"])).size > 1, "the window grows with it"));
+
+  const once = page.getByRole("button", { name: "Hold to allow once" });
+  await once.click();
+  await page.getByText("Hold it a little longer").waitFor();
+  assert.deepEqual(answers(fake), [], "a click is not enough");
+  await once.or(page.getByRole("button", { name: "Hold it a little longer" })).hover();
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  assert.deepEqual(answers(fake), [], "not yet");
+  await picture(fake, "32-approval-held");
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  assert.equal(answers(fake).length, 1, "letting go afterwards is no second answer");
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the keyboard can hold a button too, and Cancel and Esc need no holding", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  const always = page.getByRole("button", { name: "Always allow" });
+  await always.focus();
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(300);
+  await page.keyboard.up("Space");
+  await page.getByText("Hold it a little longer").waitFor();
+  assert.deepEqual(answers(fake), []);
+  await page.keyboard.down("Enter");
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "always" }]));
+  await page.keyboard.up("Enter");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+  await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }, { id: "q1", answer: "cancel" }]));
+  await page.getByRole("button", { name: "Open in app" }).click();
+  await lastCalled(fake, "open_main");
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("where nothing may move, two presses take the place of holding", async () => {
+  const fake = await open("card", { ...signedIn, card: { ...QUESTION, id: "q2" } }, CARD, {}, { reducedMotion: "reduce" });
+  const { page } = fake;
+  await page.getByRole("button", { name: "Hold to allow once" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Press again: allow once" }).waitFor();
+  assert.deepEqual(answers(fake), [], "one press only asks");
+  await picture(fake, "33-approval-calm");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q2", answer: "once" }]));
+});
+
+test("a program can only be allowed once, and the card says why it asks", async () => {
+  const note = "Text from outside was read in this conversation, so this is asked every time.";
+  const fake = await open("card", { ...signedIn, card: { ...QUESTION, id: "q3", text: "Open the program setup-printer.exe from Downloads?", details: [], always: null, note, dangerous: true } }, CARD);
+  const { page } = fake;
+  await page.getByRole("alertdialog", { name: "This runs a program" }).waitFor();
+  await page.getByText(note).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Always allow" }).count(), 0);
+  await picture(fake, "34-approval-program");
+  // The next question begins anew, also in the middle of holding the button.
+  await page.getByRole("button", { name: "Hold to allow once" }).hover();
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  await fake.tell({ kind: "state", state: { ...signedIn, card: { ...QUESTION, id: "q4" } } });
+  await page.getByText("Move 6 files").waitFor();
+  await page.waitForTimeout(900);
+  await page.mouse.up();
+  assert.deepEqual(answers(fake), [], "whoever holds the button for one question does not answer the next one");
+});
+
+test("before the PC sleeps, there are a few seconds to stop it", async () => {
+  const fake = await open("card", { ...signedIn, card: { kind: "countdown", id: "c1", text: "Sleeping", seconds: 5 } }, { width: 400, height: 90 });
+  const { page } = fake;
+  await page.getByText("in 5 seconds").waitFor();
+  await picture(fake, "35-countdown");
+  await page.getByText("in 4 seconds").waitFor();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "c1", answer: "cancel" }]));
+  await fake.tell({ kind: "state", state: signedIn });
+  await page.getByRole("alertdialog").waitFor({ state: "detached" });
+  assert.deepEqual(fake.complaints, []);
 });
 
 });

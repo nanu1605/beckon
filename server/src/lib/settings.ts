@@ -32,6 +32,8 @@ export interface Settings {
   };
   /** Which voice speaks, and how. Read by src/voice/settings.ts, which checks it. */
   voice: unknown;
+  /** What differs for the models that help with an action. Read by src/actions/helper-settings.ts, which checks it. */
+  helpers?: unknown;
 }
 
 /** As the migrations have set them. They count where a row of the table leaves something out, or holds what can't be. */

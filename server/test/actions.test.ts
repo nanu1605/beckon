@@ -16,7 +16,7 @@ before(async () => {
   server = await startServer({ resultMs: 400 }, {
     voices: { pick: (...a) => chooser.pick(...a), report: (...a) => chooser.report(...a), write: (...a) => chooser.write(...a), voiceId: (...a) => chooser.voiceId(...a) },
     helpers: {
-      live: (asked) => helpers.live!(asked), eyes: (asked) => helpers.eyes!(asked), extract: (asked) => helpers.extract!(asked),
+      live: (asked) => helpers.live!(asked), eyes: (asked) => helpers.eyes!(asked), reader: async (asked) => helpers.reader!(asked),
       video: (asked) => (helpers.video ? helpers.video(asked) : Promise.resolve(undefined)),
     },
   });
@@ -39,6 +39,8 @@ const activity = async (me: Talker): Promise<ActivityPage> => (await call<Activi
 const eventually = async (check: () => Promise<void> | void): Promise<void> => {
   for (let tries = 0; ; tries += 1) try { return await check(); } catch (error) { if (tries > 150) throw error; await wait(10); }
 };
+/** What the voice was given to say as it is. */
+const said = (): (string | undefined)[] => voice.sessions.at(-1)!.results.map(({ say }) => say);
 /** What the model has been told about its calls. */
 const results = (): { summary: string; ok: boolean; code: string; data: Record<string, unknown> }[] => voice.sessions.at(-1)!.results.map(({ result }) => result);
 
@@ -238,11 +240,12 @@ test("text from outside is marked, and from then on everything that could carry 
 
 test("an answer from the web comes with its sources, which may be opened, and with a mark", async () => {
   const [me, pc] = await user({ turns: [[{ heard: "Weather in Indore?" }, { call: "web_live_answer", args: { question: "Weather in Indore today" } }, { say: "Sunny, says the IMD." }], [{ heard: "Show me." }, { call: "web_open", args: { url: "https://mausam.imd.gov.in/indore/" } }, { say: "Open." }]] });
-  helpers = { live: async ({ question, timeZone, spent }) => { spent("search", usageOf("mock", { reported_cost_usd: 0.01 })); assert.deepEqual([question, timeZone], ["Weather in Indore today", "Asia/Kolkata"]); return { text: "Sunny, 26 degrees.", sources: [{ title: "IMD", url: "https://mausam.imd.gov.in/indore" }] }; } };
+  helpers = { live: async ({ question, hindi, timeZone, spent }) => { spent("search", usageOf("mock", { reported_cost_usd: 0.01 })); assert.deepEqual([question, hindi, timeZone], ["Weather in Indore today", false, "Asia/Kolkata"]); return { say: "Sunny, 26 degrees.", sources: [{ title: "IMD", url: "https://mausam.imd.gov.in/indore" }], found: true }; } };
   await me.ready();
   me.say();
   await me.replied();
   assert.deepEqual([results()[0]!.data["outside_text"], results()[0]!.data["sources"]], ["Sunny, 26 degrees.", [{ name: "IMD", link: "https://mausam.imd.gov.in/indore" }]]);
+  assert.deepEqual(said(), ["Sunny, 26 degrees."], "nobody has to think about it again");
   assert.deepEqual((await me.until("answer.panel")).sources, [{ title: "IMD", url: "https://mausam.imd.gov.in/indore" }]);
   me.say();
   await me.replied();
@@ -280,11 +283,25 @@ test("the screen: the picture goes to a model that sees, is used once, and the P
   me.close();
 });
 
-test("a long document becomes an extract for the question, and a short one is read as it is", async () => {
-  const [me, pc] = await user({ turns: [[{ heard: "What does the contract say about rent?" }, { call: "files_read", args: { ref: "f_1" } }, { say: "Rent is due monthly." }], [{ heard: "And this one?" }, { call: "files_read", args: { ref: "f_2" } }, { say: "A list." }], [{ heard: "And this one?" }, { call: "files_read", args: { ref: "f_1" } }, { say: "Hm." }]] });
+test("whoever wants something done with an answer gets it from the model that can act", async () => {
+  const [me] = await user({ turns: [
+    [{ heard: "Remind me at sunset, and tell me when that is." }, { call: "web_live_answer", args: { question: "Sunset in Indore today" } }, { say: "At 5:50 PM." }],
+    [{ heard: "भोपाल में diesel का rate क्या है?" }, { call: "web_live_answer", args: { question: "Diesel price in Bhopal today" } }, { say: "?" }],
+  ] });
+  const asked: boolean[] = [];
+  helpers = { live: async ({ hindi }) => { asked.push(hindi); return { say: hindi ? "इसका जवाब नहीं मिला।" : "The sun sets at 5:50 PM.", sources: [], found: !hindi }; } };
+  await me.ready();
+  for (let turn = 0; turn < 2; turn += 1) { me.say(); await me.replied(); }
+  assert.deepEqual([asked, said(), results().map(({ code }) => code)], [[false, true], [undefined, "इसका जवाब नहीं मिला।"], ["done", "not_found"]]);
+  fine();
+  me.close();
+});
+
+test("one model reads a document and answers, and the conversation keeps only the facts for that", async () => {
+  const [me, pc] = await user({ turns: [[{ heard: "What does the contract say about rent?" }, { call: "files_read", args: { ref: "f_1" } }, { say: "Rent is due monthly." }], [{ heard: "Write a note with this list." }, { call: "files_read", args: { ref: "f_2" } }, { say: "A list." }], [{ heard: "And this one?" }, { call: "files_read", args: { ref: "f_1" } }, { say: "Hm." }]] });
   const send = (id: string, text: string): Promise<Response> => fetch(`${server.url}/v1/actions/${id}/content`, { method: "POST", headers: { authorization: `Bearer ${me.account.tokens.access_token}`, "content-type": "text/plain" }, body: text });
   const long = "The rent is due on the first of every month. ".repeat(400);
-  helpers = { extract: async ({ text, question }) => { assert.deepEqual([text, question], [long, "What does the contract say about rent?"]); return "Rent: due on the first of every month."; } };
+  helpers = { reader: async ({ text, question, hindi }) => { assert.deepEqual([text, question, hindi], [long, "What does the contract say about rent?", false]); return { say: "The rent is due on the first.", facts: "Chapter 2, rent: due on the first of every month." }; } };
   pc.answers["files.read"] = async (request) => {
     await send(request.id, request.parameters["ref"] === "f_1" ? long : "tea, milk");
     return { summary: "Read the whole document, 12 pages.", data: { name: "Contract.docx", pages: 12 } };
@@ -292,12 +309,12 @@ test("a long document becomes an extract for the question, and a short one is re
   await me.ready();
   me.say();
   await me.replied();
-  assert.deepEqual([results()[0]!.data["outside_text"], results()[0]!.data["name"]], ["Rent: due on the first of every month.", "Contract.docx"]);
+  assert.deepEqual([results()[0]!.data["outside_text"], results()[0]!.data["name"], said()], ["The rent is due on the first.\nChapter 2, rent: due on the first of every month.", "Contract.docx", ["The rent is due on the first."]]);
   me.say();
   await me.replied();
-  assert.equal(results()[1]!.data["outside_text"], "tea, milk");
+  assert.deepEqual([results()[1]!.data["outside_text"], said()[1]], ["tea, milk", undefined], "a short text that is to be used goes there whole");
   // Without the model for it, the beginning is better than nothing, and it is said that there is more.
-  helpers = { extract: async () => { throw new Error("no"); } };
+  helpers = { reader: async () => { throw new Error("no"); } };
   me.say();
   await me.replied();
   assert.match(String(results()[2]!.data["cut"]), /only the beginning/);

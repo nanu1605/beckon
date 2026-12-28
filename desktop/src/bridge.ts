@@ -46,6 +46,24 @@ export interface Preferences {
 
 export interface Device { id: string; name: string }
 
+/** What the user is asked to approve (10.4). */
+export interface Question {
+  id: string;
+  /** One line in plain words. */
+  text: string;
+  /** Everything that it is about. */
+  details: string[];
+  /** What "Always allow" would cover. Null if it is not offered. */
+  always: string | null;
+  /** Why it is asked in any case, or what to know about it. */
+  note: string | null;
+  /** Opening a program is more than moving a file. */
+  dangerous: boolean;
+}
+/** Something that happens in a few seconds, unless the user cancels it. `text` goes on with "in 5 seconds". */
+export interface Countdown { id: string; text: string; seconds: number }
+export type Card = ({ kind: "question" } & Question) | ({ kind: "countdown" } & Countdown);
+
 export interface AppState {
   /** Who is signed in. */
   account: { email: string; character: Character } | null;
@@ -65,6 +83,8 @@ export interface AppState {
   signed_out: string | null;
   /** A few words beside the orb. */
   nudge: string | null;
+  /** What waits for the user, beside the orb. */
+  card: Card | null;
   version: string;
 }
 
@@ -147,6 +167,11 @@ export const hideQuickBar = (): Promise<void> => invoke("hide_quick_bar");
 /** How high the bar is together with the answer under it, so that the window ends where they end. */
 export const sizeQuickBar = (height: number): Promise<void> => invoke("size_quick_bar", { height });
 export const ask = (text: string): Promise<void> => invoke("ask", { text });
+
+/** The user has held the button, or has cancelled. */
+export const answerQuestion = (id: string, answer: "once" | "always" | "cancel"): Promise<void> => invoke("answer_question", { id, answer });
+/** How high the card beside the orb is. It appears as soon as the program knows. */
+export const sizeCard = (height: number): Promise<void> => invoke("size_card", { height });
 
 export const openMain = (): Promise<void> => invoke("open_main");
 /** Lets the orb follow the mouse until the button is released. */

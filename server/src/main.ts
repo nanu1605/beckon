@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { startHelpers } from "./actions/helpers.ts";
 import { createApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { openDatabase } from "./db/database.ts";
@@ -33,9 +34,14 @@ const start = async (): Promise<void> => {
   });
 
   const settings = createSettings(database);
+  const usage = new UsageBook(database, log, settings);
+  const helpers = startHelpers({
+    changes: (await settings()).helpers, key: config.voiceKeys.openrouter, log, usage,
+    onWrongSettings: (what) => alarm("settings of the helpers", what, "the settings of the helpers are wrong", `The changes to the helpers in the table of settings are ignored, and the standard ones count.\n\n${what}`),
+  });
   const voices = startVoices({
     onWrongSettings: (what) => alarm("settings of the voice", what, "the settings of the voice are wrong", `The changes to the voice in the table of settings are ignored, and the voice runs with its standard settings.\n\n${what}`),
-    changes: (await settings()).voice, keys: config.voiceKeys, log, usage: new UsageBook(database, log, settings),
+    changes: (await settings()).voice, keys: config.voiceKeys, log, usage,
     onSwitch({ from, to, because }) {
       void database.query("INSERT INTO provider_status (from_provider, to_provider, because) VALUES ($1, $2, $3)", [from, to, because]).catch((err: unknown) => log.error({ err }, "voice.switch_not_written"));
       const reason = because === "healthy" ? `${to} works again` : `at ${from}, ${REASONS[because] ?? because}`;
@@ -46,7 +52,7 @@ const start = async (): Promise<void> => {
     },
   });
   const { http, beginStopping } = await createApp({
-    database, log, mailer, voices, tokenKey: config.tokenKey, google: config.google, build: config.build,
+    database, log, mailer, voices, helpers, tokenKey: config.tokenKey, google: config.google, build: config.build,
     onWrongSettings: (which) => alarm("other settings", which, "some settings are wrong", `These settings in the database can't be used, and the standard counts instead: ${which}.`),
     onCap: (inr) => alarm("money", "used up", "the money for today is used up", `All users together have used up the ₹${inr} that the server may spend on the voice in a day. Until midnight, the assistant answers nobody.`),
   });

@@ -155,7 +155,7 @@ export const STANDARD_VOICE: VoiceSettings = {
   companies: {
     openrouter: {
       voices: GEORGE_AND_ISABELLA,
-      hear: { model: "microsoft/mai-transcribe-2.5", again: { model: "mistralai/voxtral-small-24b-2507-stt", hosts: ["deepinfra"] } },
+      hear: { model: "microsoft/mai-transcribe-2.5", hosts: ["azure"], again: { model: "mistralai/voxtral-small-24b-2507-stt", hosts: ["deepinfra"] } },
       think: { model: "deepseek/deepseek-v4.1-flash", hosts: ["inference-net", "deepinfra", "coreweave"], effort: "none" },
       speak: { model: "hexgrad/kokoro-82m", host: "deepinfra", hindi_host: "together" },
     },

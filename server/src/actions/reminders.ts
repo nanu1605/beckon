@@ -146,6 +146,13 @@ export class Reminders {
     return done(`It comes again ${spoken(due, timeZone, now)}.`, { ...(one.text ? { text: one.text } : {}), when: localOf(due, timeZone) });
   }
 
+  /** What is still to come today, for the first greeting of the day (7.4). */
+  async today(userId: string, timeZone: string, now = new Date()): Promise<string[]> {
+    const day = localOf(now, timeZone).slice(0, 10);
+    const all = (await this.#waiting(userId)).filter(({ kind, due_at }) => kind === "reminder" && due_at > now && localOf(due_at, timeZone).startsWith(day));
+    return all.slice(0, 3).map(({ text, due_at }) => `A reminder that the user has set, ${spoken(due_at, timeZone, now)}: "${cut(text, 100).replaceAll('"', "'")}".`);
+  }
+
   /** What the PC has to know: everything that is due in the next days, and what was missed since yesterday. */
   async upcoming(userId: string): Promise<UpcomingReminder[]> {
     await this.#catchUp(userId);

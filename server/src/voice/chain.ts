@@ -114,6 +114,8 @@ interface Turn {
   answered: boolean;
   /** An action waits for the user's approval. */
   asks: boolean;
+  /** An action has brought the answer in finished words. */
+  given: string | undefined;
   /** How often the model wanted to say that something is done, although no action has worked: with the call for it, and in plain words. */
   empty: number;
   claims: number;
@@ -351,7 +353,7 @@ class ChainSession extends Emitter implements VoiceSession {
 
   prompt(instruction: string, spoken: boolean): void { this.#begin("prompt", spoken, instruction); }
 
-  sendToolResult(callId: string, result: ActionResult): void {
+  sendToolResult(callId: string, result: ActionResult, say?: string): void {
     for (const message of this.#messages) if (message.role === "tool" && message.callId === callId) message.text = JSON.stringify(result);
     const turn = this.#turn;
     if (!turn?.waiting.delete(callId)) return;
@@ -359,6 +361,7 @@ class ChainSession extends Emitter implements VoiceSession {
     if (result.ok) turn.worked = this.#acted = true;
     else turn.failed = true;
     if (needsApproval(result)) turn.asks = true;
+    turn.given = say;
     if (turn.waiting.size === 0) turn.goOn();
   }
 
@@ -417,7 +420,7 @@ class ChainSession extends Emitter implements VoiceSession {
 
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
-      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {},
+      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {}, given: undefined,
       rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, asks: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
@@ -695,6 +698,7 @@ class ChainSession extends Emitter implements VoiceSession {
       const finished = this.#finishLines(turn, made);
       if (turn.asks) return this.#askForApproval(turn);
       if (finished) return false;
+      if (turn.given !== undefined && made.count === 1 && this.#pass(turn, turn.given)) return false;
       // Some hosts pass on a call that was not allowed. That could go on for ever, and every reply is paid for.
       if (!made.mayCall && (turn.unasked += 1) > MOST_UNASKED) return this.#sayNotDone(turn, reply, textOf(turn));
       if (made.count > 0 || made.claim === undefined) return true;
@@ -712,6 +716,22 @@ class ChainSession extends Emitter implements VoiceSession {
     turn.replies.push(reply);
     this.#add(turn, reply, addressed(text, ""));
     return false;
+  }
+
+  /** Says what an action has brought in finished words. If it claims something that was not done, the model has to find its own words after all. */
+  #pass(turn: Turn, text: string): boolean {
+    const reply: Reply = { role: "assistant", text: null };
+    const made: Made = { reply, mayCall: false, count: 0, silent: true, lookUps: true, beside: "", lines: [], unusable: 0 };
+    const before = turn.sentences.length;
+    this.#messages.push(reply);
+    turn.replies.push(reply);
+    // It has looked something up, and done nothing on the PC. So "I've opened it" is not true here.
+    const { worked } = turn;
+    turn.worked = false;
+    this.#say(turn, made, text, true);
+    turn.worked = worked;
+    reply.text = turn.sentences.slice(before).map((sentence) => sentence.text).join(" ") || null;
+    return reply.text !== null && made.claim === undefined;
   }
 
   /** The model has claimed something that was not done, and nobody has heard it. It is told so once. The next time, something true is said for it. */

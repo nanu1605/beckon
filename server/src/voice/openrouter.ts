@@ -4,7 +4,7 @@ import type { Log } from "../lib/log.ts";
 import { type Access, Connection, readJson, readWords } from "./connection.ts";
 import { createAsker, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
-import { noUsage, VoiceFailure } from "./provider.ts";
+import { noUsage, type ProviderUsage, VoiceFailure } from "./provider.ts";
 import { aloneInHindi, failureOf, job, type Question, type Services, TurnedDown, voiceFor } from "./services.ts";
 import type { OpenRouterModels } from "./settings.ts";
 import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
@@ -156,5 +156,50 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
 
     warm: () => connection.warm(),
     openAgain: () => connection.openAgain(),
+  };
+};
+
+/** What a search has found on the web. Strangers have written it. */
+export interface Found { url: string; title: string; text: string }
+
+/** One question to one model, outside of any conversation. */
+export interface SingleQuestion {
+  model: string;
+  /** All that may be asked, in this order. Some others keep what they find suspicious for up to 90 days, although they count as hosts that keep nothing. */
+  hosts: string[];
+  effort?: string | undefined;
+  /** As OpenRouter takes them, because a picture has no other form here. */
+  messages: object[];
+  /** What the calls in the messages belong to. Some hosts want to see it. Nothing of it can be called. */
+  tools?: object[];
+  /** The most tokens that it may write. */
+  most: number;
+  /** Searches the web once before the model begins to write. */
+  search?: { engine: string; mode?: string | undefined; results: number; only?: string[] };
+}
+export type AskOnce = (asked: SingleQuestion, signal: AbortSignal, spent: (usage: ProviderUsage) => void) => Promise<{ text: string; found: Found[] }>;
+
+/** Asks other models than the one that holds the conversation, for the actions that need one (9.6). Whoever asks decides how long to wait, and whom to ask next. */
+export const createAskOnce = (access: Access): AskOnce => {
+  const connection = new Connection(access, ADDRESS, "/key", refusal);
+  return async ({ model, hosts, effort, messages, tools, most, search }, signal, spent) => {
+    const response = await connection.send("/chat/completions", signal, {
+      model, messages, max_completion_tokens: most, provider: { ...PRIVATE, order: hosts, allow_fallbacks: false }, ...(effort ? { reasoning: { effort } } : {}), ...(tools ? { tools, tool_choice: "none" } : {}),
+      ...(search ? { plugins: [{ id: "web", engine: search.engine, ...(search.mode ? { mode: search.mode } : {}), max_results: search.results, ...(search.only ? { include_domains: search.only } : {}) }] } : {}),
+    });
+    const { choices, usage } = await readJson<{
+      choices?: { message?: { content?: string | null; annotations?: { type?: string; url_citation?: { url?: unknown; title?: unknown; content?: unknown } }[] | null } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+    }>(response, refusal);
+    // The cost of a search is only in the sum that the company names.
+    spent({
+      ...noUsage(model), input: { ...noUsage(model).input, text: usage?.prompt_tokens ?? 0 }, output: { text: usage?.completion_tokens ?? 0, audio: 0 },
+      ...(typeof usage?.cost === "number" ? { reported_cost_usd: usage.cost } : { estimated: true as const }),
+    });
+    const { content, annotations } = choices?.[0]?.message ?? {};
+    return {
+      text: content ?? "",
+      found: (annotations ?? []).flatMap(({ type, url_citation: one }) => (type === "url_citation" && typeof one?.url === "string" ? [{ url: one.url, title: typeof one.title === "string" ? one.title : "", text: typeof one.content === "string" ? one.content : "" }] : [])),
+    };
   };
 };

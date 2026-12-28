@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { MemoryParameters, RemindersParameters, RoutinesParameters } from "../../../shared/generated/typescript/actions.ts";
 import type { ActionResult, Source, WebSource } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
+import { isHindi } from "../voice/language.ts";
 import { romanise } from "../lib/romanise.ts";
 import type { Kind } from "../usage/usage.ts";
 import type { ProviderUsage, ToolDefinition } from "../voice/provider.ts";
@@ -10,6 +11,7 @@ import { type Action, actionOf, TOOLS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
 import { fromOutside, isNamedBy, isYes, plainAddress, siteOf, wantsEnter } from "./outside.ts";
+import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
 import type { Content, Requests } from "./requests.ts";
 import { count, cut, done, not } from "./results.ts";
@@ -46,6 +48,8 @@ export interface Outcome {
   result: ActionResult;
   /** The user has to approve it first, and this brings how it has ended. */
   later?: Promise<ActionResult>;
+  /** The answer in finished words. The user wants nothing else, so it can be spoken as it is. */
+  say?: string;
   /** The result holds text from outside. */
   outside?: true;
   /** For the screen: where an answer comes from. */
@@ -77,6 +81,8 @@ const LOOKED_FOR: Record<string, string[]> = { "files.find": ["query"], "app.ope
 const inRoman = (parameters: Record<string, unknown>, names: string[] = []): Record<string, unknown> =>
   Object.fromEntries(Object.entries(parameters).map(([name, value]) => [name, names.includes(name) && typeof value === "string" ? romanise(value) : value]));
 
+const finished = (words: string, say: string): { say?: string } => (wantsMore(words) ? {} : { say });
+
 /** Of these, a routine that has run by itself tells the user something. */
 const TELLS = new Set(["web.live_answer", "reminders", "memory", "pc.status", "pc.slow", "files.find"]);
 
@@ -84,7 +90,7 @@ const TELLS = new Set(["web.live_answer", "reminders", "memory", "pc.status", "p
 const MOST_IN_A_MINUTE = 60;
 /** What the user has been asked, before something is remembered while text from outside is in play, counts for this long. */
 const ASKED_MS = 3 * 60_000;
-/** A document or a copied text up to this many letters goes into the conversation as it is. Of a longer one, a model makes an extract. */
+/** If the user wants something done with a document or a copied text, it goes into the conversation as it is, up to this many letters. */
 const SHORT_TEXT = 6_000;
 
 /** Runs what the model has called: here, or on the user's PC. Everything goes into the page "Activity" (10.4, 12.1). */
@@ -100,6 +106,9 @@ export class Desk {
 
   /** Whether there is a PC that can do something now. Without it, the assistant can only talk. */
   mayAct(userId: string): boolean { return this.#parts.pcOf(userId) !== undefined; }
+
+  /** What there is to say about today in a greeting (7.4). */
+  today(userId: string, timeZone: string): Promise<string[]> { return this.#parts.reminders.today(userId, timeZone); }
 
   /** What the assistant has to know in every conversation (A.4). */
   async known(userId: string): Promise<{ facts: string[]; routines: { name: string; phrases: string[] }[] }> {
@@ -175,16 +184,14 @@ export class Desk {
     return not("needs_choice", `Nothing is saved yet. Ask the user whether exactly this is to be saved, in these words: ${shown}. After a yes, call this again with the same words.`);
   }
 
-  async #lookUp({ userId, timeZone, city, signal, spent }: Wish, question: string): Promise<Outcome> {
+  async #lookUp({ userId, timeZone, city, words, spent }: Wish, question: string): Promise<Outcome> {
     const { live } = this.#parts.helpers;
     if (!live) return { result: not("not_supported", "Looking things up on the web does not work here yet.") };
-    const answer = await live({ userId, question, timeZone, city, signal, spent: (provider, usage) => spent("live", provider, usage) });
-    if (!("text" in answer)) return { result: answer };
-    const { text, sources } = answer;
-    return {
-      result: done(`Found an answer from ${count(sources.length, "source")}.`, { ...fromOutside(text, "the web"), sources: sources.map(({ title, url }) => ({ name: title, link: url })) }),
-      outside: true, sources,
-    };
+    const answer = await live({ userId, question, hindi: isHindi(words), timeZone, city, spent: (provider, usage) => spent("live", provider, usage) });
+    if (!("say" in answer)) return { result: answer };
+    const { say, sources, found } = answer;
+    const data = { ...fromOutside(say, "the web"), sources: sources.map(({ title, url }) => ({ name: title, link: url })) };
+    return { result: found ? done(`Found an answer from ${count(sources.length, "source")}.`, data) : not("not_found", "The web did not give an answer.", data), ...finished(words, say), outside: true, sources };
   }
 
   // -- Routines ---------------------------------------------------------------------------------
@@ -277,7 +284,7 @@ export class Desk {
     const { query, where, play } = wish.parameters as { query: string; where: string; play: boolean };
     const { video } = this.#parts.helpers;
     if (!play || (where !== "youtube" && where !== "youtube_music") || !video) return this.#ask(pc, "web.search_play", wish, wish.parameters);
-    const found = await video({ query, music: where === "youtube_music", signal: wish.signal, spent: (provider, usage) => wish.spent("live", provider, usage) }).catch(() => undefined);
+    const found = await video({ query, music: where === "youtube_music", spent: (provider, usage) => wish.spent("live", provider, usage) }).catch(() => undefined);
     if (!found) return this.#ask(pc, "web.search_play", wish, { query, where, play: false });
     const outcome = await this.#ask(pc, "web.open", wish, { url: found.url });
     if (!outcome.result.ok) return outcome;
@@ -297,26 +304,31 @@ export class Desk {
     const { eyes } = this.#parts.helpers;
     if (!eyes) return { result: not("not_supported", "Looking at the screen does not work here yet.") };
     const { question = wish.words, area } = wish.parameters as { question?: string; area: string };
+    let seen: string | undefined;
     const outcome = await this.#ask(pc, "screen.explain", wish, { area }, {
       onContent: async (picture, signal) => {
-        const seen = await eyes({ picture, question: question || "What is on the screen?", signal, spent: (provider, usage) => wish.spent("look", provider, usage) }).catch(() => undefined);
+        seen = await eyes({ picture, question: question || "What is on the screen?", hindi: isHindi(wish.words), signal, spent: (provider, usage) => wish.spent("look", provider, usage) }).catch(() => undefined);
         return seen === undefined ? not("failed", "The picture of the screen could not be read. Try again in a moment.") : done("Looked at the screen.", fromOutside(seen, "the user's screen"));
       },
     });
-    return outcome.result.ok ? { ...outcome, outside: true } : outcome;
+    return outcome.result.ok && seen ? { ...outcome, ...finished(wish.words, seen), outside: true } : outcome;
   }
 
-  /** A short text goes into the conversation as it is. Of a long one, another model makes an extract that answers the question, because every later turn would have to pay for all of it again. */
+  /**
+   * One model reads all of it and answers the question, and only the facts for that go into the conversation: every later turn would have
+   * to pay for the whole text again, and its words would stand beside all the actions. If the user wants something done with it, a short
+   * text goes there as it is.
+   */
   async #read(pc: string, action: string, wish: Wish, where: string): Promise<Outcome> {
     const { content, ...outcome } = await this.#ask(pc, action, wish, wish.parameters);
     if (!outcome.result.ok) return outcome;
     const { text: small, ...data } = outcome.result.data as { text?: unknown };
     const text = content?.type.startsWith("text/") ? content.bytes.toString("utf8") : typeof small === "string" ? small : "";
     const answer = (more: Record<string, unknown>): Outcome => ({ ...outcome, result: { ...outcome.result, data: { ...data, ...more } }, outside: true });
-    if (text.length <= SHORT_TEXT) return answer(fromOutside(text, where));
-    const { extract } = this.#parts.helpers;
-    const short = await extract?.({ text, question: wish.words, signal: wish.signal, spent: (provider, usage) => wish.spent("read", provider, usage) }).catch(() => undefined);
+    if (text.length <= SHORT_TEXT && (wantsMore(wish.words) || !this.#parts.helpers.reader)) return answer(fromOutside(text, where));
+    const heard = await this.#parts.helpers.reader?.({ text, question: wish.words, hindi: isHindi(wish.words), spent: (provider, usage) => wish.spent("read", provider, usage) }).catch((err: unknown) => void this.#parts.log.warn({ err }, "read.failed"));
+    if (heard) return { ...answer({ ...fromOutside(heard.facts ? `${heard.say}\n${heard.facts}` : heard.say, where), extract: "This is only what answers the question. To know more of it, read it again." }), ...finished(wish.words, heard.say) };
     // Better the beginning than nothing, as long as the model knows that it is not all.
-    return short ? answer({ ...fromOutside(short, where), extract: "This is an extract that answers the question. The document is longer." }) : answer({ ...fromOutside(text.slice(0, SHORT_TEXT), where), cut: "This is only the beginning. The rest could not be read." });
+    return answer({ ...fromOutside(text.slice(0, SHORT_TEXT), where), ...(text.length > SHORT_TEXT ? { cut: "This is only the beginning. The rest could not be read." } : {}) });
   }
 }

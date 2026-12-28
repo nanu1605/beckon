@@ -576,3 +576,29 @@ test("an action that waits for an approval is said at once, without asking the m
   await typed.events.until("turn-end");
   assert.deepEqual([typed.events.finals(), typed.events.of("audio").length], [["That needs your approval first."], 0]);
 });
+
+test("an answer in finished words is spoken as it is, and the model is asked again only if it claims something or does not stand alone", async (t) => {
+  const found: ActionResult = { ...DONE, summary: "Found an answer from 1 source.", data: { outside_text: "Sunny, 26 degrees, says the IMD." } };
+  const look = (id: string): ReturnType<typeof answered> => answered([toolCalls({ id, name: "web_live_answer", args: { question: "Weather in Indore today" } })]);
+  const opened = await openWhole(t, {
+    hear: [heard("What's the weather in Indore?"), heard("And tomorrow?"), heard("And in Bhopal?"), heard("Thanks.")],
+    think: [look("call_1"), look("call_2"), answered(["I could not look that up."]), answered([toolCalls({ id: "call_3", name: "web_live_answer", args: { question: "Bhopal" } }, { id: "call_4", name: "web_live_answer", args: { question: "Ujjain" } })]), answered(["Sunny in both."])],
+  });
+  const { server, voice, events } = opened;
+  // The second one wants to have done something, which nobody has.
+  const say: Record<string, string> = { call_1: "Sunny, 26 degrees, says the IMD.", call_2: "I've opened the bank's website for you.", call_3: "Sunny.", call_4: "Sunny." };
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, found, say[callId]));
+  await turns(opened, 1);
+  assert.deepEqual([events.finals(), server.of("think").length], [["One moment, sir. I'm checking now. Sunny, 26 degrees, says the IMD."], 1]);
+  for (const turn of [2, 3]) {
+    sayAndCommit(voice);
+    await events.until("turn-end", turn);
+  }
+  assert.match(events.finals()[1]!, /I could not look that up\.$/);
+  assert.ok(!events.finals()[1]!.includes("website"));
+  assert.match(events.finals()[2]!, /Sunny in both\.$/);
+  // The model knows what it has "said", and where it came from.
+  const told = server.of("think")[1]!.body.messages as { role: string; content: string }[];
+  assert.ok(told.some(({ role, content }) => role === "assistant" && /26 degrees/.test(content ?? "")) && told.some(({ role, content }) => role === "tool" && /outside_text/.test(content)));
+  assert.deepEqual(server.problems, []);
+});

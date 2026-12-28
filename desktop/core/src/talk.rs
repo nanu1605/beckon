@@ -56,6 +56,9 @@ const STANDS_STILL: Duration = Duration::from_secs(10);
 const FIRST_WORD: Duration = Duration::from_secs(8);
 /// A greeting that comes later than this after the start of the app would only disturb.
 const STILL_NEW: Duration = Duration::from_secs(60);
+/// So long the assistant waits with something that it wants to say by itself, until nobody else speaks. The server forgets it
+/// after a minute.
+const STILL_NEWS: Duration = Duration::from_secs(45);
 /// Bytes in a millisecond of the assistant's voice: 24,000 samples a second, with 16 bits each.
 const BYTES_A_MS: u64 = 48;
 
@@ -103,6 +106,8 @@ pub trait Body {
     fn hush(&mut self) -> u32;
     fn send(&mut self, message: AppToServer);
     fn send_sound(&mut self, frame: SoundFrame);
+    /// The user has finished a sentence with this last word. How long they wait for something counts from here (8.8).
+    fn asked(&mut self, _last_word: Duration) {}
     /// What the windows show has changed.
     fn show(&mut self, view: &View);
     fn open_bar(&mut self);
@@ -142,6 +147,9 @@ pub enum Event {
     Offline,
     /// The user has started the app, and is greeted if a connection comes soon (7.4).
     Started,
+    /// The assistant wants to say something by itself: how an action ended that the user has approved, or a reminder. This is
+    /// its id.
+    Announce(String),
     /// The next 20 ms from the microphone. `at` is the time of their end.
     Heard {
         piece: Piece,
@@ -301,6 +309,8 @@ pub struct Talk<B> {
     locked: bool,
     /// Until when the start of the app is worth a greeting.
     greets: Option<Duration>,
+    /// What the assistant wants to say by itself, and until when it is worth it.
+    news: VecDeque<(String, Duration)>,
     /// What was typed last, if nobody has answered it yet.
     typed: Option<String>,
     /// When the key went down, until it is let go.
@@ -331,6 +341,7 @@ impl<B: Body> Talk<B> {
             follow_up,
             locked: false,
             greets: None,
+            news: VecDeque::new(),
             typed: None,
             key: None,
             session: None,
@@ -401,6 +412,7 @@ impl<B: Body> Talk<B> {
                 self.greets = Some(now + STILL_NEW);
                 self.greet(now);
             }
+            Event::Announce(id) => self.news.push_back((id, now + STILL_NEWS)),
             Event::Heard { piece, at } => self.heard(now, piece, at),
             Event::Deaf(why) => {
                 // What the assistant is saying can still be heard.
@@ -424,6 +436,7 @@ impl<B: Body> Talk<B> {
             Event::FollowUp(on) => self.follow_up = on,
             Event::Tick => self.tick(now),
         }
+        self.announce(now);
         self.show();
     }
 
@@ -458,7 +471,7 @@ impl<B: Body> Talk<B> {
                 session.waits_until = None;
             }
             None => {
-                self.begin_session(SessionStartTrigger::Hotkey, Way::Undecided);
+                self.begin_session(SessionStartTrigger::Hotkey, None, Way::Undecided);
                 self.body.listen();
             }
         }
@@ -706,6 +719,7 @@ impl<B: Body> Talk<B> {
         }
         // Whoever holds the key waits from the moment that they let it go.
         let last_word = if session.way == Way::HandsFree { last_word } else { now };
+        self.body.asked(last_word);
         let (session_id, turn) = (session.id.clone(), session.turn);
         session.finder.forget();
         session.phase = Phase::Reply(Reply::new(turn, last_word, now));
@@ -819,7 +833,12 @@ impl<B: Body> Talk<B> {
                 };
                 if caption.turn == 0 {
                     if caption.who == CaptionWho::Assistant && !caption.text.is_empty() {
-                        self.body.greet(&caption.text);
+                        // In a conversation, the user looks at the bar.
+                        if session.way == Way::Closed {
+                            self.body.greet(&caption.text);
+                        } else {
+                            self.view.says = caption.text;
+                        }
                     }
                 } else if now_heard {
                     match caption.who {
@@ -886,16 +905,54 @@ impl<B: Body> Talk<B> {
             return;
         }
         if self.can_talk && !self.locked && self.session.is_none() && self.body.may_greet() {
-            self.begin_session(SessionStartTrigger::AppStart, Way::Closed);
+            self.begin_session(SessionStartTrigger::AppStart, None, Way::Closed);
             if let Some(session) = &mut self.session {
                 session.phase = Phase::Reply(Reply::new(0, now, now));
             }
         }
     }
 
+    /// Lets the assistant say something by itself, as soon as nobody else speaks. In a conversation, the user can go on
+    /// afterwards as after every reply. Otherwise, the microphone stays closed (decision 0009).
+    fn announce(&mut self, now: Duration) {
+        while self.news.front().is_some_and(|(_, until)| now >= *until) {
+            self.news.pop_front();
+        }
+        if self.news.is_empty() || self.key.is_some() {
+            return;
+        }
+        if !self.online || !self.can_talk || self.locked {
+            // It can be read. Nobody wants to hear it when they come back.
+            self.news.clear();
+            return;
+        }
+        let hears = match &self.session {
+            None => None,
+            Some(session) if matches!(session.phase, Phase::Quiet) && !session.finder.speaking() && !session.over => {
+                (session.way == Way::HandsFree).then_some((session.hears, session.dead, session.chime))
+            }
+            Some(_) => return,
+        };
+        if hears.is_none() && !self.body.may_greet() {
+            self.news.clear();
+            return;
+        }
+        let Some((about, _)) = self.news.pop_front() else { return };
+        let way = if hears.is_some() { Way::HandsFree } else { Way::Closed };
+        // The microphone stays open, so the old session only makes room.
+        if way == Way::Closed {
+            self.end_session();
+        }
+        self.begin_session(SessionStartTrigger::Announcement, Some(about), way);
+        if let Some(session) = &mut self.session {
+            session.phase = Phase::Reply(Reply::new(0, now, now));
+            (session.hears, session.dead, session.chime) = hears.unwrap_or((false, true, false));
+        }
+    }
+
     // -- The session ----------------------------------------------------------------------------
 
-    fn begin_session(&mut self, trigger: SessionStartTrigger, way: Way) {
+    fn begin_session(&mut self, trigger: SessionStartTrigger, about: Option<String>, way: Way) {
         let session_id = new_uuid();
         let (id, v, ts) = envelope();
         self.body.send(AppToServer::SessionStart(SessionStartMessage {
@@ -904,6 +961,7 @@ impl<B: Body> Talk<B> {
             ts,
             session_id: session_id.clone(),
             trigger,
+            about,
             codec: Codec::Pcm16,
             push_to_talk: false,
         }));
@@ -1048,6 +1106,7 @@ mod tests {
         session: String,
         /// A film or a game is on.
         disturbs: bool,
+        last_word: Option<Duration>,
     }
 
     impl Notes {
@@ -1087,7 +1146,8 @@ mod tests {
                 AppToServer::SessionStart(m) => {
                     self.session.clone_from(&m.session_id);
                     self.sent.clear();
-                    format!("start {:?}", m.trigger)
+                    let about = m.about.as_ref().map(|about| format!(" of {about}")).unwrap_or_default();
+                    format!("start {:?}{about}", m.trigger)
                 }
                 AppToServer::SpeechEnd(m) => format!("end of {} after {}", m.turn, m.silence_ms),
                 AppToServer::Interrupt(m) => format!("interrupt {} at {}", m.turn, m.heard_ms),
@@ -1105,6 +1165,9 @@ mod tests {
             assert_eq!(frame.number as usize, self.sent.len());
             assert_eq!(frame.sound.len(), 640);
             self.sent.push((frame.turn, frame.quiet));
+        }
+        fn asked(&mut self, last_word: Duration) {
+            self.last_word = Some(last_word);
         }
         fn show(&mut self, view: &View) {
             self.note(format!("{:?}", view.mode));
@@ -1709,6 +1772,76 @@ mod tests {
         pc.pass(3 * 3_600_000);
         pc.online(true);
         assert_eq!(pc.notes(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_the_assistant_says_by_itself_waits_until_nobody_speaks() {
+        let mut pc = Pc::new();
+        // Nobody is talking, so it begins at once, and the microphone stays closed afterwards.
+        pc.on(Event::Announce("ann-1".to_owned()));
+        assert_eq!(pc.notes(), ["may greet?", "start Announcement of ann-1", "Idle"]);
+        pc.caption(0, "assistant", "Two files moved.");
+        pc.sound(0, false);
+        pc.on(Event::Audible { ready: false });
+        pc.state("idle", 0);
+        pc.on(Event::Spoken);
+        assert_eq!(pc.notes(), ["greet Two files moved.", "speak 4800", "Speaking", "finish", "hush", "leave", "Idle"]);
+
+        // Somebody is in the middle of a sentence, and then the assistant answers it. In the pause after that, it has its turn, and
+        // the conversation goes on without the key.
+        pc.tap();
+        pc.hear(0.95, 500);
+        pc.notes();
+        pc.on(Event::Announce("ann-2".to_owned()));
+        assert_eq!(pc.notes(), Vec::<String>::new());
+        pc.hear(0.95, 500);
+        pc.hear(0.05, 600);
+        assert_eq!(pc.talk.body().last_word, Some(pc.now - Duration::from_millis(600)));
+        pc.sound(1, false);
+        pc.on(Event::Audible { ready: false });
+        pc.state("listening", 1);
+        pc.notes();
+        pc.on(Event::Spoken);
+        let notes = pc.notes();
+        assert_eq!(notes[notes.len() - 2..], ["start Announcement of ann-2", "Idle"], "{notes:?}");
+        pc.caption(0, "assistant", "Shutting down.");
+        assert_eq!(pc.shown().says, "Shutting down.", "the bar is open, so it is shown there");
+        pc.sound(0, false);
+        pc.on(Event::Audible { ready: false });
+        pc.state("listening", 0);
+        pc.on(Event::Spoken);
+        assert_eq!(pc.shown().mode, Mode::Listening);
+        pc.notes();
+        pc.say();
+        assert_eq!(pc.notes(), ["Listening", "end of 1 after 600", "Working"], "the words from before go first");
+    }
+
+    #[test]
+    fn nobody_is_told_later_what_was_not_worth_an_interruption() {
+        // A game is on, the PC is locked, there is no connection: it is on the screen, and that is enough.
+        let mut pc = Pc::new();
+        pc.talk.body().disturbs = true;
+        pc.on(Event::Announce("ann-1".to_owned()));
+        assert_eq!(pc.notes(), ["may greet?"]);
+        pc.talk.body().disturbs = false;
+        pc.on(Event::Locked(true));
+        pc.on(Event::Announce("ann-2".to_owned()));
+        pc.on(Event::Locked(false));
+        pc.on(Event::Offline);
+        pc.on(Event::Announce("ann-3".to_owned()));
+        pc.online(true);
+        assert_eq!(pc.notes(), Vec::<String>::new());
+        // A long story is on. After it, the news is old.
+        pc.until_the_assistant_speaks();
+        pc.on(Event::Announce("ann-4".to_owned()));
+        for _ in 0..5 {
+            pc.pass(10_000);
+            pc.sound(1, false);
+        }
+        pc.state("listening", 1);
+        pc.notes();
+        pc.on(Event::Spoken);
+        assert!(!pc.notes().iter().any(|note| note.starts_with("start")));
     }
 
     #[test]

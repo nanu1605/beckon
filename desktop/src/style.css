@@ -110,6 +110,33 @@ button:disabled { cursor: default; opacity: 0.5; }
 /* The bubble beside the orb. It is measured before its window has the right size, so the window does not limit it. */
 .nudge { position: absolute; left: 0; top: 0; width: max-content; max-width: 560px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-small); font-size: 14px; line-height: 20px; text-align: left; }
 
+/* What needs the user's yes. Amber is for this and for warnings only (15.2). */
+.approval { padding: 16px; border-radius: 14px; background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.5); display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.approval h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 23px; font-weight: 500; }
+.approval h2 svg { flex: none; color: var(--amber); }
+.approval .asks { overflow-wrap: anywhere; }
+.approval .aside { font-size: 13px; line-height: 18px; color: var(--muted); }
+.approval summary { width: max-content; min-height: 24px; font-size: 14px; line-height: 20px; color: var(--amber); cursor: pointer; }
+.approval ul { margin: 6px 0 0; padding: 0 0 0 18px; max-height: 160px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.answers { margin-top: 6px; display: flex; flex-direction: column; gap: 10px; }
+.answers > div { display: flex; gap: 10px; }
+.hold { height: 48px; flex: 1 0 auto; padding: 0 16px; border: 0; border-radius: 24px; background: var(--amber); color: var(--ink); font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 10px; touch-action: none; }
+.answers > div .hold { flex: 1; min-width: 0; padding: 0 10px; }
+.hold.quiet { border: 1px solid rgba(244, 241, 232, 0.3); background: transparent; color: inherit; font-weight: 400; }
+.hold.quiet:hover { background: var(--fill); }
+/* It fills while the button is held, and empties at once when it is let go. */
+.ring .fills { stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; }
+.holding .fills { stroke-dashoffset: 0; opacity: 1; transition: stroke-dashoffset 0.8s linear; }
+.hold.quiet .ring { display: none; }
+.hold.quiet.holding .ring { display: block; }
+.counts { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 16px; line-height: 23px; }
+
+/* The small card beside the orb. It is measured before its window has the right size, so the window does not limit it. */
+.small-card { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 20px 20px; border-radius: 20px; border: 1px solid var(--line); background: var(--glass-small); display: flex; flex-direction: column; gap: 6px; animation: grow 0.18s ease-out; transform-origin: 100% 100%; }
+.small-card > .link { align-self: flex-end; min-height: 28px; margin: -8px 0 0; font-size: 14px; line-height: 20px; }
+@keyframes grow { from { opacity: 0; transform: scale(0.9); } }
+@media (prefers-reduced-motion: reduce) { .small-card { animation: none; } }
+
 /* The quick bar and the answer under it */
 .quick { display: flex; flex-direction: column; gap: 12px; }
 /* Not "hidden", so that the field keeps the focus and no key gets lost */
@@ -140,5 +167,5 @@ button:disabled { cursor: default; opacity: 0.5; }
 @media (forced-colors: active) {
   :root { --muted: var(--ivory); --line: var(--ivory); --glass: var(--ink); --glass-small: var(--ink); }
   body { forced-color-adjust: none; }
-  .button, .key, .hint, .window, .choose, .switch, .pair { border-color: var(--ivory); }
+  .button, .key, .hint, .window, .choose, .switch, .pair, .hold.quiet, .approval { border-color: var(--ivory); }
 }

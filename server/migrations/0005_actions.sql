@@ -66,4 +66,9 @@ ALTER TABLE usage_events DROP CONSTRAINT usage_events_kind_check;
 ALTER TABLE usage_events ADD CONSTRAINT usage_events_kind_check CHECK (kind IN ('voice', 'typed', 'greeting', 'summary', 'service', 'live', 'look', 'read'));
 ALTER TABLE usage_daily ADD COLUMN live_answers integer NOT NULL DEFAULT 0;
 
+-- Each says itself what it has cost, together with its search. These count only if it does not.
+INSERT INTO price_table (model, prices, source, checked) VALUES
+  ('anthropic/claude-haiku-5.5', '{"input_text": 0.1, "output_text": 0.5}', 'https://openrouter.ai/api/v1/endpoints/zdr', '2026-12-28'),
+  ('openai/gpt-6-luna', '{"input_text": 0.1, "output_text": 0.5}', 'https://openrouter.ai/api/v1/endpoints/zdr', '2026-12-28');
+
 UPDATE settings SET value = value || '{"actions": true}' WHERE key = 'features';

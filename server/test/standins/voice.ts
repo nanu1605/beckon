@@ -163,7 +163,7 @@ export class MockSession extends Emitter implements VoiceSession {
   readonly options: VoiceSessionOptions;
   /** Every turn that was asked for. */
   readonly asked: Asked[] = [];
-  readonly results: { callId: string; result: ActionResult }[] = [];
+  readonly results: { callId: string; result: ActionResult; say?: string }[] = [];
   /** What `cancelReply` was told each time. */
   readonly cancelled: number[] = [];
   /** What `updateContext` has added. */
@@ -231,11 +231,11 @@ export class MockSession extends Emitter implements VoiceSession {
     this.#start({ how: "prompt", text: instruction, spoken, ms: 0, quietMs: 0 });
   }
 
-  sendToolResult(callId: string, result: ActionResult): void {
+  sendToolResult(callId: string, result: ActionResult, say?: string): void {
     // What the user has to approve gets a second result.
     if (!this.#calls.delete(callId)) return this.#wrong("a result belongs to no action that is still open");
     if (result.code === "waiting_for_user" && result.data["approval"] === true) this.#calls.add(callId);
-    this.results.push({ callId, result });
+    this.results.push({ callId, result, ...(say === undefined ? {} : { say }) });
     const turn = this.#turn;
     if (turn?.waiting.delete(callId) && turn.waiting.size === 0) turn.goOn();
   }

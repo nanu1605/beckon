@@ -126,6 +126,29 @@ export const checkOrder = (messages: Message[]): string[] => {
   return problems;
 };
 
+/** A question to another model than the one of the conversation: in one piece, with a picture or a search if need be, and only at hosts that keep nothing at all. */
+const STRICT: Record<string, string[]> = { "deepseek/deepseek-v4.1-flash": ["inference-net", "deepinfra", "coreweave"], "openai/gpt-6-luna": ["azure"], "anthropic/claude-haiku-5.5": ["google-vertex", "amazon-bedrock"] };
+const single: Rule = (value, at) => {
+  const { model, tools, plugins } = value as { model: string; tools?: unknown; plugins?: unknown };
+  const parts = list((part, where) => ((part as { type?: unknown }).type === "text" ? object({ type: text, text })(part, where) : object({ type: oneOf("image_url"), image_url: object({ url: like(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/), detail: oneOf("high") }) })(part, where)));
+  const said: Rule = (one, where) => {
+    const { role, content } = one as { role: string; content: unknown };
+    if (role === "user" && Array.isArray(content)) return object({ role: text, content: parts })(one, where);
+    // What a search has found is not JSON.
+    return role === "tool" ? object({ role: text, tool_call_id: text, content: text })(one, where) : message(one, where);
+  };
+  return object(
+    {
+      model: oneOf(...Object.keys(STRICT)), messages: list(said), max_completion_tokens: rule("a low whole number", (v) => Number.isInteger(v) && Number(v) >= (plugins ? 1 : 16) && Number(v) <= 2000),
+      provider: object({ ...PRIVATE, order: list(oneOf(...(STRICT[model] ?? []))), allow_fallbacks: oneOf(false) }),
+    },
+    {
+      tools: list(tool), tool_choice: tools ? oneOf("none") : () => ["tool_choice is only allowed with tools"], reasoning: object({ effort: oneOf("none", "low", "medium", "high") }),
+      plugins: list(object({ id: oneOf("web"), engine: oneOf("parallel", "exa"), max_results: rule("a whole number up to 10", (v) => Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10) }, { mode: oneOf("fast", "basic"), include_domains: list(text) })),
+    },
+  )(value, at);
+};
+
 /** The British and the Hindi ones of its 54 voices. Only one host blends two into one: "hf_alpha(1)+bf_isabella(9)". */
 const KOKORO = "(bf_(alice|emma|isabella|lily)|bm_(daniel|fable|george|lewis)|hf_(alpha|beta)|hm_(omega|psi))";
 const sentence = rule("one plain sentence to read aloud", (v) => typeof v === "string" && /[\p{L}\p{N}]/u.test(v) && !/[*`|#\n]|\]\(/.test(v));
@@ -146,7 +169,7 @@ const checkHeaders = (headers: IncomingHttpHeaders, hasBody: boolean): string[] 
 
 // -- Answers ------------------------------------------------------------------------------------
 
-type Path = "key" | "hear" | "think" | "speak";
+type Path = "key" | "hear" | "think" | "speak" | "single";
 const PATHS: Record<string, { path: Path; check?: Rule }> = {
   "GET /key": { path: "key" },
   "POST /audio/transcriptions": { path: "hear", check: hear },
@@ -302,6 +325,12 @@ interface Speaking {
 }
 
 /** Raw sound, in pieces that end in the middle of a sample. */
+/** What a model that helps with an action answers: its words, and what a search has found. */
+export const written = (words: string, found: { url: string; title: string; content: string }[] = [], cost = 0.0012): Answer => (call) => call.json(200, {
+  id: "gen-1798170000-Qm2", object: "chat.completion", model: call.body.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: words, ...(found.length ? { annotations: found.map((one) => ({ type: "url_citation", url_citation: { ...one, start_index: 0, end_index: 0 } })) } : {}) } }],
+  usage: { prompt_tokens: 900, completion_tokens: 30, total_tokens: 930, cost },
+});
+
 export const spoken = ({ type = "audio/pcm;rate=24000;channels=1", sound, halfway }: Speaking = {}): Answer => async (call) => {
   const bytes = new Uint8Array((sound ?? speechFor(call.body.input)).slice().buffer);
   call.begin(200, { "Content-Type": type, "X-Generation-Id": "gen-tts-1791408882-gsi0JmqAdk574VPMDHMH" });
@@ -320,6 +349,8 @@ export interface Script {
   key?: Answer;
   hear?: Answer[];
   think?: Answer[];
+  /** What the models that help with an action answer. */
+  single?: (call: Exchange) => Answer;
   /** By sentence, because two of them can arrive in either order. The others are spoken normally. */
   speak?: Record<string, Answer>;
 }
@@ -350,6 +381,7 @@ export const startOpenRouter = async (script: Script): Promise<OpenRouterStandIn
   const answerTo = (call: Exchange): Answer => {
     if (call.path === "key") return script.key ?? keyInfo(null);
     if (call.path === "speak") return script.speak?.[call.body.input] ?? spoken();
+    if (call.path === "single") return script.single?.(call) ?? refused(500, "Internal Server Error");
     const next = left[call.path].shift();
     if (next) return next;
     problems.push(`${call.path}: one request more than expected`);
@@ -363,13 +395,14 @@ export const startOpenRouter = async (script: Script): Promise<OpenRouterStandIn
     } catch {
       return; // the client went away while it was still sending
     }
-    const known = PATHS[`${request.method} ${request.url}`];
+    const body: unknown = sent ? JSON.parse(sent) : null;
+    const asked = PATHS[`${request.method} ${request.url}`];
+    const known = asked?.path === "think" && !(body as { stream?: unknown }).stream ? { path: "single" as const, check: single } : asked;
     if (!known) {
       problems.push(`${request.method} ${request.url} is not a request that should be made`);
       response.writeHead(404).end();
       return;
     }
-    const body: unknown = sent ? JSON.parse(sent) : null;
     const call = new Exchange(known.path, body, response);
     calls.push(call);
     most = Math.max(most, calls.filter((c) => c.path === "speak" && c.running).length);

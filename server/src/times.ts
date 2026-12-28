@@ -15,9 +15,9 @@ export const timesOf = async (database: Database, hours: number): Promise<string
   const measured = (column: string): string => (column === "heard_answer_ms" ? "coalesce(heard_answer_ms, CASE WHEN answer_ms = first_sound_ms THEN heard_first_ms END)" : column);
   const among = (column: string): string => `percentile_cont(0.5) WITHIN GROUP (ORDER BY ${measured(column)}) AS ${column}_half, percentile_cont(0.95) WITHIN GROUP (ORDER BY ${measured(column)}) AS ${column}_most`;
   const since = "at > now() - make_interval(hours => $1)";
-  const [{ rows: [voice] }, { rows: [all] }, { rows: [paid] }, { rows: speakers }, { rows: failures }, { rows: places }] = await Promise.all([
+  const [{ rows: [voice] }, { rows: [all] }, { rows: [paid] }, { rows: speakers }, { rows: failures }, { rows: places }, { rows: actions }] = await Promise.all([
     database.query<Record<string, number | null>>(
-      `SELECT count(*)::int AS turns, ${["heard_first_ms", "heard_answer_ms", "words_ms", "first_sound_ms", "answer_ms", "way_ms"].map(among).join(", ")} FROM turns WHERE how = 'voice' AND failed IS NULL AND ${since}`, [hours]),
+      `SELECT count(*)::int AS turns, ${["heard_first_ms", "heard_answer_ms", "words_ms", "first_sound_ms", "answer_ms", "way_ms", "acted_ms", "heard_acted_ms"].map(among).join(", ")} FROM turns WHERE how = 'voice' AND failed IS NULL AND ${since}`, [hours]),
     database.query<{ voice: number; typed: number; greetings: number; interrupted: number; minutes: number }>(
       `SELECT count(*) FILTER (WHERE how = 'voice')::int AS voice, count(*) FILTER (WHERE how = 'typed')::int AS typed, count(*) FILTER (WHERE how = 'greeting')::int AS greetings,
          count(*) FILTER (WHERE interrupted)::int AS interrupted, coalesce(sum(voice_in_ms + voice_out_ms), 0)::float / 60000 AS minutes FROM turns WHERE ${since}`, [hours]),
@@ -28,6 +28,7 @@ export const timesOf = async (database: Database, hours: number): Promise<string
     database.query<{ provider: string; turns: number; backup: boolean }>(`SELECT provider, backup, count(*)::int AS turns FROM turns WHERE ${since} GROUP BY provider, backup ORDER BY turns DESC`, [hours]),
     database.query<{ failed: string; turns: number }>(`SELECT failed, count(*)::int AS turns FROM turns WHERE failed IS NOT NULL AND ${since} GROUP BY failed ORDER BY turns DESC LIMIT 6`, [hours]),
     database.query<{ through: string }>(`SELECT way_through AS through FROM turns WHERE way_through IS NOT NULL AND ${since} GROUP BY way_through ORDER BY count(*) DESC LIMIT 4`, [hours]),
+    database.query<{ action: string; done: number; all: number }>(`SELECT action, count(*) FILTER (WHERE code = 'done')::int AS done, count(*)::int AS all FROM activity WHERE ${since} GROUP BY action ORDER BY count(*) DESC, action`, [hours]),
   ]);
   const of = (name: string): string => both(voice![`${name}_half`]!, voice![`${name}_most`]!);
   const { voice: spoken, typed, greetings, interrupted, minutes } = all!;
@@ -35,7 +36,9 @@ export const timesOf = async (database: Database, hours: number): Promise<string
     `Answers         ${spoken} spoken, ${typed} typed, ${greetings} greetings, ${interrupted} interrupted`,
     `First sound     ${of("heard_first_ms")} (the goal is 1.00 s for half)`,
     `The answer      ${of("heard_answer_ms")} (the goal is 4.00 s for half)`,
+    `An action       ${of(voice!["heard_acted_ms_half"] === null ? "acted_ms" : "heard_acted_ms")} (the goal is 2.00 s for half)`,
     `At the server   words known after ${seconds(voice!["words_ms_half"]!)}, first sound after ${seconds(voice!["first_sound_ms_half"]!)}, answer after ${seconds(voice!["answer_ms_half"]!)}`,
+    `Actions         ${actions.map(({ action, done, all: every }) => `${action} ${done === every ? done : `${done} of ${every}`}`).join(", ") || "none"}`,
     `The way         ${voice!["way_ms_half"] === null ? "not measured yet" : `${seconds(voice!["way_ms_half"]!)} to the app and back${places.length ? `, through Cloudflare in ${places.map(({ through }) => through).join(", ")}` : ""}`}`,
     `Voice minutes   ${minutes.toFixed(1)}`,
     `Cost            ₹${paid!.all.toFixed(2)} in all${minutes >= 1 ? `, ₹${(paid!.talking / minutes).toFixed(2)} for a voice minute` : ""}, ₹${paid!.others.toFixed(2)} for checks and ready-made words`,

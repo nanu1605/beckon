@@ -123,7 +123,8 @@ export interface VoiceSession {
    * result for now is "waiting_for_user" with `approval` in its data. The assistant says so, and the turn ends. The real result comes
    * later for the same call, and takes its place.
    */
-  sendToolResult(callId: string, result: ActionResult): void;
+  /** `say` is the answer in finished words. If nothing else was called, it is spoken as it is, and the model is not asked again. */
+  sendToolResult(callId: string, result: ActionResult, say?: string): void;
   /**
    * The user has talked over the reply, or stopped it, after hearing this much of it. The conversation is cut back to that. If
    * it was nothing, what the user had said is forgotten as well, unless more sound follows within `SPEAKS_ON_MS`.

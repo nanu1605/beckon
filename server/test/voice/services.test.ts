@@ -84,7 +84,7 @@ test("the second try goes to another model for hearing and to another host for E
   }
   // Hindi changes the host, and with it the voice, only if the first one has really failed.
   await all(services.speak({ text: "नमस्ते।", voice: ISABELLA, hindi: true, soon: true }, ask(true, true)));
-  assert.deepEqual(server.of("hear").map((call) => [call.body.model, call.body.provider.only]), [["microsoft/mai-transcribe-2.5", undefined], ["mistralai/voxtral-small-24b-2507-stt", ["deepinfra"]]]);
+  assert.deepEqual(server.of("hear").map((call) => [call.body.model, call.body.provider.only]), [["microsoft/mai-transcribe-2.5", ["azure"]], ["mistralai/voxtral-small-24b-2507-stt", ["deepinfra"]]]);
   assert.deepEqual(server.of("speak").map((call) => [call.body.voice, call.body.provider.only[0]]), [
     ["bf_isabella", "deepinfra"], ["bf_isabella", "together"], ["bf_isabella", "together"], ["bf_isabella", "deepinfra"],
     ["hf_alpha(1)+bf_isabella(9)", "together"], ["hf_alpha(1)+bf_isabella(9)", "together"], ["hf_alpha", "deepinfra"],

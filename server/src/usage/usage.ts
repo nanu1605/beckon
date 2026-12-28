@@ -97,12 +97,22 @@ export class UsageBook {
   }
 
   /** Counts a typed message, if there is still one left today. Several at the same moment cannot get past the limit. */
-  async takeTyped(userId: string, limit: number): Promise<boolean> {
+  takeTyped(userId: string, limit: number): Promise<boolean> { return this.#take("typed_messages", userId, limit); }
+
+  /** Counts an answer from the web in the same way. */
+  async takeLive(userId: string): Promise<boolean> { return this.#take("live_answers", userId, (await planOf(this.#database, userId)).limits.live_answers_a_day); }
+
+  async #take(what: "typed_messages" | "live_answers", userId: string, limit: number): Promise<boolean> {
     if (limit <= 0) return false;
     const { rowCount } = await this.#database.query(
-      `INSERT INTO usage_daily (user_id, day, typed_messages) SELECT u.id, ${TODAY}, 1 FROM users u WHERE u.id = $1
-       ON CONFLICT (user_id, day) DO UPDATE SET typed_messages = usage_daily.typed_messages + 1 WHERE usage_daily.typed_messages < $2`, [userId, limit]);
+      `INSERT INTO usage_daily (user_id, day, ${what}) SELECT u.id, ${TODAY}, 1 FROM users u WHERE u.id = $1
+       ON CONFLICT (user_id, day) DO UPDATE SET ${what} = usage_daily.${what} + 1 WHERE usage_daily.${what} < $2`, [userId, limit]);
     return rowCount === 1;
+  }
+
+  /** The search has brought nothing, so it does not count. */
+  async returnLive(userId: string): Promise<void> {
+    await this.#database.query(`UPDATE usage_daily d SET live_answers = d.live_answers - 1 FROM users u WHERE u.id = $1 AND d.user_id = u.id AND d.day = ${TODAY} AND d.live_answers > 0`, [userId]);
   }
 
   /** Gives back a typed message that got no answer, because something went wrong. */
