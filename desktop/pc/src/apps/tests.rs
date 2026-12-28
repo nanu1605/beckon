@@ -411,6 +411,8 @@ fn the_desktop_comes_into_view_and_goes_again() {
     assert!(tried("the desktop", || super::show_desktop(true)).is_ok() && are_away());
     assert!(tried("the desktop once more", || super::show_desktop(true)).is_ok() && are_away());
     assert!(tried("the windows again", || super::show_desktop(false)).is_ok() && !are_away());
+    // They come one after the other, and the last one takes the keyboard from whoever clicks too early.
+    wait_until_it_is_quiet();
 
     // Explorer does it with one switch. If it doesn't, every window is told by itself, and the foremost one is in front again.
     assert!(others[0].is_clicked() && others[1].is_clicked());
@@ -551,8 +553,13 @@ fn real_apps_come_to_the_front_and_go() {
     for said in ["edge", "chrome"] {
         let Some(browser) = meant(said) else { continue };
         println!("the user works elsewhere: {}", other.is_clicked());
-        let Some(window) = opens(&apps, &list, &browser, Some("https://example.com/")) else { continue };
+        let Some(window) = opens(&apps, &list, &browser, Some("https://example.com/")) else {
+            // The first start can take too long on this machine. But a window that is open must not lie behind the others.
+            assert!(!all(&[], None).iter().any(|window| is_of(window, &browser, &list)), "{said} is not in front");
+            continue;
+        };
         thread::sleep(Duration::from_secs(5));
+        assert_eq!(number(main_window_of(in_front())), window.handle, "{said} has come, and stays: {:?}", in_front());
         println!(
             "  its title: {:?}",
             all(&[], None).iter().find(|one| one.handle == window.handle).map(|one| &one.title)

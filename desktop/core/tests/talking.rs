@@ -225,10 +225,21 @@ impl Room {
     }
 }
 
-async fn rows(server: &TestServer, sql: &str) -> Vec<Value> {
-    // What is written down comes a moment after what is said.
-    sleep(Duration::from_millis(100)).await;
-    server.control("/sql", json!({ "text": sql })).await.as_array().unwrap().clone()
+/// What is written down comes a moment after what is said, and on a busy machine later. So this waits until it `fits`.
+async fn rows(server: &TestServer, sql: &str, fits: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    let mut all = Vec::new();
+    for _ in 0..100 {
+        all = server.control("/sql", json!({ "text": sql })).await.as_array().unwrap().clone();
+        if fits(&all) {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    all
+}
+
+fn has(row: Option<&Value>, key: &str) -> bool {
+    row.is_some_and(|row| row[key].is_number())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -254,7 +265,8 @@ async fn a_whole_conversation_with_the_real_server() {
     let heard = room.seen.lock().unwrap().view.hears.clone();
     let spoken: u32 = heard.split(' ').nth(3).unwrap().parse().unwrap();
     assert!((1_300..=1_750).contains(&spoken), "0.34 s before it, 0.6 s, and 0.6 s of silence: {heard}");
-    let turns = rows(&server, "SELECT * FROM turns WHERE how = 'voice' ORDER BY at").await;
+    let was_heard = |turns: &[Value]| has(turns.first(), "heard_answer_ms");
+    let turns = rows(&server, "SELECT * FROM turns WHERE how = 'voice' ORDER BY at", was_heard).await;
     let number = |turn: &Value, key: &str| turn[key].as_i64().unwrap_or_else(|| panic!("no {key} in {turn}"));
     let (first, answer) = (number(&turns[0], "heard_first_ms"), number(&turns[0], "heard_answer_ms"));
     assert!((600..1_200).contains(&first) && answer > first + 250, "{first} {answer}");
@@ -274,7 +286,8 @@ async fn a_whole_conversation_with_the_real_server() {
     let cancelled = voice["cancelled"].as_array().unwrap();
     assert_eq!(cancelled.len(), 1);
     assert!((400..700).contains(&cancelled[0].as_u64().unwrap()), "{cancelled:?}");
-    let said = rows(&server, "SELECT text FROM messages WHERE role = 'assistant' AND how = 'voice' ORDER BY id").await;
+    let replies = "SELECT text FROM messages WHERE role = 'assistant' AND how = 'voice' ORDER BY id";
+    let said = rows(&server, replies, |said| said.len() >= 3).await;
     assert_eq!(said.len(), 3);
     assert!(said[1]["text"].as_str().unwrap().ends_with('—'), "only what was heard: {}", said[1]);
 
@@ -305,12 +318,13 @@ async fn whoever_types_during_a_reply_is_still_understood() {
     sleep(Duration::from_millis(400)).await;
     room.on(typed("What was his name?"));
     room.until("written answer", |seen| seen.answers == ["You wrote: What was his name?"]).await;
-    let said = rows(&server, "SELECT how, text FROM messages ORDER BY id").await;
+    let said = rows(&server, "SELECT how, text FROM messages ORDER BY id", |said| said.len() >= 4).await;
     let how: Vec<_> = said.iter().map(|row| row["how"].as_str().unwrap()).collect();
     assert_eq!(how, ["voice", "voice", "typed", "typed"]);
     let reply = said[1]["text"].as_str().unwrap();
     assert!(reply.starts_with("One moment, sir. This") && reply.ends_with('—'), "only what was heard: {reply}");
-    let turns = rows(&server, "SELECT heard_first_ms FROM turns WHERE how = 'voice'").await;
+    let was_heard = |turns: &[Value]| has(turns.first(), "heard_first_ms");
+    let turns = rows(&server, "SELECT heard_first_ms FROM turns WHERE how = 'voice'", was_heard).await;
     assert!(turns[0]["heard_first_ms"].is_number(), "{}", turns[0]);
 }
 

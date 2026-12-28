@@ -12,6 +12,7 @@ use std::{
 use beckon_core::act::{pc::Window, results::Or};
 use windows::Win32::{
     Foundation::HWND,
+    System::SystemInformation::GetTickCount,
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook},
         WindowsAndMessaging::{
@@ -32,21 +33,27 @@ use crate::{
     shell::{handle, number},
 };
 
-/// The windows that were in front, the last one first. More than this nobody goes back.
-static USED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// The windows that were in front, the last one first, and when they came there. More than this nobody goes back.
+static USED: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
 const MOST: usize = 200;
 /// Within this time, "next" goes on from where the last one led.
 const GOES_ON: Duration = Duration::from_secs(20);
 
-fn used() -> MutexGuard<'static, Vec<isize>> {
+fn used() -> MutexGuard<'static, Vec<(isize, u32)>> {
     USED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn note(window: HWND) {
+/// The clock of Windows.
+pub fn now() -> u32 {
+    // SAFETY: the call takes nothing.
+    unsafe { GetTickCount() }
+}
+
+fn note(window: HWND, at: u32) {
     let window = number(main_window_of(window));
     let mut used = used();
-    used.retain(|other| *other != window);
-    used.insert(0, window);
+    used.retain(|(other, _)| *other != window);
+    used.insert(0, (window, at));
     used.truncate(MOST);
 }
 
@@ -57,10 +64,10 @@ unsafe extern "system" fn came_to_the_front(
     object: i32,
     _: i32,
     _: u32,
-    _: u32,
+    at: u32,
 ) {
     if object == OBJID_WINDOW.0 {
-        note(window);
+        note(window, at);
     }
 }
 
@@ -81,9 +88,9 @@ pub fn listen() {
     let _ = thread::Builder::new().name("windows in use".to_owned()).spawn(listen);
 }
 
-/// Whether a window has been in front since this app runs.
-pub fn was_in_front(window: isize) -> bool {
-    used().contains(&window)
+/// When a window has come to the front the last time, on the clock of Windows.
+pub fn came_at(window: isize) -> Option<u32> {
+    used().iter().find(|(other, _)| *other == window).map(|(_, at)| *at)
 }
 
 /// The window that was in front last and does not belong to this app. The taskbar, the Start menu and notifications only come in between, but
@@ -92,15 +99,19 @@ pub fn last_of_others(own: &[isize]) -> Option<HWND> {
     let used = used().clone();
     let is_desktop = |window: &HWND| ["Progman", "WorkerW"].contains(&class(*window).as_str());
     let comes_between = |window: &HWND| is_part_of_windows(&class(*window), &describe(*window).program);
-    let mut others = used.into_iter().map(handle).filter(|window| !is_ours(*window, own) && is_shown(*window));
+    let mut others =
+        used.into_iter().map(|(window, _)| handle(window)).filter(|window| !is_ours(*window, own) && is_shown(*window));
     others.find(|window| is_desktop(window) || !is_minimised(*window) && !comes_between(window))
 }
 
 fn sorted(mut windows: Vec<Window>) -> Vec<Window> {
     // The one that was in front when this app began has never come there since.
-    note(in_front());
+    let front = in_front();
+    if used().first().is_none_or(|(last, _)| *last != number(main_window_of(front))) {
+        note(front, now());
+    }
     let lying: Vec<isize> = windows.iter().map(|window| window.handle).collect();
-    let order = order(&lying, &used());
+    let order = order(&lying, &used().iter().map(|(window, _)| *window).collect::<Vec<_>>());
     windows.sort_by_key(|window| order.iter().position(|one| *one == window.handle));
     windows
 }

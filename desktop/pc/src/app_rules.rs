@@ -151,12 +151,27 @@ pub fn opened<'a>(app: &App, apps: &[App], before: &[Window], now: &'a [Window],
 /// What the user does at one moment, as far as Windows tells it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Doing {
-    /// When the last key, click or movement came. The number itself means nothing.
+    /// When the last key, click or movement came, on the clock of Windows.
     pub input: u32,
     pub pointer: (i32, i32),
     /// The window in front, or nothing if it says nothing about the user: the quick bar goes away by itself, and the picture that a big
     /// app shows while it loads comes and goes too.
     pub front: Option<isize>,
+}
+
+/// Whether `one` is later on the clock of Windows. It counts milliseconds and begins again after 49 days.
+pub fn is_later(one: u32, other: u32) -> bool {
+    one.wrapping_sub(other).cast_signed() > 0
+}
+
+/// What is to become of the window of an app that has just been started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// It is in front, or may still come by itself.
+    Wait,
+    Bring,
+    /// The user is somewhere else by now.
+    Leave,
 }
 
 /// Whether the user has begun something else while an app starts. Then its window does not come in between, because nobody wants to
@@ -181,6 +196,29 @@ impl Busy {
         self.has_gone |= last.front.zip(now.front).is_some_and(|(last, now)| last != now);
         self.last = Doing { front: now.front.or(last.front), ..now };
         self.keys > 1 || self.has_gone
+    }
+
+    /// The window is open now. `is_there`: it is in front. `came`: when it has come there since the start, if it has. `looks`: how often
+    /// somebody has looked before.
+    pub fn next(&mut self, now: Doing, is_there: bool, came: Option<u32>, looks: u32) -> Next {
+        /// Nobody sees a window and clicks elsewhere within these milliseconds.
+        const NOBODY_IS_SO_QUICK: u32 = 300;
+        let is_still = now.pointer == self.last.pointer;
+        let is_busy = self.look(now);
+        // Some windows come and lose their place again by themselves, such as that of Edge. But if somebody has pressed something since then,
+        // they have left it. A mouse that has moved can only have been on its way to something else if there was time for it.
+        let was_left = came.is_some_and(|came| {
+            is_later(now.input, if is_still { came } else { came.wrapping_add(NOBODY_IS_SO_QUICK) })
+        });
+        if is_there {
+            Next::Wait
+        } else if is_busy || was_left {
+            Next::Leave
+        } else if came.is_some() || looks > 1 {
+            Next::Bring
+        } else {
+            Next::Wait
+        }
     }
 }
 
@@ -450,6 +488,36 @@ mod tests {
         assert_eq!(looks(nobody, &[still, nobody, still]), [false, false, false]);
         // Somebody goes to another window while the picture is there.
         assert_eq!(looks(still, &[nobody, elsewhere]), [false, true]);
+    }
+
+    #[test]
+    fn a_new_window_is_brought_back_only_if_nobody_has_left_it() {
+        use Next::{Bring, Leave, Wait};
+        let still = Doing { input: 100, pointer: (5, 5), front: Some(7) };
+        let next = |came: Option<u32>, all: &[(Doing, bool)]| {
+            let mut busy = Busy::new(still);
+            all.iter()
+                .zip(0..)
+                .map(|((now, is_there), looks)| busy.next(*now, *is_there, came, looks))
+                .collect::<Vec<_>>()
+        };
+        // Windows leaves it behind. It gets a moment to come by itself.
+        assert_eq!(next(None, &[(still, false); 3]), [Wait, Wait, Bring]);
+        // It has come, and is behind again although nobody has touched anything.
+        assert_eq!(next(Some(150), &[(still, true), (still, false), (still, true)]), [Wait, Bring, Wait]);
+        // The user has opened the bar since then, even if nobody has seen the window in front.
+        let types = Doing { input: 160, front: None, ..still };
+        assert_eq!(next(Some(150), &[(still, true), (types, false)]), [Wait, Leave]);
+        assert_eq!(next(Some(150), &[(types, false)]), [Leave]);
+        assert_eq!(
+            next(Some(u32::MAX - 5), &[(Doing { input: 3, ..types }, false)]),
+            [Leave],
+            "the clock begins again"
+        );
+        // A hand lies on the mouse. Later, it can have clicked on what was there before.
+        let moves = Doing { input: 160, pointer: (6, 5), ..still };
+        assert_eq!(next(Some(150), &[(moves, false)]), [Bring]);
+        assert_eq!(next(Some(150), &[(Doing { input: 600, ..moves }, false)]), [Leave]);
     }
 
     #[test]

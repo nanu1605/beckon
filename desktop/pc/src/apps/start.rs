@@ -17,7 +17,7 @@ use windows::{
     Win32::{
         Foundation::{
             E_APPLICATION_NOT_REGISTERED, ERROR_CANCELLED, ERROR_ELEVATION_REQUIRED, ERROR_FILE_NOT_FOUND,
-            ERROR_PATH_NOT_FOUND, HANDLE, POINT, WIN32_ERROR,
+            ERROR_PATH_NOT_FOUND, HANDLE, HWND, POINT, WIN32_ERROR,
         },
         Security::{TOKEN_DUPLICATE, TOKEN_QUERY},
         System::{
@@ -44,11 +44,11 @@ use super::{
     front::{bring_to_front, is_in_front, let_others_come_forward},
     list::is_gone,
     open_windows::{all, describe, in_front, is_ours},
-    order::was_in_front,
+    order::{came_at, now},
     rights::wants_admin,
 };
 use crate::{
-    app_rules::{Busy, Doing, opened, parameter, runs_what_it_gets},
+    app_rules::{Busy, Doing, Next, is_later, opened, parameter, runs_what_it_gets},
     shell::{handle, number, size, take, with_com, with_shell},
 };
 
@@ -61,6 +61,8 @@ const FIRST_WINDOW: Duration = Duration::from_secs(30);
 /// address in the window that it has.
 const ONLY_THE_OLD_ONE: Duration = Duration::from_secs(5);
 const ONLY_A_NEW_PAGE: Duration = Duration::from_secs(1);
+/// So many tenths of a second somebody sees to it that a new window stays in front, unless the user does something else.
+const STAYS: u32 = 15;
 
 /// Why an app was not started.
 enum Problem {
@@ -117,12 +119,12 @@ pub fn start(app: &App, target: Option<&str>, apps: Vec<App>) -> Or<()> {
     let name = short(&app.name);
     let (app, target) = (app.clone(), target.map(str::to_owned));
     let work = move || {
-        let before = all(&[], None);
+        let (before, since) = (all(&[], None), now());
         begin(&app, target.as_deref())?;
         let is_page = target.is_some_and(|target| target.contains("://"));
         let patience = if is_page { ONLY_A_NEW_PAGE } else { ONLY_THE_OLD_ONE };
         // Nobody waits for this, because the first window of a big app can take long.
-        with_com(Duration::ZERO, move || come_forward(&app, &apps, &before, patience));
+        with_com(Duration::ZERO, move || come_forward(&app, &apps, &before, since, patience));
         Ok(())
     };
     match with_shell(LIMIT, work) {
@@ -313,28 +315,30 @@ fn doing(app: &App, apps: &[App], before: &[Window]) -> Doing {
     Doing { input: last_input(), pointer: (pointer.x, pointer.y), front: says_something.then(|| number(front)) }
 }
 
-/// Waits for the window of an app that has just been started, and brings it to the front if Windows leaves it behind. One that has come by
-/// itself is left alone: a moment later, the user can be somewhere else already.
-fn come_forward(app: &App, apps: &[App], before: &[Window], patience: Duration) {
+/// Waits for the window of an app that has just been started, and brings it to the front if Windows leaves it behind. `since` is when it
+/// was started.
+fn come_forward(app: &App, apps: &[App], before: &[Window], since: u32, patience: Duration) {
     let (begin, mut busy) = (Instant::now(), Busy::new(doing(app, apps, before)));
+    // The picture that a big app shows while it loads can be the first of its windows, and then another one is in front.
+    let is_new_one =
+        |front: HWND| before.iter().all(|old| old.handle != number(front)) && is_of(&describe(front), app, apps);
     while begin.elapsed() < FIRST_WINDOW {
         // Looking costs a little each time, and whoever has waited for long does not mind a moment more.
         thread::sleep((begin.elapsed() / 10).clamp(Duration::from_millis(100), Duration::from_secs(1)));
-        let mut is_busy = busy.look(doing(app, apps, before));
-        let now = all(&[], None);
-        let Some(window) = opened(app, apps, before, &now, begin.elapsed() > patience) else { continue };
-        let is_new = before.iter().all(|old| old.handle != window.handle);
-        let has_come = || is_in_front(handle(window.handle)) || is_new && was_in_front(window.handle);
-        // It needs a moment for that, if Windows lets it.
-        for _ in 0..2 {
-            if has_come() {
-                return;
+        busy.look(doing(app, apps, before));
+        let open = all(&[], None);
+        let Some(window) = opened(app, apps, before, &open, begin.elapsed() > patience) else { continue };
+        let window = handle(window.handle);
+        for looks in 0..STAYS {
+            let front = in_front();
+            let is_there = is_in_front(window) || !front.is_invalid() && is_new_one(front);
+            let came = came_at(number(window)).filter(|came| is_later(*came, since));
+            match busy.next(doing(app, apps, before), is_there, came, looks) {
+                Next::Leave => return,
+                // If Windows keeps it behind, once is enough.
+                Next::Bring if !bring_to_front(window) => return,
+                Next::Bring | Next::Wait => thread::sleep(Duration::from_millis(100)),
             }
-            thread::sleep(Duration::from_millis(100));
-            is_busy = busy.look(doing(app, apps, before));
-        }
-        if !is_busy && !has_come() {
-            bring_to_front(handle(window.handle));
         }
         return;
     }
