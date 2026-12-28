@@ -63,11 +63,11 @@ On your PC, the way between it and your server comes on top, about a third of a 
 | What | Limit | Result |
 |---|---|---|
 | An action by itself, once the PC knows what to do | 0.05 s | Volume and windows less than 0.05 s. Most apps are started after 0.01 to 0.06 s, but the Terminal and the Settings only after up to 0.9 s. Pause takes 0.1 s, because Beckon waits until the player has really stopped |
-| From the start to the icon beside the clock | 2 s | 0.3 to 0.4 s |
+| From the start to the icon beside the clock | 2 s | 0.3 to 0.5 s |
 | Memory, after all actions | 200 MB | About 95 MB |
 | Work for the processor, while it rests | 1% of the PC | 0.1 to 0.4% |
 | Installer | 40 MB | 9.3 MB |
-| A film of 6 GB to another disk | none | 14 to 21 seconds, and everything else went on meanwhile |
+| A film of 6 GB to another disk | none | 14 to 24 seconds, and everything else went on meanwhile |
 
 ## Tested
 
