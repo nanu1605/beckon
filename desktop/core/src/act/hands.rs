@@ -347,6 +347,11 @@ pub(super) struct Request<'a> {
     pub source: Source,
 }
 
+/// Why something was not done after a question. It names the question, or the page Activity would only say that something was not allowed.
+fn left(question: &Question, why: &str) -> String {
+    format!("{why}, so nothing was done: {}", ends_of(&question.text, 240, 50))
+}
+
 impl<P: Pc, O: Outside> Hands<P, O> {
     pub fn new(pc: P, app: O, index: Arc<Index>, settings: Settings) -> (Self, Orders, Receiver<Given>) {
         let lane = Arc::new(Lane::default());
@@ -474,10 +479,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         while let Some(at) = self.waiting.iter().position(|one| one.until.is_some_and(|until| now >= until)) {
             let Some(one) = self.waiting.remove(at) else { break };
             self.resolved(&one.question.id, ApprovalOutcome::TimedOut);
-            self.answer(
-                &one.wish,
-                not(ResultCode::Timeout, "The user has not answered the question on the card, so nothing was done."),
-            );
+            let why = left(&one.question, "The user has not answered the question on the card");
+            self.answer(&one.wish, not(ResultCode::Timeout, why));
         }
         if self.counting.as_ref().is_some_and(|one| now >= one.until)
             && let Some(one) = self.counting.take()
@@ -617,8 +620,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             },
         );
         if answer == Answer::Cancel {
-            return self
-                .answer(&one.wish, not(ResultCode::Denied, "The user has not allowed it, so nothing was done."));
+            let why = left(&one.question, "The user has not allowed this");
+            return self.answer(&one.wish, not(ResultCode::Denied, why));
         }
         if let Some(kind) = always {
             self.always_allow(kind, true);
@@ -658,7 +661,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         while let Some(at) = self.waiting.iter().position(|one| which(&one.wish)) {
             let Some(one) = self.waiting.remove(at) else { break };
             self.resolved(&one.question.id, ApprovalOutcome::Cancelled);
-            self.answer(&one.wish, not(ResultCode::Cancelled, "The user has cancelled it, so nothing was done."));
+            let why = left(&one.question, "The user has cancelled this");
+            self.answer(&one.wish, not(ResultCode::Cancelled, why));
             some = true;
         }
         if self.counting.as_ref().is_some_and(|one| which(&one.wish)) {

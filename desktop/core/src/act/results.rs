@@ -143,7 +143,10 @@ mod tests {
                 "Nothing was set, because the time is missing. Ask the user when.",
                 "Nothing was set, because the time is missing.",
             ),
-            ("The user has not allowed it, so nothing was done.", "You have not allowed it, so nothing was done."),
+            (
+                "The user has not allowed this, so nothing was done: Open the program setup.exe from Downloads?",
+                "You have not allowed this, so nothing was done: Open the program setup.exe from Downloads?",
+            ),
             (
                 "x.txt is not in a folder that the user has allowed. They can add folders in the settings, under Folders.",
                 "x.txt is not in a folder that you have allowed. You can add folders in the settings, under Folders.",

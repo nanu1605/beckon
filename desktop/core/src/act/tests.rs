@@ -389,7 +389,7 @@ fn moving_asks_once_for_all_and_can_be_undone() {
 
     let worked = desk.pc.world().worked;
     let back = desk.does("undo_last", json!({}));
-    assert_eq!((back.ok, back.summary.as_str()), (true, "All 2 files are back where they were."));
+    assert_eq!((back.ok, back.summary.as_str()), (true, "Both files are back where they were."));
     assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Downloads\Invoice 0418.pdf"));
     // The app does not end in the middle of this either, whoever wants it.
     let (tell, hear) = std::sync::mpsc::channel();
@@ -842,10 +842,10 @@ fn deleting_means_the_recycle_bin_and_nothing_else() {
     assert_eq!((result.ok, result.summary.as_str()), (true, "2 files are in the Recycle Bin."));
     let (tell, hear) = channel();
     desk.hands.follow(Order::Undo { id: result.undo_id.unwrap(), tell });
-    assert_eq!(hear.recv().unwrap().summary, "All 2 files are back where they were.");
+    assert_eq!(hear.recv().unwrap().summary, "Both files are back where they were.");
     assert_eq!(
         desk.reports(),
-        [("undo_last".to_owned(), "All 2 files are back where they were.".to_owned())],
+        [("undo_last".to_owned(), "Both files are back where they were.".to_owned())],
         "a click is written down as well"
     );
     assert!(desk.has(r"Downloads\Invoice 0412.pdf"));
@@ -1441,4 +1441,20 @@ fn a_folder_that_was_there_already_is_no_simple_yes() {
     assert!(made.ok && made.data.get("tell").is_none(), "{}", made.summary);
     let there = desk.does("files.new_folder", json!({ "parent": "documents", "name": "Projects" }));
     assert!(there.ok && there.data["tell"] == true, "{}", there.summary);
+}
+
+#[test]
+fn what_was_not_allowed_says_what_it_was() {
+    let mut desk = Desk::new();
+    let invoice = desk.find("invoice 0412");
+    let asked = "Send Invoice 0412.pdf from Downloads to the Recycle Bin?";
+    let id = desk.ask("files.delete", json!({ "items": [invoice] }));
+    desk.answer(Answer::Cancel);
+    let no = desk.result(&id).unwrap().summary;
+    assert_eq!(no, format!("The user has not allowed this, so nothing was done: {asked}"));
+    let id = desk.ask("files.delete", json!({ "items": [invoice] }));
+    desk.pc.world().clock += std::time::Duration::from_secs(121);
+    desk.work_off();
+    let nobody = desk.result(&id).unwrap().summary;
+    assert_eq!(nobody, format!("The user has not answered the question on the card, so nothing was done: {asked}"));
 }

@@ -847,7 +847,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if let ([one], 1) = (moved, worked) {
             said.push(format!("{} is back in {}.", short(name_of(&one.from)), self.place(&one.from)));
         } else if worked == moved.len() {
-            said.push(format!("All {worked} files are back where they were."));
+            let all = if worked == 2 { "Both".to_owned() } else { format!("All {worked}") };
+            said.push(format!("{all} files are back where they were."));
         } else if worked > 0 {
             let are = if worked == 1 { "is back where it was" } else { "are back where they were" };
             said.push(format!("{worked} of {} files {are}.", moved.len()));

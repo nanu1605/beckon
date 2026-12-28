@@ -1040,7 +1040,7 @@ test("what was done stands in the page Activity, and what can be undone has a bu
   ];
   const fake = await open("main", { ...signedIn, page: "activity" }, MAIN, {
     activity: ({ before }: { before?: number }) => (before ? { items: [line(5, "Locked the PC.", { at: at(24 * 13) })], more: false, old: false } : { items: first, more: true, old: false }),
-    undo: "All 2 files are back where they were.",
+    undo: "Both files are back where they were.",
   });
   const { page } = fake;
   const list = page.getByRole("region", { name: "Activity" });
@@ -1062,7 +1062,7 @@ test("what was done stands in the page Activity, and what can be undone has a bu
 
   first[0]!.can_undo = false;
   await list.getByRole("button", { name: /^Undo/ }).click();
-  await list.getByText("All 2 files are back where they were.").waitFor();
+  await list.getByText("Both files are back where they were.").waitFor();
   await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "undo").map(({ given }) => given), [{ id: "u_1_x" }]));
   await page.waitForFunction(() => !document.querySelector("[aria-label^='Undo']"));
   await page.getByRole("button", { name: "Settings" }).click();

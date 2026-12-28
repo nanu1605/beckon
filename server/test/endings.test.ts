@@ -307,9 +307,9 @@ test("the user reads their own version, and not what is meant for the model", as
   me.type("Delete the old zip");
   await eventually(() => assert.equal(panels(me).length, 2));
   answer!("cancelled");
-  pc.result(pc.asked.at(-1)!.id, { code: "denied", summary: "The user has not allowed it, so nothing was done." });
+  pc.result(pc.asked.at(-1)!.id, { code: "denied", summary: "The user has not allowed this, so nothing was done: Open the program setup.exe from Downloads?" });
   await eventually(() => assert.equal(panels(me).at(-1), "All right, I've left it."));
-  await eventually(async () => assert.equal((await lines(me))[0]![1], "You have not allowed it, so nothing was done."));
+  await eventually(async () => assert.equal((await lines(me))[0]![1], "You have not allowed this, so nothing was done: Open the program setup.exe from Downloads?"));
   me.close();
 });
 
