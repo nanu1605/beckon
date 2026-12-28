@@ -36,6 +36,11 @@ Add-Content C:\Windows\System32\drivers\etc\hosts "`r`n127.0.0.1 $name"
 # The app opens Google's page in the browser. Nothing goes to Google from here.
 Add-Content C:\Windows\System32\drivers\etc\hosts "127.0.0.1 accounts.google.com"
 
+# A browser that is opened for the first time would only talk about itself.
+$edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+New-Item -Force $edge | Out-Null
+Set-ItemProperty $edge 'HideFirstRunExperience' 1 -Type DWord
+
 # The pages of an app can be read only if an administrator allows it for this one program.
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
 New-Item -Force $policy | Out-Null

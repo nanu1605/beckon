@@ -5,13 +5,25 @@ import { readSchedule, scheduleInWords, timeInWords } from "./when.ts";
 /**
  * What the user's own words ask for, and what they are asked. Looking at the screen and reading what was copied happens only when the user
  * asks for it (10.3). And while text from outside is in play, a hidden order in it could have something typed, saved, forgotten or cancelled
- * (17.2). A rule that only the model keeps is no protection, so these are checked here. Whoever says it in words that are missing here is
- * asked once more, and nothing else happens.
+ * (17.2). A rule that only the model keeps is no protection, so these are checked here. Only an order counts. A word that merely occurs in a
+ * question is none: "Tell me what it says" wants no reminder, and "What do I have to enter here?" nothing typed. Whoever gives an order in
+ * words that are missing here is asked once more, and nothing else happens.
  */
-const words = (list: string): RegExp => new RegExp(`(?<![\\p{L}\\p{M}])(?:${list})(?![\\p{L}\\p{M}])`, "iu");
+const END = "(?![\\p{L}\\p{M}])";
+const words = (list: string): RegExp => new RegExp(`(?<![\\p{L}\\p{M}])(?:${list})${END}`, "iu");
+/** Where an order begins in English: at the beginning, after a comma, or after "and", "please" and "can you". */
+const BEGINS = "(?:^|[.,;:!?।]\\s*|(?<![\\p{L}\\p{M}])(?:and|then|but|please|now|just|also|so|ok|okay|yes|no|hey|let's|(?:can|could|will|would) you|(?:i )?want to|aur|phir)\\s+)";
+const orders = (english: string, hindi: string): RegExp => new RegExp(`${BEGINS}(?:${english})${END}|(?<![\\p{L}\\p{M}])(?:${hindi})${END}`, "iu");
+/** "... kar do", "... karo": after a verb in Hindi and Hinglish, it makes an order. */
+const DO = "(?:karo|kar do|kar de|kar dena|kar dijiye|kar dijiyega|kar lo|करो|कर दो|कर दे|कर देना|कर दीजिए|कर लो)";
+const GIVE = "(?:do|de|dena|dijiye|dijiyega|दो|दे|देना|दीजिए|दीजिएगा)";
+const IT = "(?:it|that|this|them|these|those|all|everything|both)";
 
-export type Kind = "screen" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "later" | "screen_itself";
-const WORDS: Record<Kind, RegExp> = {
+export type Kind = "screen" | "screen_itself" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "later";
+const LATER = words(
+  "in (?:a|an|\\d+|\\p{L}+) (?:seconds?|minutes?|mins?|hours?)|after|later|at \\d{1,2}|at (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|o'?clock|\\d{1,2} ?(?:am|pm)|tonight|tomorrow|" +
+  "baad|baje|minute mein|ghante mein|kal|raat ko|बाद|बजे|मिनट में|घंटे में|कल|रात को");
+const ASKS: Record<Kind, RegExp> = {
   screen: words(
     "screens?|screenshot|windows?|desktop|display|monitor|page|error|message|warning|dialogue?|pop-?up|picture|image|photo|chart|graph|diagram|table|form|button|icon|menu|slide|video|" +
     "this|that|these|those|it|here|there|below|above|look\\w*|see|seeing|show\\w*|visible|" +
@@ -23,27 +35,35 @@ const WORDS: Record<Kind, RegExp> = {
     "screens?|screenshot|windows?|desktop|display|monitor|error|warning|dialogue?|pop-?up|button|icon|menu|on (?:the |my )?(?:page|tab)|look at|do you see|can you see|" +
     "screen par|dekh(?:o|na|kar|ke|iye)|स्क्रीन\\p{L}*|स्क्रीनशॉट|विंडो|डेस्कटॉप|एरर|बटन|मेन्यू|मेनू|देख(?:ो|ना|कर|के|िए)?"),
   copied: words("cop(?:y|ied|ies|ying)|clip ?board|past(?:e|ed|ing)|cut|kopi|क्लिप ?बोर्ड|कॉपी|कापी|पेस्ट|चिपका[\\p{L}\\p{M}]*"),
-  typing: words(
-    "typ(?:e|ed|es|ing)|writ(?:e|es|ing|ten)|enter(?:ed)?|fill(?:ed)?|past(?:e|ed|ing)|put|insert|dictat\\w*|repl(?:y|ies)|answer|send|message|msg|say|tell (?:him|her|them)|" +
-    "likh\\w*|bhar\\w*|daal\\w*|dal(?:o|na|do|dena|dijiye)|bhej\\w*|jawab|bol(?:o|na|do|dena|dijiye)|" +
-    "टाइप|लिख[\\p{L}\\p{M}]*|भर[\\p{L}\\p{M}]*|डाल[\\p{L}\\p{M}]*|भेज[\\p{L}\\p{M}]*|जवाब|रिप्लाई|पेस्ट|मैसेज|मेसेज|बोल[\\p{L}\\p{M}]*"),
-  reminding: words(
-    "remind\\w*|alarms?|timers?|wake|alert|notify|tell me|let me know|don't (?:let me )?forget|at \\d{1,2}|o'?clock|minutes?|hours?|" +
-    "yaad|jaga\\w*|utha\\w*|bata\\w*|baje|minat|ghant[ae]|याद|जगा[\\p{L}\\p{M}]*|उठा[\\p{L}\\p{M}]*|बता[\\p{L}\\p{M}]*|बजे|मिनट|घंटे|घंटा|घण्टे|अलार्म|टाइमर|रिमाइंडर|रिमाइंड"),
-  cancelling: words(
-    "cancel\\w*|delet\\w*|remov\\w*|stop\\w*|clear\\w*|drop|switch\\w* off|turn\\w* off|end|kill|forget|snooz\\w*|later|" +
-    "hata\\w*|band|rehne|mat|mita\\w*|bhool\\w*|bhul\\w*|baad mein|कैंसल|कैंसिल|रद्द|हटा[\\p{L}\\p{M}]*|बंद|बन्द|रहने|मत|मिटा[\\p{L}\\p{M}]*|भूल[\\p{L}\\p{M}]*|डिलीट|डिलिट|रोक[\\p{L}\\p{M}]*|स्नूज़|स्नूज|बाद में"),
-  forgetting: words(
-    "forget|forgot(?:ten)?|delet\\w*|remov\\w*|clear\\w*|eras\\w*|wipe|not remember|" +
-    "bhool\\w*|bhul\\w*|hata\\w*|mita\\w*|भूल[\\p{L}\\p{M}]*|भुला[\\p{L}\\p{M}]*|हटा[\\p{L}\\p{M}]*|मिटा[\\p{L}\\p{M}]*|डिलीट|डिलिट|फॉरगेट"),
-  later: words(
-    "in (?:a|an|\\d+|\\p{L}+) (?:seconds?|minutes?|mins?|hours?)|after|later|at \\d{1,2}|at (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|o'?clock|\\d{1,2} ?(?:am|pm)|tonight|tomorrow|" +
-    "baad|baje|minute mein|ghante mein|kal|raat ko|बाद|बजे|मिनट में|घंटे में|कल|रात को"),
-  undoing: words("undo\\w*|back|revert\\w*|restor\\w*|revers\\w*|wrong|mistake|wapas\\w*|vapas\\w*|galat|galti|pehle jaisa|अनडू|अनडु|वापस|वापिस|गलत|ग़लत|गलती|ग़लती|पहले जैसा"),
+  typing: orders(
+    "(?:type|write|paste|insert)\\s+(?:it|this|that|them|down|here|there|in|into|the|a|an|my)",
+    `(?:type|paste|insert|टाइप|पेस्ट) ${DO}|(?:likh|लिख) ${GIVE}(?! (?:hai|tha|chahiye|है|था|चाहिए))|likho|likhiye|लिखो|लिखिए`),
+  reminding: orders(
+    "(?:remind|wake|alert|notify) (?:me|us)|set (?:me |up )?(?:a|an|another|the|\\d+|\\p{L}+)[^.,;:!?]{0,40} (?:reminder|timer|alarm)|(?:start|make|create|add|put on|give me) (?:a|an|another|the)[^.,;:!?]{0,40} (?:reminder|timer|alarm)|(?:don't|do not) (?:let me )?forget to|(?:reminder|timer|alarm) (?:for|in|at|to)|(?:a |an )?(?:\\d+|\\p{L}+)[ -](?:minute|hour|second)s? timer",
+    `yaad (?:dila\\w*|kara\\w*)|याद (?:दिला[\\p{L}\\p{M}]*|करा[\\p{L}\\p{M}]*)|(?:jaga|utha|जगा|उठा) ${GIVE}|jagana|uthana|जगाना|उठाना|(?:reminder|timer|alarm|रिमाइंडर|टाइमर|अलार्म)(?: \\p{L}[\\p{L}\\p{M}]*)? (?:lagao|laga ${GIVE}|set ${DO}|bana ${GIVE}|chalu ${DO}|shuru ${DO}|लगाओ|लगा ${GIVE}|सेट ${DO}|बना ${GIVE}|चालू ${DO}|शुरू ${DO})`),
+  cancelling: orders(
+    `(?:cancel|delete|remove|snooze|call off)|(?:stop|clear|drop|kill|end) (?:${IT}|(?:the|my|all|every)(?: \\p{L}+){0,3} (?:alarm|timer|reminder|alert|routine)s?)|(?:turn|switch) (?:off (?:the|my|all|${IT})|(?:the |my |all )?(?:\\p{L}+ ){0,3}off)`,
+    `(?:cancel|delete|snooze|remove|clear|band|bandh|कैंसल|कैंसिल|डिलीट|डिलिट|स्नूज़|स्नूज|रद्द|बंद|बन्द) ${DO}|(?:hata|mita|हटा|मिटा) ${GIVE}|hatao|hatana|mitao|हटाओ|हटाना|मिटाओ|(?:reminder|timer|alarm|रिमाइंडर|टाइमर|अलार्म) (?:rehne|रहने) ${GIVE}`),
+  forgetting: orders(
+    `(?:forget|erase|wipe|delete|remove) (?:${IT}|about|what|my|the)|(?:don't|do not) remember`,
+    `(?:bhool|bhul|भूल) (?:jao|jaao|jaiye|jaiyega|jana|jaana|जाओ|जाइए|जाना)|(?:bhula|hata|mita|भुला|हटा|मिटा) ${GIVE}|hatao|mitao|हटाओ|मिटाओ|(?:delete|forget|erase|डिलीट|डिलिट|फॉरगेट) ${DO}`),
+  undoing: orders(
+    `undo|undo (?:${IT}|the)|(?:put|bring|move|get|take) (?:${IT}|the[^.,;:!?]{0,30}) back|revert|restore|reverse|(?:that|this|it) was (?:wrong|a mistake|not right)`,
+    `(?:undo|revert|restore|अनडू|अनडु) ${DO}|(?:wapas|vapas|wapis|vapis|वापस|वापिस) (?:${DO}|lao|le aao|rakho|rakh ${GIVE}|dalo|daal ${GIVE}|लाओ|ले आओ|रखो|रख ${GIVE}|डालो|डाल ${GIVE})|(?:galat|galti|गलत|ग़लत|गलती|ग़लती) (?:ho|kar|se|हो|कर|से)[\\p{L}\\p{M} ]*|(?:pehle|पहले) (?:jaisa|जैसा) ${DO}`),
+  later: LATER,
 };
+/** "Tell me at four" is a reminder, and "tell me what it says" is none. */
+const TELL = words("(?:tell me|let me know) (?:at|in|after|around|by|tomorrow|tonight|again)|bata dena|bata dijiyega|bataana|batana|बता देना|बता दीजिएगा|बताना");
 
 /** Whether the user's own words of this turn ask for something like that. */
-export const asksFor = (kind: Kind, said: string): boolean => WORDS[kind].test(said.normalize("NFC"));
+export const asksFor = (kind: Kind, said: string): boolean => {
+  const text = said.normalize("NFC").replaceAll("’", "'").trim();
+  return ASKS[kind].test(text) || (kind === "reminding" && TELL.test(text) && LATER.test(text));
+};
+
+const MANY = words("all|every\\p{L}*|both|sab|sabhi|saar[aei]|sar[aei]|dono|सब|सभी|सारा|सारे|सारी|दोनों");
+/** "All timers", "everything", "saare reminders". What is cancelled or forgotten in this way can't be brought back. */
+export const isAboutMany = (text = ""): boolean => MANY.test(text.normalize("NFC"));
 
 // -- What the user is asked, in finished words ------------------------------------------------------
 

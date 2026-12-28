@@ -3,7 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering::SeqCst, mpsc},
+    sync::{Arc, MutexGuard, atomic::Ordering::SeqCst, mpsc},
     thread,
     time::Duration,
 };
@@ -15,11 +15,12 @@ use beckon_core::{
         history::{self, Lines},
         index::Index,
         paths::name_of,
-        remind::Due,
+        remind::{Due, Reminders},
         results::{done, not},
         rules::{self, Rules},
         scope::Known,
         web,
+        when::FileTime,
     },
     api::Belongs,
     link::{LinkCommand, envelope},
@@ -438,9 +439,6 @@ impl App {
 
     /// Shows every reminder and every timer at its time, also without a connection (action 30).
     pub async fn watch_the_clock(&self) {
-        /// More than this in one go is no correction of a clock that runs a little fast.
-        const A_JUMP: Duration = Duration::from_secs(5);
-        let (mut said, mut at) = (system::now(), Instant::now());
         loop {
             let next = locked(&self.reminders).next();
             let wait = async {
@@ -456,20 +454,35 @@ impl App {
                 () = wait => {}
                 () = self.rings.notified() => {}
             }
-            let now = system::now();
+            let due = {
+                let (mut reminders, now) = self.reminders_now();
+                reminders.due(now, system::offset(now))
+            };
+            for one in due {
+                self.remind(one).await;
+            }
+        }
+    }
+
+    /// The reminders, and the time. If the clock of the PC has been set since the last look, everything that waits is moved by as much first.
+    /// So whoever notes a time has to come this way as well: what is noted after a jump must not be moved by it.
+    fn reminders_now(&self) -> (MutexGuard<'_, Reminders>, FileTime) {
+        /// More than this in one go is no correction of a clock that runs a little fast.
+        const A_JUMP: Duration = Duration::from_secs(5);
+        let mut reminders = locked(&self.reminders);
+        let mut looked = locked(&self.looked_at_the_clock);
+        let now = system::now();
+        if let Some((said, at)) = *looked {
             // This one also counts while the PC sleeps, and nobody can set it.
             let passed = i64::try_from(at.elapsed().as_nanos() / 100).unwrap_or(i64::MAX);
             let jump = now.saturating_sub(said).saturating_sub(passed);
             if u128::from(jump.unsigned_abs()) * 100 > A_JUMP.as_nanos() {
                 self.log.event("clock.moved");
-                locked(&self.reminders).moved(jump);
-            }
-            (said, at) = (now, Instant::now());
-            let due = locked(&self.reminders).due(now, system::offset(now));
-            for one in due {
-                self.remind(one).await;
+                reminders.moved(jump);
             }
         }
+        *looked = Some((now, Instant::now()));
+        (reminders, now)
     }
 
     async fn remind(&self, Due { id, due_at, title, text }: Due) {
@@ -517,7 +530,9 @@ impl App {
         let (answer, minutes) = match click {
             Click::Done => (ReminderAnswerAnswer::Done, None),
             Click::Snooze => {
-                locked(&self.reminders).snooze(&id, SNOOZE_MINUTES, system::now());
+                let (mut reminders, now) = self.reminders_now();
+                reminders.snooze(&id, SNOOZE_MINUTES, now);
+                drop(reminders);
                 self.rings.notify_one();
                 (ReminderAnswerAnswer::Snooze, Some(SNOOZE_MINUTES))
             }
@@ -530,7 +545,9 @@ impl App {
 
     /// The server has said what comes in the next days.
     pub fn take_reminders(&self, all: &[UpcomingReminder]) {
-        locked(&self.reminders).hear(all, system::now());
+        let (mut reminders, now) = self.reminders_now();
+        reminders.hear(all, now);
+        drop(reminders);
         self.rings.notify_one();
     }
 

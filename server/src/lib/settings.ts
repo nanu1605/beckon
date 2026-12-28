@@ -97,7 +97,7 @@ export const createSettings = (database: Database, keepMs = 10_000, onWrong: (wh
       Object.assign(settings, { [key]: known?.settings[key] ?? SINGLE[key] });
     }
     // Every app reads these as yes or no. Anything else would keep all of them offline.
-    const switches: unknown = settings.features ?? {};
+    const switches: unknown = settings.features;
     const isRow = typeof switches === "object" && switches !== null && !Array.isArray(switches);
     if (!isRow) wrong.push("features");
     const all = Object.entries(isRow ? switches : {});

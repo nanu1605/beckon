@@ -5,7 +5,7 @@ use beckon_protocol::actions::FilesFindParametersKind as Kind;
 
 use super::{
     kinds::{self, is_a, is_ending},
-    names::Query,
+    names::{Query, is_filler},
 };
 
 /// What a word tells about the kind of a file.
@@ -86,10 +86,14 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
         return Sought { endings, ..Sought::default() };
     }
     let (mut name, mut all, mut hints) = (Vec::new(), Vec::new(), Vec::new());
+    // "Goa photos" is a folder called Goa, and "photos" one called Photos.
+    let tells = words.iter().any(|word| says(word).is_none() && !is_filler(word));
     for word in words {
-        if let Some(says) = says(word)
-            .filter(|says| says.belongs_to(kind) && (kind != Kind::Folder || *says == Says::Kind(Kind::Folder)))
-        {
+        let is_hint = |says: &Says| match kind {
+            Kind::Folder => tells || *says == Says::Kind(Kind::Folder),
+            kind => says.belongs_to(kind),
+        };
+        if let Some(says) = says(word).filter(is_hint) {
             hints.push(says);
             all.push(word);
             continue;
@@ -102,6 +106,14 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
         }
         name.push(stem);
         all.push(stem);
+    }
+    if !hints.is_empty() {
+        // "My photos" and "excel file" name nothing.
+        name.retain(|word| !is_filler(word));
+        // "Word document" means those of Word, and not every document.
+        if hints.iter().any(|says| matches!(says, Says::Endings(_))) {
+            hints.retain(|says| matches!(says, Says::Endings(_)));
+        }
     }
     let query = |words: &[&str]| Some(Query::of(&words.join(" "))).filter(|query| !query.is_empty());
     Sought {
@@ -134,6 +146,11 @@ mod tests {
             ("photos", Kind::Image, "", "photos", 1),
             ("photos", Kind::Folder, "photos", "", 0),
             ("songs folder", Kind::Folder, "songs", "songs", 1),
+            ("goa photos", Kind::Folder, "goa", "goa photos", 1),
+            ("my photos", Kind::Image, "", "photos", 1),
+            ("meri photos", Kind::Image, "", "photos", 1),
+            ("excel file", Kind::Any, "", "excel", 1),
+            ("my word document", Kind::Document, "", "word", 1),
             ("excel", Kind::Pdf, "excel", "", 0),
             ("goa photos", Kind::Any, "goa", "goa photos", 1),
             ("wedding video", Kind::Image, "wedding video", "", 0),

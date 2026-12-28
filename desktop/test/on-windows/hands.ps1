@@ -209,13 +209,9 @@ function Find-Named([string]$name) {
 }
 
 # What notifications are on the screen: all the words in them.
-function Get-Toasts {
-  $all = [Windows.Automation.Condition]::TrueCondition
-  $names = foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $all)) {
-    if ($window.Current.ClassName -ne 'Windows.UI.Core.CoreWindow' -and $window.Current.Name -notmatch 'notification') { continue }
-    foreach ($part in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $all)) { if ($part.Current.Name) { $part.Current.Name } }
-  }
-  , @($names)
+function Get-Toasts([string]$app) {
+  [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+  , @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($app) | ForEach-Object { $_.Content.GetXml() })
 }
 
 # Presses a button by its name, in the first window whose title fits.
@@ -254,9 +250,10 @@ function Get-OpenedAddress([string]$start) {
   if ($line) { [regex]::Match($line, [regex]::Escape($start) + '[^"\s]*').Value }
 }
 
-# How much memory and time the app and everything that it has started use. "private" is what the Task Manager shows.
+# How much memory and time the app and the browser part behind its windows use. "private" is what the Task Manager shows. What the app has
+# opened for the user, such as a browser, is another program.
 function Measure-App([string]$name) {
-  $all = Get-CimInstance Win32_Process
+  $all = Get-CimInstance Win32_Process | Where-Object Name -in "$name.exe", 'msedgewebview2.exe'
   $ids = @($all | Where-Object Name -eq "$name.exe" | ForEach-Object ProcessId)
   if ($ids.Count -eq 0) { throw "$name is not running" }
   do { $count = $ids.Count; $ids = @($all | Where-Object { $ids -contains $_.ProcessId -or $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) } while ($ids.Count -gt $count)
@@ -293,7 +290,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'hold' { [Hands]::Hold($ask.x, $ask.y, $ask.time); $true }
       'clipboard' { "$(Get-Clipboard -Raw)" }
       'set_clipboard' { Set-Clipboard -Value $ask.text; $true }
-      'toasts' { Get-Toasts }
+      'toasts' { Get-Toasts $ask.app }
       'press_named' { Invoke-Named $ask.window $ask.name }
       'point' { [Hands]::Point($ask.x, $ask.y); $true }
       'drag' { [Hands]::Drag($ask.x, $ask.y, $ask.to_x, $ask.to_y); $true }

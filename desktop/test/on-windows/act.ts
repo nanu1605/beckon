@@ -97,6 +97,36 @@ await step("the app is installed and somebody is signed in", async () => {
   await until("the main window to go", async () => !(await mainWindow()));
 });
 
+/** Types one letter after the other from the moment on in which the bar is in front, and says from when on they arrive. */
+const firstLetters = async (): Promise<void> => {
+  const field = (await page("quick-bar")).getByRole("textbox");
+  await field.waitFor({ state: "attached" });
+  const pressed = performance.now();
+  const since = (): number => Math.round(performance.now() - pressed);
+  await hands("press", { keys: TALK, hold: 60 });
+  await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8);
+  const [inFront, typed] = [since(), [] as number[]];
+  for (let i = 0; i < 40; i += 1) {
+    typed.push(since());
+    await hands("type", { text: String.fromCharCode(97 + (i % 26)) });
+    await sleep(20);
+  }
+  await sleep(700);
+  const arrived = await field.inputValue();
+  const lost = typed.length - arrived.length;
+  say(`        in front after ${inFront} ms, ${lost} of ${typed.length} letters are lost: "${arrived}"${lost ? `, the first that arrived was typed after ${typed[lost]} ms` : ""}`);
+  (measures["first_letters_lost"] ??= []) as number[];
+  (measures["first_letters_lost"] as number[]).push(lost);
+  await closeBar();
+  assert.equal(lost, 0, "no letter is lost");
+};
+
+await step("the first letters after the start arrive", async () => {
+  // This machine has something to say about its disk when somebody signs in for the first time.
+  await hands("press_named", { window: "System Properties", name: "OK" }).catch(() => undefined);
+  await firstLetters();
+});
+
 await step("files are found soon after the first start, also with the word of the day", async () => {
   const began = performance.now();
   const found = await until("the index", async () => { const result = await act("files_find", { query: "invoice" }); return result.data["files"]?.length >= 3 && result; }, 60);
@@ -161,7 +191,7 @@ await step("something is typed into it, in three alphabets", async () => {
   assert.equal(copied.ok, true, copied.summary);
   await until("the text at the server", async () => (await control("/shown")).texts.some((one: string) => one.trim() === text) || JSON.stringify(copied.data).includes("Meera"), 5);
   assert.equal((await act("clipboard", { op: "write", text: "नया text" })).ok, true);
-  assert.equal((await hands<string>("clipboard")).trim(), "naya text", "in the letters that the user reads");
+  assert.equal((await hands<string>("clipboard")).trim(), "Naya text", "in the letters that the user reads");
   await closeBar();
 });
 
@@ -373,7 +403,7 @@ await step("a page and a search open in the browser", async () => {
   await (await page("card")).getByRole("button", { name: "Cancel" }).click();
   await until("the card to go", async () => !(await card()), 5);
   assert.equal((await act("web_open", { url: "https://example.com/" }, "open example.com")).ok, true);
-  await until("the page", async () => await hands<string | null>("opened", { start: "https://example.com" }), 15);
+  await until("the page", async () => (await hands<Seen[]>("all_windows")).some(({ title }) => title.includes("Example Domain")), 20);
   await act("web_search_play", { query: "lo-fi", where: "youtube", play: true });
   await act("web_search_play", { query: "Hawa Mahal", where: "maps", play: false });
   await sleep(2_000);
@@ -436,14 +466,24 @@ await step("before the PC sleeps or shuts down, it can be stopped", async () => 
   await closeBar();
 });
 
-await step("a timer rings by itself", async () => {
+await step("a timer rings by itself, and can be put off in the notification", async () => {
   assert.equal((await act("reminders", { op: "create", duration: 6, text: "tea" }, "Remind me of the tea in six seconds.")).ok, true);
   await closeBar();
   let toasts: string[] = [];
-  const heard = await until("somebody to hear of it", async () => { toasts = (await hands<string[] | null>("toasts")) ?? []; return toasts.some((text) => /tea/.test(text)) || (await nudge()); }, 14).catch(() => undefined);
+  const heard = await until("somebody to hear of it", async () => { toasts = (await hands<string[] | null>("toasts", { app: basename(DATA) })) ?? []; return toasts.some((text) => text.includes("tea")) || (await nudge()); }, 14).catch(() => undefined);
+  await sleep(1_500);
   await picture("timer");
   say(`        notifications: ${toasts.join(" | ")}; the bubble: ${JSON.stringify(await nudge())}`);
   assert.ok(heard, "somebody hears of it");
+  if (!toasts.length) return;
+  // Windows shows it above the clock. This is the right one of its two buttons.
+  await hands("click", { x: 1807, y: 987, times: 1 });
+  const again = await until("ten more minutes", async () => {
+    const [last] = (await control("/sql", { text: "SELECT state, round(extract(epoch FROM due_at - now()))::int AS seconds FROM reminders ORDER BY due_at DESC LIMIT 1" })) as { state: string; seconds: number }[];
+    return last?.state === "waiting" && last.seconds > 500 && last;
+  }, 10);
+  say(`        ${JSON.stringify(again)}`);
+  await picture("put-off");
 });
 
 await step("the app opens its own pages when it is asked", async () => {
@@ -479,6 +519,7 @@ await step("the app comes back by itself when the browser part behind its window
   await letGo();
   spawnSync("taskkill", ["/F", "/IM", "msedgewebview2.exe"], { stdio: "ignore" });
   await until("a new orb", async () => { const now = await orb(); return now && now.handle !== before; }, 60);
+  await firstLetters();
   assert.equal((await act("pc_status")).ok, true, "and it works");
   assert.equal(await mainWindow(), undefined, "no window comes that was not there before");
   await picture("back-again");

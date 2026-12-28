@@ -795,7 +795,7 @@ export class Conversation {
     if (later) {
       // The user knows that it waits for them, or that it goes on.
       turn.did.push(forTheUser(result.summary));
-      return this.#endsLater(session, callId, turn, later);
+      return this.#endsLater(session, callId, turn, later, result.data["still_going_on"] ? "finished" : "approved");
     }
     if (!changes || !isActivity(result)) return;
     turn.did.push(forTheUser(result.summary));
@@ -803,7 +803,7 @@ export class Conversation {
     if (turn.over && turn.failure) this.#tellAnswer(turn, { result, ...(say ? { say } : {}), ...(outside ? { outside } : {}) }, "finished");
   }
 
-  async #endsLater(session: VoiceSession, callId: string, turn: Turn, later: Promise<Told>): Promise<void> {
+  async #endsLater(session: VoiceSession, callId: string, turn: Turn, later: Promise<Told>, kind: "approved" | "finished"): Promise<void> {
     const wait = { session, told: false };
     this.#stoppable.set(callId, wait);
     this.#approvals += 1;
@@ -813,7 +813,7 @@ export class Conversation {
     if (answer.outside) this.#markOutside();
     if (this.#voice?.session === session) session.sendToolResult(callId, answer.result);
     const { code } = answer.result;
-    if (!(wait.told && code === "cancelled")) this.#tellAnswer(turn, answer, "approved");
+    if (!(wait.told && code === "cancelled")) this.#tellAnswer(turn, answer, kind);
   }
 
   /** What has come of something that the user had to approve, or that has taken long. When they have not answered, nobody is there to hear it. */

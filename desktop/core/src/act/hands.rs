@@ -156,11 +156,15 @@ impl Lane {
         self.quick.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Something begins. If it has been stopped in this very moment, it knows so at once.
-    fn begin(&self, request: &str) {
+    /// Something begins, unless the user has stopped it by now. False if so.
+    fn begin(&self, request: &str) -> bool {
         let mut quick = self.quick();
+        if quick.orders.iter().any(|order| order.ends(request)) {
+            return false;
+        }
         quick.now = Some(request.to_owned());
-        self.stop.store(quick.orders.iter().any(|order| order.ends(request)), SeqCst);
+        self.stop.store(false, SeqCst);
+        true
     }
 
     fn end(&self) {
@@ -626,7 +630,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let Some(Countdown { text, lasts, result }) = act.countdown else {
             let request = if let For::Server { request, .. } = &wish { Some(request.as_str()) } else { None };
             let still = still.unwrap_or_else(|| self.app.working(request));
-            self.lane.begin(request.unwrap_or_default());
+            if !self.lane.begin(request.unwrap_or_default()) {
+                let why = "The user has stopped it before it had begun, so nothing was done.";
+                return self.answer(&wish, not(ResultCode::Cancelled, why));
+            }
             let result = (act.work)(self);
             self.lane.end();
             self.answer(&wish, result);

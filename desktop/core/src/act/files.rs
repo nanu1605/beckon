@@ -51,6 +51,13 @@ fn drive_said(said: &str) -> Option<String> {
     letters.next().is_none().then(|| format!(r"{}:\", drive.to_ascii_uppercase()))
 }
 
+/// Where something lies, as the user calls it. Nothing for one of the allowed folders itself: what is above it can be called like the user
+/// of this PC, and that name never leaves it.
+fn lies_in(item: &Item, places: &[(String, String)]) -> Option<String> {
+    let is_a_place = places.iter().any(|(path, _)| same(path, &item.path));
+    (!is_a_place).then(|| label(folder_of(&item.path), places))
+}
+
 /// The same name, apart from capitals, signs, "folder" and an "s" at its end: "invoice" for "Invoices".
 fn is_nearly(name: &str, said: &str) -> bool {
     let plain = |text: &str| {
@@ -128,8 +135,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// The user's own names count before ours: a folder that is called Movies is meant by "movies", and not Videos.
     fn start_of(&self, first: &str) -> Or<String> {
-        if let Some((path, _)) = self.places().into_iter().find(|(_, name)| same(name, first)) {
-            return Ok(path);
+        let places = self.places();
+        let ours = places
+            .iter()
+            .find(|(_, name)| same(name, first))
+            .or_else(|| places.iter().find(|(_, name)| is_nearly(name, first)));
+        if let Some((path, _)) = ours {
+            return Ok(path.clone());
         }
         let exact = self.called_exactly(first, Kind::Folder);
         if let Some(known) = Known::meant(first).filter(|_| exact.len() != 1) {
@@ -297,7 +309,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let places = self.places();
         let one = |hands: &mut Self, item: &Item| {
             let written = Local::at(item.changed.max(item.created), hands.pc.offset(item.changed)).written();
-            let mut file = json!({ "ref": hands.refs.of(&item.path), "name": name_of(&item.path), "folder": label(folder_of(&item.path), &places), "modified": written });
+            let mut file =
+                json!({ "ref": hands.refs.of(&item.path), "name": plain(name_of(&item.path)), "modified": written });
+            if let Some(folder) = lies_in(item, &places) {
+                file["folder"] = folder.into();
+            }
             if item.folder {
                 file["is_folder"] = true.into();
             } else {
@@ -317,7 +333,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 if at < MOST_WITH_ALL {
                     one(self, item)
                 } else {
-                    json!({ "ref": self.refs.of(&item.path), "name": name_of(&item.path) })
+                    json!({ "ref": self.refs.of(&item.path), "name": plain(name_of(&item.path)) })
                 }
             })
             .take_while(|file| {
@@ -330,10 +346,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let what = |number: usize| format!("{number} {}", called(kind, number));
         let summary = if total == 1 {
             format!(
-                "Found 1 {}{time}: {} in {}.",
-                called(kind, 1),
+                "Found 1 {}{time}: {}{}.",
+                called(if found[0].folder { Kind::Folder } else { kind }, 1),
                 short(name_of(&found[0].path)),
-                label(folder_of(&found[0].path), &places)
+                lies_in(&found[0], &places).map(|folder| format!(" in {folder}")).unwrap_or_default()
             )
         } else if total > named {
             let first =
@@ -415,8 +431,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let places = self.places();
         let shown = found.iter().take(MOST_SHOWN).map(|item| Shown {
             reference: self.refs.of(&item.path),
-            name: name_of(&item.path).to_owned(),
-            folder: label(folder_of(&item.path), &places),
+            name: plain(name_of(&item.path)),
+            folder: lies_in(item, &places).map(|folder| plain(&folder)).unwrap_or_default(),
             is_folder: item.folder,
         });
         let shown = shown.collect();
@@ -506,7 +522,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             } else {
                 format!("There is already a folder {name} in {place}.")
             };
-            done(said).with("ref", hands.refs.of(&item.path)).with("name", name).with("folder", place)
+            let made = done(said).with("ref", hands.refs.of(&item.path)).with("name", name).with("folder", place);
+            if new { made } else { made.telling() }
         }))
     }
 

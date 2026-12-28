@@ -105,11 +105,17 @@ impl Preferences {
     }
 
     /// "At four" means the clock of this PC. If the server knows another time zone, this is what it has to hear. Windows and the server do
-    /// not always use the same name for one, so each is told only once.
+    /// not always use the same name for one, so each is told only once. If the clock is wrong as well, somebody has set it by hand on a PC with
+    /// a wrong time zone, and `here` has to be none: the time zone that the server has is the better one.
     pub fn other_time_zone(settings: &Settings, at_the_server: &str, here: Option<String>) -> Option<Change> {
         let here = here.filter(|zone| zone.contains('/'))?;
         let is_known = here == at_the_server || settings.get(TIME_ZONE).as_ref() == Some(&here);
         (!is_known).then_some(Change::TimeZone(here))
+    }
+
+    /// The server has taken this time zone. Without that, it is told again with the next connection.
+    pub fn told_time_zone(settings: &Settings, zone: &str) {
+        settings.set(TIME_ZONE, zone);
     }
 
     /// Changes what belongs to this PC. What belongs to the user goes to the server first, and this says what to send there.
@@ -132,10 +138,7 @@ impl Preferences {
             Change::Greeting(greeting) => return Some(ChangeSettings { greeting: Some(greeting), ..nothing }),
             Change::HindiScript(script) => return Some(ChangeSettings { hindi_script: Some(script), ..nothing }),
             Change::City(city) => return Some(ChangeSettings { city: Some(city), ..nothing }),
-            Change::TimeZone(zone) => {
-                settings.set(TIME_ZONE, &zone);
-                return Some(ChangeSettings { time_zone: Some(zone), ..nothing });
-            }
+            Change::TimeZone(zone) => return Some(ChangeSettings { time_zone: Some(zone), ..nothing }),
             Change::FollowUp(on) => {
                 self.follow_up = on;
                 (FOLLOW_UP, on_or_off(on).to_owned())
@@ -201,6 +204,12 @@ mod tests {
         let mut mine = Preferences::open(&settings);
         let change = mine.change(&settings, Change::TimeZone("Asia/Calcutta".to_owned())).unwrap();
         assert_eq!((change.time_zone.as_deref(), change.city), (Some("Asia/Calcutta"), None));
+        assert_eq!(
+            zone(&settings, "Asia/Kolkata", Some("Asia/Calcutta")),
+            "Asia/Calcutta",
+            "the server has not answered"
+        );
+        Preferences::told_time_zone(&settings, "Asia/Calcutta");
         assert_eq!(zone(&settings, "Asia/Kolkata", Some("Asia/Calcutta")), "");
         assert_eq!(zone(&settings, "Asia/Kolkata", Some("Europe/London")), "Europe/London");
         Preferences::forget(&settings);

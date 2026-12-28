@@ -64,6 +64,17 @@ pub(crate) fn now() -> String {
     written(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())
 }
 
+/// Whether the clock of this PC agrees with the server's, apart from a few minutes. All messages write a time in the same way, so its letters
+/// can be compared.
+pub fn clock_is_right(server_says: &str) -> bool {
+    agrees(server_says, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default())
+}
+
+fn agrees(server_says: &str, now: Duration) -> bool {
+    const APART: Duration = Duration::from_secs(300);
+    written(now.saturating_sub(APART)).as_str() <= server_says && server_says <= written(now + APART).as_str()
+}
+
 /// The same for a moment that is still to come.
 pub(crate) fn in_a_while(wait: Duration) -> String {
     written(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default() + wait)
@@ -369,6 +380,20 @@ mod tests {
     use beckon_protocol::protocol::ReminderShownMessage;
 
     use super::*;
+
+    #[test]
+    fn a_clock_that_was_set_by_hand_is_noticed() {
+        let now = Duration::from_secs(1_798_460_000);
+        for (apart, is_right) in [(0, true), (240, true), (301, false), (19_800, false), (48_600, false)] {
+            let by = Duration::from_secs(apart);
+            assert_eq!(
+                (agrees(&written(now + by), now), agrees(&written(now - by), now)),
+                (is_right, is_right),
+                "{apart}"
+            );
+        }
+        assert!(!agrees("", now) && clock_is_right(&super::now()));
+    }
 
     #[test]
     fn what_was_done_is_kept_until_the_server_has_it() {

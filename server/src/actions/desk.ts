@@ -11,7 +11,7 @@ import type { Activity } from "./activity.ts";
 import { type Action, actionOf, TOOLS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
-import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isHarmlessOnce } from "./asked.ts";
+import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isAboutMany, isHarmlessOnce } from "./asked.ts";
 import { asAddress, plainAddress, siteOf } from "./address.ts";
 import { fromOutside, hasSaid, hasSpoken, isNamedBy, isSaidBy, isYes, wantsEnter } from "./outside.ts";
 import { wantsMore } from "./more.ts";
@@ -172,12 +172,14 @@ export class Desk {
     switch (id) {
       case "reminders": {
         const reminder = parameters as unknown as RemindersParameters;
-        const unasked = reminder.op !== "list" && !asksFor(reminder.op === "create" ? "reminding" : "cancelling", wish.words);
+        const asked = asksFor(reminder.op === "create" ? "reminding" : "cancelling", wish.words) || (reminder.op === "snooze" && asksFor("later", wish.words));
+        // Everything at once can't be brought back, so that is asked in any case.
+        const unasked = reminder.op !== "list" && (!asked || (reminder.op === "cancel" && isAboutMany(reminder.text)));
         return (unasked ? this.#mustAsk(wish, reminder, askAboutReminder(reminder, hindi, timeZone)) : undefined) ?? { result: await reminders.act(userId, timeZone, reminder) };
       }
       case "memory": {
         const fact = parameters as unknown as MemoryParameters;
-        const unasked = fact.op === "remember" || (fact.op === "forget" && !asksFor("forgetting", wish.words));
+        const unasked = fact.op === "remember" || (fact.op === "forget" && (!asksFor("forgetting", wish.words) || isAboutMany(fact.text)));
         return (unasked ? this.#mustAsk(wish, fact, (fact.op === "forget" ? askToForget : askToRemember)(fact, hindi)) : undefined) ?? { result: await facts.act(userId, fact, !isYes(wish.words)) };
       }
       case "routines": {
@@ -385,7 +387,9 @@ export class Desk {
   async #type(pc: string, wish: Wish, asked: string): Promise<Outcome> {
     const { text, press_enter: wanted } = wish.parameters as { text: string; press_enter?: boolean };
     const enter = wanted === true && wantsEnter(wish.words, asked, wish.outside);
-    const mustAsk = wish.outside && !wish.dictated && !hasSaid(wish.words, asked) ? this.#unasked("typing", wish) : undefined;
+    // What is not in the user's own words is typed at once only after an order to type it, and with Enter behind it never: they see it first.
+    const isTheirs = wish.dictated || wish.source === "routine" || hasSaid(wish.words, asked);
+    const mustAsk = wish.outside && !isTheirs && (enter || !asksFor("typing", wish.words)) ? "You have not said this text yourself, and text from outside was read in this conversation." : undefined;
     const outcome = await this.#ask(pc, "type_text", wish, { text, ...(enter ? { press_enter: true } : {}) }, { mustAsk });
     if (!wanted || enter || !outcome.result.ok) return outcome;
     return { ...outcome, result: telling({ ...outcome.result, summary: `${outcome.result.summary} Enter was not pressed, because the user has not asked for it.` }) };

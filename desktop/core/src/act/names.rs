@@ -351,6 +351,11 @@ const FILLERS: [&str; 34] = [
     "se",
 ];
 
+/// Whether a word says nothing about a name.
+pub fn is_filler(word: &str) -> bool {
+    FILLERS.contains(&word.to_lowercase().as_str())
+}
+
 impl Query {
     pub fn of(said: &str) -> Self {
         let mut folded = String::new();

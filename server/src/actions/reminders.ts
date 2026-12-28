@@ -50,6 +50,7 @@ const TIMER = /(?<![\p{L}\p{M}])(?:timers?|taimar|tymer|टाइमर|टा�
 const REMINDER = /(?<![\p{L}\p{M}])(?:reminders?|alarms?|alerts?|रिमाइंडर|रिमाइंडरों|रिमाइन्डर|अलार्म)(?![\p{L}\p{M}])/giu;
 /** "The first one" and "the next one" name none. The user has to be asked, unless there is only one. */
 const PLACE = /(?<![\p{L}\p{M}])(?:first|second|third|next|last|latest|other|old|new|running|current|only|single|pehla|pehli|doosra|doosri|agla|agli|aakhri|today's|tomorrow's|today|tomorrow|tonight|tonight's|aaj|kal|पहला|पहली|दूसरा|दूसरी|अगला|अगली|आख़िरी|आखिरी|आज|कल)(?![\p{L}\p{M}])/giu;
+const AND = /(?<![\p{L}\p{M}])(?:and|or|aur|और)(?![\p{L}\p{M}])/giu;
 /** Short enough for a model, and one of four thousand million. */
 const REFERENCE = /\br_([0-9a-f]{8})\b/;
 const referenceOf = ({ id }: Pick<Row, "id">): string => `r_${id.slice(0, 8)}`;
@@ -151,10 +152,12 @@ export class Reminders {
     const reference = REFERENCE.exec(text)?.[1];
     if (reference) return { sure: all.filter(({ id }) => id.startsWith(reference)), near: [], kind: undefined, everything: false };
     const seconds = secondsIn(text) ?? duration;
-    const kind = text.search(TIMER) >= 0 ? "timer" as const : text.search(REMINDER) >= 0 ? "reminder" as const : seconds !== undefined && when === undefined ? "timer" as const : undefined;
+    const [isTimer, isReminder] = [text.search(TIMER) >= 0, text.search(REMINDER) >= 0];
+    // "All timers and reminders" names no kind.
+    const kind = isTimer && isReminder ? undefined : isTimer ? "timer" as const : isReminder ? "reminder" as const : seconds !== undefined && when === undefined ? "timer" as const : undefined;
     const some = kind ? all.filter((one) => one.kind === kind) : all;
     const rest = withoutTimes(text).replace(TIMER, " ").replace(REMINDER, " ").replace(PLACE, " ");
-    const everything = meansAll(rest);
+    const everything = meansAll(isTimer && isReminder ? rest.replace(AND, " ") : rest);
     let found: Found<Row> = everything || tellingWords(rest).length === 0 ? { sure: some, near: [] } : find(rest, some, (one) => one.text);
     // A timer that has no name cannot have another one. So with only one of them, it is meant.
     const nameless = some.filter((one) => one.kind === "timer" && !one.text);

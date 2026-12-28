@@ -283,7 +283,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         // The user may have meant only one of them: "close this".
         let left = self.running().iter().find(|one| short(&one.name) == name).map_or(0, |one| one.windows.len());
         if hidden {
-            return done(format!("The window of {name} is closed. The app itself may still run beside the clock."));
+            return done(format!("The window of {name} is closed. The app itself may still run beside the clock."))
+                .telling();
         }
         if left > 0 {
             return done(format!(

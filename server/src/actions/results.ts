@@ -12,7 +12,7 @@ export const telling = (result: ActionResult): ActionResult => ({ ...result, dat
 export const isActivity = ({ code, data }: ActionResult): boolean => code !== "needs_choice" && data["again"] !== true;
 
 /** Sentences that only tell the model how to go on. They stand at the end. */
-const HINT = /^(?:Ask |Offer |Look for |If it is a website|After a yes|Write |Try again )/;
+const HINT = /^(?:Ask |Say so |Do not call |Offer |Look for |If it is a website|After a yes|Write |Try again )/;
 const OF_THE_USER: [RegExp, string][] = [
   [/\bthe user's\b/g, "your"], [/\bThe user's\b/g, "Your"], [/\bthe user has\b/g, "you have"], [/\bThe user has\b/g, "You have"], [/\bthe user is\b/g, "you are"], [/\bThe user is\b/g, "You are"],
   [/\bthe user does\b/g, "you do"], [/\bThe user does\b/g, "You do"], [/\bthe user wants\b/g, "you want"], [/\bthe user works\b/g, "you work"], [/\bthe user asks\b/g, "you ask"], [/\bthe user themselves\b/g, "you"],

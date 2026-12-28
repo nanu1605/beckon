@@ -16,9 +16,10 @@ use beckon_core::{
         history::Line,
         remind::Reminders,
         rules::{self, Rules},
+        when::FileTime,
     },
     api::Api,
-    link::{Link, LinkCommand, LinkEvent, envelope},
+    link::{Link, LinkCommand, LinkEvent, clock_is_right, envelope},
     log::Log,
     preferences::{Change, Preferences},
     session::{Account, Session},
@@ -254,6 +255,8 @@ pub struct App {
     /// What does something on this PC (`act.rs`).
     pub doing: OnceLock<Doing>,
     pub reminders: Mutex<Reminders>,
+    /// The time by the clock of the PC when it was looked at last, and by a clock that nobody can set.
+    pub looked_at_the_clock: Mutex<Option<(FileTime, Instant)>>,
     /// The next reminder may be another one now.
     pub rings: Notify,
     /// The name of the app in front, as the server knows it.
@@ -362,6 +365,7 @@ impl App {
             start,
             doing: OnceLock::new(),
             reminders,
+            looked_at_the_clock: Mutex::default(),
             rings: Notify::new(),
             front: Mutex::default(),
             picture_sides: Mutex::new((1_568, 2_560)),
@@ -623,7 +627,7 @@ impl App {
     async fn hear(&self, event: LinkEvent) {
         match event {
             LinkEvent::Online(welcome) => {
-                let WelcomeMessage { user, settings, plan, usage, listening, acting, features, .. } = *welcome;
+                let WelcomeMessage { ts, user, settings, plan, usage, listening, acting, features, .. } = *welcome;
                 // The user may have signed out in this moment. Then nothing of them comes back to this PC.
                 let Some(account) = self.session.update(&user).await else { return };
                 // A server from before the voice does not say how the app is to listen, and would refuse every sound.
@@ -638,13 +642,16 @@ impl App {
                 if let Some(acting) = acting {
                     self.take_limits(&acting);
                 }
-                if let Some(change) =
-                    Preferences::other_time_zone(&self.settings, &settings.time_zone, win::time_zone())
-                {
+                let zone = win::time_zone().filter(|_| clock_is_right(&ts));
+                if let Some(change) = Preferences::other_time_zone(&self.settings, &settings.time_zone, zone) {
                     let handle = self.handle.clone();
                     spawn(async move {
-                        // Without an answer, it is told again with the next connection of a new start.
-                        let _ = handle.state::<Self>().set_preference(change).await;
+                        let app = handle.state::<Self>();
+                        let zone = if let Change::TimeZone(zone) = &change { zone.clone() } else { return };
+                        // Without an answer, it is told again with the next connection.
+                        if app.set_preference(change).await.is_ok() {
+                            Preferences::told_time_zone(&app.settings, &zone);
+                        }
                     });
                 }
                 // The server has to know it before it greets the user, and forgets it with every connection.

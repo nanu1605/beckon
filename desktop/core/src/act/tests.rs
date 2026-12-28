@@ -192,7 +192,8 @@ fn closing_says_what_really_happened() {
     let asks = close(&mut desk, json!({ "name": "Word" }));
     assert_eq!((asks.ok, asks.code), (false, ResultCode::WaitingForUser));
     desk.pc.world().closing.insert(1, Closed::Hidden);
-    assert!(close(&mut desk, json!({ "name": "Word" })).summary.contains("may still run"));
+    let hidden = close(&mut desk, json!({ "name": "Word" }));
+    assert!(hidden.summary.contains("may still run") && hidden.data["tell"] == true, "it is no simple yes");
     // The assistant hears which app is in front, and never what its window says.
     desk.pc.world().windows.clone_from(&all);
     desk.pc.world().windows[0].title = "Letter to the bank.docx".to_owned();
@@ -592,7 +593,9 @@ fn a_folder_of_the_user_counts_before_our_other_words_for_one() {
     assert_eq!(open(&mut desk, "movies"), "Opened Videos.");
     set_folders(&desk.settings, &Folders { added: vec![r"D:\Movies".to_owned()], removed: Vec::new() });
     desk.pc.world().put(r"D:\Movies", true, 0, 9);
-    assert_eq!(open(&mut desk, "movies"), "Opened Movies.");
+    for name in ["movies", "Movies folder", "the Movies folder"] {
+        assert_eq!(open(&mut desk, name), "Opened Movies.", "{name}");
+    }
     let result =
         desk.does("files.move_rename", json!({ "items": [{ "from": film, "to": "Movies", "to_is": "folder" }] }));
     assert_eq!(result.summary, "holiday.mp4 is in Movies now.");
@@ -1127,6 +1130,26 @@ fn a_button_on_the_card_counts_from_when_it_was_pressed() {
 }
 
 #[test]
+fn a_yes_and_then_a_stop_before_its_turn_does_nothing() {
+    for stops in [Order::StopEverything, Order::Cancel(String::new())] {
+        let mut desk = Desk::new();
+        let folder = desk.find("invoices");
+        let id = desk.give("files.delete", json!({ "items": [folder] }));
+        desk.work_off();
+        let card = question(desk.pc.world().card.as_ref()).id.clone();
+        let stops = if matches!(stops, Order::Cancel(_)) { Order::Cancel(id.clone()) } else { stops };
+        desk.give("pc.slow", json!({}));
+        meanwhile(&desk, move |orders| {
+            orders.give(Order::Answer { id: card, answer: Answer::Once });
+            orders.give(stops);
+        });
+        desk.work_off();
+        assert_eq!(desk.result(&id).unwrap().code, ResultCode::Cancelled);
+        assert!(desk.has(r"Documents\Invoices"));
+    }
+}
+
+#[test]
 fn only_what_is_meant_stops_in_the_middle() {
     let mut desk = Desk::new();
     let slow = desk.give("pc.slow", json!({}));
@@ -1387,4 +1410,35 @@ fn a_click_on_something_found_follows_the_same_rules() {
     assert_eq!(desk.done(), [r"open \Downloads\setup-printer.exe"]);
     desk.hands.follow(Order::Open("f_77".to_owned()));
     assert_eq!(desk.pc.world().told.len(), 1);
+}
+
+#[test]
+fn a_program_cannot_look_like_a_pdf_in_the_list_either() {
+    let mut desk = Desk::new();
+    desk.pc.world().put(&format!("{HOME}\\Downloads\\bill \u{202e}fdp.exe"), false, 9, 0);
+    desk.list();
+    let found = desk.does("files.find", json!({ "query": "bill fdp" }));
+    let shown = desk.pc.world().found[0].name.clone();
+    assert_eq!((&found.data["files"][0]["name"], shown.as_str()), (&json!("bill fdp.exe"), "bill fdp.exe"));
+}
+
+#[test]
+fn the_name_of_the_windows_user_stays_on_the_pc() {
+    let mut desk = Desk::new();
+    desk.list();
+    let who = crate::act::paths::name_of(HOME).to_owned();
+    for name in ["downloads", "documents", "pictures"] {
+        let found = desk.does("files.find", json!({ "query": name, "kind": "folder" }));
+        assert!(found.ok && !serde_json::to_string(&found).unwrap().contains(&who), "{}", found.summary);
+        assert!(!desk.pc.world().found.iter().any(|one| one.folder.contains(&who)));
+    }
+}
+
+#[test]
+fn a_folder_that_was_there_already_is_no_simple_yes() {
+    let mut desk = Desk::new();
+    let made = desk.does("files.new_folder", json!({ "parent": "documents", "name": "Projects" }));
+    assert!(made.ok && made.data.get("tell").is_none(), "{}", made.summary);
+    let there = desk.does("files.new_folder", json!({ "parent": "documents", "name": "Projects" }));
+    assert!(there.ok && there.data["tell"] == true, "{}", there.summary);
 }

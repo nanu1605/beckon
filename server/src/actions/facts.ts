@@ -19,7 +19,7 @@ const IN_CONTEXT = 40;
 const DIGITS = /\d(?:[ -]?\d)+/g;
 /** The check digit of payment cards. */
 const isCard = (digits: string): boolean => digits.length >= 13 && digits.length <= 19 && [...digits].reverse().reduce((sum, digit, i) => sum + (i % 2 ? (Number(digit) * 2 > 9 ? Number(digit) * 2 - 9 : Number(digit) * 2) : Number(digit)), 0) % 10 === 0;
-const SECRET_WORD = /(?<![\p{L}\p{M}])(?:passwords?|passcode|pass ?phrase|pass ?key|[mt]-?pin|pin(?: ?code| number)?|otp|cvv|cvc|(?:security|secret|atm|locker|door|gate|lock|unlock|entry|safe|recovery|backup) (?:ka |ki )?code|(?:secret|api|security|recovery|wi-?fi|wifi|router) (?:ka |ki )?key|(?:wi-?fi|router) (?:ka |ki )?pass|पासवर्ड|पासकोड|एमपिन|टीपिन|पिन|ओटीपी|सीवीवी)(?![\p{L}\p{M}])/iu;
+const SECRET_WORD = /(?<![\p{L}\p{M}])(?:passwords?|passcode|pass ?phrase|pass ?key|[mt]-?pin|pin(?: ?code| number)?|otp|cvv|cvc|(?:security|secret|atm|locker|door|gate|lock|unlock|entry|safe|recovery|backup) (?:ka |ki )?code|(?:secret|api|security|recovery|wi-?fi|wifi|router) (?:ka |ki )?key|(?:wi-?fi|router) (?:ka |ki )?pass|pass(?=\s*(?:is|hai|है|=|:)?\s*(?:\S*\p{L}\S*\d|\S*\d\S*\p{L}|\d{6}))|पासवर्ड|पासकोड|एमपिन|टीपिन|पिन|ओटीपी|सीवीवी)(?![\p{L}\p{M}])/iu;
 const ID_WORD = /(?<![\p{L}\p{M}])(?:aadha+r|pan(?: card| number)?|passport|voter|licen[cs]e|ssn|social security|आधार|पैन|पासपोर्ट)(?![\p{L}\p{M}])/iu;
 
 /** With these words alone around it, a secret word says nothing secret: "I always forget my PIN", "I use a password manager". */
