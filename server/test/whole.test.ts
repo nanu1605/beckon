@@ -150,3 +150,12 @@ test("a routine that only takes long asks for no approval", async () => {
   pc.result(id, { summary: "Opened Photoshop." });
   me.close();
 });
+
+test("the PC is only locked when it was locked", async () => {
+  const both = "Bluetooth is off, and the PC is locked.";
+  const { me, pc } = await whole.user({ hear: [heard("Switch Bluetooth off and lock the PC.")], think: [calls(call("a", "system_bluetooth", { state: "off" }), call("b", "say_when_done", { text: both })), calls(call("c", "system_lock"), call("d", "say_when_done", { text: both })), answered([both])] });
+  await me.ready();
+  me.say(); await me.replied();
+  assert.deepEqual([pc.wishes.map(([action]) => action), /the PC is locked\.$/.test(lastHeard(me) ?? "")], [["system.bluetooth", "system.lock"], true]);
+  me.close();
+});

@@ -3,7 +3,7 @@ import { setMaxListeners } from "node:events";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
 import { needsApproval } from "../actions/results.ts";
-import { type About, aboutOf, asksForWords, beginsText, type Claim, claimAfterLooking, claimIn, ordersThePc } from "./claims.ts";
+import { type About, aboutOf, asksForWords, beginsText, type Claim, claimAfterLooking, claimIn, isAboutAnother, ordersThePc } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
 import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, isWholeAnswer, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
@@ -40,6 +40,7 @@ const MORE_AGAIN = 1.5;
 const MOST_BEFORE_A_CALL = 2;
 /** After this many replies with actions, the model has to answer in words. */
 const MOST_ROUNDS = 8;
+const ANYTHING = "*";
 /** What was typed to stop something is answered right after it. */
 const JUST_STOPPED_MS = 2_000;
 /** So often it may call something although it was told that it can't, and so often begin something that is too long for one reply. */
@@ -121,6 +122,8 @@ interface Turn {
   tells: boolean;
   /** An action has worked, so something may be called done. A search does not count. */
   worked: boolean;
+  /** The names of the actions that have worked. */
+  did: Set<string>;
   /** Something was looked up: only in the list of files, or how things really are. */
   looked: "list" | "really" | undefined;
   /** An action has at least given a result that says how things are. */
@@ -394,8 +397,10 @@ class ChainSession extends Emitter implements VoiceSession {
     const call = turn?.waiting.get(callId);
     if (!turn || !call) {
       if (result.code !== "cancelled") return;
-      if (turn && !turn.over) turn.worked = true;
-      else this.#stoppedAt = performance.now();
+      if (turn && !turn.over) {
+        turn.worked = true;
+        turn.did.add(ANYTHING);
+      } else this.#stoppedAt = performance.now();
       return;
     }
     turn.waiting.delete(callId);
@@ -403,7 +408,10 @@ class ChainSession extends Emitter implements VoiceSession {
     const [tells, approval] = [tellsMore(result), needsApproval(result)];
     if (!searches) turn.answered = true;
     if (!result.ok) turn.failed = true;
-    else if (!looks) turn.worked = this.#acted = true;
+    else if (!looks) {
+      turn.worked = this.#acted = true;
+      turn.did.add(name);
+    }
     else if (turn.looked !== "really") turn.looked = searches ? "list" : "really";
     if (approval) turn.asks = true;
     if (tells) turn.tells = true;
@@ -470,7 +478,7 @@ class ChainSession extends Emitter implements VoiceSession {
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
       how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, ordered: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Map(), goOn: () => {}, given: undefined,
-      rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: performance.now() - this.#stoppedAt < JUST_STOPPED_MS, looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
+      rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: performance.now() - this.#stoppedAt < JUST_STOPPED_MS, did: new Set(performance.now() - this.#stoppedAt < JUST_STOPPED_MS ? [ANYTHING] : []), looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     this.#stoppedAt = -Infinity;
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
@@ -826,7 +834,7 @@ class ChainSession extends Emitter implements VoiceSession {
   /** Lets the sentence that came with the actions be heard if they have all worked. True when the turn is complete with it. */
   #finishLines(turn: Turn, made: Made): boolean {
     const { reply, count, silent, lookUps, beside, lines, unusable } = made;
-    let why = count === 0 ? this.#alone(turn, reply, lines) : !silent || turn.tells ? "results" : turn.failed ? "failed" : undefined;
+    let why = count === 0 ? this.#alone(turn, reply, lines) : !silent || turn.tells ? "results" : turn.failed ? "failed" : lines.some(({ sentence }) => sentence && isAboutAnother(sentence.text, turn.did)) ? "another" : undefined;
     if (count === 0 && turn.called !== "nothing" && beside && (why === "empty" || lines.length === 0)) {
       // The results are in, and it calls nothing more. So what it wrote is the answer.
       this.#say(turn, made, beside, true);
@@ -944,7 +952,8 @@ class ChainSession extends Emitter implements VoiceSession {
   /** What the sentence claims, if that can't be so because no action has worked (7.6). */
   #untrue(turn: Turn, sentence: string): Claim | undefined {
     // What the server lets the assistant say by itself is about things that the server knows.
-    if (turn.worked || turn.how === "prompt") return undefined;
+    if (turn.how === "prompt") return undefined;
+    if (turn.worked) return isAboutAnother(sentence, turn.did) ? "did" : undefined;
     // What stands in quotes, somebody else is to say, however many sentences it has. What comes after them is checked again.
     const pieces = sentence.split(/["“”]/);
     const own = pieces.filter((_, i) => (i % 2 === 1) === turn.quoted).join(" Quoted ");

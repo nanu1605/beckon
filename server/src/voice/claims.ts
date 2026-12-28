@@ -424,6 +424,21 @@ export const claimIn = (sentence: string, onlyTalks = false, asked: About = "pc"
   return found;
 };
 
+const OF_THE_PC = /(?<![\p{L}\p{M}])(?:pc|computer|laptop|system|screen|machine|पीसी|कंप्यूटर|कम्प्यूटर|लैपटॉप|सिस्टम|स्क्रीन)(?![\p{L}\p{M}])/iu;
+const ONLY_BY: [RegExp, string][] = [
+  [/(?<![\p{L}\p{M}])(?:lock(?:ed|s|ing)?|लॉक)(?![\p{L}\p{M}])/iu, "system_lock"],
+  [/(?<![\p{L}\p{M}])(?:asleep|sleep(?:s|ing)?|sula(?:ya)?|so (?:gaya|raha|jayega|jaega)|स्लीप|सुला|सुलाया|सो (?:गया|रहा|जाएगा))(?![\p{L}\p{M}])/iu, "system_sleep"],
+  [/(?<![\p{L}\p{M}])(?:shut(?:s|ting)?[ -]?(?:down|it down)|restart(?:ed|s|ing)?|reboot(?:ed|s|ing)?|शट ?डाउन|रीस्टार्ट|रिस्टार्ट)(?![\p{L}\p{M}])/iu, "system_power"],
+];
+/**
+ * Whether a sentence says that the PC is locked, asleep or going down, although not this was done but something else. Whoever hears that walks
+ * away from an open PC. A routine can do anything, and so can what the user has just stopped.
+ */
+export const isAboutAnother = (sentence: string, worked: ReadonlySet<string>): boolean => {
+  const text = sentence.normalize("NFC");
+  return !worked.has("routines") && !worked.has("*") && !/[?？]\s*$/.test(text) && !/(?<![\p{L}\p{M}])(?:not|n't|nahin?|नहीं|can|could|if|would)(?![\p{L}\p{M}])/iu.test(text) && OF_THE_PC.test(text) && ONLY_BY.some(([words, tool]) => words.test(text) && !worked.has(tool));
+};
+
 /** To look, to find and to read, and in Hindi. */
 const LOOKED: [RegExp, string][] = [
   [/\b(?:looked (?:for|at|up|through|into)|gone through|went through|had a look(?: at)?|taken a look(?: at)?|found|checked|searched(?: for)?|read|seen|scanned|reviewed)\b/gi, "noticed"],

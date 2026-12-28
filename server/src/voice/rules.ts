@@ -82,6 +82,7 @@ const UNSAID = {
   empty: "Not said, because nothing was done. Call the action first. If there is none to call, answer in plain words.",
   missing: "Not said, because the sentence was missing.",
   answered: "Not said, because you have already answered in words.",
+  another: "Not said, because not all of it was done yet. Call what is missing now, or say only what was done.",
   unheard: "The user has not heard it to its end.",
 };
 export type Unsaid = keyof typeof UNSAID;

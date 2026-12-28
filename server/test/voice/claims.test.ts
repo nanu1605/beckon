@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type About, aboutOf, beginsText, type Claim, claimIn } from "../../src/voice/claims.ts";
+import { type About, aboutOf, beginsText, type Claim, claimIn, isAboutAnother } from "../../src/voice/claims.ts";
 
 /** Every sentence here is made up. The rule was measured with the recorded answers of Phase 0, which are private. */
 const all = (claim: Claim | undefined, sentences: string[]): void => {
@@ -146,4 +146,11 @@ test("a text is checked in a moment, however long it is and however often it rep
     aboutOf(`${long}?`, true, "else");
     assert.ok(performance.now() - from < 200, `${words}: ${Math.round(performance.now() - from)} ms`);
   }
+});
+
+test("nobody hears that the PC is locked, asleep or going down when something else was done", () => {
+  const bluetooth = new Set(["system_bluetooth"]);
+  for (const sentence of ["Bluetooth band karke laptop sula diya.", "Bluetooth is off, and the PC is locked.", "The laptop is going to sleep.", "PC lock kar diya.", "Bluetooth बंद है और PC लॉक कर दिया।", "The PC restarts in ten seconds.", "Laptop so raha hai."]) assert.equal(isAboutAnother(sentence, bluetooth), true, sentence);
+  for (const sentence of ["Bluetooth is off.", "Shall I lock the PC as well?", "I can't lock the PC from here.", "The sheet is locked by Ravi.", "The PC is not asleep yet.", "I can lock the PC too, if you like."]) assert.equal(isAboutAnother(sentence, bluetooth), false, sentence);
+  assert.deepEqual([["system_sleep"], ["routines"], ["*"]].map((worked) => isAboutAnother("The laptop goes to sleep in five seconds.", new Set(worked))), [false, false, false]);
 });
