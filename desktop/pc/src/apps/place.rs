@@ -1,6 +1,9 @@
 //! Minimise, maximise, restore, and show the desktop.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use beckon_core::act::{
     pc::{Size, Window},
@@ -22,7 +25,7 @@ use windows::Win32::{
 use super::{
     does_not_answer,
     front::bring_to_front,
-    open_windows::{all, class, hangs, in_front, is_in_alt_tab, is_minimised, is_out_of_reach},
+    open_windows::{all, class, exists, hangs, in_front, is_in_alt_tab, is_minimised, is_out_of_reach},
 };
 use crate::{
     app_rules::is_part_of_windows,
@@ -80,28 +83,43 @@ pub fn resize(window: HWND, to: Size) -> Or<()> {
     })
 }
 
+/// The windows that can be put away and are not, the foremost one first.
+fn left() -> Vec<isize> {
+    let is_left = |window: &Window| !window.minimised && style(handle(window.handle)).contains(WS_MINIMIZEBOX);
+    all(&[], None).iter().filter(|window| is_left(window)).map(|window| window.handle).collect()
+}
+
 /// Whether the user looks at the desktop: all windows that can be put away are away, and no other one is in front. Who has the keyboard
 /// says little. That can be the taskbar, or the quick bar into which the wish was written.
 fn desktop_is_shown() -> bool {
-    let is_left = |window: &Window| !window.minimised && style(handle(window.handle)).contains(WS_MINIMIZEBOX);
     let front = in_front();
     let covers_it = !is_minimised(front) && is_in_alt_tab(front, None) && !is_part_of_windows(&class(front), "");
-    !covers_it && !all(&[], None).iter().any(is_left)
+    !covers_it && left().is_empty()
 }
 
-/// Shows the desktop, or brings the windows back, as the Windows key and D do. One switch does both, so this looks first which way it
-/// would go. Explorer remembers which windows it has put away.
+fn has_worked(on: bool) -> bool {
+    wait(Duration::from_millis(1_200), || desktop_is_shown() == on)
+}
+
+/// What was put away for the desktop the last time, the foremost one first.
+static AWAY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+fn away() -> MutexGuard<'static, Vec<isize>> {
+    AWAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Shows the desktop, or brings the windows back, as the Windows key and D do.
 pub fn show_desktop(on: bool) -> Or<()> {
     if desktop_is_shown() == on {
         return Ok(());
     }
-    // SAFETY: the object is alive while it is used, and frees itself.
-    let asked = unsafe {
-        CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER)
-            .and_then(|shell| shell.ToggleDesktop())
-    };
-    // It also says yes when Explorer has done nothing.
-    if asked.is_ok() && wait(Duration::from_millis(1_500), || desktop_is_shown() == on) {
+    if on {
+        *away() = left();
+    }
+    if with_the_switch(on) || one_by_one(on) {
+        if !on {
+            away().clear();
+        }
         return Ok(());
     }
     Err(not(
@@ -112,4 +130,38 @@ pub fn show_desktop(on: bool) -> Or<()> {
             "Windows brings back only what it has put away all at once. The user can click on the others in the taskbar."
         },
     ))
+}
+
+/// Explorer has one switch for both ways, so whoever uses it has to look first which way it would go.
+fn with_the_switch(on: bool) -> bool {
+    // SAFETY: the object is alive while it is used, and frees itself.
+    let asked = unsafe {
+        CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER)
+            .and_then(|shell| shell.ToggleDesktop())
+    };
+    // It also says yes when Explorer has done nothing.
+    asked.is_ok() && has_worked(on)
+}
+
+/// Explorer forgets what it has put away as soon as another window comes to the front, and then its switch goes the wrong way. This app
+/// remembers it too.
+pub fn one_by_one(on: bool) -> bool {
+    let mut away = away();
+    if on {
+        let more = left().into_iter().filter(|window| !away.contains(window)).collect::<Vec<_>>();
+        away.extend(more);
+    }
+    let open: Vec<HWND> = away.iter().copied().map(handle).filter(|window| exists(*window)).collect();
+    // The foremost one comes last, so that it lies on top again.
+    for window in open.iter().rev().filter(|window| is_minimised(**window) != on) {
+        // SAFETY: Windows checks the handle itself. This does not wait for the program.
+        let _ = unsafe { ShowWindowAsync(*window, if on { SW_MINIMIZE } else { SW_RESTORE }) };
+    }
+    if !has_worked(on) {
+        return false;
+    }
+    if let Some(foremost) = open.first().filter(|_| !on) {
+        bring_to_front(*foremost);
+    }
+    true
 }

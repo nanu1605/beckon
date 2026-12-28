@@ -100,6 +100,7 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Choice | Why |
 |---|---|
 | The card takes no focus by itself. After a click on it, its buttons can also be held with the keyboard. It stands in the main window too, if that is open | 13.1 and 13.12 |
+| Whoever can't hold a button, for example with a screen reader or with Windows' animations switched off, presses it twice, at least half a second apart. With a key, the answer counts when the key is let go | 13.12. The card goes with the answer, and a key that is still down would type into the window below |
 | What was found stands under the answer in the quick bar, and one click opens it. The sources of an answer from the web stand there as well | 10.3 says "the links appear on screen" |
 | The main window has two pages for now, Settings and Activity. The page Activity shows everything of the last 30 days, day by day, with Undo where it still works | The whole window with all its pages comes in Phase 5 |
 | The orb and all small windows grow with "Text size" in the settings of Windows | Otherwise somebody with weak eyes would see only a part of the card |

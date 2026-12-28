@@ -405,15 +405,25 @@ fn the_desktop_comes_into_view_and_goes_again() {
     let others = [Other::new(Manner::Goes), Other::new(Manner::Goes)];
     wait_until_it_is_quiet();
     let are_away = || others.iter().all(|other| is_minimised(other.handle()));
-    let has_explorer = has_explorer();
+    has_explorer(); // Without it, there is no switch, and the windows are told one by one.
     // What is so already stays so.
     assert!(tried("all windows, which are there", || super::show_desktop(false)).is_ok() && !are_away());
-    let is_shown = tried("the desktop", || super::show_desktop(true)).is_ok();
-    assert_eq!(is_shown, are_away());
-    if has_explorer {
-        assert!(is_shown && tried("the desktop once more", || super::show_desktop(true)).is_ok() && are_away());
-        assert!(tried("the windows again", || super::show_desktop(false)).is_ok() && !are_away());
-    }
+    assert!(tried("the desktop", || super::show_desktop(true)).is_ok() && are_away());
+    assert!(tried("the desktop once more", || super::show_desktop(true)).is_ok() && are_away());
+    assert!(tried("the windows again", || super::show_desktop(false)).is_ok() && !are_away());
+
+    // Explorer does it with one switch. If it doesn't, every window is told by itself, and the foremost one is in front again.
+    assert!(others[0].is_clicked() && others[1].is_clicked());
+    let tried_by_itself = |on: bool| {
+        let begin = Instant::now();
+        let has_worked = super::place::one_by_one(on);
+        println!("one by one, {on}: {has_worked} after {} ms", begin.elapsed().as_millis());
+        has_worked
+    };
+    assert!(tried_by_itself(true) && are_away());
+    assert!(tried_by_itself(false));
+    assert!(wait(SOON, || others.iter().all(|other| !is_minimised(other.handle()))));
+    assert!(wait(SOON, || in_front() == others[1].handle()));
 }
 
 #[test]

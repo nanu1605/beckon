@@ -61,21 +61,23 @@ On your PC, the way between it and your server comes on top, about a third of a 
 
 | What | Limit | Result |
 |---|---|---|
-| Memory, after all actions | 200 MB | MEMORY |
-| Work for the processor, while it rests | 1% of the PC | CPU |
-| Installer | 40 MB | INSTALLER |
-| A file of 6 GB to another disk | none | FILM |
+| An action by itself, once the PC knows what to do | 0.05 s | Volume and windows less than 0.05 s. Most apps are started after 0.01 to 0.06 s, but the Terminal and the Settings only after up to 0.9 s. Pause takes 0.1 s, because Beckon waits until the player has really stopped |
+| From the start to the icon beside the clock | 2 s | 0.3 s |
+| Memory, after all actions | 200 MB | About 90 MB |
+| Work for the processor, while it rests | 1% of the PC | 0.1 to 0.4% |
+| Installer | 40 MB | 9.7 MB |
+| A film of 6 GB to another disk | none | 14 to 21 seconds, and everything else went on meanwhile |
 
 ## Tested
 
 | What | How |
 |---|---|
-| Every action on Windows | STEPS steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played |
-| The parts of it, each by itself | PARTS tests on Windows, with real files, windows, disks, and documents that were made to break readers |
-| Talking with it | VOICE steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
-| What the app decides by itself: folders, approvals, undo, search | CORE tests on a made-up PC, and some with the real server |
-| The server | SERVER tests with a real database |
-| The pages: card, bar, Activity, settings | PAGES tests in a browser |
+| Every action on Windows | 33 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played |
+| The parts of it, each by itself | 141 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
+| Talking with it | 18 steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
+| What the app decides by itself: folders, approvals, undo, search | 242 tests on a made-up PC, and some of them with the real server |
+| The server | 511 tests with a real database |
+| The pages: card, bar, Activity and settings | 63 tests in a browser |
 | Everything again by others | Four runs of Claude looked for errors in all of it, and four more in the repairs and in what had not been looked at yet. Others checked most of what they had found. Of about 150 points, nearly all were real. All of those are repaired, most with a test that failed before. No person from outside has looked at the code |
 
 The most serious points that they found: a hidden order in a letter could have typed text into an open window, if one had only asked "What does this letter say?". "Cancel all my reminders for today" deleted the daily ones for good. Undo could bring a file to a place where it had never been. "Open Chrome" opened a new window every time. All of this is repaired.

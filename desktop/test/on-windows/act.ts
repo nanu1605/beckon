@@ -218,10 +218,12 @@ await step("windows get large, small and go away, and the desktop comes into vie
   const back = await act("app_switch", { direction: "previous" });
   assert.equal(back.summary, "Paint is in front now.");
   await picture("switched");
-  await act("app_minimise", { target: "all", state: "minimise" });
+  assert.equal((await act("app_minimise", { target: "all", state: "minimise" })).ok, true);
   await sleep(700);
   await picture("desktop");
-  await act("app_minimise", { target: "all", state: "restore" });
+  const again = await act("app_minimise", { target: "all", state: "restore" });
+  assert.equal(again.ok, true, again.summary);
+  await until("both windows", async () => (await Promise.all(["notepad", "mspaint"].map(windowsOf))).every((all) => all.length > 0), 5);
   await closeBar();
 });
 

@@ -6,8 +6,8 @@
 
 | | |
 |---|---|
-| Current phase | **Phase 3: simple PC actions** (spec section 19.1), started on 28 December 2026 |
-| Gate | **Gate 3.** The command test set reaches its pass marks on a real PC with an account without administrator rights. The report will be `docs/phase-reports/phase-3.md` |
+| Current phase | **Phase 3: simple PC actions** (spec section 19.1), started on 28 December 2026. It is built, and the owner tries it with `docs/guide-phase-3.md` |
+| Gate | **Gate 3.** The command test set reaches its pass marks on a real PC with an account without administrator rights. The report is `docs/phase-reports/phase-3.md`. The owner's answer to it is still missing |
 | Not allowed yet | Anything of Phase 4 or later |
 | Done | Phase 0, the voice test, Phase 1, the foundations, and Phase 2, the voice on Windows. The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
 
