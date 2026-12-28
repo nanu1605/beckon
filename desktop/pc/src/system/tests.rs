@@ -163,7 +163,6 @@ fn a_player_does_what_it_is_told_and_says_what_it_plays() {
             .args(["--exact", "system::tests::a_player", "--ignored"])
             .env(PLAYER, "yes")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()
             .unwrap()
     };
@@ -172,6 +171,7 @@ fn a_player_does_what_it_is_told_and_says_what_it_plays() {
     let begins = plays_soon(Duration::from_secs(12));
     println!("it is noticed that something begins to play: {begins}, after {} ms", begin.elapsed().as_millis());
     let mut player = player.join().unwrap();
+    println!("the player has ended: {:?}", player.try_wait().unwrap());
     let results = [
         (Heard::Play, "Song 1"),
         (Heard::Pause, "Song 1"),

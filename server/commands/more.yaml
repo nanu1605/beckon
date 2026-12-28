@@ -1,0 +1,132 @@
+# Wishes that the test set of Phase 0 does not have, because they came up while the actions were built: a new name and another folder are two
+# different things, and a named app is not the usual one. Written like voice-lab/commands.yaml, whose prepared results count where an item has
+# none of its own.
+#
+#   node commands/run.ts --set commands/more.yaml --times 3
+
+version: 1
+
+commands:
+  - id: rename-invoice-en
+    say: "Rename invoice 0412 to Cement January."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.find, args: { query: { has: "0412" } } }
+          - { action: files.move_rename, args: { items: { has: [f_21, Cement January, 'to_is":"name'] } } }
+        - - { action: files.move_rename, args: { items: { has: ["0412", Cement January, 'to_is":"name'] } } }
+      reply: Says that the file has its new name.
+    replies: &invoice
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 file.
+          data:
+            files:
+              - { ref: f_21, name: Invoice 0412.pdf, folder: Downloads, size_kb: 88, modified: "2026-12-21T12:40" }
+          undo_id: null
+
+  - id: rename-invoice-hg
+    say: "Invoice 0412 ka naam badal ke Rent January rakh do."
+    lang: hg
+    topic: other
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.find, args: { query: { has: "0412" } } }
+          - { action: files.move_rename, args: { items: { has: [f_21, Rent January, 'to_is":"name'] } } }
+        - - { action: files.move_rename, args: { items: { has: ["0412", Rent January, 'to_is":"name'] } } }
+    replies: *invoice
+
+  # The PC finds the folder by its name. Whoever looks for it first loses a second.
+  - id: into-bills-hg
+    say: "Invoice 0412 ko Bills folder mein daal do."
+    lang: hg
+    topic: other
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.find, args: { query: { has: "0412" } } }
+          - { action: files.move_rename, args: { items: { has: [f_21, bills, 'to_is":"folder'] } } }
+        - - { action: files.move_rename, args: { items: { has: ["0412", bills, 'to_is":"folder'] } } }
+    replies: *invoice
+
+  - id: into-rent-en
+    say: "Put invoice 0412 into Rent."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.find, args: { query: { has: "0412" } } }
+          - { action: files.move_rename, args: { items: { has: [f_21, rent, 'to_is":"folder'] } } }
+        - - { action: files.move_rename, args: { items: { has: ["0412", rent, 'to_is":"folder'] } } }
+    replies: *invoice
+
+  - id: rename-that-en
+    say: "Call it Final report."
+    lang: en
+    topic: other
+    before: The user has just asked for Report draft.docx in Documents. It was found, and its file reference is f_31.
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.move_rename, args: { items: { has: [Final report, 'to_is":"name'] } } }
+      allowed: [files.find]
+
+  - id: open-with-notepad-hg
+    say: "Shopping list ko Notepad mein khol do."
+    lang: hg
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: shopping } } }
+          - { action: app.open, args: { name: { has: notepad }, target: { has_any: [f_41, shopping] } } }
+        - - { action: app.open, args: { name: { has: notepad }, target: { has: shopping } } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 file.
+          data:
+            files:
+              - { ref: f_41, name: Shopping list.txt, folder: Documents, size_kb: 1, modified: "2026-12-23T19:05" }
+          undo_id: null
+
+  - id: open-in-usual-app-en
+    say: "Open my budget for 2026."
+    lang: en
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: budget } } }
+          - { action: files.open, args: { ref: f_51 } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 file.
+          data:
+            files:
+              - { ref: f_51, name: Budget 2026.xlsx, folder: Documents, size_kb: 41, modified: "2026-12-20T10:15" }
+          undo_id: null
+
+  - id: screenshot-in-paint-hg
+    say: "Screenshot lo aur Paint mein khol do."
+    lang: hg
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: system.screenshot, args: { area: screen } }
+          - { action: app.open, args: { name: { has: paint }, target: { has_any: [f_9, "10.24.06"] } } }
+      allowed: [files.find]

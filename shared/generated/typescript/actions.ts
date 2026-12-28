@@ -148,7 +148,7 @@ export type FilesMoveRenameParametersItemToIs = "folder" | "name";
 export interface FilesMoveRenameParametersItem {
   /** A file reference from files_find. */
   from: string;
-  /** Destination folder or new name. */
+  /** Destination folder or new name. The app finds a folder by its name, such as 'Bills', so do not look for it first. */
   to: string;
   /** 'folder' to move it there, 'name' to rename it. */
   to_is: FilesMoveRenameParametersItemToIs;

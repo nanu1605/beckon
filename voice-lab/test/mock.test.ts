@@ -241,7 +241,7 @@ test("arguments fit the shape the tool asks for", () => {
   assert.deepEqual(argumentsFor({ change: { sign: "down" } }, schema("system.volume"), "x"), { change: -10 });
   assert.deepEqual(argumentsFor({ level: { one_of: [30, 40] }, mute: { given: false } }, schema("system.volume"), "x"), { level: 30 });
   assert.deepEqual(argumentsFor({ to: { has: "meera" } }, schema("create.email_draft"), "x"), { subject: "x", body: "x", to: ["meera"] });
-  assert.deepEqual(argumentsFor({ items: { has: ["f_1", "f_2"] } }, schema("files.move_rename"), "x"), { items: [{ from: "f_1", to: "x" }, { from: "f_2", to: "x" }] });
+  assert.deepEqual(argumentsFor({ items: { has: ["f_1", "f_2"] } }, schema("files.move_rename"), "x"), { items: [{ from: "f_1", to: "x", to_is: "folder" }, { from: "f_2", to: "x", to_is: "folder" }] });
   assert.deepEqual(argumentsFor({ steps: { every: { action: { has: "lock" } } } }, schema("routines"), "x"), { op: "create", steps: [{ action: "lock" }] });
   assert.deepEqual(argumentsFor({ op: "create", when: { when: "2027-01-05" }, repeat: { given: true } }, schema("reminders"), "x"),
     { op: "create", when: "2027-01-05T09:00", repeat: "daily" });

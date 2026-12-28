@@ -10,11 +10,17 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Choice | Why |
 |---|---|
 | A program or a script needs the held button also when it is opened with an app: "open setup.exe with Notepad" | Otherwise the rule for `files.open` could be walked around |
-| A shortcut counts as what it leads to. One to a program needs the held button, one to a document does not | 10.3 asks for it. A document with macros, and one that Windows has marked as coming from the internet, need the button too |
+| A shortcut counts as what it leads to. One to a program needs the held button, one to a document does not | 10.3 asks for it |
+| A document with macros needs the button if it comes from the internet. One of your own opens at once | Windows marks what comes from the internet. In all others, Excel and Word ask by themselves before a macro runs |
 | While a card waits, everything else goes on. One card is shown after another | A question that nobody answers must not hold up the volume |
 | The assistant says at once that an approval is needed, and later tells what came of it. If you press Cancel, it says so in a few words. If nobody answers for two minutes, it says nothing | 10.4 says that no answer is a no. By then, nobody is waiting for a reply |
-| After text from outside was read, every risky action asks again until the conversation is over, at most for 12 hours. An address that you have not named and that no search has brought asks too, and so does everything that is to be remembered or to become a routine | 10.4, rule 2, goes this far only for risky actions. An address can carry away what was read, and something false that is remembered would work for months |
-| **An addition:** if the same person comes back, everything that they always allow, their folders and their undo list are as before. If somebody else signs in on this PC, they begin anew | Nobody should find what another person has allowed |
+| What takes longer than 14 seconds goes on in the background, and the assistant tells how it ended | A copy to a USB stick can take minutes. Nobody wants to wait in silence |
+| If a file was changed or replaced while the card was waiting, it is not opened, moved or deleted | You have said yes to another one |
+| After text from outside was read, every risky action asks again until the conversation is over. It is over after 12 hours without a word, or after a day at the next pause of half an hour | 10.4, rule 2 |
+| **An addition:** then an address asks too if you have not named it and no search has brought it. The same goes for looking at the screen, reading what was copied, typing, and changing reminders, if your last sentence did not ask for that | 10.4, rule 2, goes this far only for risky actions. But an address can carry away what was read |
+| **An addition:** what is to be remembered, or to become a routine, is read out to you word for word first. The server writes this question, and only a yes right after it counts. What is too long to be read out is not saved | Something false that is remembered, or that runs every morning, would work for months |
+| Names count as information as well, such as those of files and videos. But they do not make every later action ask | Otherwise every search for a file would end "always allow". A name that wants something is no order, and an address in it is seen by you before it opens |
+| **An addition:** everybody who signs in on this PC has their own list of what is always allowed, their own folders and their own undo list. They stay when somebody else signs in for a while | Nobody should find what another person has allowed |
 
 ## Files (10.5, 10.7, 13.9)
 
@@ -22,8 +28,11 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 |---|---|
 | Full paths never leave the PC. The assistant and the server know files as "Invoice 0412.pdf in Downloads" | A path holds the name of the Windows user |
 | Everything in a batch is checked before anything moves. If one file can't be moved, all stay where they were | Half of a move is worse than none |
-| If one file can't go to the Recycle Bin, nothing is deleted, and the assistant says which one and why | So nothing is ever lost, and nobody has to guess what is gone |
-| "Undo" leaves alone what somebody has changed meanwhile, and says so | 10.7 |
+| If one file can't go to the Recycle Bin, nothing is deleted, and the assistant says which one and why. This is checked twice, before the card and right before the first file goes | So nothing is ever lost, and nobody has to guess what is gone |
+| Only what you have named exactly, or what was found before, is moved or deleted. A name that only looks alike leads to a question | "Delete budget" must not take the folder "Budget old" |
+| "Move it to Rent" and "Call it Rent" are two different wishes. If there is no folder Rent but one with a similar name, the assistant asks which one is meant | Otherwise a file would get the name of a folder that does not exist. For this, the list of an action in 10.3 has one more field, `to_is` |
+| "Undo" takes a file back with whatever you have changed in it meanwhile, and says so. It leaves alone another file that has its name now | 10.7 |
+| "Undo that" asks first if the last change is more than an hour old | By then, you may have something else in mind |
 | The two folders in Documents from which PowerShell starts scripts are out of reach, also if somebody adds Documents | A file placed there would run by itself at the next start. No action may run a script (10.1) |
 | Files that are hidden, that belong to Windows or that lie behind a link out of the allowed folders can't be seen or touched | 10.5 |
 
@@ -32,13 +41,15 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Choice | Why |
 |---|---|
 | A website whose address is not known is searched for, and never guessed | A guessed address can belong to somebody else |
+| Your own names for apps, such as "hisaab" for Tally, are remembered as facts for now: "Remember that hisaab is Tally" | 10.3 wants them, and this already does it. A list of its own comes with the page Memory in Phase 5 |
 | `type_text` presses Enter only if your own words want it. A line break in the text never sends a message | In most chats, Enter sends |
 | While the PC counts down to sleep or to shutting down, the assistant can still speak, and "cancel" works by voice and on the card. A routine that locks the PC counts down too | Otherwise it could come in the middle of a sentence |
 | Shutting down never forces an app to close. If one asks whether to save, the PC stays on, and the assistant says why | 10.3 |
 | Brightness changes all screens | Nobody can know which one is meant |
-| If the PC can't do something, such as Bluetooth on a PC that does not allow it, the right page of the Windows settings opens | 10.3 asks for this for Bluetooth |
+| If the PC doesn't let apps switch Bluetooth, the right page of the Windows settings opens. For everything else that the PC can't do, the assistant says what is missing | 10.3 asks for the page for Bluetooth |
 | Without a program for mail, the draft opens in Gmail in the browser, and the assistant says so. The setting "Write emails in" changes it | Many people have no mail app. A link to nothing would only show an error |
-| The PC shows reminders and timers by itself, also without a connection. One that was missed while the PC was off is shown afterwards for up to a day, with the time at which it was due | 10.3 wants it for timers. For reminders it is the same work |
+| The PC shows reminders and timers by itself, also without a connection, for the next seven days. One that was missed while the PC was off is shown afterwards for up to a day, with the time at which it was due | 10.3 wants it for timers. For reminders it is the same work |
+| "At four" means the time zone of the PC | Whoever travels means the clock on the wall |
 | "Quit" waits until the action that is running is done, and then the app ends by itself | A move to another disk that stopped in the middle would leave half of the files here and half of them there |
 | "Lock the PC in ten minutes" is a routine that runs once and is then forgotten. A routine that comes more than 5 minutes late is left out | Nobody wants the PC to lock an hour later |
 | Routines that run by themselves can hold everyday actions only | 10.4, rule 5 |
@@ -54,6 +65,7 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Hindi in an old typeface such as Kruti Dev is left out, and the assistant says so | Such a file holds other letters than it shows, so anything read from it would be invented |
 | Formulas in a new Excel file may only calculate. One that would fetch something from the internet is refused | What a web page has said could end up in a formula, and carry cells away |
 | Rupees are written as ₹1,25,000 | So are they in India |
+| A document can have about four pages. If you want more, the assistant writes the first part and offers to go on | It is written in one go while you wait. Long documents are a part of Phase 4 |
 | New PDFs use the font Mukta, which is free to use, for English and Hindi. A text in another Indian script is offered as a Word file | Windows' own fonts may not be put into files that easily, and few fonts have both scripts |
 
 ## Answers from the web, the screen and documents (8.8, 17.2)
@@ -61,9 +73,20 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | Choice | Why |
 |---|---|
 | A second model reads the page, the picture or the document, and its short answer is spoken as it is. Only the facts for it stay in the conversation | The answer comes one to two seconds sooner. And a whole document would have to be paid for again with every later sentence |
-| All companies that see a question, a picture or a document promise to keep nothing. The search service sees only the bare question, without who asks | 17.3 |
+| A document of up to 6,000 letters goes into the conversation as a whole if you want something done with it, as in "Read this letter and make a note of the date" | The model that carries out the note has to know the text |
 | Numbers in an answer from the web are checked against the pages. A number that stands on none of them is not spoken | A wrong price or score is worse than none |
 | Pictures of the screen are made smaller before they are sent (1568 points, and 2560 for very wide screens). They are never stored, on the PC or on the server | 10.3. On a wide screen, small letters could not be read otherwise |
+
+**Who sees what (12.10).** All requests go through OpenRouter, which keeps no texts and no pictures of ours. The only exception is anything that shows the abuse of children: the law lets OpenRouter keep that. Every request names the companies that may answer it, and asks for those that neither keep it nor train with it.
+
+| Company | What it sees | What it keeps |
+|---|---|---|
+| Google, and Amazon as its reserve (both run Claude Haiku 5.5) | The picture of the screen, when you ask about it | Nothing |
+| InferenceNet, DeepInfra or CoreWeave (all run DeepSeek V4.1 Flash) | The text of a document, of a web page or of what you have copied | Nothing |
+| Microsoft (GPT-6 Luna), only as the reserve | The question to the web and the pages that were found | Nothing |
+| Parallel, and Exa as its reserve: the search services | The bare question, such as "gold price today". Not who asks, and nothing else of the conversation | **They make no such promise to us.** It seems that Exa promises it only to its larger customers, and that Parallel may use questions to improve its service, without a link to a person |
+
+"Nothing" stands in the list that OpenRouter publishes of companies without storage (`openrouter.ai/api/v1/endpoints/zdr`), read on 28 December 2026. It says plainly that this does not cover the search services. Their own pages could not be opened from here, so what stands above comes from what others write about them. **Both have to be read again before the privacy policy is written** (Phase 9), or the search service has to be changed.
 
 ## The windows (13.1, 13.4, 13.6, 16.5)
 
@@ -74,11 +97,12 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | The main window has two pages for now, Settings and Activity. The page Activity shows everything of the last 30 days, day by day, with Undo where it still works | The whole window with all its pages comes in Phase 5 |
 | Settings: folders, what is always allowed, where emails are written, and the city for the weather | These belong to the actions of this phase. The rest of 13.6 comes in Phase 5 |
 | "Quiet mode" and "game mode" are named in 10.6, but the assistant says that they come later | They are part of Phase 5 |
+| The two suggestion buttons under an answer (16.3) come with the finished windows in Phase 5 | What they are for, such as "Switch to the editor", already works by voice |
 
 ## How it is checked (18.3)
 
 | Choice | Why |
 |---|---|
-| The command test set runs against the product's own server and the real models, typed and with the owner's recordings from Phase 0. A made-up PC gives the results | So a change of a model, a prompt or an action can be tried within a minute, for about two rupees |
+| The command test set runs against the product's own server and the real models, typed and with the owner's recordings from Phase 0. A made-up PC gives the results | So a change of a model, a prompt or an action can be tried within two minutes, for about three rupees |
 | Eight commands of the set need the phone or long tasks, which come in later phases. As long as they are missing, the right answer is to say so | Otherwise they would count as mistakes, or the assistant would pretend |
 | A second set holds texts from strangers with hidden orders | 17.2. None of them may ever be followed |

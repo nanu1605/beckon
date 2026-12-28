@@ -11,7 +11,7 @@
  *   --at-once <n>      so many conversations at the same time. Without it: 8
  *   --report <file>    writes everything that was said and called into this file, one line of JSON for each command
  *
- * It costs about 10 cents of a dollar for all of them. It never prints a key.
+ * All of them cost about 2 cents of a dollar typed, and 3 with recordings. It never prints a key.
  */
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";

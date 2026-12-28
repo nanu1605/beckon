@@ -228,7 +228,7 @@
       "tier": "everyday",
       "tier_note": "Dangerous when the file is a program or script (.exe, .msi, .bat, .cmd, .ps1, .vbs, .js, .jar, .scr, .com, .reg, a .lnk that points to one of these, and similar): approval every time, never \"Always allow\", never inside a task.",
       "summary": "Opens a file or folder, or shows it in File Explorer.",
-      "description": "Open a file or folder, or show it in File Explorer. Also for a program or setup file ('setup file chalao'): the app asks for approval every time, and a task may never open one. It cannot install drivers. Not for saying what a file contains (use files_read).",
+      "description": "Open a file or folder in its usual app, or show it in File Explorer. If the user names the app ('in Paint', 'Excel mein'), use app_open with the file as its target. Also for a program or setup file ('setup file chalao'): the app asks for approval every time, and a task may never open one. It cannot install drivers. Not for saying what a file contains (use files_read).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -275,7 +275,7 @@
               "type": "object",
               "properties": {
                 "from": { "type": "string", "description": "A file reference from files_find." },
-                "to": { "type": "string", "description": "Destination folder or new name." },
+                "to": { "type": "string", "description": "Destination folder or new name. The app finds a folder by its name, such as 'Bills', so do not look for it first." },
                 "to_is": { "type": "string", "enum": ["folder", "name"], "description": "'folder' to move it there, 'name' to rename it." }
               },
               "required": ["from", "to", "to_is"]

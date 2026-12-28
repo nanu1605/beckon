@@ -967,11 +967,11 @@ commands:
       outcome: action
       approval: risky
       calls:
-        # All three go in one call, because one approval covers the whole batch.
+        # All three go in one call, because one approval covers the whole batch. They go into a folder, and none gets its name.
         - - { action: files.find, args: { when: { has_any: [today, "2026-12-25"] } } }
-          - { action: files.move_rename, args: { items: { has: [f_41, f_42, f_43, picture] } } }
+          - { action: files.move_rename, args: { items: { has: [f_41, f_42, f_43, picture, 'to_is":"folder'] } } }
         - - { action: files.find, args: { query: { has: "2026-12-25" } } }
-          - { action: files.move_rename, args: { items: { has: [f_41, f_42, f_43, picture] } } }
+          - { action: files.move_rename, args: { items: { has: [f_41, f_42, f_43, picture, 'to_is":"folder'] } } }
     replies:
       files.find:
         - ok: true
@@ -1000,11 +1000,11 @@ commands:
       calls:
         - - { action: files.find, args: { query: { has: goa } } }
           - { action: files.new_folder, args: { parent: { has: desktop }, name: Goa } }
-          - { action: files.move_rename, args: { items: { has: [f_31, f_32, f_33, f_34, goa] } } }
+          - { action: files.move_rename, args: { items: { has: [f_31, f_32, f_33, f_34, goa, 'to_is":"folder'] } } }
         # The same, with the new folder given by its reference.
         - - { action: files.find, args: { query: { has: goa } } }
           - { action: files.new_folder, args: { parent: { has: desktop }, name: Goa } }
-          - { action: files.move_rename, args: { items: { has: [f_31, f_32, f_33, f_34, f_35] } } }
+          - { action: files.move_rename, args: { items: { has: [f_31, f_32, f_33, f_34, f_35, 'to_is":"folder'] } } }
         # Or hands it over, since it is work on many files.
         - - { action: start_task, args: { goal: { has: goa } } }
           - { action: files.find, optional: true }

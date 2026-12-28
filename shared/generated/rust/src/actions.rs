@@ -369,7 +369,7 @@ pub enum FilesMoveRenameParametersItemToIs {
 pub struct FilesMoveRenameParametersItem {
     /// A file reference from files_find.
     pub from: String,
-    /// Destination folder or new name.
+    /// Destination folder or new name. The app finds a folder by its name, such as 'Bills', so do not look for it first.
     pub to: String,
     /// 'folder' to move it there, 'name' to rename it.
     pub to_is: FilesMoveRenameParametersItemToIs,

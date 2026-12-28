@@ -11,3 +11,7 @@ The texts of Appendix A of the specification, put together by `src/conversation/
 | `context.txt` | What changes from one conversation to the next. A line without a value is left out |
 | `greeting.txt`, `greeting-ideas.txt` | The order for a greeting, and ideas for its end. One of them is picked at random, because the text model alone asks nearly the same question every day |
 | `summary.txt` | The order for the summary of what was said earlier |
+| `announcements.txt` | The orders for what the assistant says without being asked: a reminder, a timer, and how something has ended |
+| `look-up.txt` | How another model answers from web pages |
+| `look.txt` | How another model describes the screen |
+| `read.txt` | How another model reads a document |
