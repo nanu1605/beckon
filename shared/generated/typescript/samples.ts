@@ -27,7 +27,7 @@ export const APP_TO_SERVER_SAMPLES: AppToServer[] = [
 
 export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [
   {"id":"msg-0131-sample","type":"action.cancel","v":1,"ts":"2026-12-26T09:30:00.000Z","request_id":"msg-0100-sample"} satisfies ServerToApp,
-  {"id":"msg-0021-sample","type":"action.request","v":1,"ts":"2026-12-26T09:30:00.000Z","action":"system.volume","parameters":{"level":30},"source":"voice","untrusted_content":false,"conversation_id":"conv-0001"} satisfies ServerToApp,
+  {"id":"msg-0021-sample","type":"action.request","v":1,"ts":"2026-12-28T09:30:00.000Z","action":"web.open","parameters":{"url":"https://example.com/"},"source":"routine","untrusted_content":true,"conversation_id":"conv-0001","must_ask":"You have not named this address yourself.","unattended":true} satisfies ServerToApp,
   {"id":"msg-0134-sample","type":"activity.added","v":1,"ts":"2026-12-26T09:30:00.000Z","item":{"activity_id":412,"at":"2026-12-26T09:29:58.120Z","source":"voice","action":"files.move_rename","summary":"Moved 2 files to Documents\\Invoices.","code":"done","undo_id":"u_7_a4Xb7c"}} satisfies ServerToApp,
   {"id":"msg-0132-sample","type":"announce","v":1,"ts":"2026-12-26T09:30:00.000Z","announcement_id":"ann-0001"} satisfies ServerToApp,
   {"id":"msg-0026-sample","type":"answer.panel","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","text":"It is 24 degrees and clear.","sources":[{"title":"Sample weather","url":"https://example.com/weather"}],"suggestions":[{"label":"Remind me to take a jacket","say":"Remind me to take a jacket"}]} satisfies ServerToApp,

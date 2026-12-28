@@ -232,6 +232,8 @@ impl Grounds {
         let mut path = around.path.clone();
         // The allowed folder itself is not asked: the top of a disk is always hidden.
         for name in real.split('\\').skip(real.split('\\').count() - depth) {
+            // Other programs can make a folder "Bills ", and a link or a short name leads there. For the shell, that is "Bills".
+            paths::check_name(name).map_err(Refused::Path)?;
             path = join(&path, name);
             if is_hidden(&path)? {
                 return Err(Refused::Hidden);

@@ -14,7 +14,7 @@ use std::{
 
 use beckon_core::act::{
     kinds::{self, Opens},
-    paths,
+    paths::{self, same},
     pc::{Item, Opening},
     results::{Or, not, short},
     scope::{Folders, Refused},
@@ -160,6 +160,11 @@ pub fn open(allowed: &Folders, path: &str, show: bool) -> Or<()> {
     let work = move || {
         let name = name_of(&path);
         let held = Grounds::now(&allowed).existing(&path, Use::Look).map_err(|why| why.result(name))?;
+        // Whether the user has to be asked was decided for the thing at this very place. If it leads elsewhere by now, that may be a
+        // program.
+        if !paths::clean(&path).is_ok_and(|asked| same(&asked, &held.item.path)) {
+            return Err(Refused::Link.result(name));
+        }
         begun.store(true, Ordering::Relaxed);
         let_the_next_come_forward();
         if show { reveal(&held).map_err(|error| why(error).result(name)) } else { start(&held, name) }

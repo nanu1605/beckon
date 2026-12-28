@@ -75,6 +75,8 @@ pub struct World {
     pub glows: bool,
     /// What `move_all` fails with.
     pub breaks: Option<ActionResult>,
+    /// Whatever begins like this lies on a disk that does not answer.
+    pub silent: Option<String>,
     numbers: u128,
 }
 
@@ -162,6 +164,9 @@ impl MadeUp {
         let scope = self.scope(allowed);
         let path = scope.starts_inside(path)?;
         let world = self.world();
+        if world.silent.as_ref().is_some_and(|silent| holds(silent, &path)) {
+            return Err(Refused::Silent);
+        }
         let real = world.real(&path);
         let (known, thing) = world.at(&real).ok_or(Refused::Gone)?;
         scope.depth(known)?;
@@ -368,6 +373,7 @@ impl Pc for MadeUp {
         if thing.changed == moved.now.changed { Back::Done } else { Back::Changed }
     }
     fn show_bin(&self) -> Or<()> {
+        self.note("show the bin");
         Ok(())
     }
     fn read(&self, allowed: &Folders, path: &str, most: u64) -> Or<Vec<u8>> {

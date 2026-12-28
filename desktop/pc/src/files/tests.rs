@@ -3,25 +3,37 @@
 
 use std::{
     fs::{self, File, OpenOptions},
+    io::Write,
     os::windows::fs::{OpenOptionsExt, symlink_dir},
-    path::Path,
-    sync::Arc,
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use beckon_core::{
     act::{
         index::{Index, Wanted},
         paths::{self, join},
-        pc::{Back, Move, Opening},
+        pc::{Back, Move, NoBin, Opening},
         scope::{Folders, Known, Refused},
     },
     secret::random_text,
 };
 use beckon_protocol::protocol::ResultCode;
-use windows::Win32::{
-    Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_SHARE_READ},
-    UI::Shell::FOLDERID_Profile,
+use windows::{
+    Win32::{
+        Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_SHARE_READ},
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+            Registry::{HKEY_CURRENT_USER, REG_DWORD, RegDeleteKeyValueW, RegSetKeyValueW},
+        },
+        UI::Shell::{FOLDERID_Profile, IShellLinkW, ShellLink},
+    },
+    core::{HSTRING, Interface},
 };
 
 use super::*;
@@ -97,9 +109,50 @@ impl Drop for Place {
     }
 }
 
+/// Another disk, if this PC has one. An administrator reaches the own disk in the last way too, and for Windows it is another one then.
+fn elsewhere() -> Option<Place> {
+    [r"D:\", r"E:\", r"\\localhost\c$\Users\Public"].into_iter().find_map(Place::on)
+}
+
 /// As Word holds a document: others may read it, and nobody may take it away.
 fn use_it(path: &str) -> File {
     OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(path).unwrap()
+}
+
+/// Does something, and prints what is in the two places whenever that changes: nobody has written down what the shell does on its way.
+fn step_by_step<T>(here: &Place, there: &Place, work: impl FnOnce() -> T) -> T {
+    let (folders, over) = ([here, there].map(|place| place.folder.clone()), Arc::new(AtomicBool::new(false)));
+    let is_over = Arc::clone(&over);
+    let look = thread::spawn(move || {
+        let (begin, mut last) = (Instant::now(), Vec::new());
+        while !is_over.load(Ordering::Relaxed) {
+            let now = folders.each_ref().map(|top| {
+                let mut all = Vec::new();
+                scan::go_through(top, Instant::now() + SOON, |path, entry| {
+                    all.push(format!("{} ({})", file_rules::below(top, path), entry.size));
+                });
+                all.sort();
+                all
+            });
+            if last != now {
+                println!("{:>5} ms, here: {:?}, there: {:?}", begin.elapsed().as_millis(), now[0], now[1]);
+                last = now.to_vec();
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let done = work();
+    over.store(true, Ordering::Relaxed);
+    look.join().unwrap();
+    done
+}
+
+/// Opens a file as soon as something appears, and holds it until this is dropped.
+fn use_it_when(appears: String, path: String) -> thread::JoinHandle<Option<File>> {
+    thread::spawn(move || {
+        wait(SOON, || Path::new(&appears).exists());
+        OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(path).ok()
+    })
 }
 
 #[test]
@@ -123,9 +176,49 @@ fn a_file_is_only_reached_where_the_user_allows_it() {
         assert_eq!(could_move(&place.allowed, &place.path("Way out")).unwrap_err(), Refused::Link);
         symlink_dir(place.path("Docs"), place.path("Short way")).unwrap();
         assert_eq!(item(&place.allowed, &place.path(r"Short way\Shopping.txt")).unwrap().path, path);
+        // Whoever opens something has looked at it before, so a link can only have come in between.
+        let refused = open(&place.allowed, &place.path(r"Short way\Shopping.txt"), true).unwrap_err();
+        assert_eq!(refused.code, ResultCode::NotSupported);
         fs::remove_dir(place.path("Way out")).unwrap();
         fs::remove_dir(place.path("Short way")).unwrap();
     }
+}
+
+#[test]
+fn a_name_that_means_another_one_to_the_shell_is_not_taken() {
+    let place = Place::new();
+    place.write(r"Bills\a.txt", "the one that the shell would take");
+    // Other programs can make such a folder. Only a path that is taken as it stands leads there, or a link.
+    let odd = format!(r"\\?\{}\Bills ", place.folder);
+    fs::create_dir(&odd).unwrap();
+    fs::write(format!(r"{odd}\a.txt"), "the one that was looked at").unwrap();
+    if symlink_dir(&odd, place.path("Way")).is_ok() {
+        let found = item(&place.allowed, &place.path(r"Way\a.txt"));
+        println!("behind the link: {found:?}");
+        assert_eq!(found, Err(Refused::Path(paths::Refused::Ending)));
+    }
+    fs::remove_dir_all(odd).unwrap();
+}
+
+#[test]
+fn what_is_held_keeps_its_place() {
+    let place = Place::new();
+    let path = place.write(r"Docs\Deep\a.txt", "A");
+    let grounds = scope::Grounds::now(&place.allowed);
+    // Nobody can put a link in the place of a folder above, as long as this lasts.
+    let held = grounds.existing(&path, scope::Use::Look).unwrap();
+    let rename = |from: &str, to: &str| fs::rename(place.path(from), place.path(to));
+    let above = [rename("Docs", "Other"), rename(r"Docs\Deep", r"Docs\Other")];
+    println!("the folders above: {above:?}");
+    assert!(above.iter().all(Result::is_err));
+    // The file itself can be moved, or the shell could not do it either.
+    rename(r"Docs\Deep\a.txt", r"Docs\Deep\b.txt").unwrap();
+    drop(held);
+    // A folder that something goes into stays where it is, also when nothing in it is open.
+    let folder = grounds.folder(&place.path(r"Docs\Deep")).unwrap();
+    assert!(rename(r"Docs\Deep", r"Docs\Other").is_err());
+    drop(folder);
+    rename(r"Docs\Deep", r"Docs\Other").unwrap();
 }
 
 #[test]
@@ -221,6 +314,11 @@ fn a_move_is_done_completely_or_not_at_all() {
         let _open = use_it(&place.path(r"Deep\c.txt"));
         refused(&[first.clone(), place.to("Deep", "New", "Deep")], "");
     }
+    {
+        // Not even the letters of a name stay behind.
+        let _open = use_it(&place.path(r"Deep\c.txt"));
+        refused(&[place.to("a.txt", "", "A.TXT"), place.to("Deep", "New", "Deep")], "");
+    }
     refused(&[first.clone(), place.to("b.txt", "New", "D.txt")], "There is already something called D.txt in New.");
     refused(&[first.clone(), place.to("b.txt", "New", "a.txt")], "There is already something called a.txt in New.");
     refused(&[first.clone(), place.to("Deep", "Deep", "Deeper")], "is to be moved itself");
@@ -230,9 +328,7 @@ fn a_move_is_done_completely_or_not_at_all() {
 
 #[test]
 fn another_disk_makes_no_difference() {
-    // An administrator reaches the own disk in this way too, and for Windows it is another one then.
-    let disks = [r"D:\", r"E:\", r"\\localhost\c$\Users\Public"];
-    let (here, there) = (Place::new(), disks.into_iter().find_map(Place::on));
+    let (here, there) = (Place::new(), elsewhere());
     let Some(there) = there else { return };
     here.write("a.txt", "A");
     here.write(r"Deep\b.txt", "B");
@@ -242,21 +338,179 @@ fn another_disk_makes_no_difference() {
     let moves = ["a.txt", "Deep"].map(|name| Move { folder: there.folder.clone(), ..here.to(name, "", name) });
     let moved = move_all(&both, &moves).unwrap();
     assert_eq!((here.names(), there.all()), (Vec::new(), before.clone()));
+    {
+        // It can be copied back, but not taken away there. Then all of it stays there.
+        let _open = use_it(&there.path(r"Deep\b.txt"));
+        assert_eq!(step_by_step(&here, &there, || put_back(&both, &moved[1])), Back::Failed);
+        assert_eq!((here.names(), there.all()), (Vec::new(), before.clone()));
+    }
     for one in &moved {
         assert_eq!(put_back(&both, one), Back::Done);
     }
     assert_eq!((here.all(), there.names()), (before.clone(), Vec::new()));
 
-    // It can be copied, but not taken away. Then everything that has arrived goes back.
+    // Somebody holds a file in the folder. That is seen before anything is copied.
     let _open = use_it(&here.path(r"Deep\b.txt"));
-    let refused = move_all(&both, &moves).unwrap_err();
-    assert!(refused.summary.ends_with(" Nothing was moved."), "{}", refused.summary);
+    let refused = step_by_step(&here, &there, || move_all(&both, &moves)).unwrap_err();
+    assert_eq!(refused.summary, "b.txt is open in another program. It has to be closed first. Nothing was moved.");
     assert_eq!((here.all(), there.names()), (before, Vec::new()));
     assert_eq!(fs::read_dir(&there.folder).unwrap().count(), 0, "not even an empty folder is left");
 }
 
 #[test]
+fn a_file_that_is_opened_on_the_way_makes_no_difference() {
+    let (here, there) = (Place::new(), elsewhere());
+    let Some(there) = there else { return };
+    let both = Folders { added: [&here, &there].map(|place| place.folder.clone()).to_vec(), ..here.allowed.clone() };
+    // The first file is so large that there is time to open another one.
+    let large = "large ".repeat(10 << 20);
+    here.write("a.txt", "A");
+    here.write(r"Deep\0.txt", &large);
+    here.write(r"Deep\b.txt", "B");
+    here.write(r"Deep\Down\c.txt", "C");
+    // The user has a copy of it with the same time, as Explorer makes them. That one is not the shell's.
+    fs::copy(here.path(r"Deep\b.txt"), here.path(r"Deep\b - Copy.txt")).unwrap();
+    // The same for a single file, which is opened while it is copied. A copy of it is there already.
+    here.write("single.txt", &large);
+    fs::copy(here.path("single.txt"), there.path("Mine.txt")).unwrap();
+    let before = (here.all(), there.all());
+    for (name, appears, opened) in [("Deep", "Deep", r"Deep\b.txt"), ("single.txt", "single.txt", "single.txt")] {
+        let open = use_it_when(there.path(appears), here.path(opened));
+        let moves = ["a.txt", name].map(|name| Move { folder: there.folder.clone(), ..here.to(name, "", name) });
+        let moved = step_by_step(&here, &there, || move_all(&both, &moves));
+        let open = open.join().unwrap();
+        println!("{name}: opened on the way: {}, and then: {moved:?}", open.is_some());
+        match moved {
+            Err(refused) => {
+                assert!(refused.summary.ends_with(" Nothing was moved."), "{}", refused.summary);
+            }
+            // The shell was faster, or it could take the file away all the same.
+            Ok(moved) => {
+                drop(open);
+                assert!(moved.iter().all(|one| put_back(&both, one) == Back::Done));
+            }
+        }
+        // The names first: a whole file would be too much to read.
+        assert_eq!((here.names(), there.names()), (names_of(&before.0), names_of(&before.1)), "{name}");
+        assert!((here.all(), there.all()) == before, "{name}: something has another content");
+    }
+}
+
+fn names_of(all: &[(String, String)]) -> Vec<String> {
+    all.iter().map(|(name, _)| name.clone()).collect()
+}
+
+/// One trial changes the settings of the bin, and no other may use it meanwhile.
+static BIN: Mutex<()> = Mutex::new(());
+
+/// Another setting for the bin of a disk, until this is dropped.
+struct Setting {
+    key: String,
+    name: &'static str,
+    before: Option<u32>,
+}
+
+impl Setting {
+    fn to(key: &str, name: &'static str, value: u32) -> Self {
+        let before = why::number(HKEY_CURRENT_USER, key, name);
+        write_number(key, name, value);
+        Self { key: key.to_owned(), name, before }
+    }
+}
+
+impl Drop for Setting {
+    fn drop(&mut self) {
+        match self.before {
+            Some(before) => write_number(&self.key, self.name, before),
+            // SAFETY: the texts live until the call returns.
+            None => unsafe {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(&self.key), &HSTRING::from(self.name));
+            },
+        }
+    }
+}
+
+fn write_number(key: &str, name: &str, value: u32) {
+    let (key, name, value) = (HSTRING::from(key), HSTRING::from(name), value.to_le_bytes());
+    // SAFETY: the texts and the number live until the call returns, and the number has four bytes.
+    let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_DWORD.0, Some(value.as_ptr().cast()), 4) };
+}
+
+#[test]
+fn nothing_gets_past_the_recycle_bin() {
+    let _only_one = BIN.lock().unwrap_or_else(PoisonError::into_inner);
+    let place = Place::new();
+    let settings = bin::settings_of_the_bin(&place.folder).expect("the own disk has a bin");
+    for (name, value, why) in [("NukeOnDelete", 1, NoBin::Off), ("MaxCapacity", 1, NoBin::TooLarge)] {
+        let path = place.write("a.txt", &"large ".repeat(1 << 20));
+        let _changed = Setting::to(&settings, name, value);
+        assert_eq!(no_bin(&item(&place.allowed, &path).unwrap()), Some(why));
+        assert_eq!(recycle(&place.allowed, &path).unwrap_err().code, ResultCode::NotSupported);
+        assert!(Path::new(&path).exists());
+        // Our own look comes first, and it reads what nobody has documented. If it misses something, the shell alone has to keep the
+        // promise.
+        let asked = path.clone();
+        let shell = shell::with_shell(SOON, move || bin::shell_recycles(&asked)).expect("it answers in time");
+        println!("{name} = {value}, and the shell says: {shell:?}");
+        let is_in_the_bin = shell.is_ok_and(|now| file_rules::in_the_bin(&now) && Path::new(&now).exists());
+        assert!(Path::new(&path).exists() || is_in_the_bin, "{name}: the file is gone for good");
+    }
+}
+
+#[test]
+fn the_recycle_bin_takes_what_is_out_of_the_ordinary() {
+    let _only_one = BIN.lock().unwrap_or_else(PoisonError::into_inner);
+    let place = Place::new();
+    let read_only = |path: &str| {
+        let mut marks = fs::metadata(path).unwrap().permissions();
+        marks.set_readonly(true);
+        fs::set_permissions(path, marks).unwrap();
+    };
+    read_only(&place.write("बिजली बिल 💡.txt", "read-only"));
+    for number in 0..1_000 {
+        place.write(&format!(r"Many\{}\{number}.txt", number / 100), "x");
+    }
+    read_only(&place.path(r"Many\0\7.txt"));
+    place.hide(r"Many\1\hidden.txt");
+    let before = place.all();
+    for name in ["बिजली बिल 💡.txt", "Many"] {
+        let (path, begin) = (place.path(name), Instant::now());
+        let recycled = recycle(&place.allowed, &path).unwrap();
+        println!("{name} went into the bin in {:?}: {recycled:?}", begin.elapsed());
+        assert!(!Path::new(&path).exists());
+        assert_eq!(put_back(&place.allowed, &recycled), Back::Done);
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn what_lies_too_deep_stays_where_it_is() {
+    let place = Place::new();
+    let deep = format!(r"Deep\{}", ["a folder with a long name"; 12].join(r"\"));
+    fs::create_dir_all(format!(r"\\?\{}", place.path(&deep))).unwrap();
+    let path = place.path(&format!(r"{deep}\a.txt"));
+    fs::write(format!(r"\\?\{path}"), "A").unwrap();
+    // It can be looked at, but the shell can do nothing with it.
+    assert_eq!(item(&place.allowed, &path).unwrap().path, path);
+    for name in [&path, &place.path("Deep")] {
+        assert_eq!(no_bin(&item(&place.allowed, name).unwrap()), Some(NoBin::TooLong));
+        assert_eq!(recycle(&place.allowed, name).unwrap_err().code, ResultCode::NotSupported);
+    }
+    let refused = move_all(&place.allowed, &[Move { from: path, ..place.to("", "", "a.txt") }]).unwrap_err();
+    println!("a file that lies too deep: {}", refused.summary);
+    assert!(refused.summary.ends_with(" Nothing was moved."));
+    // The folder itself has a short path.
+    new_folder(&place.allowed, &place.folder, "New").unwrap();
+    match move_all(&place.allowed, &[place.to("Deep", "New", "Deep")]) {
+        Ok(moved) => assert_eq!(put_back(&place.allowed, &moved[0]), Back::Done),
+        Err(refused) => println!("a folder with such a file in it: {}", refused.summary),
+    }
+    assert_eq!(place.names(), [format!(r"{deep}\a.txt")]);
+}
+
+#[test]
 fn the_recycle_bin_gives_everything_back() {
+    let _only_one = BIN.lock().unwrap_or_else(PoisonError::into_inner);
     let place = Place::new();
     place.write("a.txt", "A");
     place.write(r"Deep\Down\b.txt", "B");
@@ -324,6 +578,113 @@ fn what_runs_is_told_from_what_only_shows() {
     assert_eq!(what("a.docm"), Opening::Runs);
 }
 
+fn shortcut(path: &str, target: &str, words: &str) {
+    let texts = [path, target, words].map(HSTRING::from);
+    let made = shell::with_shell(SOON, move || -> windows::core::Result<()> {
+        let [path, target, words] = texts;
+        // SAFETY: the texts live until the calls return, and the objects free themselves.
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&target)?;
+            link.SetArguments(&words)?;
+            link.cast::<IPersistFile>()?.Save(&path, true)
+        }
+    });
+    made.expect("it answers in time").unwrap();
+}
+
+#[test]
+fn a_shortcut_is_what_it_leads_to() {
+    let place = Place::new();
+    let (bill, folder) = (place.write(r"Bills\दूध.pdf", ""), place.path("Bills"));
+    let program = r"C:\Windows\System32\notepad.exe";
+    for (target, words, expected) in [
+        (bill.as_str(), "", Opening::Instead(bill.clone())),
+        (&folder, "", Opening::Instead(folder.clone())),
+        (program, "", Opening::Runs),
+        // More than a plain path
+        (&bill, "/print", Opening::Runs),
+    ] {
+        let path = place.path("Shortcut.lnk");
+        shortcut(&path, target, words);
+        assert_eq!(opening(&item(&place.allowed, &path).unwrap()), expected, "{target} {words}");
+    }
+}
+
+/// The index of a place, and who keeps it.
+struct Followed {
+    keeper: Keeper,
+    index: Arc<Index>,
+    /// The folder of its database.
+    own: PathBuf,
+}
+
+impl Followed {
+    fn new(place: &Place) -> Self {
+        let own = std::env::temp_dir().join(format!("index-trial-{}", random_text(6)));
+        fs::create_dir(&own).unwrap();
+        let index = Arc::new(Index::open(&own));
+        Self { keeper: Keeper::new(Arc::clone(&index), &place.allowed), index, own }
+    }
+
+    fn end(self) {
+        let Self { keeper, index, own } = self;
+        drop(keeper);
+        // The threads let go of the database as soon as they have ended.
+        assert!(wait(SOON, || Arc::strong_count(&index) == 1));
+        drop(index);
+        fs::remove_dir_all(own).unwrap();
+    }
+}
+
+#[test]
+fn a_program_that_writes_all_the_time_does_not_hold_up_the_index() {
+    let place = Place::new();
+    let log = place.write("program.log", "");
+    let followed = Followed::new(&place);
+    let knows =
+        |name: &str| followed.index.find(&Wanted::default(), 0).unwrap().iter().any(|hit| hit.entry.name == name);
+    assert!(wait(SOON, || knows("program.log")));
+    let over = Arc::new(AtomicBool::new(false));
+    let is_over = Arc::clone(&over);
+    let busy = thread::spawn(move || {
+        let mut lines = 0;
+        while !is_over.load(Ordering::Relaxed) {
+            // Windows tells of it when the file is closed. Without any pause, that would be more than it can tell.
+            OpenOptions::new().append(true).open(&log).unwrap().write_all(b"one more line\n").unwrap();
+            thread::sleep(Duration::from_millis(1));
+            lines += 1;
+        }
+        lines
+    });
+    thread::sleep(Duration::from_secs(1));
+    place.write("Bill.pdf", "1");
+    let begin = Instant::now();
+    let is_known = wait(Duration::from_secs(5), || knows("Bill.pdf"));
+    let took = begin.elapsed();
+    over.store(true, Ordering::Relaxed);
+    println!("known after {took:?}, and the other one has written {} times", busy.join().unwrap());
+    assert!(is_known);
+    followed.end();
+}
+
+#[test]
+fn the_index_knows_everything_after_a_flood() {
+    let place = Place::new();
+    place.write("first.txt", "");
+    let followed = Followed::new(&place);
+    assert!(wait(SOON, || followed.index.count() == 1));
+    let begin = Instant::now();
+    for number in 0..5_000 {
+        place.write(&format!(r"Many\{}\{number}.txt", number / 100), "x");
+    }
+    // If Windows cannot tell everything, the folder is looked through once more, after a pause.
+    let is_whole = wait(Duration::from_secs(150), || followed.index.count() == 1 + 1 + 50 + 5_000);
+    println!("{} of 5052 are known after {:?}", followed.index.count(), begin.elapsed());
+    assert!(is_whole);
+    followed.end();
+}
+
 #[test]
 fn the_index_follows_the_disk() {
     let (place, other) = (Place::new(), Place::new());
@@ -331,11 +692,9 @@ fn the_index_follows_the_disk() {
     place.write(r"Docs\node_modules\left.js", "1");
     place.hide("Secret.txt");
     other.write(r"Photos\Trip\beach.jpg", "123");
-    let own = std::env::temp_dir().join(format!("index-trial-{}", random_text(6)));
-    fs::create_dir(&own).unwrap();
-    let index = Arc::new(Index::open(&own));
+    let followed = Followed::new(&place);
     let known = || {
-        let hits = index.find(&Wanted::default(), 0).unwrap().into_iter();
+        let hits = followed.index.find(&Wanted::default(), 0).unwrap().into_iter();
         let mut all: Vec<_> =
             hits.map(|hit| (file_rules::below(&place.folder, &hit.path).to_owned(), hit.entry.size)).collect();
         all.sort();
@@ -345,7 +704,6 @@ fn the_index_follows_the_disk() {
         let is_so = || known().iter().map(|(name, size)| (name.as_str(), *size)).eq(expected.iter().copied());
         assert!(wait(SOON, is_so), "expected {expected:?}, and it is {:?}", known());
     };
-    let keeper = Keeper::new(Arc::clone(&index), &place.allowed);
     is_soon(&[("Docs", 0), (r"Docs\Budget.xlsx", 1)]);
     place.write(r"Docs\List.txt", "12");
     place.hide(r"Docs\~$List.txt");
@@ -356,13 +714,9 @@ fn the_index_follows_the_disk() {
     fs::rename(other.path("Photos"), place.path("Photos")).unwrap();
     fs::remove_dir_all(place.path("Papers")).unwrap();
     is_soon(&[("Photos", 0), (r"Photos\Trip", 0), (r"Photos\Trip\beach.jpg", 3)]);
-    keeper.follow(&Folders { added: Vec::new(), ..place.allowed.clone() });
+    followed.keeper.follow(&Folders { added: Vec::new(), ..place.allowed.clone() });
     is_soon(&[]);
-    drop(keeper);
-    // The threads let go of the database as soon as they have ended.
-    assert!(wait(SOON, || Arc::strong_count(&index) == 1));
-    drop(index);
-    fs::remove_dir_all(own).unwrap();
+    followed.end();
 }
 
 #[test]

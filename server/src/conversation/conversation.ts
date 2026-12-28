@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { ActionResult, Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
+import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
 import { packSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
-import type { Desk, Outcome } from "../actions/desk.ts";
+import type { Desk, Outcome, Told, Wish } from "../actions/desk.ts";
 import { plainAddress } from "../actions/outside.ts";
 import { not } from "../actions/results.ts";
 import { type Client, type Database, inTransaction } from "../db/database.ts";
@@ -572,13 +572,15 @@ export class Conversation {
 
   /** Something that the assistant says by itself, now that the app has said that it suits. */
   async #announce(place: Place, about: string): Promise<void> {
-    const order = await this.#parts.announcements?.take(this.#userId, about);
+    const news = await this.#parts.announcements?.take(this.#userId, about);
     if (this.#place !== place) return;
-    if (!order) {
+    if (!news) {
       this.#state("idle", 0);
       return this.#touch();
     }
-    this.#with(() => this.#ready(place));
+    const { order, outside } = news;
+    // What a routine has found on the web is in the conversation now, like everything that was looked up in it.
+    this.#with(() => { if (outside) this.#markOutside(); this.#ready(place); });
     const turn = this.#begin("greeting", 0, place);
     turn.order = order;
     this.#commit(turn, (voice) => voice.prompt(order, true));
@@ -670,7 +672,7 @@ export class Conversation {
       this.#stop(0);
       turn.dictated = true;
       // One sentence follows the other without a new line.
-      void this.#run(turn, "type_text", { text: `${this.#shown(turn.heard)} ` });
+      void this.#run(turn, "type_text", { text: `${this.#shown(turn.heard)} ` }, { dictated: true });
     }
   }
 
@@ -678,12 +680,15 @@ export class Conversation {
   #mayAct = false;
   #acts = false;
 
-  #run(turn: Turn, tool: string, parameters: Record<string, unknown>, unreadable = false): Promise<Outcome> {
+  #run(turn: Turn, tool: string, parameters: Record<string, unknown>, more: Pick<Wish, "unreadable" | "dictated"> = {}): Promise<Outcome> {
     const { time_zone: timeZone, city, hindi_script } = this.#mine!;
-    const earlier = this.#memory?.said.filter(({ who }) => who === "user").map(({ text }) => text) ?? [];
+    const said = this.#memory?.said ?? [];
+    // The summary of older parts is left out: a model has written it, also from what stood in a text from outside.
+    const earlier = said.filter(({ who }) => who === "user").map(({ text }) => text);
+    const last = said.at(-1);
     return this.#parts.desk!.run({
-      userId: this.#userId, timeZone, city, conversationId: this.#memory!.conversationId, source: turn.how === "typed" ? "typed" : "voice", tool, parameters, ...(unreadable ? { unreadable: true } : {}),
-      words: turn.heard, before: [this.#memory?.summary ?? "", ...earlier].join("\n"), roman: hindi_script === "roman", outside: this.#memory!.outside, links: this.#links,
+      userId: this.#userId, timeZone, city, conversationId: this.#memory!.conversationId, source: turn.how === "typed" ? "typed" : "voice", tool, parameters, ...more,
+      words: turn.heard, before: earlier.join("\n"), replied: last?.who === "assistant" ? last.text : "", roman: hindi_script === "roman", outside: this.#memory!.outside, links: this.#links,
       spent: (kind, provider, usage) => this.#write(() => this.#parts.usage.writeCost(this.#userId, turn.id, kind, provider, usage)),
     });
   }
@@ -692,7 +697,7 @@ export class Conversation {
   async #act(session: VoiceSession, { callId, name, arguments: parameters, unreadable }: ToolCall, turn: Turn | undefined): Promise<void> {
     if (!this.#parts.desk || !this.#acts || !turn) return session.sendToolResult(callId, not("not_supported", "This action does not exist yet."));
     if (name === "type_text" && this.#dictating) return session.sendToolResult(callId, not("cancelled", "Nothing was typed yet. From now on, the app types everything that the user says. Tell them in a few words that they can begin."));
-    const { result, later, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable);
+    const { result, later, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable ? { unreadable } : {});
     if (outside) this.#markOutside();
     if (sources?.length) {
       for (const { url } of sources) this.#links.add(plainAddress(url));
@@ -708,15 +713,16 @@ export class Conversation {
     this.#approvals += 1;
     const answer = await later;
     this.#approvals -= 1;
-    if (this.#voice?.session === session) session.sendToolResult(callId, answer);
+    if (answer.outside) this.#markOutside();
+    if (this.#voice?.session === session) session.sendToolResult(callId, answer.result);
     this.#tellAnswer(turn, answer);
   }
 
   /** What has come of something that the user had to approve. When they have not answered, nobody is there to hear it. */
-  #tellAnswer({ how, deviceId }: Turn, { ok, code, summary }: ActionResult): void {
+  #tellAnswer({ how, deviceId }: Turn, { result: { ok, code, summary }, say, outside }: Told): void {
     if (code === "timeout" || this.#ended) return;
-    if (how === "typed") return this.#answer(deviceId, summary);
-    this.#parts.announcements?.offer(this.#userId, deviceId, !ok && (code === "denied" || code === "cancelled") ? { kind: "denied" } : { kind: "approved", result: summary });
+    if (how === "typed") return this.#answer(deviceId, say ?? summary);
+    this.#parts.announcements?.offer(this.#userId, deviceId, !ok && (code === "denied" || code === "cancelled") ? { kind: "denied" } : { kind: "approved", result: say ?? summary }, outside);
   }
 
   /** From now on, text from outside is in play in this conversation, also when it goes on tomorrow (10.4). */

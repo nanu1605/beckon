@@ -12,7 +12,7 @@ use super::{
 use crate::{secret::hash, settings::Settings};
 
 /// Whose settings these are. Only a hash of it is kept.
-const WHOSE: &str = "whose";
+pub const WHOSE: &str = "whose";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Allowed {
@@ -79,17 +79,28 @@ pub fn remove(settings: &Settings, path: &str) {
 }
 
 /// Somebody has signed in. What another person has allowed, done and planned on this PC does not count for them, and they don't see
-/// it either. Whoever comes back finds everything as it was. Returns whether somebody else was here before.
+/// it either. It is put away, and whoever comes back finds everything as it was. Returns whether somebody else was here before.
 pub fn belongs_to(settings: &Settings, email: &str) -> bool {
     let who = hash(&email.trim().to_lowercase());
     let before = settings.get(WHOSE);
     if before.as_ref() == Some(&who) {
         return false;
     }
-    for key in [ALWAYS, FOLDERS, MAIL, history::KEY, remind::KEY] {
+    for key in [ALWAYS, FOLDERS, MAIL] {
+        let put_away = |who: &str| format!("{key} of {who}");
+        if let (Some(before), Some(value)) = (&before, settings.get(key)) {
+            settings.set(&put_away(before), &value);
+        }
+        settings.remove(key);
+        if let Some(value) = settings.get(&put_away(&who)) {
+            settings.set(key, &value);
+        }
+        settings.remove(&put_away(&who));
+    }
+    // The server sends these anew. What can be undone knows by itself whose it is (`UndoLog`).
+    for key in [history::KEY, remind::KEY] {
         settings.remove(key);
     }
-    super::undo::forget(settings);
     settings.set(WHOSE, &who);
     before.is_some()
 }
@@ -137,5 +148,13 @@ mod tests {
         assert!(belongs_to(&settings, "rahul@example.com"));
         assert!(always_allowed(&settings).is_empty() && folders(&settings) == Folders::default());
         assert!(!settings.get(WHOSE).unwrap().contains("rahul"));
+        add(&settings, r"D:\Films");
+        assert!(belongs_to(&settings, "asha@example.com"));
+        assert_eq!(
+            (always_allowed(&settings), folders(&settings).added),
+            (vec![Kind::Move], vec![r"D:\Work".to_owned()])
+        );
+        belongs_to(&settings, "rahul@example.com");
+        assert_eq!((always_allowed(&settings), folders(&settings).added), (vec![], vec![r"D:\Films".to_owned()]));
     }
 }

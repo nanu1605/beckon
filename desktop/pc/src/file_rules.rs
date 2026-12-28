@@ -81,12 +81,12 @@ pub fn below<'a>(folder: &str, path: &'a str) -> &'a str {
 /// the file. `begin` and `end` are the first and the last part of the file, or both of them all of it. Nothing if this is no text in
 /// UTF-8: then the new letters would be wrong, or the file would be broken.
 pub fn addition(begin: &[u8], end: &[u8], text: &str) -> Option<String> {
-    // The last part may begin in the middle of a letter.
+    // The first part may end in the middle of a letter, and the last one may begin there. But the file itself ends with a whole one:
+    // "café" as old programs write it breaks off right there.
     let cut = end.iter().take(3).take_while(|byte| **byte & 0b1100_0000 == 0b1000_0000).count();
-    let is_text = |part: &[u8]| {
-        !part.contains(&0) && std::str::from_utf8(part).map_or_else(|error| error.error_len().is_none(), |_| true)
-    };
-    if !is_text(begin) || !is_text(&end[cut..]) {
+    let begins_well = str::from_utf8(begin).map_or_else(|error| error.error_len().is_none(), |_| true);
+    let ends_well = str::from_utf8(&end[cut..]).is_ok();
+    if !begins_well || !ends_well || begin.contains(&0) || end.contains(&0) {
         return None;
     }
     let line_end = match end.iter().rposition(|byte| *byte == b'\n') {
@@ -125,18 +125,24 @@ pub fn kind_of(address: &str) -> Option<&str> {
     (is_kind && is_plain && !is_windows).then_some(kind)
 }
 
-/// Writes an email that is ready into `folder`, under a name that nobody can guess. Some programs read its attachments only when the
-/// user sends it, so it stays for a day. What is older goes.
-pub fn keep_draft(content: &[u8], folder: &Path) -> io::Result<PathBuf> {
-    const A_DAY: Duration = Duration::from_secs(24 * 60 * 60);
-    fs::create_dir_all(folder)?;
-    let is_old = |time: SystemTime| time.elapsed().is_ok_and(|age| age > A_DAY);
-    for entry in fs::read_dir(folder)?.flatten() {
+/// So long an email that is ready stays on the PC. Some programs read its attachments only when the user sends it.
+pub const A_DRAFT_STAYS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Deletes the emails in `folder` that are older than this.
+pub fn clear_drafts(folder: &Path, age: Duration) {
+    let is_old = |time: SystemTime| age.is_zero() || time.elapsed().is_ok_and(|is| is > age);
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let is_draft = entry.path().extension().is_some_and(|ending| ending == "eml");
         if is_draft && entry.metadata().and_then(|facts| facts.modified()).is_ok_and(is_old) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Writes an email that is ready into `folder`, under a name that nobody can guess.
+pub fn keep_draft(content: &[u8], folder: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    clear_drafts(folder, A_DRAFT_STAYS);
     let file = folder.join(format!("{}.eml", random_text(12)));
     fs::write(&file, content)?;
     Ok(file)
@@ -258,6 +264,7 @@ mod tests {
             &b"\xFF\xFEM\0i\0l\0k\0"[..],
             b"M\0i\0l\0k\0",
             b"caf\xE9 noir",
+            b"Un caf\xE9",
             b"PK\x03\x04\x14\0",
             b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n1 0 obj",
         ] {
@@ -309,6 +316,9 @@ mod tests {
         assert!(!first.exists() && second.exists() && other.exists());
         assert_eq!(fs::read(&third).unwrap(), b"Subject: three");
         assert_eq!(third.extension().unwrap(), "eml");
+        clear_drafts(&place, Duration::ZERO);
+        assert!(!second.exists() && !third.exists() && other.exists(), "nothing of an email stays after signing out");
+        clear_drafts(&place.join("nowhere"), Duration::ZERO);
         fs::remove_dir_all(place).unwrap();
     }
 }

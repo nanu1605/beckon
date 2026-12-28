@@ -937,6 +937,17 @@ const QUESTION: AppState["card"] = {
   kind: "question", id: "q1", text: "Move 6 files from Downloads into Documents\\Invoices?", details: Array.from({ length: 6 }, (_, i) => `Invoice 04${12 + i}.pdf`),
   always: "Moving and renaming files", note: null, dangerous: false,
 };
+test("the card says its whole height at once, although its window is still small and it is still growing", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, { width: 92, height: 92 });
+  await called(fake, "size_card");
+  await fake.page.waitForTimeout(400);
+  const height = await fake.page.evaluate(() => document.querySelector<HTMLElement>(".small-card")!.offsetHeight);
+  assert.deepEqual([...new Set(fake.calls.filter(({ command }) => command === "size_card").map(({ given }) => given["height"]))], [height]);
+  await fake.page.setViewportSize({ width: 400, height });
+  const box = (await fake.page.getByRole("button", { name: "Open in app" }).boundingBox())!;
+  assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= 400, JSON.stringify(box));
+});
+
 const answers = (fake: Fake): unknown[] => fake.calls.filter((call) => call.command === "answer_question").map((call) => call.given);
 
 test("an approval needs a button that is held, and a short press does nothing", async () => {

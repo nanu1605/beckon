@@ -14,6 +14,7 @@ import { Desk } from "./desk.ts";
 import { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
 import { Reminders } from "./reminders.ts";
+import { PerMinute } from "../lib/per-minute.ts";
 import { type Content, Requests } from "./requests.ts";
 import { Routines } from "./routines.ts";
 import { spoken } from "./when.ts";
@@ -80,13 +81,14 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
     const { settings: { time_zone: timeZone, city, hindi_script } } = await readUser(database, routine.user_id);
     const result = await desk.atItsTime(routine, late, { timeZone, city, roman: hindi_script === "roman", spent: (kind, provider, used) => soon(usage.writeCost(routine.user_id, undefined, kind, provider, used)) });
     const device = pc(routine.user_id);
-    if (result && device) announcements.offer(routine.user_id, device, { kind: "routine", name: routine.name, result });
+    if (result && device) announcements.offer(routine.user_id, device, { kind: "routine", name: routine.name, result: result.text }, result.outside);
   }, log);
   void clock.look();
   // The PC knows the next days. An app that is never closed has to hear of the days after them.
   const twiceADay = setInterval(() => { for (const userId of connected) soon(tellReminders(userId)); }, 12 * 60 * 60_000);
   twiceADay.unref();
   const connected = new Set<string>();
+  const reports = new PerMinute(60);
 
   return {
     desk, announcements,
@@ -98,7 +100,11 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
         case "approval.resolved": return requests.resolved(deviceId, message.approval_id);
         case "reminder.shown": return all.shown(userId, message.reminder_id, message.due_at);
         case "reminder.answer": return all.answer(userId, message.reminder_id, message.answer, message.minutes);
-        case "activity.report": return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null });
+        case "activity.report": {
+          // A click is one line. More than this in a minute comes from no person, and would fill the disk.
+          if (!reports.allows(userId)) return log.warn({ code: "activity.report" }, "actions.too_many");
+          return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null });
+        }
       }
     },
     content: ({ deviceId }, requestId, content) => requests.content(deviceId, requestId, content),

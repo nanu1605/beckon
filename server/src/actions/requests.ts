@@ -30,12 +30,15 @@ export interface Request {
   outside: boolean;
   /** Why the user has to be asked in any case. */
   mustAsk?: string | undefined;
+  /** Nobody may be there, because a routine runs at its time. What needs an approval is not done then (10.4, rule 5). */
+  alone?: true | undefined;
   /** Takes the content while the PC waits. What it returns is the result, and the one of the PC does not count any more. */
   onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined>;
 }
 
+export interface Answer { result: ActionResult; content?: Content; waitedMs?: number }
 /** What comes first: the result, or that the user has to approve it. Then `later` brings the result. */
-export type First = { result: ActionResult; content?: Content; waitedMs?: number } | { approval: ApprovalQuestion; later: Promise<ActionResult> };
+export type First = Answer | { approval: ApprovalQuestion; later: Promise<Answer> };
 
 interface Open extends Request {
   deviceId: string;
@@ -48,7 +51,7 @@ interface Open extends Request {
   answered?: true;
   tell: (first: First) => void;
   /** The result, when the user has to approve it first. */
-  later: PromiseWithResolvers<ActionResult>;
+  later: PromiseWithResolvers<Answer>;
 }
 
 export class Requests {
@@ -67,8 +70,8 @@ export class Requests {
   get size(): number { return this.#open.size; }
 
   ask(deviceId: string, request: Request): Promise<First> {
-    const { conversationId, action, parameters, source, outside, mustAsk } = request;
-    const id = this.#send(deviceId, { type: "action.request", action, parameters, source, conversation_id: conversationId, untrusted_content: outside, ...(mustAsk ? { must_ask: mustAsk } : {}) });
+    const { conversationId, action, parameters, source, outside, mustAsk, alone } = request;
+    const id = this.#send(deviceId, { type: "action.request", action, parameters, source, conversation_id: conversationId, untrusted_content: outside, ...(mustAsk ? { must_ask: mustAsk } : {}), ...(alone ? { unattended: true } : {}) });
     if (!id) return Promise.resolve({ result: not("offline", "The PC is not connected.") });
     const { promise, resolve } = Promise.withResolvers<First>();
     this.#open.set(id, { ...request, deviceId, since: performance.now(), stop: new AbortController(), timer: setTimeout(() => this.#late(id), this.#resultMs), tell: resolve, later: Promise.withResolvers() });
@@ -97,8 +100,9 @@ export class Requests {
     if (!this.#open.delete(id)) return;
     clearTimeout(open.timer);
     open.stop.abort();
-    if (open.approval) open.later.resolve(result);
-    else open.tell({ result, ...(open.content ? { content: open.content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) });
+    const answer = { result, ...(open.content ? { content: open.content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) };
+    if (open.approval) open.later.resolve(answer);
+    else open.tell(answer);
   }
 
   result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {

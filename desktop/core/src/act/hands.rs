@@ -29,7 +29,7 @@ use super::{
     index::Index,
     pc::Pc,
     refs::Refs,
-    results::{Or, not},
+    results::{Or, ends_of, for_the_user, not},
     scope::{Folders, Known},
     undo::UndoLog,
 };
@@ -328,13 +328,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Order::Answer { id, answer } => self.answered(&id, answer),
             Order::Open(reference) => {
                 let act = self.open_found(&reference);
-                self.go_on(For::App { action: "files.open" }, act, false, None);
+                self.go_on(For::App { action: "files.open" }, act, false, None, false);
             }
             Order::Undo { id, tell } => {
                 let still = self.app.working(None);
                 let result = self.undo(&id);
                 self.report("undo_last", &result);
-                let _ = tell.send(result);
+                let _ = tell.send(ActionResult { summary: for_the_user(&result.summary), ..result });
                 drop(still);
             }
             Order::Asked(last_word) => self.last_word = Some(last_word),
@@ -366,7 +366,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let result = (one.work)(self);
             if !result.ok {
                 // The assistant has already said that it would happen.
-                self.app.tell(&result.summary);
+                self.app.tell(&for_the_user(&result.summary));
                 self.report(action_of(one.text), &result);
             }
         }
@@ -375,7 +375,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     fn request(&mut self, message: ActionRequestMessage) {
         let ActionRequestMessage {
-            id, action, parameters, source, untrusted_content, conversation_id, must_ask, ..
+            id,
+            action,
+            parameters,
+            source,
+            untrusted_content,
+            conversation_id,
+            must_ask,
+            unattended,
+            ..
         } = message;
         let wish = For::Server { request: id.clone(), action: action.clone() };
         let call =
@@ -390,11 +398,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         let now = self.app.clock();
         let outside = untrusted_content || self.outside.get(&conversation).is_some_and(|until| now < *until);
-        self.go_on(wish, act, outside, must_ask);
+        self.go_on(wish, act, outside, must_ask, unattended.unwrap_or(false));
     }
 
-    /// What was checked is done now, or waits for the user.
-    fn go_on(&mut self, wish: For, act: Or<Act<P, O>>, outside: bool, must_ask: Option<String>) {
+    /// What was checked is done now, or waits for the user. `alone`: nobody may be there, because a routine runs at its time.
+    fn go_on(&mut self, wish: For, act: Or<Act<P, O>>, outside: bool, must_ask: Option<String>, alone: bool) {
         let act = match act {
             Ok(act) => act,
             Err(result) => return self.answer(&wish, result),
@@ -404,6 +412,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         else {
             return self.begin(wish, act);
         };
+        if alone {
+            let why = "This needs the user's approval, and a routine that runs by itself never asks for one. So it was not done.";
+            return self.answer(&wish, not(ResultCode::NotSupported, why));
+        }
         let always_was_set = act.kind.is_some_and(|kind| allowed.contains(&kind));
         let why = must_ask.or_else(|| (outside && always_was_set).then(|| approval::OUTSIDE.to_owned()));
         let question = Question {
@@ -436,8 +448,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     ActionTier::Risky => Tier::Risky,
                     ActionTier::Dangerous => Tier::Dangerous,
                 },
-                question: question.text.clone(),
-                details: question.details.clone(),
+                question: ends_of(&question.text, 440, 50),
+                details: question.details.iter().take(500).map(|one| ends_of(one, 440, 50)).collect(),
                 may_always_allow: question.always.is_some(),
                 always_allow_covers: question.always.map(str::to_owned),
                 expires_at: crate::link::in_a_while(WAITS),
@@ -533,7 +545,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             For::App { action } => {
                 if !result.ok {
-                    self.app.tell(&result.summary);
+                    self.app.tell(&for_the_user(&result.summary));
                 }
                 self.report(action, &result);
             }

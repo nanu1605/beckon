@@ -19,13 +19,13 @@ use super::{
     names::{Meant, Query, pick},
     paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
-    results::{Or, With, count, done, listed, not, short},
-    scope::{Known, label},
+    results::{Or, With, count, done, listed, not, plain, short},
+    scope::{Known, Refused, label},
     when::{Days, Local},
 };
 
-/// More than this is no answer to "find".
-const MOST_FOUND: usize = 200;
+/// More than this is no answer to "find", and a message has room for no more long names.
+const MOST_FOUND: usize = 50;
 /// Nobody reads more than this on the screen.
 const MOST_SHOWN: usize = 8;
 /// So many folders with the same name are searched.
@@ -67,7 +67,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             return Ok(path.to_owned());
         }
         if said.contains(':') || said.starts_with(r"\\") || said.starts_with("//") {
-            return paths::clean(said).map_err(|refused| super::scope::Refused::Path(refused).result(said));
+            return paths::clean(said).map_err(|refused| Refused::Path(refused).result(said));
         }
         let plain = said.replace('/', r"\");
         let (first, rest) = plain.trim_matches('\\').split_once('\\').unwrap_or((plain.trim_matches('\\'), ""));
@@ -75,8 +75,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if rest.is_empty() {
             Ok(start)
         } else {
-            paths::clean(&paths::join(&start, rest))
-                .map_err(|refused| super::scope::Refused::Path(refused).result(said))
+            paths::clean(&paths::join(&start, rest)).map_err(|refused| Refused::Path(refused).result(said))
         }
     }
 
@@ -191,12 +190,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             .unwrap_or_default()
             .replace(" from from ", " from ");
         let most = wish.limit.and_then(|limit| usize::try_from(limit).ok()).unwrap_or(5).clamp(1, MOST_FOUND);
-        let there = self.still_there(hits, most);
-        let (total, found) = there;
+        let (total, found, silent) = self.still_there(hits, most);
+        if found.is_empty() && silent {
+            self.app.found(Vec::new());
+            let why = "The disk or the server with these files does not answer, so nothing could be found. Try again in a moment.";
+            return Ok(not(ResultCode::Timeout, why));
+        }
         if found.is_empty() {
             self.app.found(Vec::new());
             let what = wanted.name.as_ref().map(|_| format!(" that fits \"{}\"", short(said))).unwrap_or_default();
-            let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).collect();
+            // Nobody ever looks through a folder that is not there, such as one on a disk that is not plugged in.
+            let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
+            let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).filter(is_there).collect();
             let unfinished = if self.index.is_complete(&roots) {
                 ""
             } else {
@@ -239,8 +244,9 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         Ok(done(summary).with("files", files).with("found", total))
     }
 
-    /// The first ones that are really there, and how many there are in all. The list can be behind the disk for a moment.
-    fn still_there(&self, hits: Vec<Hit>, most: usize) -> (usize, Vec<Item>) {
+    /// The first ones that are really there, and how many there are in all. The list can be behind the disk for a moment. The last one says
+    /// whether a disk has not answered: then nobody knows what is on it, and each further file would only cost more time.
+    fn still_there(&self, hits: Vec<Hit>, most: usize) -> (usize, Vec<Item>, bool) {
         let (mut total, mut found, folders) = (hits.len(), Vec::new(), self.folders());
         for hit in hits {
             if found.len() == most {
@@ -248,13 +254,59 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             match self.pc.item(&folders, &hit.path) {
                 Ok(item) => found.push(item),
+                Err(Refused::Silent) => return (total, found, true),
                 Err(_) => {
                     total -= 1;
                     let _ = self.index.gone(&hit.path);
                 }
             }
         }
-        (total, found)
+        (total, found, false)
+    }
+
+    /// What one thing is called in a question: "Invoice 0412.pdf", or "the folder Invoices with 500 files".
+    fn named(&self, item: &Item) -> String {
+        let name = short(name_of(&item.path));
+        if item.folder { format!("the folder {name}{}", self.with_files([item])) } else { name }
+    }
+
+    /// " with 500 files in them", if there are folders among these.
+    fn with_files<'a>(&self, items: impl IntoIterator<Item = &'a Item>) -> String {
+        let folders: Vec<&Item> = items.into_iter().filter(|item| item.folder).collect();
+        match folders.iter().map(|folder| self.index.files_in(&folder.path)).sum() {
+            0 => String::new(),
+            files => {
+                format!(" with {} in {}", count(files, "file", "files"), if folders.len() == 1 { "it" } else { "them" })
+            }
+        }
+    }
+
+    /// "3 files", "2 folders with 40 files in them", "4 files and folders with 40 files in them"
+    fn counted(&self, items: &[Item]) -> String {
+        let folders = items.iter().filter(|item| item.folder).count();
+        let what = match folders {
+            0 => count(items.len(), "file", "files"),
+            _ if folders == items.len() => count(folders, "folder", "folders"),
+            _ => format!("{} files and folders", items.len()),
+        };
+        format!("{what}{}", self.with_files(items))
+    }
+
+    /// While the user was reading the question, something else can have taken the place of what it was about. Then nothing is done. A
+    /// program has to be the same to the last letter. A document may have been changed.
+    fn is_the_same(&self, asked: &Item, exactly: bool) -> Or<()> {
+        let now = self.item(&asked.path)?;
+        let is_it = now.folder == asked.folder
+            && now.identity == asked.identity
+            && (!exactly && asked.identity.is_some() || (now.size, now.changed) == (asked.size, asked.changed));
+        if is_it {
+            return Ok(());
+        }
+        let name = short(name_of(&asked.path));
+        Err(not(
+            ResultCode::Failed,
+            format!("{name} is not the same any more as when the user was asked, so nothing was done."),
+        ))
     }
 
     /// On the screen, so that nobody has to listen to a list.
@@ -321,7 +373,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             tier: ActionTier::Dangerous,
             note: Some("Only open it if you know where it comes from."),
             ..Act::everyday(format!("Open the program {name} from {from}?"), move |hands: &mut Self| {
-                hands.open_now(&item.path, false).unwrap_or_else(|result| result)
+                let opened = hands.is_the_same(&item, true).and_then(|()| hands.open_now(&item.path, false));
+                opened.unwrap_or_else(|result| result)
             })
         }
     }
@@ -337,7 +390,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     pub(super) fn new_folder(&mut self, wish: &FilesNewFolderParameters) -> Or<Act<P, O>> {
         let (parent, name) = (self.folder_meant(&wish.parent)?, wish.name.trim().to_owned());
-        paths::check_new_name(&name).map_err(|refused| super::scope::Refused::Path(refused).result(&name))?;
+        paths::check_new_name(&name).map_err(|refused| Refused::Path(refused).result(&name))?;
         let place = label(&parent, &self.places());
         Ok(Act::everyday(format!("Make the folder {} in {place}?", short(&name)), move |hands: &mut Self| {
             let made = hands.pc.new_folder(&hands.folders(), &parent, &name).map_err(|refused| refused.result(&name));
@@ -361,7 +414,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             return Err(not(ResultCode::Failed, "It is not clear what is to be moved. Look for the files first."));
         }
         let (folders, places) = (self.folders(), self.places());
-        let mut moves: Vec<Move> = Vec::new();
+        let (mut moves, mut items): (Vec<Move>, Vec<Item>) = Default::default();
         for one in &wish.items {
             let from = self.path_meant(Some(&one.from), None)?;
             let item = self.pc.could_move(&folders, &from).map_err(|refused| refused.result(name_of(&from)))?;
@@ -382,16 +435,19 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let free = paths::free_name(&name, item.folder, taken)
                 .ok_or_else(|| not(ResultCode::Failed, format!("There is no free name for {}.", short(&name))))?;
             moves.push(Move { from: item.path.clone(), folder, name: free });
+            items.push(item);
         }
         if moves.is_empty() {
             return Err(not(ResultCode::Failed, "They are there already, with these names. So nothing was moved."));
         }
-        let (question, said) = in_words(&moves, &places);
+        let what = if let [one] = items.as_slice() { self.named(one) } else { self.counted(&items) };
+        let (question, said) = in_words(&moves, &what, &places);
         let details = moves.iter().map(|one| {
             let (old_folder, old_name) = split(&one.from).unwrap_or_default();
+            let (old_name, one) = (plain(old_name), Move { name: plain(&one.name), ..one.clone() });
             if same(old_folder, &one.folder) {
                 format!("{old_name} → {}", one.name)
-            } else if old_name == one.name {
+            } else if *old_name == one.name {
                 format!("{old_name} → {}", label(&one.folder, &places))
             } else {
                 format!(r"{old_name} → {}\{}", label(&one.folder, &places), one.name)
@@ -401,9 +457,12 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             tier: ActionTier::Risky,
             kind: Some(Allowed::Move),
             details: details.collect(),
-            ..Act::everyday(question, move |hands: &mut Self| match hands.pc.move_all(&hands.folders(), &moves) {
-                Ok(moved) => hands.moved(&moved, &said),
-                Err(result) => result,
+            ..Act::everyday(question, move |hands: &mut Self| {
+                let same = items.iter().try_for_each(|item| hands.is_the_same(item, false));
+                match same.and_then(|()| hands.pc.move_all(&hands.folders(), &moves)) {
+                    Ok(moved) => hands.moved(&moved, &said),
+                    Err(result) => result,
+                }
             })
         })
     }
@@ -442,7 +501,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     /// A new name keeps the ending of the file, unless the user names another harmless one.
     fn new_name(&self, item: &Item, said: &str) -> Or<String> {
         let (old, said) = (name_of(&item.path), said.trim());
-        let refused = |refused| super::scope::Refused::Path(refused).result(said);
+        let refused = |refused| Refused::Path(refused).result(said);
         if item.folder {
             return paths::check_new_name(said).map(|()| said.to_owned()).map_err(refused);
         }
@@ -509,11 +568,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             return Err(not(ResultCode::NotSupported, format!("{name} cannot go to the Recycle Bin, because {}.{more} Nothing was deleted, because it would be gone for good.", in_a_sentence(*why))).with("cannot_go", names));
         }
         let from = self.origin_of(items.iter().map(|item| item.path.as_str()));
-        let what = if let [one] = items.as_slice() { short(name_of(&one.path)) } else { counted(&items) };
+        let what = if let [one] = items.as_slice() { self.named(one) } else { self.counted(&items) };
         Ok(Act {
             tier: ActionTier::Risky,
             kind: Some(Allowed::Recycle),
-            details: items.iter().map(|item| name_of(&item.path).to_owned()).collect(),
+            details: items.iter().map(|item| self.named(item)).collect(),
             ..Act::everyday(format!("Send {what}{from} to the Recycle Bin?"), move |hands: &mut Self| {
                 hands.recycle(&items, &what)
             })
@@ -521,6 +580,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     }
 
     fn recycle(&mut self, items: &[Item], what: &str) -> ActionResult {
+        // One that cannot go, for example because it was opened while the card waited, keeps all of them where they are.
+        let folders = self.folders();
+        let ready = items.iter().try_for_each(|item| {
+            self.is_the_same(item, false)?;
+            self.pc.could_move(&folders, &item.path).map(|_| ()).map_err(|why| why.result(name_of(&item.path)))
+        });
+        if let Err(result) = ready {
+            return result;
+        }
         let (mut moved, mut stopped) = (Vec::new(), None);
         for item in items {
             match self.pc.recycle(&self.folders(), &item.path) {
@@ -536,11 +604,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         let undo = self.undo.add(&moved, self.pc.now());
         match stopped {
-            None => done(if items.len() == 1 {
+            None => done(capital(&if items.len() == 1 {
                 format!("{what} is in the Recycle Bin.")
             } else {
                 format!("{what} are in the Recycle Bin.")
-            })
+            }))
             .with_undo(undo),
             Some(result) if moved.is_empty() => result,
             Some(result) => not(
@@ -606,7 +674,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 said = format!("{said} {names} {words}.");
             }
         }
-        if worked == moved.len() { done(said) } else { not(ResultCode::Failed, said) }
+        if worked == moved.len() {
+            return done(said);
+        }
+        // What the bin still holds, the user can take out there by hand (10.7).
+        let in_the_bin = |one: &Moved| one.now.path.to_lowercase().contains(r"\$recycle.bin\");
+        if left.iter().any(in_the_bin) && self.pc.show_bin().is_ok() {
+            said = format!("{said} The Recycle Bin is open now.");
+        }
+        not(ResultCode::Failed, said)
     }
 
     // -- Reading --------------------------------------------------------------------------------
@@ -664,18 +740,13 @@ fn is_known(ending: &str) -> bool {
         .any(|kind| kinds::is_a(&format!("x.{ending}"), false, *kind))
 }
 
-/// "3 files", "2 folders", "4 files and folders"
-fn counted(items: &[Item]) -> String {
-    let folders = items.iter().filter(|item| item.folder).count();
-    match folders {
-        0 => count(items.len(), "file", "files"),
-        _ if folders == items.len() => count(folders, "folder", "folders"),
-        _ => format!("{} files and folders", items.len()),
-    }
+/// With a large letter, for the beginning of a sentence. The name of a file stays as it is.
+fn capital(said: &str) -> String {
+    said.strip_prefix("the folder ").map_or_else(|| said.to_owned(), |rest| format!("The folder {rest}"))
 }
 
-/// The question for the card, and what is said when it is done.
-fn in_words(moves: &[Move], places: &[(String, String)]) -> (String, String) {
+/// The question for the card, and what is said when it is done. `what` is moved: one thing by its name, or how many there are.
+fn in_words(moves: &[Move], what: &str, places: &[(String, String)]) -> (String, String) {
     let folders: BTreeSet<&str> = moves.iter().map(|one| one.folder.as_str()).collect();
     let sources: BTreeSet<String> = moves.iter().map(|one| label(folder_of(&one.from), places)).collect();
     let from = if sources.len() == 1 {
@@ -685,27 +756,26 @@ fn in_words(moves: &[Move], places: &[(String, String)]) -> (String, String) {
     };
     let stays = |one: &Move| same(folder_of(&one.from), &one.folder);
     if let [one] = moves {
-        let (old, new) = (short(name_of(&one.from)), short(&one.name));
+        let (new, begins) = (short(&one.name), capital(what));
         let into = label(&one.folder, places);
         return if stays(one) {
-            (format!("Rename {old} to {new}?"), format!("{old} is called {new} now."))
+            (format!("Rename {what} to {new}?"), format!("{begins} is called {new} now."))
         } else if name_of(&one.from) == one.name {
-            (format!("Move {old} from {from} into {into}?"), format!("{old} is in {into} now."))
+            (format!("Move {what} from {from} into {into}?"), format!("{begins} is in {into} now."))
         } else {
-            (format!("Move {old} from {from} into {into} as {new}?"), format!("{old} is in {into} now, as {new}."))
+            (format!("Move {what} from {from} into {into} as {new}?"), format!("{begins} is in {into} now, as {new}."))
         };
     }
-    let number = moves.len();
     if moves.iter().all(stays) {
-        return (format!("Rename {number} files in {from}?"), format!("Renamed {number} files in {from}."));
+        return (format!("Rename {what} in {from}?"), format!("Renamed {what} in {from}."));
     }
     if let (Some(into), 1) = (folders.first(), folders.len()) {
         let into = label(into, places);
-        return (format!("Move {number} files from {from} into {into}?"), format!("{number} files are in {into} now."));
+        return (format!("Move {what} from {from} into {into}?"), format!("{what} are in {into} now."));
     }
     (
-        format!("Move {number} files from {from} into {} folders?", folders.len()),
-        format!("{number} files are in {} folders now.", folders.len()),
+        format!("Move {what} from {from} into {} folders?", folders.len()),
+        format!("{what} are in {} folders now.", folders.len()),
     )
 }
 

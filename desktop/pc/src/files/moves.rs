@@ -3,7 +3,8 @@
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    io::ErrorKind,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -18,7 +19,7 @@ use beckon_protocol::protocol::{ActionResult, ResultCode};
 use windows::{
     Win32::{
         Foundation::E_ABORT,
-        Storage::FileSystem::{FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, GetDiskFreeSpaceExW},
+        Storage::FileSystem::{DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, GetDiskFreeSpaceExW},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::Shell::{
             FOF_NO_CONNECTED_ELEMENTS, FOF_NO_UI, FOF_RENAMEONCOLLISION, FOFX_ADDUNDORECORD, FOFX_EARLYFAILURE,
@@ -30,10 +31,10 @@ use windows::{
 };
 
 use super::{
-    back::bring,
-    disk::{ALL, exact, is_there, item_at, open, rename},
+    back::{bring, remove_copy},
+    disk::{ALL, Found, exact, is_there, item_at, list, open, rename},
     name_of,
-    scan::sum,
+    scan::go_through,
     scope::{Grounds, Held, Use, is_really_far},
     why::{trouble, trouble_with_folder, with_names},
 };
@@ -54,11 +55,12 @@ pub fn move_all(allowed: &Folders, moves: &[Move]) -> Or<Vec<Moved>> {
 fn work(grounds: &Grounds, moves: &[Move]) -> Or<Vec<Moved>> {
     let nothing = |why| add(why, " Nothing was moved.");
     let wishes = moves.iter().map(|one| Wish::of(grounds, one)).collect::<Or<Vec<_>>>().map_err(nothing)?;
-    fit_together(&wishes).and_then(|()| have_room(&wishes)).map_err(nothing)?;
+    let far = fit_together(&wishes).and_then(|()| Far::look(&wishes)).map_err(nothing)?;
     let ways: Vec<Way> = wishes.iter().map(Wish::way).collect();
     let report = run(&wishes, &ways);
     // On some disks, a file that was moved away disappears only when nobody holds it any more.
     drop(wishes);
+    far.remove_second_copies(&report);
     let moved: Vec<Option<Moved>> = ways.iter().map(|way| way.end(&report)).collect();
     let Some(first) = moved.iter().position(Option::is_none) else {
         return Ok(moved.into_iter().flatten().collect());
@@ -105,12 +107,33 @@ impl Wish {
 
     /// Whether it goes to another disk or another share, where it has to be copied.
     fn is_far(&self) -> bool {
-        let disk = |held: &Held| {
-            // `\Device\HarddiskVolume5`, or `\Device\Mup\server\share`
-            let names = if is_really_far(&held.real) { 5 } else { 3 };
-            held.real.split('\\').take(names).map(str::to_lowercase).collect::<Vec<_>>()
-        };
-        disk(&self.item) != disk(&self.folder)
+        disk_of(&self.item) != disk_of(&self.folder)
+    }
+
+    /// How much goes to another disk, and the new and the old place of each file, or none if there was no time to see all of them. Each is
+    /// copied there, and then taken away here by itself. So nobody may hold any of them: in the middle, that would be found out late, and
+    /// take long there and back.
+    fn files(&self, until: Instant) -> Or<(u64, HashMap<String, String>)> {
+        let (item, target) = (&self.item.item, self.target());
+        if !item.folder {
+            return Ok((item.size, HashMap::from([(target, item.path.clone())])));
+        }
+        let (mut size, mut files, mut held) = (0, HashMap::new(), None);
+        let is_all = go_through(&item.path, until, |path, entry| {
+            size += entry.size;
+            if !entry.folder {
+                files.insert(join(&target, file_rules::below(&item.path, path)), path.to_owned());
+            }
+            if held.is_none() && Instant::now() < until {
+                // This asks for the right and changes nothing. What has gone meanwhile is in nobody's way.
+                let error = open(path, DELETE, ALL, false).err().filter(|error| error.kind() != ErrorKind::NotFound);
+                held = error.map(|error| trouble(error, path));
+            }
+        });
+        if !is_all {
+            files.clear();
+        }
+        held.map_or(Ok((size, files)), Err)
     }
 
     fn target(&self) -> String {
@@ -125,6 +148,12 @@ impl Wish {
     fn called(&self) -> String {
         short(name_of(&self.item.item.path))
     }
+}
+
+/// `\device\harddiskvolume5`, or `\device\mup\server\share`
+fn disk_of(held: &Held) -> Vec<String> {
+    let names = if is_really_far(&held.real) { 5 } else { 3 };
+    held.real.split('\\').take(names).map(str::to_lowercase).collect()
 }
 
 /// Whether all of it can be done together, and no name is taken. If only the letters of its own name change, that name is free.
@@ -153,22 +182,88 @@ fn fit_together(wishes: &[Wish]) -> Or<()> {
     Ok(())
 }
 
-/// Whether there is room enough for what comes from other disks. In the middle, it would be found out late, and take long there and
-/// back.
-fn have_room(wishes: &[Wish]) -> Or<()> {
-    let until = Instant::now() + Duration::from_secs(10);
-    let mut size = 0;
-    for Wish { item, folder, .. } in wishes.iter().filter(|wish| wish.is_far()) {
-        size += if item.item.folder { sum(&item.item.path, until).size } else { item.item.size };
-        let mut free = u64::MAX;
-        let folder = HSTRING::from(exact(&folder.item.path));
-        // SAFETY: the text lives until the call returns, and Windows writes only into `free`.
-        let _ = unsafe { GetDiskFreeSpaceExW(&folder, Some(&raw mut free), None, None) };
-        if size > free {
-            return Err(failed("There is not enough room on that disk.".to_owned()));
+/// What goes to another disk, where it is copied file by file.
+#[derive(Default)]
+struct Far {
+    /// The new place of each file, and the old one.
+    files: HashMap<String, String>,
+    /// Folders that go there with everything in them, at their new place.
+    trees: Vec<String>,
+    /// The folders into which something goes.
+    folders: HashSet<String>,
+    /// What was in them before, and whatever else has been asked for.
+    others: HashSet<String>,
+}
+
+impl Far {
+    /// Fails if there is not enough room, or if somebody holds one of the files.
+    fn look(wishes: &[Wish]) -> Or<Self> {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut far = Self { others: wishes.iter().map(Wish::target).collect(), ..Self::default() };
+        let mut sizes = HashMap::<_, u64>::new();
+        for wish in wishes.iter().filter(|wish| wish.is_far()) {
+            let (size, files) = wish.files(until)?;
+            let all = sizes.entry(disk_of(&wish.folder)).or_default();
+            *all += size;
+            if *all > room_in(&wish.folder) {
+                return Err(failed("There is not enough room on that disk.".to_owned()));
+            }
+            // Without all the names, nobody could say what is new in it.
+            if wish.item.item.folder && !files.is_empty() {
+                far.trees.push(wish.target());
+            }
+            far.files.extend(files);
+            let folder = &wish.folder.item.path;
+            if !far.folders.contains(folder)
+                && let Ok(others) = list(folder)
+            {
+                far.others.extend(others.iter().map(|other| join(folder, &other.entry.name)));
+                far.folders.insert(folder.clone());
+            }
+        }
+        Ok(far)
+    }
+
+    /// If the shell cannot take a file away here, it copies it to the other disk once more, as "b - Copy.txt". Such a copy has a name that
+    /// was not there before and that nobody has asked for, and a file with the same content belongs beside it.
+    fn remove_second_copies(&self, report: &Report) {
+        let is_new = |path: &str| !self.files.contains_key(path) && !self.others.contains(path);
+        let (mut new, until) = (Vec::new(), Instant::now() + Duration::from_secs(30));
+        for tree in &self.trees {
+            go_through(tree, until, |path, entry| {
+                if !entry.folder && is_new(path) {
+                    new.push(path.to_owned());
+                }
+            });
+        }
+        for folder in &self.folders {
+            for Found { entry, .. } in list(folder).unwrap_or_default() {
+                let path = join(folder, &entry.name);
+                // The shell chooses another name too if somebody has taken the right one in the last moment.
+                if !entry.folder && is_new(&path) && !report.has_chosen(&entry.name) {
+                    new.push(path);
+                }
+            }
+        }
+        for copy in new {
+            let beside = self.files.iter().filter(|(there, _)| folder_of(there) == folder_of(&copy));
+            // The first one is still at its old place, unless it could go in the end.
+            let _ = beside.flat_map(|(there, here)| [here, there]).any(|other| remove_copy(&copy, other));
         }
     }
-    Ok(())
+}
+
+fn folder_of(path: &str) -> &str {
+    split(path).map_or(path, |(folder, _)| folder)
+}
+
+/// As much as possible if Windows does not say it.
+fn room_in(folder: &Held) -> u64 {
+    let mut free = u64::MAX;
+    let folder = HSTRING::from(exact(&folder.item.path));
+    // SAFETY: the text lives until the call returns, and Windows writes only into `free`.
+    let _ = unsafe { GetDiskFreeSpaceExW(&folder, Some(&raw mut free), None, None) };
+    free
 }
 
 /// What was to happen with one thing, without holding it.
@@ -189,8 +284,10 @@ impl Way {
         let is_it = |now: &&Item| file_rules::is_same(&self.before, now);
         let is_like_it = |now: &&Item| file_rules::arrived(&self.before, now);
         let mut now = there.iter().find(is_it).or_else(|| there.iter().find(is_like_it))?.clone();
-        // The shell may understand a name in another way than the disk, for example when Explorer hides the endings.
-        if now.path != self.target && rename(&now.path, &self.target).is_ok() {
+        // The shell may understand a name in another way than the disk, for example when Explorer hides the endings. Or this is a second
+        // copy, and the first one has the right name.
+        if now.path != self.target && (rename(&now.path, &self.target).is_ok() || remove_copy(&now.path, &self.target))
+        {
             now = item_at(&self.target)?;
         }
         // On some disks, a deleted file is there until the last program has let go of it.
@@ -202,7 +299,9 @@ impl Way {
     /// Whether it is at its old place, after it was brought back there if it had to be.
     fn back(&self, moved: Option<&Moved>) -> bool {
         match moved {
-            Some(moved) => same(&moved.now.path, &moved.from) || bring(&moved.now.path, &moved.from),
+            // Only the letters of its name have changed, or nothing at all.
+            Some(Moved { from, now }) if same(&now.path, from) => now.path == *from || rename(&now.path, from).is_ok(),
+            Some(Moved { from, now }) => bring(&now.path, from),
             // A part of it may have arrived. The name was free before, so whatever has it now came from there.
             None => bring(&self.target, &self.before.path),
         }
@@ -226,6 +325,11 @@ struct Told {
 }
 
 impl Report {
+    /// Whether the shell has given this name to something that was asked for.
+    fn has_chosen(&self, name: &str) -> bool {
+        self.items.iter().any(|one| one.how.is_ok() && one.to.as_deref().is_some_and(|to| name_of(to) == name))
+    }
+
     /// Why nothing was moved, and what could not be brought back.
     fn sentence(&self, first: &Way, stuck: &[&Way]) -> ActionResult {
         let told = self.items.iter().find(|one| one.how.is_err()).map(|one| (Error::from(one.how), &one.from));
@@ -292,8 +396,8 @@ fn perform(wishes: &[Wish], sink: &IFileOperationProgressSink) -> Result<()> {
     }
 }
 
-/// Listens to the shell, and stops it when the time is over.
-#[implement(IFileOperationProgressSink)]
+/// Listens to the shell, and stops it when the time is over. It belongs to the thread that has made it, and says so.
+#[implement(IFileOperationProgressSink, Agile = false)]
 struct Sink {
     report: Rc<RefCell<Report>>,
     /// The old places of the things that were asked for, in small letters. The shell also tells of each file in a folder.

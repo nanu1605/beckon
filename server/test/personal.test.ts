@@ -148,14 +148,17 @@ test("facts are kept, found and forgotten, and secrets never get in", async () =
   assert.equal((await act("remember", "Car service is due on the 15th")).ok, true);
   assert.equal((await act("remember", "Meera likes jasmine tea")).ok, true);
   assert.equal((await act("remember", " ")).ok, false);
-  for (const secret of ["My PIN is 4821", "my password is tiger", "wifi ka password hai tiger", "my card 4111 1111 1111 1111", "My PAN is ABCDE1234F", "aadhaar number 1234 5678 9012", "ATM pin 9911", "मेरा पिन 4421 है", "passport number M1234567"]) {
+  for (const secret of ["My PIN is 4821", "my password is tiger", "wifi ka password hai tiger", "my card 4111 1111 1111 1111", "My PAN is ABCDE1234F", "aadhaar number 1234 5678 9012", "ATM pin 9911", "मेरा पिन 4421 है", "passport number M1234567",
+    // People say it in every order.
+    "The user's wifi password: hunter2", "Mera wifi ka password tiger hai", "tiger is my Gmail password", "मेरा पासवर्ड शेर है", "The user's ATM PIN is four eight two one", "ATM PIN 48 21", "My PAN is ABCDE 1234 F"]) {
     assert.deepEqual([isSecret(secret), (await act("remember", secret)).code], [true, "not_supported"], secret);
   }
-  for (const fine of ["I always forget my PIN", "mera pin code 452001 hai", "My phone number is 9876543210", "Papa ka phone +91 98765 43210", "I park in slot 4812", "I use a password manager", "passport expires in 2031", "Car number is MP09 AB 1234", "I was born in 1990"]) assert.equal(isSecret(fine), false, fine);
+  for (const fine of ["I always forget my PIN", "mera pin code 452001 hai", "My phone number is 9876543210", "Papa ka phone +91 98765 43210", "I park in slot 4812", "I use a password manager", "passport expires in 2031", "Car number is MP09 AB 1234", "I was born in 1990", "I change my password every three months", "I keep my passwords in a notebook", "House number 4812 B"]) assert.equal(isSecret(fine), false, fine);
   assert.deepEqual((await act("recall", "birthday")).data["facts"], ["Meera's birthday is on 2 January"]);
   assert.equal((await act("recall", "dentist")).code, "not_found");
   assert.equal((await act("forget", "Meera")).code, "needs_choice");
-  assert.equal((await act("forget", "jasmine tea")).summary, '"Meera likes jasmine tea" is forgotten.');
+  // The page "Activity" keeps the sentence for 30 days, and there it must not stand again.
+  assert.deepEqual([(await act("forget", "jasmine tea"))].map(({ summary, data }) => [summary, data]), [["It is forgotten.", { forgotten: "Meera likes jasmine tea" }]]);
   assert.equal(((await act("list")).data["facts"] as string[]).length, 2);
   assert.deepEqual((await facts.forContext(me)).sort(), ["Car service is due on the 15th", "Meera's birthday is on 2 January"]);
   assert.equal((await act("forget", "everything")).summary, "All 2 things are forgotten.");

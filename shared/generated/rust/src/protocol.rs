@@ -1297,6 +1297,9 @@ pub struct ActionRequestMessage {
     /// Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub must_ask: Option<String>,
+    /// A routine runs at its time, and nobody may be there. What needs an approval is not done then, and no card appears (10.4, rule 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<bool>,
 }
 
 impl std::fmt::Debug for ActionRequestMessage {

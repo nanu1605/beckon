@@ -630,6 +630,8 @@ export interface ActionRequestMessage {
   conversation_id?: Id;
   /** Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it. */
   must_ask?: string;
+  /** A routine runs at its time, and nobody may be there. What needs an approval is not done then, and no card appears (10.4, rule 5). */
+  unattended?: boolean;
 }
 
 /** Show this question. To the phone. */

@@ -12,8 +12,8 @@ const SmallCard = () => {
   useEffect(() => {
     const element = box.current;
     if (!element) return undefined;
-    // The words are measured in their own font, which may still be loading.
-    const tell = (): void => { void sizeCard(Math.ceil(element.getBoundingClientRect().height)); };
+    // The words are measured in their own font, which may still be loading. While the card still grows, it looks smaller than it is.
+    const tell = (): void => { void sizeCard(element.offsetHeight); };
     const watcher = new ResizeObserver(tell);
     void document.fonts.load("15px Outfit").then(() => watcher.observe(element));
     return () => watcher.disconnect();

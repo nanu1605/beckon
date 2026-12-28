@@ -2,7 +2,10 @@
 
 use std::{io, time::Instant};
 
-use beckon_core::act::paths::{join, same};
+use beckon_core::act::{
+    index::Entry,
+    paths::{join, same},
+};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
 };
@@ -68,25 +71,31 @@ pub struct Sum {
     pub cut: bool,
 }
 
-/// Adds everything up, also what is hidden, for as long as there is time.
-pub fn sum(folder: &str, until: Instant) -> Sum {
-    let mut sum = Sum::default();
+/// Goes through everything in a folder and below it, also what is hidden, for as long as there is time. False if there may be more.
+pub fn go_through(folder: &str, until: Instant, mut see: impl FnMut(&str, &Entry)) -> bool {
     let mut open = vec![folder.to_owned()];
     while let Some(folder) = open.pop() {
         for Found { entry, link, .. } in list(&folder).unwrap_or_default() {
             let path = join(&folder, &entry.name);
-            sum.size += entry.size;
-            sum.cloud |= entry.cloud;
-            sum.longest = sum.longest.max(path.encode_utf16().count());
+            see(&path, &entry);
             // To list a folder that is only in the cloud, a server would have to be asked. And a link leads elsewhere.
             if entry.folder && !entry.cloud && !link {
                 open.push(path);
             }
         }
         if Instant::now() >= until && !open.is_empty() {
-            sum.cut = true;
-            return sum;
+            return false;
         }
     }
-    sum
+    true
+}
+
+pub fn sum(folder: &str, until: Instant) -> Sum {
+    let mut sum = Sum::default();
+    let is_all = go_through(folder, until, |path, entry| {
+        sum.size += entry.size;
+        sum.cloud |= entry.cloud;
+        sum.longest = sum.longest.max(path.encode_utf16().count());
+    });
+    Sum { cut: !is_all, ..sum }
 }

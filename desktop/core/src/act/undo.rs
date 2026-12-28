@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{pc::Moved, when::FileTime};
+use super::{pc::Moved, rules::WHOSE, when::FileTime};
 use crate::settings::Settings;
 
 const KEPT: FileTime = 30 * 24 * 3_600 * 10_000_000;
@@ -14,9 +14,9 @@ pub struct UndoLog {
     here: String,
 }
 
-/// Nothing can be undone any more.
-pub fn forget(settings: &Settings) {
-    let _ = settings.database().execute("DELETE FROM undo", []);
+/// Whose list it is: that of the person who is signed in (`rules::belongs_to`). Nobody can undo what somebody else has done here.
+fn whose(settings: &Settings) -> String {
+    settings.get(WHOSE).unwrap_or_default()
 }
 
 impl UndoLog {
@@ -41,20 +41,22 @@ impl UndoLog {
         if moved.is_empty() {
             return None;
         }
-        let items = serde_json::to_string(moved).ok()?;
+        let (items, whose) = (serde_json::to_string(moved).ok()?, whose(&self.settings));
         let database = self.settings.database();
         let _ = database.execute("DELETE FROM undo WHERE at < ?1", [now - KEPT]);
-        database.execute("INSERT INTO undo (at, items) VALUES (?1, ?2)", params![now, items]).ok()?;
+        let new = "INSERT INTO undo (whose, at, items) VALUES (?1, ?2, ?3)";
+        database.execute(new, params![whose, now, items]).ok()?;
         Some(self.name_of(database.last_insert_rowid()))
     }
 
     pub fn get(&self, id: &str, now: FileTime) -> Option<Vec<Moved>> {
+        let whose = whose(&self.settings);
         let found: Option<String> = self
             .settings
             .database()
             .query_row(
-                "SELECT items FROM undo WHERE number = ?1 AND at >= ?2",
-                params![self.number_of(id)?, now - KEPT],
+                "SELECT items FROM undo WHERE number = ?1 AND at >= ?2 AND whose = ?3",
+                params![self.number_of(id)?, now - KEPT, whose],
                 |row| row.get(0),
             )
             .optional()
@@ -64,16 +66,20 @@ impl UndoLog {
 
     /// The last thing that can still be undone.
     pub fn last(&self, now: FileTime) -> Option<String> {
-        let last = "SELECT number FROM undo WHERE at >= ?1 ORDER BY number DESC LIMIT 1";
-        let number = self.settings.database().query_row(last, [now - KEPT], |row| row.get(0)).optional().ok().flatten();
+        let whose = whose(&self.settings);
+        let last = "SELECT number FROM undo WHERE at >= ?1 AND whose = ?2 ORDER BY number DESC LIMIT 1";
+        let number = self.settings.database().query_row(last, params![now - KEPT, whose], |row| row.get(0));
+        let number = number.optional().ok().flatten();
         number.map(|number| self.name_of(number))
     }
 
     /// Those of these entries that can still be undone, for the page.
     pub fn open(&self, now: FileTime) -> Vec<String> {
+        let whose = whose(&self.settings);
         let database = self.settings.database();
-        let Ok(mut all) = database.prepare("SELECT number FROM undo WHERE at >= ?1") else { return Vec::new() };
-        let numbers = all.query_map([now - KEPT], |row| row.get(0));
+        let all = "SELECT number FROM undo WHERE at >= ?1 AND whose = ?2";
+        let Ok(mut all) = database.prepare(all) else { return Vec::new() };
+        let numbers = all.query_map(params![now - KEPT, whose], |row| row.get(0));
         numbers.map(|numbers| numbers.flatten().map(|number| self.name_of(number)).collect()).unwrap_or_default()
     }
 

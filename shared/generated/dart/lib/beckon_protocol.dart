@@ -1735,7 +1735,7 @@ final class StateMessage implements ServerToApp {
 
 /// Do this action. To the PC.
 final class ActionRequestMessage implements ServerToApp {
-  const ActionRequestMessage({required this.id, required this.v, required this.ts, required this.action, required this.parameters, required this.source, this.taskId, required this.untrustedContent, this.conversationId, this.mustAsk});
+  const ActionRequestMessage({required this.id, required this.v, required this.ts, required this.action, required this.parameters, required this.source, this.taskId, required this.untrustedContent, this.conversationId, this.mustAsk, this.unattended});
 
   factory ActionRequestMessage.fromJson(Map<String, Object?> json) => ActionRequestMessage(
         id: json['id'] as String,
@@ -1748,6 +1748,7 @@ final class ActionRequestMessage implements ServerToApp {
         untrustedContent: json['untrusted_content'] as bool,
         conversationId: json['conversation_id'] == null ? null : json['conversation_id'] as String,
         mustAsk: json['must_ask'] == null ? null : json['must_ask'] as String,
+        unattended: json['unattended'] == null ? null : json['unattended'] as bool,
       );
 
   final String id;
@@ -1763,6 +1764,8 @@ final class ActionRequestMessage implements ServerToApp {
   final String? conversationId;
   /// Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it.
   final String? mustAsk;
+  /// A routine runs at its time, and nobody may be there. What needs an approval is not done then, and no card appears (10.4, rule 5).
+  final bool? unattended;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1777,6 +1780,7 @@ final class ActionRequestMessage implements ServerToApp {
         'untrusted_content': untrustedContent,
         if (conversationId != null) 'conversation_id': conversationId,
         if (mustAsk != null) 'must_ask': mustAsk,
+        if (unattended != null) 'unattended': unattended,
       };
 }
 

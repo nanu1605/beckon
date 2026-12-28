@@ -180,6 +180,7 @@ fn used_by(path: &str) -> Vec<String> {
         .map(|program| shell::until_zero(&program.strAppName))
         .filter(|name| !name.is_empty())
         .collect();
+    names.sort();
     names.dedup();
     names
 }

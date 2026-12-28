@@ -3,7 +3,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, LogController } from "fastify";
-import type { ActivityPage, AppConfig, ChangeSettings, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
+import type { ActivityPage, AppConfig, ChangeSettings, DeviceKind, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
 import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts";
 import { type Actions, createActions } from "./actions/actions.ts";
 import type { Helpers } from "./actions/helpers.ts";
@@ -108,8 +108,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     },
     // The device may have been signed out while it was connecting, and the token was checked before.
     async onHello({ deviceId, sessionId }, { app_version }) {
-      const { rowCount } = await database.query("UPDATE devices d SET last_seen_at = now(), app_version = $3 FROM sessions s WHERE d.id = $1 AND s.id = $2 AND s.device_id = d.id AND s.ended_at IS NULL AND d.removed_at IS NULL", [deviceId, sessionId, app_version]);
-      return rowCount === 1;
+      const { rows: [device] } = await database.query<{ kind: DeviceKind }>("UPDATE devices d SET last_seen_at = now(), app_version = $3 FROM sessions s WHERE d.id = $1 AND s.id = $2 AND s.device_id = d.id AND s.ended_at IS NULL AND d.removed_at IS NULL RETURNING d.kind", [deviceId, sessionId, app_version]);
+      return device?.kind;
     },
     async onMessage(caller, message, send) {
       const features = await featuresNow();

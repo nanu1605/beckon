@@ -262,7 +262,16 @@ impl View<'_> {
             open.extend(below.filter(|path| !self.tree.roots.iter().any(|root| same(root, path))));
             seen.insert(self.tree.write(|index| index.folder(&folder, &entries)).ok_or(End::Blind)?);
         }
-        if is_whole { self.tree.write(|index| index.finish(top, &seen)).ok_or(End::Blind) } else { Ok(()) }
+        if !is_whole {
+            return Ok(());
+        }
+        // Whoever asks for an allowed folder has to hear that it was looked through, also if it lies in another one.
+        let mut through = self.tree.roots.iter().filter(|root| holds(top, root) && !same(top, root));
+        let finish = |index: &Index| {
+            index.finish(top, &seen)?;
+            through.try_for_each(|root| index.finish(root, &seen))
+        };
+        self.tree.write(finish).ok_or(End::Blind)
     }
 
     fn is_there(&self) -> bool {
@@ -299,19 +308,17 @@ impl View<'_> {
             if write_at.is_none() && !gathered.is_empty() {
                 write_at = Some(Instant::now() + GATHER);
             }
-            let done = match self.hear(watch, &mut gathered, write_at) {
-                Ok(true) => {
-                    self.tree.stop.wait(A_BREATH);
-                    Ok(())
-                }
-                Ok(false) => {
-                    write_at = None;
-                    self.take_over(watch, &mut gathered)
-                }
-                Err(end) => Err(end),
-            };
-            if let Err(end) = done {
+            if let Err(end) = self.hear(watch, &mut gathered, write_at) {
                 return end;
+            }
+            // Some programs write all the time, and what is new must not wait until they stop.
+            if write_at.is_some_and(|at| Instant::now() >= at) {
+                write_at = None;
+                if let Err(end) = self.take_over(watch, &mut gathered) {
+                    return end;
+                }
+            } else {
+                self.tree.stop.wait(A_BREATH);
             }
         }
         End::Lost

@@ -169,6 +169,15 @@ impl Index {
         roots.iter().all(looked)
     }
 
+    /// How many files lie in a folder and everything below it, as far as is known.
+    pub fn files_in(&self, folder: &str) -> usize {
+        let (key, from, to) = below(folder);
+        let all = "SELECT count(*) FROM file JOIN folder ON folder.id = file.folder
+                   WHERE is_folder = 0 AND (folder.key = ?1 OR (folder.key >= ?2 AND folder.key < ?3))";
+        let count: rusqlite::Result<i64> = self.database().query_row(all, params![key, from, to], |row| row.get(0));
+        count.ok().and_then(|count| usize::try_from(count).ok()).unwrap_or(0)
+    }
+
     /// Something is new or different.
     pub fn put(&self, folder: &str, entry: &Entry) -> rusqlite::Result<()> {
         let mut database = self.database();

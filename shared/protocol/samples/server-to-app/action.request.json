@@ -2,12 +2,14 @@
   "id": "msg-0021-sample",
   "type": "action.request",
   "v": 1,
-  "ts": "2026-12-26T09:30:00.000Z",
-  "action": "system.volume",
+  "ts": "2026-12-28T09:30:00.000Z",
+  "action": "web.open",
   "parameters": {
-    "level": 30
+    "url": "https://example.com/"
   },
-  "source": "voice",
-  "untrusted_content": false,
-  "conversation_id": "conv-0001"
+  "source": "routine",
+  "untrusted_content": true,
+  "conversation_id": "conv-0001",
+  "must_ask": "You have not named this address yourself.",
+  "unattended": true
 }

@@ -27,10 +27,16 @@ const C = 0x43;
 const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40): Promise<Result> => {
   const before = ((await control("/results")) as Result[]).length;
   await control("/next", { steps: [{ call: tool, args }, { say: "That was it." }] });
+  const barPage = await page("quick-bar");
+  const field = barPage.getByRole("textbox");
+  await field.waitFor({ state: "attached" });
+  const pressed = performance.now();
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 8);
+  // Nobody types faster after the shortcut than this takes.
+  await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
+  measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
   await hands("type", { text: words });
-  const field = (await page("quick-bar")).getByRole("textbox");
   await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}`); throw error; });
   const asked = performance.now();
   await hands("press", { keys: [ENTER], hold: 30 });
@@ -56,9 +62,10 @@ const make = (path: string, content: string | Buffer = "x", daysAgo = 0): void =
   const at = new Date(Date.now() - daysAgo * 86_400_000);
   utimesSync(path, at, at);
 };
-/** Holds a button of the card for as long as it takes. */
+/** Holds a button of the card for as long as it takes. A person sees first where it is. */
 const holdButton = async (name: string, time = 1_000): Promise<void> => {
-  const window = await until("the card", card, 10);
+  let last = "";
+  const window = await until("the card to stand still", async () => { const now = await card(); const [before, place] = [last, JSON.stringify(now)]; last = place; await sleep(120); return now && before === place && now; }, 10);
   const box = await (await page("card")).getByRole("button", { name }).boundingBox();
   await hands("hold", { x: Math.round(window.left + box.x + box.width / 2), y: Math.round(window.top + box.y + box.height / 2), time });
 };
@@ -108,6 +115,13 @@ await step("the apps of this PC are known", async () => {
   const apps = await until("the list of apps", async () => existsSync(join(DATA, "apps.json")) && (JSON.parse(readFileSync(join(DATA, "apps.json"), "utf8")) as { name: string; also: string[] }[]), 30);
   say(`        ${apps.length} apps: ${apps.map(({ name, also }) => [name, ...also].join(" = ")).join(", ")}`);
   assert.ok(apps.some(({ name, also }) => [name, ...also].some((one) => /^notepad$/i.test(one))), "Notepad is one of them");
+});
+
+interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
+await step("what the app needs before it has done anything", async () => {
+  await letGo();
+  await sleep(6_000);
+  measures["private_mb_at_first"] = (await hands<Use>("measure", { process: "beckon" })).private_mb;
 });
 
 await step("what changes on the disk is found at once", async () => {
@@ -276,10 +290,8 @@ const inBin = (): string[] => {
 };
 
 await step("files are moved after an approval, and come back with Undo", async () => {
-  const [a, b] = await Promise.all(["Invoice 0412", "Invoice 0418"].map(async (name) => (await act("files_find", { query: name })).data["files"][0])).catch(async () => {
-    const all = (await act("files_find", { query: "invoice", where: "downloads" })).data["files"];
-    return [all[0], all[1]];
-  });
+  const [a] = (await act("files_find", { query: "Invoice 0412" })).data["files"];
+  const [b] = (await act("files_find", { query: "Invoice 0418" })).data["files"];
   const count = ((await control("/results")) as Result[]).length + 1;
   const first = await act("files_move_rename", { items: [{ from: a.ref, to: "Documents\\Invoices" }, { from: b.ref, to: "Documents\\Invoices" }] });
   assert.equal(first.code, "waiting_for_user");
@@ -352,7 +364,13 @@ await step("a folder, a note and an email are made", async () => {
 });
 
 await step("a page and a search open in the browser", async () => {
-  assert.equal((await act("web_open", { url: "https://example.com/" })).ok, true);
+  // A document was read before. So an address that the user has not named needs their approval, and one that they have named does not.
+  assert.equal((await act("web_open", { url: "https://example.com/" })).code, "waiting_for_user");
+  await until("the card", card, 10);
+  await picture("an-address-asks");
+  await (await page("card")).getByRole("button", { name: "Cancel" }).click();
+  await until("the card to go", async () => !(await card()), 5);
+  assert.equal((await act("web_open", { url: "https://example.com/" }, "open example.com")).ok, true);
   await until("the page", async () => await hands<string | null>("opened", { start: "https://example.com" }), 15);
   await act("web_search_play", { query: "lo-fi", where: "youtube", play: true });
   await act("web_search_play", { query: "Hawa Mahal", where: "maps", play: false });
@@ -419,11 +437,11 @@ await step("before the PC sleeps or shuts down, it can be stopped", async () => 
 await step("a timer rings by itself", async () => {
   assert.equal((await act("reminders", { op: "create", duration: 6, text: "tea" })).ok, true);
   await closeBar();
-  await sleep(6_500);
-  const toasts = (await hands<string[] | null>("toasts")) ?? [];
+  let toasts: string[] = [];
+  const heard = await until("somebody to hear of it", async () => { toasts = (await hands<string[] | null>("toasts")) ?? []; return toasts.some((text) => /tea/.test(text)) || (await nudge()); }, 14).catch(() => undefined);
   await picture("timer");
   say(`        notifications: ${toasts.join(" | ")}; the bubble: ${JSON.stringify(await nudge())}`);
-  assert.ok(toasts.some((text) => /tea/.test(text)) || (await nudge()), "somebody hears of it");
+  assert.ok(heard, "somebody hears of it");
 });
 
 await step("the app opens its own pages when it is asked", async () => {
@@ -446,7 +464,6 @@ await step("the log says nothing about files, apps or words", async () => {
 
 await step("what the app needs after all that", async () => {
   await sleep(8_000);
-  interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
   const first = await hands<Use>("measure", { process: "beckon" });
   await sleep(15_000);
   const second = await hands<Use>("measure", { process: "beckon" });

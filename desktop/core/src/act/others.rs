@@ -26,7 +26,7 @@ use super::{
     names::{Meant, Query, pick},
     paths,
     pc::Pc,
-    results::{Or, With, done, listed, not, short},
+    results::{Or, With, done, ends_of, listed, not, pieces, plain, short},
     scope::{Known, label},
     web,
     when::Local,
@@ -137,22 +137,28 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     pub(super) fn open_address(address: &str) -> Or<Act<P, O>> {
         let address = web::check(address).map_err(web::Refusal::result)?;
         let site = web::site_of(&address);
-        // The question shows all of it, because the end of an address can carry something away.
-        Ok(Act::everyday(format!("Open {address}?"), move |hands: &mut Self| {
-            match hands.pc.open_address(address.as_str()) {
-                Ok(()) if web::is_video(&address) => {
-                    let plays = hands.pc.plays_soon(BEGINS_TO_PLAY);
-                    let said = if plays {
-                        "It plays."
-                    } else {
-                        "It is open, but nothing plays yet: the browser may wait for a click on Play."
-                    };
-                    done(format!("Opened {site}. {said}")).with("playing", plays)
-                }
-                Ok(()) => done(format!("Opened {site}.")),
-                Err(result) => result,
+        // All of it can be seen, because the end of an address can carry something away.
+        let is_long = address.as_str().len() > 200;
+        let question = if is_long {
+            format!("Open this long address on {site}? {}", ends_of(address.as_str(), 100, 40))
+        } else {
+            format!("Open {address}?")
+        };
+        let details = if is_long { pieces(address.as_str(), 300) } else { Vec::new() };
+        let act = Act::everyday(question, move |hands: &mut Self| match hands.pc.open_address(address.as_str()) {
+            Ok(()) if web::is_video(&address) => {
+                let plays = hands.pc.plays_soon(BEGINS_TO_PLAY);
+                let said = if plays {
+                    "It plays."
+                } else {
+                    "It is open, but nothing plays yet: the browser may wait for a click on Play."
+                };
+                done(format!("Opened {site}. {said}")).with("playing", plays)
             }
-        }))
+            Ok(()) => done(format!("Opened {site}.")),
+            Err(result) => result,
+        });
+        Ok(Act { details, ..act })
     }
 
     pub(super) fn search(&self, wish: &WebSearchPlayParameters) -> Act<P, O> {
@@ -485,9 +491,17 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 "This is too long to be typed at once. At most 5,000 letters are possible.",
             ));
         }
-        Ok(Act::everyday("Type a text?", move |hands: &mut Self| {
-            hands.pc.type_text(&wish.text, wish.press_enter.unwrap_or(false), &hands.stop)
-        }))
+        // This is only asked when the user has not asked for it themselves. Then they have to see what it is.
+        let enter = wish.press_enter.unwrap_or(false);
+        let text = plain(&wish.text);
+        let question = format!(
+            "Type this into the window in front{}? {}",
+            if enter { ", and press Enter" } else { "" },
+            ends_of(&text, 160, 40)
+        );
+        let details = if text.chars().count() > 200 { pieces(&text, 300) } else { Vec::new() };
+        let act = Act::everyday(question, move |hands: &mut Self| hands.pc.type_text(&wish.text, enter, &hands.stop));
+        Ok(Act { details, ..act })
     }
 }
 

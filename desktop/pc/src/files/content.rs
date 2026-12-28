@@ -14,7 +14,7 @@ use std::{
 
 use beckon_core::{
     act::{
-        paths::{self, free_name, join},
+        paths::{self, free_name, join, same},
         results::{Or, not, short},
         scope::{Folders, Refused},
     },
@@ -30,7 +30,7 @@ use windows::{
 };
 
 use super::{
-    disk::{exact, is_there, rename},
+    disk::{exact, is_there, kernel_path, rename},
     name_of,
     scope::{Grounds, Held, Use},
     why::{is_offline, trouble, why, with_names},
@@ -166,6 +166,10 @@ fn add(grounds: &Grounds, path: &str, text: &str) -> Or<()> {
         .share_mode(FILE_SHARE_READ.0)
         .open(exact(path))
         .map_err(|error| trouble(error, path))?;
+    // It was opened once more, and somebody may have put a link in its place since the look.
+    if !kernel_path(&file).is_ok_and(|real| same(&real, &held.real)) {
+        return Err(Refused::Link.result(name));
+    }
     let (begin, end, length) = both_ends(&mut file).map_err(|error| trouble(error, path))?;
     let more = file_rules::addition(&begin, &end, text).ok_or_else(not_text)?;
     let added = file.seek(SeekFrom::Start(length)).and_then(|_| file.write_all(more.as_bytes()));

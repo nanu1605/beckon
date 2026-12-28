@@ -15,7 +15,7 @@ use super::{
     hands::{Act, Hands, Outside},
     names::{Meant, Query, pick},
     pc::{App, Closed, Opening, Pc, Size, Window},
-    results::{Or, With, count, done, not, short},
+    results::{Or, With, count, done, ends_of, not, short},
     web,
     windows::{app_of, plain_name},
 };
@@ -104,7 +104,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let address = if target.contains("://") { target.to_owned() } else { format!("https://{target}") };
             let address = web::check(&address).map_err(web::Refusal::result)?;
             let site = web::site_of(&address);
-            return Ok(Act::everyday(format!("Open {address} in {name}?"), move |hands: &mut Self| {
+            let shown = ends_of(address.as_str(), 160, 40);
+            return Ok(Act::everyday(format!("Open {shown} in {name}?"), move |hands: &mut Self| {
                 match hands.pc.start(&app, Some(address.as_str())) {
                     Ok(()) => done(format!("Opened {site} in {name}.")),
                     Err(result) => result,

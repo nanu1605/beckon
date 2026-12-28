@@ -20,6 +20,20 @@ const isCard = (digits: string): boolean => digits.length >= 13 && digits.length
 const SECRET_WORD = /(?<![\p{L}\p{M}])(?:passwords?|passcode|pass ?phrase|pin(?: ?code| number)?|otp|cvv|cvc|security code|secret key|api key|पासवर्ड|पिन|ओटीपी|सीवीवी)(?![\p{L}\p{M}])/iu;
 const ID_WORD = /(?<![\p{L}\p{M}])(?:aadha+r|pan(?: card| number)?|passport|voter|licen[cs]e|ssn|social security|आधार|पैन|पासपोर्ट)(?![\p{L}\p{M}])/iu;
 
+/** With these words alone around it, a secret word says nothing secret: "I always forget my PIN", "I use a password manager". */
+const HARMLESS = new Set(
+  ("a an the i me my mine we our he his she her they their user user's users of for to in on at by with without from and or but not no never always often sometimes every each all any some same different new old strong weak long short " +
+    "is are was were be has have had do does did don't doesn't can can't cannot could should would will want wants wanted wish wishes need needs like likes use uses used using keep keeps kept store stores stored save saves saved write writes wrote written " +
+    "note notes noted share shares shared tell tells told give gives ask asks asked say says said forget forgets forgot forgotten remember remembers remembered remind change changes changed changing reset resets update updates updated lose loses lost " +
+    "manager app apps account accounts wifi wi fi gmail email mail google facebook instagram bank atm card phone mobile laptop pc computer router office home work website websites online it them this that these those day days week weeks month months year years time times once twice " +
+    "separate paper diary notebook drawer safe " +
+    "mera meri mere main mujhe hum hamara user ka ki ke ko se me mein par aur ya hai hain tha thi ho hota hoti nahi nahin na mat hamesha baar har roz mahine mahina saal bhool bhul jata jati jaata jaati jaya karo karta karti karna badal badalta badalti badalna yaad rakhna rakhta rakhti rehta rehti " +
+    "मेरा मेरी मेरे मैं मुझे हम हमारा का की के को से में पर और या है हैं था थी हो होता होती नहीं ना मत हमेशा बार हर रोज़ रोज महीने महीना साल भूल जाता जाती करो करता करती करना बदल बदलता बदलती बदलना याद रखना रखता रखती रहता रहती").split(" "));
+
+/** One of them is "every three months". Three or more can be a PIN: "four eight two one". */
+const NUMBERS = new Set(("zero one two three four five six seven eight nine ten twelve ek teen char chaar paanch panch chhe chhah saat aath nau das shunya " +
+  "एक दो तीन चार पाँच पांच छह छः सात आठ नौ दस शून्य ज़ीरो जीरो").split(" "));
+
 /** The PIN code of a place has six digits, and is no secret. */
 const POSTAL = /(?<![\p{L}\p{M}])pin ?codes?(?![\p{L}\p{M}])\D{0,20}\d{3} ?\d{3}(?!\d)/giu;
 
@@ -29,12 +43,16 @@ export const isSecret = (whole: string): boolean => {
   const numbers = (text.match(DIGITS) ?? []).map((found) => found.replace(/\D/g, ""));
   if (numbers.some(isCard)) return true;
   if (/(?<![A-Z0-9])[A-Z]{5}\d{4}[A-Z](?![A-Z0-9])/i.test(text)) return true; // a PAN
-  if (ID_WORD.test(text) && /\d{6,}/.test(text.replace(/[ -]/g, ""))) return true;
+  const together = text.replace(/[ -]/g, "");
+  if (ID_WORD.test(text) && (/\d{6,}/.test(together) || /[A-Z]{5}\d{4}[A-Z]/i.test(together))) return true;
   // Like an Aadhaar number. A telephone number can have twelve digits too.
   if (numbers.some((digits) => digits.length === 12) && !/phone|mobile|call|whatsapp|\+ ?91|फ़?ोन|मोबाइल/iu.test(text)) return true;
   if (!SECRET_WORD.test(text)) return false;
-  // The secret itself stands behind the word: digits, or one word after "is", "hai" or a colon.
-  return /\d{3,}/.test(text) || /(?:password|passcode|pass ?phrase|key|पासवर्ड)\S* (?:for .{1,40} )?(?:is|hai|:|=|है) *\S+/iu.test(text);
+  // People say a password in every order: "mera wifi ka password tiger hai", "tiger is my password". So any word that is not known to be
+  // harmless could be it. One refusal too many costs less than a password that stands in every later conversation.
+  const others = text.replace(new RegExp(SECRET_WORD.source, "giu"), " ").toLowerCase().normalize("NFC").replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
+  const spoken = others.filter((word) => NUMBERS.has(word)).length;
+  return spoken >= 3 || others.some((word) => !HARMLESS.has(word) && !NUMBERS.has(word));
 };
 
 export class Facts {
@@ -77,7 +95,8 @@ export class Facts {
     if (meant.length === 0) return not("not_found", "Nothing is remembered about that.");
     if (meant.length > 1 && !everything) return not("needs_choice", `${meant.length} things fit. Ask which one is meant.`, { options: meant.slice(0, 10).map(({ text }) => text) });
     await this.#database.query("DELETE FROM memories WHERE user_id = $1 AND id = ANY($2)", [userId, meant.map(({ id }) => id)]);
-    return done(everything ? `All ${meant.length} things are forgotten.` : `"${cut(meant[0]!.text, 120)}" is forgotten.`);
+    // The page "Activity" keeps this sentence for 30 days, so what was forgotten does not stand in it.
+    return done(everything ? (meant.length === 1 ? "The one thing that was remembered is forgotten." : `All ${meant.length} things are forgotten.`) : "It is forgotten.", everything ? {} : { forgotten: cut(meant[0]!.text, 120) });
   }
 
   async all(userId: string): Promise<Row[]> {

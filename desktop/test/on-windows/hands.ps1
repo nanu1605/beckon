@@ -265,6 +265,9 @@ function Measure-App([string]$name) {
   @{ processes = $processes.Count; private_mb = [math]::Round($private / 1MB, 1); cpu_seconds = ($processes | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum; cores = [Environment]::ProcessorCount }
 }
 
+# Whatever window this runs in, Hindi letters stay as they are.
+[Console]::OutputEncoding = [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $ask = $line | ConvertFrom-Json

@@ -35,6 +35,19 @@ pub fn document(wish: &CreateDocumentParameters) -> Result<Vec<u8>, String> {
 
 /// Files of this kind can't be read.
 pub fn unknown(name: &str) -> ActionResult {
+    let old = match super::kinds::ending(name).as_str() {
+        "doc" | "dot" | "rtf" | "odt" => Some("Word"),
+        "ppt" | "pps" | "odp" => Some("PowerPoint"),
+        "ods" => Some("Excel"),
+        _ => None,
+    };
+    if let Some(program) = old {
+        let why = format!(
+            "{} is made in an older or another form than {program} files today, and that can't be read. Offer to open it.",
+            short(name)
+        );
+        return not(ResultCode::NotSupported, why);
+    }
     let what = "PDF, Word, Excel, PowerPoint and text files can be read, and this is none of them, or its content is something else.";
     not(ResultCode::NotSupported, format!("{} was not read. {what}", short(name)))
 }
@@ -90,5 +103,6 @@ mod tests {
             assert!(!result.ok && result.summary.starts_with("offer.pdf was not read, because "), "{}", result.summary);
         }
         assert!(unknown("film.mp4").summary.contains("none of them"));
+        assert!(unknown("Report 2009.doc").summary.contains("than Word files today"));
     }
 }

@@ -4,9 +4,9 @@ use std::sync::mpsc::channel;
 
 use beckon_protocol::{
     identity::SHORT_NAME,
-    protocol::{AppToServer, ApprovalOutcome, ResultCode},
+    protocol::{ActionResult, AppToServer, ApprovalOutcome, ResultCode},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     approval::{Answer, Kind},
@@ -18,6 +18,20 @@ use super::{
 };
 
 impl Desk {
+    /// The server wants the user to be asked, and says why.
+    fn ask_because(&mut self, action: &str, parameters: Value, why: &str) -> String {
+        self.ask_with(action, parameters, |request| request.must_ask = Some(why.to_owned()))
+    }
+
+    /// A routine does it at its time, and perhaps nobody is there.
+    fn alone(&mut self, action: &str, parameters: Value) -> ActionResult {
+        let id = self.ask_with(action, parameters, |request| {
+            from_routine(request);
+            request.unattended = Some(true);
+        });
+        self.result(&id).unwrap_or_else(|| panic!("{action} has no result yet"))
+    }
+
     fn answer(&mut self, answer: Answer) {
         let id = question(self.pc.world().card.as_ref()).id.clone();
         self.hands.follow(Order::Answer { id, answer });
@@ -473,22 +487,160 @@ fn deleting_means_the_recycle_bin_and_nothing_else() {
     assert!(desk.does("files.delete", json!({ "items": many })).summary.contains("at most 200"));
     let id = desk.ask("files.delete", json!({ "items": [one, two, one] }));
     assert_eq!(desk.asks(), "Send 2 files from Downloads to the Recycle Bin?");
+    // One of them is opened while the card waits. Then none of them goes.
     desk.pc.world().disk.get_mut(&format!(r"{HOME}\Downloads\Invoice 0418.pdf")).unwrap().in_use = true;
     desk.answer(Answer::Once);
     let result = desk.result(&id).unwrap();
     assert_eq!(
-        (result.ok, result.summary.as_str()),
-        (false, "1 of 2 are in the Recycle Bin. Invoice 0418.pdf is open in Excel. It has to be closed first.")
+        (result.ok, result.summary.as_str(), result.undo_id),
+        (false, "Invoice 0418.pdf is open in Excel. It has to be closed first.", None)
     );
+    assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Downloads\Invoice 0418.pdf"));
+
+    desk.pc.world().disk.get_mut(&format!(r"{HOME}\Downloads\Invoice 0418.pdf")).unwrap().in_use = false;
+    let id = desk.ask("files.delete", json!({ "items": [one, two] }));
+    desk.answer(Answer::Once);
+    let result = desk.result(&id).unwrap();
+    assert_eq!((result.ok, result.summary.as_str()), (true, "2 files are in the Recycle Bin."));
     let (tell, hear) = channel();
     desk.hands.follow(Order::Undo { id: result.undo_id.unwrap(), tell });
-    assert_eq!(hear.recv().unwrap().summary, "Invoice 0412.pdf is back in Downloads.");
+    assert_eq!(hear.recv().unwrap().summary, "All 2 files are back where they were.");
     assert_eq!(
         desk.reports(),
-        [("undo_last".to_owned(), "Invoice 0412.pdf is back in Downloads.".to_owned())],
+        [("undo_last".to_owned(), "All 2 files are back where they were.".to_owned())],
         "a click is written down as well"
     );
     assert!(desk.has(r"Downloads\Invoice 0412.pdf"));
+}
+
+#[test]
+fn a_folder_is_called_a_folder_with_what_is_in_it() {
+    let mut desk = Desk::new();
+    let folder = desk.does("files.find", json!({ "query": "invoices", "kind": "folder" }));
+    let folder = folder.data["files"][0]["ref"].as_str().unwrap().to_owned();
+    {
+        let mut world = desk.pc.world();
+        world.put(&format!(r"{HOME}\Documents\Invoices\Paid"), true, 0, 1);
+        for number in 0..500 {
+            world.put(&format!(r"{HOME}\Documents\Invoices\Paid\{number}.pdf"), false, 1, 1);
+        }
+    }
+    desk.list();
+    let known = desk.index.files_in(&format!(r"{HOME}\Documents\Invoices"));
+    assert!(known >= 500);
+    let id = desk.ask("files.delete", json!({ "items": [folder] }));
+    assert_eq!(
+        desk.asks(),
+        format!("Send the folder Invoices with {known} files in it from Documents to the Recycle Bin?")
+    );
+    desk.answer(Answer::Once);
+    let said = desk.result(&id).unwrap().summary;
+    assert_eq!(said, format!("The folder Invoices with {known} files in it is in the Recycle Bin."));
+}
+
+#[test]
+fn a_yes_counts_only_for_what_was_asked_about() {
+    let mut desk = Desk::new();
+    let (invoice, setup) = (desk.find("invoice 0412"), desk.find("setup printer"));
+    let swap = |desk: &Desk, name: &str| {
+        let path = format!(r"{HOME}\Downloads\{name}");
+        let mut world = desk.pc.world();
+        world.disk.remove(&path);
+        world.put(&path, false, 77, 0);
+    };
+    // While the card waits, another program puts something else in its place.
+    for (action, parameters, name) in [
+        ("files.open", json!({ "ref": setup }), "setup-printer.exe"),
+        ("files.delete", json!({ "items": [invoice] }), "Invoice 0412.pdf"),
+        ("files.move_rename", json!({ "items": [{ "from": invoice, "to": "Documents" }] }), "Invoice 0412.pdf"),
+    ] {
+        let id = desk.ask(action, parameters);
+        swap(&desk, name);
+        desk.answer(Answer::Once);
+        let result = desk.result(&id).unwrap();
+        assert!(
+            !result.ok && result.summary.contains("is not the same any more as when the user was asked"),
+            "{action}: {}",
+            result.summary
+        );
+        assert!(desk.has(&format!(r"Downloads\{name}")), "{action}");
+    }
+    assert!(desk.done().iter().all(|done| !done.starts_with("open")), "{:?}", desk.done());
+
+    // A document that was only written to is still the same one.
+    let id = desk.ask("files.delete", json!({ "items": [invoice] }));
+    desk.pc.world().disk.get_mut(&format!(r"{HOME}\Downloads\Invoice 0412.pdf")).unwrap().changed += 1;
+    desk.answer(Answer::Once);
+    assert!(desk.result(&id).unwrap().ok);
+    // A program is not.
+    let id = desk.ask("files.open", json!({ "ref": setup }));
+    desk.pc.world().disk.get_mut(&format!(r"{HOME}\Downloads\setup-printer.exe")).unwrap().changed += 1;
+    desk.answer(Answer::Once);
+    assert!(!desk.result(&id).unwrap().ok);
+}
+
+#[test]
+fn a_routine_that_runs_by_itself_never_asks_for_an_approval() {
+    let mut desk = Desk::new();
+    let (invoice, setup) = (desk.find("invoice 0412"), desk.find("setup printer"));
+    for (action, parameters) in [
+        ("files.open", json!({ "ref": setup })),
+        ("app.open", json!({ "name": "Notepad", "target": setup })),
+        ("files.delete", json!({ "items": [invoice] })),
+    ] {
+        let result = desk.alone(action, parameters);
+        assert!(!result.ok && result.summary.contains("never asks for one"), "{action}: {}", result.summary);
+        assert_eq!(desk.pc.world().card, None, "{action}");
+    }
+    assert!(desk.alone("files.open", json!({ "ref": invoice })).ok, "what needs no approval works");
+}
+
+#[test]
+fn a_question_fits_into_its_message_and_still_shows_everything() {
+    let mut desk = Desk::new();
+    let long = format!("https://example.com/{}?end=here", "a".repeat(1_500));
+    desk.ask_because("web.open", json!({ "url": long }), "x".repeat(490).as_str());
+    let world = desk.pc.world();
+    let question = question(world.card.as_ref());
+    assert!(
+        question.text.starts_with("Open this long address on example.com?") && question.text.ends_with("?end=here")
+    );
+    assert_eq!(question.details.concat(), long, "the whole address is there");
+    let asked = world.sent.iter().rev().find_map(|message| {
+        if let AppToServer::ApprovalOpen(message) = message { Some(message.approval.clone()) } else { None }
+    });
+    let asked = asked.unwrap();
+    assert!(asked.question.chars().count() <= 500 && asked.details.iter().all(|one| one.chars().count() <= 500));
+}
+
+#[test]
+fn what_is_typed_on_somebody_elses_wish_is_shown_before() {
+    let mut desk = Desk::new();
+    desk.ask_because("type_text", json!({ "text": "I agree to\nthe new price.", "press_enter": true }), "outside");
+    assert_eq!(desk.asks(), "Type this into the window in front, and press Enter? I agree tothe new price.");
+}
+
+#[test]
+fn a_disk_that_does_not_answer_loses_nothing_from_the_list() {
+    let mut desk = Desk::new();
+    desk.find("invoice 0412");
+    desk.pc.world().silent = Some(format!(r"{HOME}\Downloads"));
+    let result = desk.does("files.find", json!({ "query": "invoice 0412" }));
+    assert_eq!((result.code, result.summary.contains("does not answer")), (ResultCode::Timeout, true));
+    desk.pc.world().silent = None;
+    assert!(desk.does("files.find", json!({ "query": "invoice 0412" })).ok, "it is still known");
+}
+
+#[test]
+fn a_folder_that_is_not_there_keeps_nobody_waiting() {
+    let mut desk = Desk::new();
+    let nothing = |desk: &mut Desk| desk.does("files.find", json!({ "query": "zebra crossing" })).summary;
+    assert!(!nothing(&mut desk).contains("still being made"));
+    // On a stick that is not plugged in.
+    set_folders(&desk.settings, &Folders { added: vec![r"E:\Photos".to_owned()], removed: Vec::new() });
+    assert!(!nothing(&mut desk).contains("still being made"));
+    desk.pc.world().put(r"E:\Photos", true, 0, 1);
+    assert!(nothing(&mut desk).contains("still being made"));
 }
 
 #[test]
@@ -512,6 +664,9 @@ fn undo_leaves_alone_what_is_somebody_elses() {
         "{}",
         result.summary
     );
+    // What the bin still has, the user can take out there.
+    assert!(result.summary.ends_with("The Recycle Bin is open now."), "{}", result.summary);
+    assert_eq!(desk.done().last().unwrap(), "show the bin");
     // What was in use can be tried again.
     for thing in desk.pc.world().disk.values_mut() {
         thing.in_use = false;

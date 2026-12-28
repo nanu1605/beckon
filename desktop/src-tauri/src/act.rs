@@ -27,7 +27,7 @@ use beckon_core::{
     talk::Event,
 };
 use beckon_pc::{
-    Home, Windows,
+    Home, Windows, file_rules,
     files::{self, Keeper},
     system,
     toast::{self, Click, Toast},
@@ -234,6 +234,7 @@ impl Doing {
     /// Begins to know the apps and files of this PC, and to do what it is told.
     pub fn new(handle: &AppHandle, start: Instant) -> Self {
         let app = handle.state::<App>();
+        file_rules::clear_drafts(&app.folder.join(DRAFTS), file_rules::A_DRAFT_STAYS);
         let index = Arc::new(Index::open(&app.folder));
         let keeper = Keeper::new(Arc::clone(&index), &hands::folders(&app.settings));
         let pc = Windows::new(Here(handle.clone()), &app.folder);
@@ -522,11 +523,15 @@ impl App {
         self.rings.notify_one();
     }
 
-    /// Nobody is signed in any more. What the last user wanted to be reminded of is nobody else's business.
-    pub fn forget_reminders(&self) {
+    /// Nobody is signed in any more. What the last user wanted to be reminded of, and their emails, are nobody else's business.
+    pub fn forget_the_user(&self) {
         locked(&self.reminders).forget();
         self.rings.notify_one();
-        spawn_blocking(|| toast::clear(APP_ID));
+        let drafts = self.folder.join(DRAFTS);
+        spawn_blocking(move || {
+            let _ = toast::clear(APP_ID);
+            file_rules::clear_drafts(&drafts, Duration::ZERO);
+        });
     }
 
     /// Something was added to the list of what was done.

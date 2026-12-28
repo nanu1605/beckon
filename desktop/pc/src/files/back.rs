@@ -20,10 +20,15 @@ use super::{
     disk::{self, Found, carry, exact, is_there, item_at, make_folder_like, remove_empty_folder, rename},
     scope::{Grounds, Held, Use},
 };
-use crate::{file_rules, shell};
+use crate::{
+    file_rules,
+    shell::{self, wait},
+};
 
 /// To another disk and back again, if it does not work.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// So long a virus scanner may have something open.
+const A_MOMENT: Duration = Duration::from_secs(1);
 
 /// Puts something back that was moved or recycled. It never overwrites anything, and touches nothing that is another file by now.
 pub fn put_back(allowed: &Folders, moved: &Moved) -> Back {
@@ -96,8 +101,8 @@ fn settle(grounds: &Grounds, now: &Item, held: Option<Held>, folder: &Held, name
 /// Brings something from one place to another where nothing else is, also when a part of it is there already: a move to another disk
 /// may have broken off in the middle. True if all of it is there and nothing is left behind.
 ///
-/// It never overwrites. It deletes a file only if there is another one at `to` with the same size and time: then it was copied, and
-/// the first one could not be taken away. So `to` has to be free, or the place where the thing was before.
+/// It never overwrites. If a file is there already, only `remove_copy` decides whether the other one may go. So `to` has to be free, or
+/// the place where the thing was before.
 pub fn bring(from: &str, to: &str) -> bool {
     let Some(there) = item_at(from) else { return !is_there(from) && is_there(to) };
     let arrived = item_at(to);
@@ -108,21 +113,27 @@ pub fn bring(from: &str, to: &str) -> bool {
             done => return done.is_ok(),
         }
     }
-    if Found::at(from).is_ok_and(|found| found.link) {
+    if !Found::at(from).is_ok_and(|found| !found.link) {
         // Whoever goes through a link takes things from somewhere else.
         return false;
     }
-    match arrived {
-        arrived if there.folder => {
-            let has_place = arrived.map_or_else(|| make_folder_like(from, to).is_ok(), |arrived| arrived.folder);
-            has_place && bring_all(from, to) && remove_empty_folder(from).is_ok()
-        }
-        None => carry(from, to).is_ok() && (!is_there(from) || fs::remove_file(exact(from)).is_ok()),
-        Some(arrived) => {
-            let is_copy = file_rules::is_same_content(&there, &arrived) && !is_one_file(from, to);
-            is_copy && fs::remove_file(exact(from)).is_ok()
-        }
+    if there.folder {
+        let has_place = arrived.map_or_else(|| make_folder_like(from, to).is_ok(), |arrived| arrived.folder);
+        // On some disks, what was in it is there until the last program has let go of it.
+        return has_place && bring_all(from, to) && wait(A_MOMENT, || remove_empty_folder(from).is_ok());
     }
+    // Windows copies the file, and then it takes the old one away if it can.
+    let has_arrived = arrived.is_some() || carry(from, to).is_ok();
+    has_arrived && (!is_there(from) || remove_copy(from, to))
+}
+
+/// Deletes a file if another one is the same by size and time: then one of them was copied from the other. Nothing else in this app
+/// deletes a file of the user for good.
+pub fn remove_copy(copy: &str, other: &str) -> bool {
+    let is_same = |other: Item| item_at(copy).is_some_and(|copy| file_rules::is_same_content(&copy, &other));
+    item_at(other).is_some_and(is_same)
+        && !is_one_file(copy, other)
+        && wait(A_MOMENT, || fs::remove_file(exact(copy)).is_ok())
 }
 
 /// Everything in a folder. Whatever can go, goes, also when something before it could not.

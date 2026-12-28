@@ -75,7 +75,7 @@ fn obstacle(item: &Item, path: &str, inside: &Sum) -> Option<NoBin> {
 }
 
 /// Where the user's settings for the bin of a disk stand in the registry. Only a disk that stays in the PC has a bin.
-fn settings_of_the_bin(path: &str) -> Option<String> {
+pub fn settings_of_the_bin(path: &str) -> Option<String> {
     let (mut top, mut volume) = ([0; 300], [0; 60]);
     // SAFETY: the texts live until the calls return, and Windows writes no more than there is room for.
     unsafe {
@@ -136,7 +136,7 @@ fn put_in(grounds: &Grounds, path: &str) -> Or<Moved> {
 }
 
 /// Returns where it is in the bin. For a thread of the shell.
-fn shell_recycles(path: &str) -> Result<String> {
+pub fn shell_recycles(path: &str) -> Result<String> {
     let item = shell::item(path)?;
     // SAFETY: all of it belongs to this thread and frees itself.
     let recycled: IShellItem = unsafe {

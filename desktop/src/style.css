@@ -159,8 +159,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 .hold.quiet.holding .ring { display: block; }
 .counts { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 16px; line-height: 23px; }
 
-/* The small card beside the orb. It is measured before its window has the right size, so the window does not limit it. */
-.small-card { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 20px 20px; border-radius: 20px; border: 1px solid var(--line); background: var(--glass-small); display: flex; flex-direction: column; gap: 6px; animation: grow 0.18s ease-out; transform-origin: 100% 100%; }
+/* The small card beside the orb. It is measured before its window has the right size, so its width (`place::CARD`) does not depend on the window. */
+.small-card { position: absolute; right: 0; bottom: 0; width: 400px; padding: 18px 20px 20px; border-radius: 20px; border: 1px solid var(--line); background: var(--glass-small); display: flex; flex-direction: column; gap: 6px; animation: grow 0.18s ease-out; transform-origin: 100% 100%; }
 .small-card > .link { align-self: flex-end; min-height: 28px; margin: -8px 0 0; font-size: 14px; line-height: 20px; }
 @keyframes grow { from { opacity: 0; transform: scale(0.9); } }
 @media (prefers-reduced-motion: reduce) { .small-card { animation: none; } }

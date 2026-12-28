@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { WebSocket } from "@fastify/websocket";
-import type { AppToServer, HelloMessage, ServerToApp } from "../../../shared/generated/typescript/protocol.ts";
+import type { AppToServer, DeviceKind, HelloMessage, ServerToApp } from "../../../shared/generated/typescript/protocol.ts";
 import { readSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import type { Caller } from "../auth/sessions.ts";
 import { isAppMessage } from "../lib/schemas.ts";
@@ -27,8 +27,8 @@ export interface GatewayParts {
   log: Log;
   /** What the first answer holds: who is signed in, the plan and the settings. */
   welcome(caller: Caller): Promise<Omit<Extract<Outgoing, { type: "welcome" }>, "type" | "resumed">>;
-  /** False if the device is not signed in any more. */
-  onHello(caller: Caller, hello: HelloMessage): Promise<boolean>;
+  /** What kind of device it is, or nothing if it is not signed in any more. */
+  onHello(caller: Caller, hello: HelloMessage): Promise<DeviceKind | undefined>;
   onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
   onSound(caller: Caller, frame: SoundFrame): Promise<void> | void;
   /** The app has its welcome, and can hear everything else now. */
@@ -197,12 +197,14 @@ export class Gateway {
   async #greet(connection: Connection, hello: HelloMessage, answer: (message: Outgoing) => void, onDone: () => void): Promise<void> {
     const { caller, socket } = connection;
     if (hello.device_id !== caller.deviceId) return socket.close(CLOSE.signedOut, "another device");
-    if (!(await this.#parts.onHello(caller, hello))) return socket.close(CLOSE.signedOut, "signed out");
+    const kind = await this.#parts.onHello(caller, hello);
+    if (!kind) return socket.close(CLOSE.signedOut, "signed out");
     const welcome = await this.#parts.welcome(caller);
     const missed = hello.last_message_id ? this.#outbox(caller.deviceId).since(hello.last_message_id) : undefined;
     onDone();
     connection.greeted = true;
-    if (hello.platform === "windows") connection.acts = hello.catalogue_version;
+    // What a device says about itself is not enough: a phone in the wrong hands would get everything that the PC is asked to do.
+    if (kind === "pc") connection.acts = hello.catalogue_version;
     answer({ type: "welcome", ...welcome, resumed: missed?.complete ?? false });
     for (const message of missed?.messages ?? []) this.#write(connection, message);
     this.#parts.onReady?.(caller);

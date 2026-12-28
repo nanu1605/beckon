@@ -90,14 +90,16 @@ pub fn plain_path(file: &File) -> Option<String> {
     paths::clean(&path).ok()
 }
 
-/// NTFS keeps this number until the file is deleted, also when it is renamed or moved on its disk. FAT has none.
+/// NTFS keeps this number until the file is deleted, also when it is renamed or moved on its disk. FAT has none, and a server without such
+/// numbers says 0 for every file, or the highest one.
 fn identity(file: &File) -> Option<Identity> {
+    const NONE: [u128; 3] = [0, u64::MAX as u128, u128::MAX];
     let mut id = FILE_ID_INFO::default();
     let size = u32::try_from(size_of_val(&id)).ok()?;
     // SAFETY: the memory has the size that is given, and holds only numbers.
     unsafe { GetFileInformationByHandleEx(handle(file), FileIdInfo, (&raw mut id).cast(), size) }.ok()?;
     let number = u128::from_le_bytes(id.FileId.Identifier);
-    (number != 0).then_some(Identity { volume: id.VolumeSerialNumber, file: number })
+    (!NONE.contains(&number)).then_some(Identity { volume: id.VolumeSerialNumber, file: number })
 }
 
 /// `path` is how it is called from here on.
