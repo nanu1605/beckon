@@ -21,7 +21,9 @@ const { chromium } = createRequire(import.meta.url)("playwright-core") as Page;
 
 export const [setup, pictures] = [resolve(process.argv[2]!), resolve(process.argv[3]!)];
 export const HERE = import.meta.dirname;
-export const PROFILE = "C:\\Users\\asha";
+/** Most trials use the app as a user without administrator rights, who has never signed in at the screen. With AS=self, it is the user of the machine, to whom the taskbar and Windows' own services belong. */
+export const SELF = process.env["AS"] === "self";
+export const PROFILE = SELF ? process.env["USERPROFILE"]! : "C:\\Users\\asha";
 export const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 export const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
 export const [BACKSPACE, ENTER, SHIFT, CTRL, ALT, SPACE, ESCAPE, DOWN, J, M, F4] = [0x08, 0x0d, 0x10, 0x11, 0x12, 0x20, 0x1b, 0x28, 0x4a, 0x4d, 0x73] as const;
@@ -63,8 +65,14 @@ export const until = async <T>(what: string, look: () => Promise<T | undefined |
   }
 };
 
+const asSelf = (program: string, given: string, wait: boolean): number | null => {
+  const options = { stdio: "ignore", env, windowsVerbatimArguments: true, ...(wait ? {} : { detached: true }) } as const;
+  if (wait) return spawnSync(program, given ? [given] : [], options).status;
+  spawn(program, given ? [given] : [], options).unref();
+  return 0;
+};
 export const asUser = (program: string, given = "", wait = true): number | null =>
-  spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
+  SELF ? asSelf(program, given, wait) : spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
 
 export const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
 export const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
@@ -72,6 +80,9 @@ export const windowNamed = async (title: string, visible = true): Promise<Seen |
 export const orb = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 92 && w.bottom - w.top === 92 && w.left > -20_000);
 export const mainWindow = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left >= 960);
 export const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top < 80 && w.left > -20_000 && w.right - w.left > 100);
+/** The card above the orb. */
+export const card = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 400 && w.left > -20_000);
+export const chip = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top === 40 && w.top === 22 && w.left > -20_000);
 export const bar = (visible = true): Promise<Seen | undefined> => windowNamed("Beckon quick bar", visible);
 export const middle = (window: Seen): { x: number; y: number } => ({ x: Math.round((window.left + window.right) / 2), y: Math.round((window.top + window.bottom) / 2) });
 

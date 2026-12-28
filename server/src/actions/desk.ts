@@ -244,6 +244,12 @@ export class Desk {
       case "web.search_play": return this.#play(pc, wish);
       case "app.open": return this.#ask(pc, action.id, wish, wish.parameters, { mustAsk: this.#mustAskFor(String(wish.parameters["target"] ?? ""), wish) });
       case "type_text": return this.#type(pc, wish, String(asked.parameters["text"]));
+      case "system.media": {
+        const outcome = await this.#ask(pc, action.id, wish, wish.parameters);
+        // What a song or a film is called comes from a stranger.
+        const { title, ...data } = outcome.result.data;
+        return typeof title === "string" ? { ...outcome, result: { ...outcome.result, data: { ...data, ...fromOutside(title, "the player") } } } : outcome;
+      }
       case "screen.explain": return this.#look(pc, wish);
       case "files.read": return this.#read(pc, action.id, wish, "a document");
       case "clipboard": return wish.parameters["op"] === "read" ? this.#read(pc, action.id, wish, "the clipboard") : this.#ask(pc, action.id, wish, wish.parameters);

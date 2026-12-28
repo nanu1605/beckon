@@ -54,6 +54,14 @@ public static class Hands
         return all;
     }
 
+    /// Every window that one can see, of all programs.
+    public static List<Window> All()
+    {
+        List<Window> all = new List<Window>();
+        EnumWindows(delegate(IntPtr handle, IntPtr more) { if (IsWindowVisible(handle)) { Window window = Describe(handle); if (window.title != "") all.Add(window); } return true; }, IntPtr.Zero);
+        return all;
+    }
+
     public static Window Foreground() { return Describe(GetForegroundWindow()); }
     public static bool Front(long handle) { return SetForegroundWindow(new IntPtr(handle)); }
 
@@ -101,6 +109,13 @@ public static class Hands
     {
         SetCursorPos(x, y); Thread.Sleep(60);
         for (int i = 0; i < times; i++) { mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(60); }
+    }
+
+    /// Presses the button of the mouse and keeps it down.
+    public static void Hold(int x, int y, int time)
+    {
+        SetCursorPos(x, y); Thread.Sleep(80);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(time); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
 
     public static void RightClick(int x, int y)
@@ -193,6 +208,28 @@ function Find-Named([string]$name) {
   }
 }
 
+# What notifications are on the screen: all the words in them.
+function Get-Toasts {
+  $all = [Windows.Automation.Condition]::TrueCondition
+  $names = foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $all)) {
+    if ($window.Current.ClassName -ne 'Windows.UI.Core.CoreWindow' -and $window.Current.Name -notmatch 'notification') { continue }
+    foreach ($part in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $all)) { if ($part.Current.Name) { $part.Current.Name } }
+  }
+  , @($names)
+}
+
+# Presses a button by its name, in the first window whose title fits.
+function Invoke-Named([string]$window, [string]$name) {
+  $all = [Windows.Automation.Condition]::TrueCondition
+  $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, $name)
+  foreach ($one in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $all)) {
+    if ($one.Current.Name -notmatch $window) { continue }
+    $button = $one.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($button) { $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return $true }
+  }
+  $false
+}
+
 # Windows hides new icons behind a little arrow. This puts the one of a program beside the clock, as a user can in the
 # settings of the taskbar, and returns what it is called.
 function Show-Icon([string]$program) {
@@ -233,6 +270,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $ask = $line | ConvertFrom-Json
     $answer = switch ($ask.do) {
       'windows' { , @([Hands]::Windows($ask.process)) }
+      'all_windows' { , @([Hands]::All()) }
       'foreground' { [Hands]::Foreground() }
       'front' { [Hands]::Front($ask.handle) }
       'press' { [Hands]::Press([int[]]$ask.keys, $ask.hold); $true }
@@ -242,6 +280,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'type' { [Hands]::Type($ask.text); $true }
       'click' { [Hands]::Click($ask.x, $ask.y, $ask.times); $true }
       'right_click' { [Hands]::RightClick($ask.x, $ask.y); $true }
+      'hold' { [Hands]::Hold($ask.x, $ask.y, $ask.time); $true }
+      'clipboard' { "$(Get-Clipboard -Raw)" }
+      'set_clipboard' { Set-Clipboard -Value $ask.text; $true }
+      'toasts' { Get-Toasts }
+      'press_named' { Invoke-Named $ask.window $ask.name }
       'point' { [Hands]::Point($ask.x, $ask.y); $true }
       'drag' { [Hands]::Drag($ask.x, $ask.y, $ask.to_x, $ask.to_y); $true }
       'pixel' { , @([Hands]::Pixel($ask.x, $ask.y)) }

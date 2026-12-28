@@ -5,20 +5,40 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { startServer } from "../../../server/test/helpers/server.ts";
 import { choose } from "../../../server/test/helpers/talk.ts";
-import { createMockVoice } from "../../../server/test/standins/voice.ts";
+import { createMockVoice, type Step } from "../../../server/test/standins/voice.ts";
+import type { Helpers } from "../../../server/src/actions/helpers.ts";
 
 /** Something to say that takes longer than a word, for the trial on Windows: a WAV file with 24,000 samples a second. */
 const story = process.env["REPLY_SOUND"] ? { sound: new Uint8Array(readFileSync(process.env["REPLY_SOUND"]).subarray(44)) } : {};
+/** What the next turn is to do, such as calling an action. A test sets it (`/next`). */
+let next: Step[] | undefined;
 /** Stands in for the voice models. It says what it was asked. */
 const voice = createMockVoice({
   turns: ({ how, text, ms }) => {
+    if (next && how !== "prompt") {
+      const steps = how === "typed" ? next : [{ heard: `I spoke for ${ms} ms.` }, ...next];
+      next = undefined;
+      return steps;
+    }
     if (how === "typed") return [{ say: `You wrote: ${text}` }];
     if (how === "prompt") return [{ say: "Good evening, sir." }];
     return [{ heard: `I spoke for ${ms} ms.` }, { say: "One moment, sir.", ready: true }, { wait: 60 }, { say: "This is the answer.", ...story }];
   },
 });
-const server = await startServer({}, process.env["WITH_VOICE"] ? { voices: choose(voice) } : {});
-if (process.env["WITH_VOICE"]) await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true}' WHERE key = 'features'");
+/** The other models. They keep what they were shown, and take their time as the real ones do. */
+const shown: { pictures: { about: string; bytes: string }[]; texts: string[] } = { pictures: [], texts: [] };
+const helpers = {
+  eyes: async ({ picture }) => {
+    shown.pictures.push({ about: picture.about ?? "", bytes: picture.bytes.toString("base64") });
+    await new Promise((resolve) => { setTimeout(resolve, 2_500); });
+    return "A window is open there.";
+  },
+  reader: async ({ text }) => { shown.texts.push(text); return { say: "It is a short text.", facts: undefined }; },
+  live: async () => ({ say: "Petrol is at 104 rupees, says Example News.", found: true, sources: [{ title: "Petrol prices", url: "https://news.example.com/petrol" }] }),
+  video: async ({ query }) => ({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", title: `Video for ${query}` }),
+} as Helpers;
+const server = await startServer({}, process.env["WITH_VOICE"] ? { voices: choose(voice), helpers } : {});
+if (process.env["WITH_VOICE"]) await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true, \"actions\": true}' WHERE key = 'features'");
 
 /** What the callers say that they are, in requests and in live connections. */
 const callers = new Set<string>();
@@ -34,6 +54,10 @@ const control = createServer((request, response) => {
         case "/mails": return server.mails;
         case "/callers": return [...callers].sort();
         case "/voice": return { problems: voice.problems, asked: voice.sessions.flatMap((session) => session.asked), cancelled: voice.sessions.flatMap((session) => session.cancelled) };
+        case "/next": next = body.steps; return null;
+        // What the model was told about its calls, in order.
+        case "/results": return voice.sessions.flatMap((session) => session.results.map(({ result }) => result));
+        case "/shown": return shown;
         case "/google": return { code: server.google.willSay(body) };
         case "/send": return server.app.gateway.send(body.device_id, body.message);
         case "/sql": return (await server.database.query(body.text, body.values)).rows;
