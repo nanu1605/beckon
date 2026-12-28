@@ -97,9 +97,8 @@ fn desktop_is_shown() -> bool {
     !covers_it && left().is_empty()
 }
 
-fn has_worked(on: bool) -> bool {
-    wait(Duration::from_millis(1_200), || desktop_is_shown() == on)
-}
+/// How long all windows together may take to go away or to come back.
+const ALL_OF_THEM: Duration = Duration::from_millis(1_200);
 
 /// What was put away for the desktop the last time, the foremost one first.
 static AWAY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
@@ -140,11 +139,11 @@ fn with_the_switch(on: bool) -> bool {
             .and_then(|shell| shell.ToggleDesktop())
     };
     // It also says yes when Explorer has done nothing.
-    asked.is_ok() && has_worked(on)
+    asked.is_ok() && wait(ALL_OF_THEM, || desktop_is_shown() == on)
 }
 
 /// Explorer forgets what it has put away as soon as another window comes to the front, and then its switch goes the wrong way. This app
-/// remembers it too.
+/// remembers it too. A question without a button for it stays where it is, and may even be in front then.
 pub fn one_by_one(on: bool) -> bool {
     let mut away = away();
     if on {
@@ -152,12 +151,15 @@ pub fn one_by_one(on: bool) -> bool {
         away.extend(more);
     }
     let open: Vec<HWND> = away.iter().copied().map(handle).filter(|window| exists(*window)).collect();
+    if !on && open.is_empty() {
+        return false;
+    }
     // The foremost one comes last, so that it lies on top again.
     for window in open.iter().rev().filter(|window| is_minimised(**window) != on) {
         // SAFETY: Windows checks the handle itself. This does not wait for the program.
         let _ = unsafe { ShowWindowAsync(*window, if on { SW_MINIMIZE } else { SW_RESTORE }) };
     }
-    if !has_worked(on) {
+    if !wait(ALL_OF_THEM, || open.iter().all(|window| is_minimised(*window) == on || !exists(*window))) {
         return false;
     }
     if let Some(foremost) = open.first().filter(|_| !on) {

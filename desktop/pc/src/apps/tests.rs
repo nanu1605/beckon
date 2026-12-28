@@ -406,6 +406,7 @@ fn the_desktop_comes_into_view_and_goes_again() {
     wait_until_it_is_quiet();
     let are_away = || others.iter().all(|other| is_minimised(other.handle()));
     has_explorer(); // Without it, there is no switch, and the windows are told one by one.
+    assert!(!super::place::one_by_one(false), "nothing was put away yet");
     // What is so already stays so.
     assert!(tried("all windows, which are there", || super::show_desktop(false)).is_ok() && !are_away());
     assert!(tried("the desktop", || super::show_desktop(true)).is_ok() && are_away());
@@ -419,7 +420,11 @@ fn the_desktop_comes_into_view_and_goes_again() {
     let tried_by_itself = |on: bool| {
         let begin = Instant::now();
         let has_worked = super::place::one_by_one(on);
-        println!("one by one, {on}: {has_worked} after {} ms", begin.elapsed().as_millis());
+        let (took, front) = (begin.elapsed().as_millis(), describe(in_front()));
+        println!(
+            "one by one, {on}: {has_worked} after {took} ms, in front is {front:?}, open are {:?}",
+            all(&[], None)
+        );
         has_worked
     };
     assert!(tried_by_itself(true) && are_away());
