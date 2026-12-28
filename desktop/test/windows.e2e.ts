@@ -58,7 +58,7 @@ const STATE: AppState = {
   preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", city: "", follow_up: true, sounds: true, microphone: null, speaker: null, email: "program" },
   rules: { always: [], usual: (["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] as const).map((name) => ({ which: name.toLowerCase() as "desktop", name, on: true })), added: [] },
   page: "home", looking: false, found: [], sources: [],
-  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, card: null, version: "Beckon 0.2.0, protocol 1, specification 1.1",
+  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, card: null, version: "Beckon 0.3.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
@@ -1118,6 +1118,10 @@ test("whoever slides off the button has stopped it, with the mouse and with a fi
   await page.waitForTimeout(900);
   await touch("touchEnd");
   assert.deepEqual(answers(fake), []);
+  // A finger that stays holds it as the mouse does. Windows would open a menu after half a second.
+  await touch("touchStart", await middle("Hold to allow once"));
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+  await touch("touchEnd");
 });
 
 test("where nothing may move, two presses take the place of holding", async () => {
