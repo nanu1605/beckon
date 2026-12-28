@@ -1,0 +1,475 @@
+//! Joins what the assistant does on the PC with the rest of the app (spec 10). What the server asks for goes to a thread of its own, and
+//! what comes of it goes back to the server and onto the screen. Reminders are here too, because the PC shows them by itself.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering::SeqCst, mpsc},
+    thread,
+    time::Duration,
+};
+
+use beckon_core::{
+    act::{
+        approval::Kind,
+        hands::{self, Card, Content, Hands, Limits, Order, Orders, Outside, Shown},
+        history::{self, Lines},
+        index::Index,
+        paths::name_of,
+        remind::Due,
+        results::{done, not},
+        rules::{self, Rules},
+        scope::Known,
+        web,
+    },
+    api::Belongs,
+    link::{LinkCommand, envelope},
+    preferences::Change,
+    talk::Event,
+};
+use beckon_pc::{
+    Home, Windows,
+    files::{self, Keeper},
+    system,
+    toast::{self, Click, Toast},
+};
+use beckon_protocol::{
+    actions::{
+        BeckonControlParameters, BeckonControlParametersCharacter as Who, BeckonControlParametersOp as Op,
+        BeckonControlParametersPage as At,
+    },
+    identity::{APP_ID, SHORT_NAME},
+    protocol::{
+        Acting, ActionResult, ActivityItem, AppToServer, Character, ReminderAnswerAnswer,
+        ReminderAnswerMessage, ReminderShownMessage, ResultCode, UpcomingReminder,
+    },
+};
+use tauri::{
+    AppHandle, Manager,
+    async_runtime::{block_on, spawn, spawn_blocking},
+};
+use tokio::time::Instant;
+
+use crate::{
+    app::{App, AppEvent, Page, locked},
+    surfaces::MAIN,
+    win,
+};
+
+/// How long "Snooze" on a notification puts a reminder off.
+const SNOOZE_MINUTES: i64 = 10;
+/// The clock of Windows can be changed, and a PC can sleep. So the app looks at least this often when a reminder is waiting.
+const LOOK_AGAIN: Duration = Duration::from_secs(60);
+/// Files that are opened in the program for mail are kept here for a day.
+const DRAFTS: &str = "drafts";
+/// Windows shows this picture beside every notification.
+const PICTURE: &str = "notification.png";
+
+/// Everything that does something on this PC. It begins when somebody has signed in, and stays until the app ends.
+pub struct Doing {
+    pub orders: Orders,
+    keeper: Keeper,
+}
+
+/// The app, as the actions see it.
+struct Near {
+    app: AppHandle,
+    start: Instant,
+}
+
+impl Near {
+    fn app(&self) -> tauri::State<'_, App> {
+        self.app.state::<App>()
+    }
+}
+
+impl Outside for Near {
+    fn clock(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn send(&self, message: AppToServer) {
+        self.app().send(LinkCommand::Send(Box::new(message)));
+    }
+
+    fn upload(&self, request: &str, kind: Content, bytes: Vec<u8>, about: &str) -> bool {
+        let app = self.app();
+        // As long as the server has the picture, everybody can see it (17.7).
+        let looks = kind == Content::Jpeg;
+        if looks {
+            app.show_looking(true);
+        }
+        let kind = if looks { "image/jpeg" } else { "text/plain" };
+        let arrived = block_on(app.session.content(request, &Belongs { kind, bytes, about: about.to_owned() }));
+        if looks {
+            app.show_looking(false);
+        }
+        if let Err(error) = &arrived {
+            app.log.event_with("content.failed", &format!("{error:?}"));
+        }
+        arrived.is_ok()
+    }
+
+    fn show(&self, card: Option<Card>) {
+        self.app().show_card(card);
+    }
+
+    fn found(&self, items: Vec<Shown>) {
+        self.app().change(|view| view.found = items);
+    }
+
+    fn tell(&self, text: &str) {
+        self.app().inform_next(text, None);
+    }
+
+    fn control(&self, wish: &BeckonControlParameters) -> ActionResult {
+        self.app().control(wish)
+    }
+}
+
+/// What the actions have to know about this app.
+struct Here(AppHandle);
+
+impl Here {
+    fn app(&self) -> tauri::State<'_, App> {
+        self.0.state::<App>()
+    }
+}
+
+impl Home for Here {
+    fn windows(&self) -> Vec<isize> {
+        win::windows_of_this_app()
+    }
+
+    fn before(&self) -> Option<isize> {
+        self.app().surfaces.before()
+    }
+
+    fn accent(&self) -> [u8; 3] {
+        match self.app().character() {
+            Character::Vesper => [0xff, 0xb4, 0x8a],
+            _ => [0x2f, 0xe0, 0xa0],
+        }
+    }
+
+    fn calm(&self) -> bool {
+        win::wants_calm()
+    }
+
+    fn is_locked(&self) -> bool {
+        self.app().locked.load(SeqCst)
+    }
+
+    fn picture_sides(&self) -> (u32, u32) {
+        *locked(&self.app().picture_sides)
+    }
+
+    fn drafts(&self) -> PathBuf {
+        self.app().folder.join(DRAFTS)
+    }
+
+    fn be_silent(&self) {
+        self.app().talk(Event::Escape);
+        // The microphone closes on a thread of its own.
+        thread::sleep(Duration::from_millis(150));
+    }
+}
+
+impl Doing {
+    /// Begins to know the apps and files of this PC, and to do what it is told.
+    pub fn new(handle: &AppHandle, start: Instant) -> Self {
+        let app = handle.state::<App>();
+        let index = Arc::new(Index::open(&app.folder));
+        let keeper = Keeper::new(Arc::clone(&index), &hands::folders(&app.settings));
+        let pc = Windows::new(Here(handle.clone()), &app.folder);
+        let near = Near { app: handle.clone(), start };
+        let (hands, orders, waiting) = Hands::new(pc, near, index, app.settings.clone());
+        let work = move || hands.run(&waiting);
+        thread::Builder::new().name("hands".to_owned()).spawn(work).expect("Windows gives the app another thread");
+        Self { orders, keeper }
+    }
+}
+
+impl App {
+    // -- What the server asks for ---------------------------------------------------------------
+
+    /// Gives an order, if somebody is signed in.
+    pub fn order(&self, order: Order) {
+        if let Some(doing) = self.doing.get() {
+            doing.orders.give(order);
+        }
+    }
+
+    /// The server has said how much an action may do.
+    pub fn take_limits(&self, acting: &Acting) {
+        let side = |side: i64| u32::try_from(side).unwrap_or(1_568);
+        *locked(&self.picture_sides) = (side(acting.picture_side), side(acting.large_picture_side));
+        self.order(Order::Limits(Limits::from(acting)));
+    }
+
+    /// The assistant is asked to do something with this app itself (10.6).
+    fn control(&self, wish: &BeckonControlParameters) -> ActionResult {
+        let later = |what: &str| {
+            not(ResultCode::NotSupported, format!("This version of {SHORT_NAME} has no {what} yet. It comes later."))
+        };
+        match wish.op {
+            Op::Open => {
+                let (page, name) = match wish.page {
+                    None | Some(At::Talk) => (Page::Home, SHORT_NAME),
+                    Some(At::Settings) => (Page::Home, "the settings"),
+                    Some(At::Activity) => (Page::Activity, "the page Activity"),
+                    Some(At::Memory) => return later("page for the memory"),
+                    Some(At::Routines) => return later("page for routines"),
+                    Some(At::Reminders) => return later("page for reminders"),
+                    Some(At::Research) => return later("page for research"),
+                };
+                self.go_to(page);
+                self.open_main();
+                done(format!("Opened {name}."))
+            }
+            Op::SwitchCharacter => {
+                let (who, name) = match wish.character {
+                    Some(Who::Sterling) => (Character::Sterling, "Sterling"),
+                    Some(Who::Vesper) => (Character::Vesper, "Vesper"),
+                    // There are two, so it is the other one.
+                    None if self.character() == Character::Sterling => (Character::Vesper, "Vesper"),
+                    None => (Character::Sterling, "Sterling"),
+                };
+                match block_on(self.set_preference(Change::Character(who))) {
+                    Ok(()) => done(format!("From the next answer on, it is {name}.")),
+                    Err(why) => not(ResultCode::Failed, why),
+                }
+            }
+            Op::MuteMicrophone => {
+                if locked(&self.view).talking.muted {
+                    return done("The microphone is muted already.");
+                }
+                self.talk(Event::Mute);
+                done("The microphone is muted now. The shortcut for it, or a click on it in the bar, opens it again.")
+            }
+            Op::QuietMode => later("quiet mode"),
+            Op::GameMode => later("game mode"),
+        }
+    }
+
+    // -- The screen -----------------------------------------------------------------------------
+
+    /// What waits for the user, or nothing (13.1).
+    fn show_card(&self, card: Option<Card>) {
+        let shows = card.is_some();
+        self.change(|view| {
+            view.card = card;
+            // The user may just have allowed something for good.
+            view.rules = Rules::open(&self.settings);
+        });
+        if !shows {
+            return self.surfaces.remove_card();
+        }
+        let handle = self.handle.clone();
+        spawn(async move {
+            let app = handle.state::<Self>();
+            if app.surfaces.create_card().is_err() {
+                app.log.event("window.card_failed");
+            }
+            // It can have been answered before its window was there.
+            if locked(&app.view).card.is_none() {
+                app.surfaces.remove_card();
+            }
+        });
+    }
+
+    /// The assistant looks at the screen, or has seen enough (16.3).
+    fn show_looking(&self, looks: bool) {
+        self.change(|view| view.looking = looks);
+        if !looks {
+            return self.surfaces.remove_chip();
+        }
+        let handle = self.handle.clone();
+        spawn(async move {
+            let app = handle.state::<Self>();
+            if app.surfaces.create_chip().is_err() {
+                app.log.event("window.chip_failed");
+            }
+            if !locked(&app.view).looking {
+                app.surfaces.remove_chip();
+            }
+        });
+    }
+
+    /// A page of the main window.
+    pub fn go_to(&self, page: Page) {
+        self.change(|view| view.page = page);
+    }
+
+    /// The user has clicked on one of the pages from which an answer comes. No other address can be opened this way.
+    pub fn open_source(&self, address: &str) {
+        let known = locked(&self.view).sources.iter().any(|source| source.url == address);
+        if known && web::check(address).is_ok() {
+            win::open_page(address);
+        }
+    }
+
+    // -- Activity -------------------------------------------------------------------------------
+
+    /// What the assistant has done, the newest first (13.4).
+    pub async fn activity(&self, before: Option<i64>) -> Result<Lines, String> {
+        let now = system::now();
+        match self.session.activity(before).await {
+            Ok(page) => Ok(history::lines(&self.settings, page, before.is_none(), now)),
+            Err(error) if before.is_none() => {
+                history::kept(&self.settings, now).ok_or_else(|| error.message().to_owned())
+            }
+            Err(error) => Err(error.message().to_owned()),
+        }
+    }
+
+    /// Takes something back that was moved, renamed or sent to the Recycle Bin (10.7). Returns what came of it.
+    pub async fn undo(&self, id: String) -> Result<String, String> {
+        let (tell, hear) = mpsc::channel();
+        self.order(Order::Undo { id, tell });
+        let result = spawn_blocking(move || hear.recv()).await.ok().and_then(Result::ok);
+        // The page asks for the list anew, to see what can still be undone.
+        result.map(|result| result.summary).ok_or_else(|| "It could not be undone now. Try again.".to_owned())
+    }
+
+    // -- What the user has set ------------------------------------------------------------------
+
+    fn rules_have_changed(&self) {
+        self.change(|view| view.rules = Rules::open(&self.settings));
+        self.follow_the_folders();
+    }
+
+    /// The index of names holds what is in the allowed folders, and nothing else.
+    pub fn follow_the_folders(&self) {
+        if let Some(doing) = self.doing.get() {
+            doing.keeper.follow(&hands::folders(&self.settings));
+        }
+    }
+
+    /// From now on, the user is asked again.
+    pub fn ask_again(&self, kind: Kind) {
+        hands::always_allow(&self.settings, kind, false);
+        self.rules_have_changed();
+    }
+
+    pub fn switch_folder(&self, which: Known, on: bool) {
+        rules::switch(&self.settings, which, on);
+        self.rules_have_changed();
+    }
+
+    /// Lets the user choose a folder in the window of Windows for that. Returns when it is closed.
+    pub async fn add_folder(&self) -> Result<(), String> {
+        let owner = self.surfaces.main_handle();
+        let chosen = spawn_blocking(move || win::choose_folder(owner)).await.ok().flatten();
+        let Some(chosen) = chosen else { return Ok(()) };
+        let checked = spawn_blocking(move || files::may_allow(&chosen).map_err(|refused| (refused, chosen))).await;
+        match checked.map_err(|_| "Windows did not answer. Try again.".to_owned())? {
+            Ok(path) => {
+                rules::add(&self.settings, &path);
+                self.rules_have_changed();
+                Ok(())
+            }
+            Err((refused, chosen)) => Err(refused.result(name_of(&chosen)).summary),
+        }
+    }
+
+    pub fn remove_folder(&self, path: &str) {
+        rules::remove(&self.settings, path);
+        self.rules_have_changed();
+    }
+
+    // -- Reminders ------------------------------------------------------------------------------
+
+    /// Shows every reminder and every timer at its time, also without a connection (action 30).
+    pub async fn watch_the_clock(&self) {
+        loop {
+            let next = locked(&self.reminders).next();
+            let wait = async {
+                match next {
+                    Some(at) => {
+                        let left = u64::try_from(at.saturating_sub(system::now())).unwrap_or(0);
+                        tokio::time::sleep(Duration::from_nanos(left.saturating_mul(100)).min(LOOK_AGAIN)).await;
+                    }
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = wait => {}
+                () = self.rings.notified() => {}
+            }
+            let now = system::now();
+            let due = locked(&self.reminders).due(now, system::offset(now));
+            for one in due {
+                self.remind(one).await;
+            }
+        }
+    }
+
+    async fn remind(&self, Due { id, due_at, title, text }: Due) {
+        self.log.event("reminder.shown");
+        let (message, v, ts) = envelope();
+        let shown = ReminderShownMessage { id: message, v, ts, reminder_id: id.clone(), due_at };
+        self.send(LinkCommand::Send(Box::new(AppToServer::ReminderShown(shown))));
+        // The assistant says it as well, if it can and may speak now. Then the notification needs no sound of its own.
+        let speaks = {
+            let view = locked(&self.view);
+            view.online && view.can_talk
+        };
+        let speaks = speaks && !self.locked.load(SeqCst) && win::wants_quiet().is_none();
+        let toast = Toast { id: id.clone(), title: title.clone(), text: text.clone(), silent: speaks };
+        let seen = spawn_blocking(move || toast::show(APP_ID, &toast)).await.is_ok_and(|shown| shown.is_ok());
+        if !seen {
+            // The user has switched the notifications off, and still wants to be reminded.
+            self.log.event("reminder.no_notification");
+            self.nudge(format!("{title}: {text}"));
+        }
+        if speaks {
+            self.talk(Event::Announce(id));
+        }
+    }
+
+    /// Begins to hear what the user clicks on in notifications. If Windows has started the app for a click, it waits for this. Never on
+    /// the main thread.
+    pub fn listen_to_toasts(&self) {
+        let picture = self.folder.join(PICTURE);
+        let Ok(program) = std::env::current_exe() else { return };
+        if !picture.exists() {
+            let _ = std::fs::write(&picture, include_bytes!("../../../brand/app-icon/beckon-app-icon-rounded.png"));
+        }
+        if toast::introduce(APP_ID, Path::new(&program), &picture).is_err() {
+            self.log.event("notifications.unknown");
+        }
+        let handle = self.handle.clone();
+        match toast::listen(move |id, click| handle.state::<Self>().clicked(id, click)) {
+            Ok(listening) => *locked(&self.clicks) = Some(listening),
+            Err(_) => self.log.event("notifications.deaf"),
+        }
+    }
+
+    fn clicked(&self, id: String, click: Click) {
+        let (answer, minutes) = match click {
+            Click::Done => (ReminderAnswerAnswer::Done, None),
+            Click::Snooze => {
+                locked(&self.reminders).snooze(&id, SNOOZE_MINUTES, system::now());
+                self.rings.notify_one();
+                (ReminderAnswerAnswer::Snooze, Some(SNOOZE_MINUTES))
+            }
+            Click::Open => return self.open_main(),
+        };
+        let (message, v, ts) = envelope();
+        let answer = ReminderAnswerMessage { id: message, v, ts, reminder_id: id, answer, minutes };
+        self.send(LinkCommand::Send(Box::new(AppToServer::ReminderAnswer(answer))));
+    }
+
+    /// The server has said what comes in the next days.
+    pub fn take_reminders(&self, all: &[UpcomingReminder]) {
+        locked(&self.reminders).hear(all, system::now());
+        self.rings.notify_one();
+    }
+
+    /// Something was added to the list of what was done.
+    pub fn activity_added(&self, item: ActivityItem) {
+        let line = history::line(&self.settings, item, system::now());
+        self.tell(MAIN, AppEvent::Activity { line: Box::new(line) });
+    }
+
+}

@@ -16,8 +16,11 @@ test("the installer has the names of shared/app-identity.json (spec 5.4)", () =>
 test("each window may only ask for what its page uses (17.5)", () => {
   const bridge = readFileSync(new URL("../src/bridge.ts", import.meta.url), "utf8");
   const commands = new Map([...bridge.matchAll(/export const (\w+) = .*?invoke\("(\w+)"/g)].map((match) => [match[1]!, match[2]!]));
-  for (const window of ["orb", "nudge", "quick-bar", "main"]) {
-    const page = readFileSync(new URL(`../src/windows/${window}.tsx`, import.meta.url), "utf8");
+  for (const window of ["orb", "nudge", "card", "chip", "quick-bar", "main"]) {
+    const own = readFileSync(new URL(`../src/windows/${window}.tsx`, import.meta.url), "utf8");
+    // What several pages share stands beside their folder.
+    const shared = [...own.matchAll(/from "\.\.\/(\w+)\.tsx"/g)].map(([, name]) => readFileSync(new URL(`../src/${name}.tsx`, import.meta.url), "utf8"));
+    const page = [own, ...shared].join("\n");
     const used = [...commands].filter(([name]) => new RegExp(`\\b${name}\\(`).test(page) || new RegExp(`\\(${name}\\)`).test(page)).map(([, command]) => `allow-${command.replaceAll("_", "-")}`);
     const allowed = (json(`../src-tauri/capabilities/${window}.json`).permissions as string[]).filter((permission) => !permission.startsWith("core:"));
     assert.deepEqual(allowed.toSorted(), ["allow-watch", ...used].toSorted(), window);

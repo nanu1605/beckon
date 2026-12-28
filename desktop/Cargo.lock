@@ -221,6 +221,7 @@ name = "beckon"
 version = "0.2.0"
 dependencies = [
  "beckon-core",
+ "beckon-pc",
  "beckon-protocol",
  "beckon-sound",
  "global-hotkey",

@@ -1,5 +1,11 @@
 //! Notifications of Windows, for reminders and timers (action 30).
 
+use std::{path::Path, sync::mpsc::Sender};
+
+use windows::core::Result;
+
+pub const STARTED_BY_A_CLICK: &str = "-ToastActivated";
+
 /// A notification with two buttons, "Done" and "Snooze".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
@@ -18,4 +24,20 @@ pub enum Click {
     Snooze,
     /// The notification itself.
     Open,
+}
+
+pub struct Listening {
+    _stays: Sender<()>,
+}
+
+pub fn introduce(_app: &str, _program: &Path, _picture: &Path) -> Result<()> {
+    todo!()
+}
+
+pub fn show(_app: &str, _toast: &Toast) -> Result<()> {
+    todo!()
+}
+
+pub fn listen(_hear: impl Fn(String, Click) + Send + 'static) -> Result<Listening> {
+    todo!()
 }

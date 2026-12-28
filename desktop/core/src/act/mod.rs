@@ -6,6 +6,7 @@ mod apps;
 pub mod documents;
 mod files;
 pub mod hands;
+pub mod history;
 pub mod index;
 pub mod kinds;
 #[cfg(test)]

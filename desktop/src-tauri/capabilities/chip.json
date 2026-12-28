@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "chip",
+  "description": "What the page of the chip may ask for that says that the assistant looks at the screen",
+  "windows": [
+    "chip"
+  ],
+  "permissions": [
+    "allow-watch",
+    "allow-size-chip"
+  ]
+}

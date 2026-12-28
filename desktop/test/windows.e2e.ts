@@ -55,7 +55,9 @@ const keys = (...keys: string[]) => ({ keys, problem: null });
 const QUIET: AppState["talking"] = { mode: "idle", muted: false, live: false, microphone: false, hears: "", says: "" };
 const STATE: AppState = {
   account: null, online: true, can_talk: true, talking: QUIET, shortcuts: { talk: keys("Alt", "Shift", "Space"), mute: keys("Ctrl", "Alt", "Shift", "M"), stop: keys("Ctrl", "Alt", "Shift", "Backspace") },
-  preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", follow_up: true, sounds: true, microphone: null, speaker: null },
+  preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", city: "", follow_up: true, sounds: true, microphone: null, speaker: null, email: "program" },
+  rules: { always: [], usual: (["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] as const).map((name) => ({ which: name.toLowerCase() as "desktop", name, on: true })), added: [] },
+  page: "home", looking: false, found: [], sources: [],
   minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, card: null, version: "Beckon 0.2.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
@@ -215,7 +217,7 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
   await page.keyboard.down("Alt");
   await page.keyboard.press("m");
   await page.getByText("Word also uses this shortcut").waitFor();
-  assert.ok(await page.locator(".page").evaluate((element: Element) => element.scrollHeight <= element.clientHeight), "everything fits without scrolling");
+  assert.ok(await save.evaluate((element: Element) => element.getBoundingClientRect().bottom <= innerHeight), "the recorder can be seen without scrolling");
   await page.keyboard.up("Alt");
   await page.keyboard.up("Control");
   await picture(fake, "9-recorder");
@@ -1016,6 +1018,126 @@ test("a program can only be allowed once, and the card says why it asks", async 
   await page.waitForTimeout(900);
   await page.mouse.up();
   assert.deepEqual(answers(fake), [], "whoever holds the button for one question does not answer the next one");
+});
+
+test("what was done stands in the page Activity, and what can be undone has a button", async () => {
+  const at = (hoursAgo: number): string => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const line = (activity_id: number, summary: string, rest: object = {}) => ({ activity_id, at: at(0), source: "voice", action: "app.open", summary, code: "done", undo_id: null, can_undo: false, ...rest });
+  const first = [
+    line(9, "Moved 2 files to Documents\\Invoices.", { undo_id: "u_1_x", can_undo: true }), line(8, "There is no app called Photoshop.", { code: "not_found", source: "typed" }),
+    line(7, "Opened Google Chrome.", { at: at(24) }), line(6, "The volume is now 30 percent.", { at: at(24 * 12), source: "routine" }),
+  ];
+  const fake = await open("main", { ...signedIn, page: "activity" }, MAIN, {
+    activity: ({ before }: { before?: number }) => (before ? { items: [line(5, "Locked the PC.", { at: at(24 * 13) })], more: false, old: false } : { items: first, more: true, old: false }),
+    undo: "All 2 files are back where they were.",
+  });
+  const { page } = fake;
+  const list = page.getByRole("region", { name: "Activity" });
+  await list.getByText("Moved 2 files").waitFor();
+  assert.deepEqual(await list.getByRole("heading").allTextContents().then((all: string[]) => all.slice(0, 2)), ["Today", "Yesterday"]);
+  assert.equal(await list.getByRole("button", { name: /^Undo/ }).count(), 1);
+  assert.match(await list.getByRole("listitem").nth(1).textContent(), /Typed, not done/);
+  await picture(fake, "20-activity");
+
+  // Something is done while one looks.
+  await fake.tell({ kind: "activity", line: line(10, "Opened Notepad.", { source: "app" }) as never });
+  await list.getByRole("listitem").nth(0).getByText("Opened Notepad.").waitFor();
+  await fake.tell({ kind: "activity", line: line(10, "Opened Notepad.") as never });
+  await list.getByRole("button", { name: "Show older ones" }).click();
+  await list.getByText("Locked the PC.").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 6);
+
+  first[0]!.can_undo = false;
+  await list.getByRole("button", { name: /^Undo/ }).click();
+  await list.getByText("All 2 files are back where they were.").waitFor();
+  await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "undo").map(({ given }) => given), [{ id: "u_1_x" }]));
+  await page.waitForFunction(() => !document.querySelector("[aria-label^='Undo']"));
+  await page.getByRole("button", { name: "Settings" }).click();
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "go_to", given: { page: "home" } }));
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("without a connection, Activity shows what was there, and says when there is nothing or a problem", async () => {
+  const old = await open("main", { ...signedIn, online: false, page: "activity" }, MAIN, { activity: { items: [], more: false, old: true } });
+  await old.page.getByText("this is what was here the last time").waitFor();
+  await old.page.getByText("Nothing yet.").waitFor();
+  const broken = await open("main", { ...signedIn, page: "activity" }, MAIN, { activity: new Error("The server doesn't answer.") });
+  await broken.page.getByRole("alert").getByText("The server doesn't answer.").waitFor();
+  broken.answers("activity", { items: [], more: false, old: false });
+  await broken.page.getByRole("button", { name: "Try again" }).click();
+  await broken.page.getByText("Nothing yet.").waitFor();
+});
+
+test("the folders and what is always allowed: everything can be changed and taken back", async () => {
+  const usual = signedIn.rules.usual.map((one) => (one.which === "music" ? { ...one, on: false } : one));
+  const fake = await open("main", { ...signedIn, rules: { always: [{ kind: "move", covers: "Moving and renaming files" }], usual, added: ["D:\\Work\\Invoices and everything else that has to do with them"] } }, MAIN, { add_folder: new Error("The Windows folder can't be allowed."), sound_devices: { microphones: [], speakers: [] } });
+  const { page } = fake;
+  await page.getByRole("switch", { name: "Music" }).waitFor();
+  assert.deepEqual([await page.getByRole("switch", { name: "Music" }).isChecked(), await page.getByRole("switch", { name: "Desktop" }).isChecked()], [false, true]);
+  await picture(fake, "21-settings");
+  await page.getByRole("switch", { name: "Pictures" }).click();
+  await lastCalled(fake, "switch_folder");
+  assert.deepEqual(fake.calls.at(-1)!.given, { which: "pictures", on: false });
+  await page.getByRole("button", { name: /^Remove D:/ }).click();
+  await lastCalled(fake, "remove_folder");
+  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("alert").getByText("can't be allowed").waitFor();
+  await page.getByRole("switch", { name: "Moving and renaming files" }).click();
+  await lastCalled(fake, "ask_again");
+  assert.deepEqual(fake.calls.at(-1)!.given, { kind: "move" });
+  await fake.tell({ kind: "state", state: signedIn });
+  await page.getByText("Nothing. I ask before I move, delete or shut down.").waitFor();
+
+  const city = page.getByRole("textbox", { name: "My city, for the weather" });
+  await city.fill("  Pune ");
+  await city.press("Enter");
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "set_preference", given: { change: { city: "Pune" } } }));
+  await page.getByRole("combobox", { name: "Write emails in" }).selectOption("gmail");
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "set_preference", given: { change: { email: "gmail" } } }));
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("an approval stands in the main window too, whichever page is open", async () => {
+  const card = { kind: "question" as const, id: "q-1", text: "Move 2 files from Downloads into Documents\\Invoices?", details: ["a", "b"], always: "Moving and renaming files", note: null, dangerous: false } satisfies AppState["card"];
+  for (const page of ["home", "activity"] as const) {
+    const fake = await open("main", { ...signedIn, page, card }, MAIN, { activity: { items: [], more: false, old: false } });
+    await fake.page.getByRole("alertdialog", { name: "This needs your approval" }).waitFor();
+    await picture(fake, `22-approval-${page}`);
+    await fake.page.getByRole("button", { name: "Cancel" }).click();
+    await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "answer_question", given: { id: "q-1", answer: "cancel" } }));
+    await fake.tell({ kind: "state", state: { ...signedIn, page } });
+    await fake.page.getByRole("alertdialog").waitFor({ state: "detached" });
+  }
+});
+
+test("the quick bar shows what was found and where an answer comes from, and a click opens it", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 380 });
+  const found = [{ reference: "f_1", name: "Invoice 0412.pdf", folder: "Downloads", is_folder: false }, { reference: "f_2", name: "Invoices", folder: "Documents", is_folder: true }];
+  const talking = { ...QUIET, mode: "speaking", live: true, microphone: true, says: "I found one PDF and a folder, sir." } as const;
+  await fake.tell({ kind: "state", state: { ...signedIn, talking, found } });
+  await page.getByRole("button", { name: /Invoice 0412/ }).click();
+  await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "open_found").map(({ given }) => given), [{ reference: "f_1" }]));
+  await picture(fake, "23-found");
+  const sources = [{ title: "Petrol price today", url: "https://www.example.com/petrol/pune" }, { title: "Rates", url: "https://rates.example.org/" }];
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...talking, says: "Petrol is at 104 rupees in Pune, says example.com." }, sources } });
+  assert.deepEqual(await page.getByRole("list", { name: "Sources" }).getByRole("button").allTextContents(), ["example.com", "rates.example.org"]);
+  await picture(fake, "24-sources");
+  await page.getByRole("button", { name: "example.com", exact: true }).click();
+  await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "open_source").map(({ given }) => given), [{ address: "https://www.example.com/petrol/pune" }]));
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("while the assistant looks at the screen, a chip says so, with the name of the character", async () => {
+  const fake = await open("chip", { ...signedIn, account: { ...signedIn.account!, character: "vesper" }, looking: true }, { width: 400, height: 60 });
+  await fake.page.getByRole("status").getByText("Vesper is looking at your screen").waitFor();
+  await called(fake, "size_chip");
+  const { width, height } = fake.calls.find(({ command }) => command === "size_chip")!.given as { width: number; height: number };
+  assert.ok(width > 220 && width < 320 && height === 40, `${width} x ${height}`);
+  await picture(fake, "25-chip");
+  await fake.tell({ kind: "state", state: signedIn });
+  await fake.page.getByRole("status").waitFor({ state: "detached" });
 });
 
 test("before the PC sleeps, there are a few seconds to stop it", async () => {

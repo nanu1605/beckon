@@ -22,6 +22,14 @@
     "allow-close-main",
     "allow-save-shortcut",
     "allow-set-preference",
-    "allow-sound-devices"
+    "allow-sound-devices",
+    "allow-answer-question",
+    "allow-go-to",
+    "allow-activity",
+    "allow-undo",
+    "allow-ask-again",
+    "allow-switch-folder",
+    "allow-add-folder",
+    "allow-remove-folder"
   ]
 }

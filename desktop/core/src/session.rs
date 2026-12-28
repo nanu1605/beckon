@@ -134,13 +134,13 @@ impl Session {
     }
 
     /// Asks the server for something in the name of the user.
-    async fn ask<T>(&self, ask: impl AsyncFn(&str) -> ApiResult<T>) -> ApiResult<T> {
+    async fn ask<T, F: Future<Output = ApiResult<T>>>(&self, ask: impl Fn(String) -> F) -> ApiResult<T> {
         let access = self.access().await?;
-        match ask(&access).await {
+        match ask(access.clone()).await {
             // The server may have forgotten the token, for example after a move to another database. Once is enough.
             Err(error) if error.is_signed_out() => {
                 self.distrust(&access).await;
-                ask(&self.access().await?).await
+                ask(self.access().await?).await
             }
             result => result,
         }
@@ -148,17 +148,17 @@ impl Session {
 
     /// Changes what the user has set, for all devices. Returns what counts from now on.
     pub async fn change_settings(&self, change: &ChangeSettings) -> ApiResult<Me> {
-        self.ask(async |access| self.api.change_settings(access, change).await).await
+        self.ask(|access| async move { self.api.change_settings(&access, change).await }).await
     }
 
     /// What the assistant has done (13.4).
     pub async fn activity(&self, before: Option<i64>) -> ApiResult<ActivityPage> {
-        self.ask(async |access| self.api.activity(access, before).await).await
+        self.ask(|access| async move { self.api.activity(&access, before).await }).await
     }
 
     /// Takes something to the server that belongs to one of its requests.
     pub async fn content(&self, request: &str, content: &Belongs) -> ApiResult<()> {
-        self.ask(async |access| self.api.content(access, request, content).await).await
+        self.ask(|access| async move { self.api.content(&access, request, content).await }).await
     }
 
     /// Signs this PC out. It is forgotten here at once, and only then the server hears of it, which can take a while: the user may

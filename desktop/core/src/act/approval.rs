@@ -6,13 +6,13 @@
 use std::time::Duration;
 
 use beckon_protocol::actions::ActionTier;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// So long a question waits for an answer. No answer is a no.
 pub const WAITS: Duration = Duration::from_secs(120);
 
 /// A kind of action that the user can always allow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Move,
@@ -90,7 +90,8 @@ pub struct Question {
     pub dangerous: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Answer {
     Once,
     Always,

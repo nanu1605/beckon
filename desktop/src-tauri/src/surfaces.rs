@@ -1,4 +1,4 @@
-//! The windows: the floating orb, the bubble beside it, the quick bar and the main window (spec 13.1, 13.2).
+//! The windows: the floating orb, the bubble and the card beside it, the quick bar, the chip and the main window (spec 13.1, 13.2).
 //!
 //! The small ones never take the focus by themselves. Tauri's own `show()` would, so they are shown and hidden through `win`,
 //! and Tauri is never told about it. For the same reason nothing about them is changed through Tauri later.
@@ -31,6 +31,8 @@ use crate::{
 
 pub const ORB_WINDOW: &str = "orb";
 const NUDGE: &str = "nudge";
+const CARD: &str = "card";
+const CHIP: &str = "chip";
 pub const QUICK_BAR: &str = "quick-bar";
 pub const MAIN: &str = "main";
 
@@ -50,6 +52,8 @@ pub struct Surfaces {
     main_place: Mutex<Option<Rect>>,
     /// Whether the page of the main window sleeps, because the window is minimised.
     main_sleeps: AtomicBool,
+    /// How high the content of the card is, once its page has said so.
+    card_height: Mutex<Option<f64>>,
 }
 
 /// Where a window can be put again later: its corner, and its size without the invisible border that Windows adds.
@@ -71,6 +75,7 @@ impl Surfaces {
             button_seen: AtomicBool::new(false),
             main_place: Mutex::new(None),
             main_sleeps: AtomicBool::new(false),
+            card_height: Mutex::new(None),
         }
     }
 
@@ -143,7 +148,7 @@ impl Surfaces {
     /// Takes the small windows away, because nobody is signed in any more.
     pub fn remove_small(&self) {
         self.bar_is_open.store(false, SeqCst);
-        for label in [ORB_WINDOW, QUICK_BAR, NUDGE] {
+        for label in [ORB_WINDOW, QUICK_BAR, NUDGE, CARD, CHIP] {
             if let Some((window, _)) = self.window(label) {
                 let _ = window.destroy();
             }
@@ -164,6 +169,7 @@ impl Surfaces {
         if let Some(place) = place::orb(saved, &screens) {
             win::put(handle, place, f64::from(place.width()) / (ORB + 2.0 * ORB_EDGE), Shape::Circle);
         }
+        self.place_card();
     }
 
     /// Lets the orb follow the mouse until the button is released. Windows itself would move a window that never takes the
@@ -235,7 +241,72 @@ impl Surfaces {
         }
     }
 
+    // The card above the orb, for what waits for the user. It never takes the focus by itself, but a click gives it the focus, so that
+    // its buttons can be held with the keyboard too (10.4).
+
+    pub fn create_card(&self) -> tauri::Result<()> {
+        if self.window(CARD).is_none() {
+            *self.card_height.lock().expect("no other thread has failed here") = None;
+            self.create(CARD, SHORT_NAME, true)?;
+        }
+        Ok(())
+    }
+
+    /// The page says how high its content is, and then the card appears.
+    pub fn size_card(&self, height: f64) {
+        *self.card_height.lock().expect("no other thread has failed here") = Some(height.clamp(40.0, 2_000.0));
+        self.place_card();
+    }
+
+    fn place_card(&self) {
+        let height = *self.card_height.lock().expect("no other thread has failed here");
+        let (Some((_, card)), Some((_, orb)), Some(height)) = (self.window(CARD), self.window(ORB_WINDOW), height)
+        else {
+            return;
+        };
+        let Some(orb) = win::place_of(orb) else { return };
+        if let Some(place) = place::card(orb, &win::screens(), height) {
+            win::put(card, place, f64::from(place.width()) / place::CARD, Shape::Card);
+        }
+    }
+
+    pub fn remove_card(&self) {
+        if let Some((window, _)) = self.window(CARD) {
+            let _ = window.destroy();
+        }
+    }
+
+    // The chip that says that the assistant looks at the screen (16.3).
+
+    pub fn create_chip(&self) -> tauri::Result<()> {
+        if self.window(CHIP).is_none() {
+            self.create(CHIP, SHORT_NAME, false)?;
+        }
+        Ok(())
+    }
+
+    /// The page says how large its words are, and then the chip appears on the screen that is looked at.
+    pub fn size_chip(&self, width: f64, height: f64) {
+        let Some((_, chip)) = self.window(CHIP) else { return };
+        let looked_at = self.before().map_or_else(win::foreground, |window| HWND(window as *mut _));
+        if let Some(screen) = win::screen_of(looked_at) {
+            let size = (width.clamp(20.0, 800.0), height.clamp(20.0, 100.0));
+            win::put(chip, place::chip(&screen, size), screen.scale, Shape::Chip);
+        }
+    }
+
+    pub fn remove_chip(&self) {
+        if let Some((window, _)) = self.window(CHIP) {
+            let _ = window.destroy();
+        }
+    }
+
     // The quick bar.
+
+    /// The window that the user worked in before they opened the bar. Nothing if it is closed.
+    pub fn before(&self) -> Option<isize> {
+        self.bar_is_open().then(|| self.before.load(SeqCst)).filter(|window| *window != 0)
+    }
 
     /// Opens the quick bar on the screen with the mouse, and lets the user type at once.
     pub fn open_quick_bar(&self) {
@@ -315,6 +386,10 @@ impl Surfaces {
 
     pub fn main_is_open(&self) -> bool {
         self.window(MAIN).is_some()
+    }
+
+    pub fn main_handle(&self) -> Option<isize> {
+        self.window(MAIN).map(|(_, handle)| handle.0 as isize)
     }
 
     /// Opens the main window, or brings it to the front. It is made anew each time, because a hidden one would cost memory

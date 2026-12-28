@@ -17,7 +17,7 @@ use super::{
     index::{Entry, Hit, Wanted},
     kinds::{self, Opens, called},
     names::{Meant, Query, pick},
-    paths::{self, holds, same, split},
+    paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
     results::{Or, With, count, done, listed, not, short},
     scope::{Known, label},
@@ -36,14 +36,6 @@ fn is_kind_word(word: &str) -> bool {
     const WORDS: &str = "pdf pdfs photo photos picture pictures image images video videos movie song songs music audio excel sheet \
         spreadsheet spreadsheets word powerpoint presentation document documents doc docs folder folders wali wala";
     WORDS.split(' ').any(|known| known == word)
-}
-
-fn name_of(path: &str) -> &str {
-    split(path).map_or(path, |(_, name)| name)
-}
-
-fn folder_of(path: &str) -> &str {
-    split(path).map_or(path, |(folder, _)| folder)
 }
 
 impl<P: Pc, O: Outside> Hands<P, O> {

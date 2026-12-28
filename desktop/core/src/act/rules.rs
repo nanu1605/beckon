@@ -6,15 +6,13 @@ use super::{
     MAIL,
     approval::Kind,
     hands::{ALWAYS, FOLDERS, always_allowed, folders, set_folders},
-    remind,
+    history, remind,
     scope::Known,
 };
 use crate::{secret::hash, settings::Settings};
 
 /// Whose settings these are. Only a hash of it is kept.
 const WHOSE: &str = "whose";
-/// The page "Activity" as it was the last time, for when there is no connection.
-pub const ACTIVITY: &str = "activity";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Allowed {
@@ -88,7 +86,7 @@ pub fn belongs_to(settings: &Settings, email: &str) -> bool {
     if before.as_ref() == Some(&who) {
         return false;
     }
-    for key in [ALWAYS, FOLDERS, MAIL, ACTIVITY, remind::KEY] {
+    for key in [ALWAYS, FOLDERS, MAIL, history::KEY, remind::KEY] {
         settings.remove(key);
     }
     super::undo::forget(settings);

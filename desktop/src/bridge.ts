@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Character, GreetingMode, HindiScript } from "../../shared/generated/typescript/protocol.ts";
+import type { ActivityItem, Character, GreetingMode, HindiScript, WebSource } from "../../shared/generated/typescript/protocol.ts";
 
 /**
  * Everything that a window can ask of the program behind it. The names are those of the commands in src-tauri/src/commands.rs,
@@ -35,6 +35,8 @@ export interface Preferences {
   name: string | null;
   greeting: GreetingMode;
   hindi_script: HindiScript;
+  /** For the weather. Empty as long as nobody has said it. */
+  city: string;
   // These belong to this PC.
   /** Whether the microphone stays open for a moment after a reply. */
   follow_up: boolean;
@@ -42,6 +44,8 @@ export interface Preferences {
   /** The devices that the user has picked. Null for the ones that Windows uses. */
   microphone: Device | null;
   speaker: Device | null;
+  /** Where an email opens that the assistant has written. */
+  email: "program" | "gmail" | "outlook" | "outlook_work";
 }
 
 export interface Device { id: string; name: string }
@@ -64,6 +68,28 @@ export interface Question {
 export interface Countdown { id: string; text: string; seconds: number }
 export type Card = ({ kind: "question" } & Question) | ({ kind: "countdown" } & Countdown);
 
+/** What the user can allow for good (10.4). */
+export type Kind = "move" | "recycle" | "power";
+/** The folders of Windows in which the assistant may work from the start (10.5). */
+export type UsualFolder = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
+export interface Rules {
+  always: { kind: Kind; covers: string }[];
+  usual: { which: UsualFolder; name: string; on: boolean }[];
+  /** The paths of the folders that the user has added. */
+  added: string[];
+}
+
+/** A file or a folder that was found. The path stays with the program. */
+export interface Found { reference: string; name: string; folder: string; is_folder: boolean }
+
+/** One line of the page "Activity". `can_undo` is known only to this PC. */
+export type Line = ActivityItem & { can_undo: boolean };
+/** `old`: there is no connection, so this is what was there the last time. */
+export interface Lines { items: Line[]; more: boolean; old: boolean }
+
+/** The pages of the main window so far. */
+export type MainPage = "home" | "activity";
+
 export interface AppState {
   /** Who is signed in. */
   account: { email: string; character: Character } | null;
@@ -75,6 +101,9 @@ export interface AppState {
   /** The shortcuts, key by key, such as ["Ctrl", "Alt", "Space"]. `problem` says why one does not work. */
   shortcuts: Record<ShortcutName, { keys: string[]; problem: string | null }>;
   preferences: Preferences;
+  /** What the user has always allowed, and the folders. */
+  rules: Rules;
+  page: MainPage;
   /** Voice minutes: what is left today, and what the plan gives for a day. */
   minutes: { left: number; of: number } | null;
   /** Whether the main window may let the desktop shine through. */
@@ -85,6 +114,11 @@ export interface AppState {
   nudge: string | null;
   /** What waits for the user, beside the orb. */
   card: Card | null;
+  /** The assistant looks at the screen now. */
+  looking: boolean;
+  /** What the last answer is about: files that were found, and the pages from which it comes. */
+  found: Found[];
+  sources: WebSource[];
   version: string;
 }
 
@@ -100,7 +134,9 @@ export type AppEvent =
   /** The answer to something typed, or something that the user should know. `help` names what a button under it can do. */
   | { kind: "answer"; text: string; help?: Help | null }
   /** How loud it is now, from 0 to 1. About 50 times a second while somebody speaks. */
-  | { kind: "level"; level: number };
+  | { kind: "level"; level: number }
+  /** Something was done just now, for the page "Activity". */
+  | { kind: "activity"; line: Line };
 
 /** Opens the privacy settings of Windows, or the main window, where the microphone can be chosen. */
 export type Help = "privacy" | "microphone";
@@ -170,6 +206,26 @@ export const ask = (text: string): Promise<void> => invoke("ask", { text });
 
 /** The user has held the button, or has cancelled. */
 export const answerQuestion = (id: string, answer: "once" | "always" | "cancel"): Promise<void> => invoke("answer_question", { id, answer });
+/** A click on something that was found. The program checks it like every other request, and may ask on the card. */
+export const openFound = (reference: string): Promise<void> => invoke("open_found", { reference });
+/** Opens one of the pages from which the answer comes. */
+export const openSource = (address: string): Promise<void> => invoke("open_source", { address });
+
+export const goTo = (page: MainPage): Promise<void> => invoke("go_to", { page });
+/** What was done, the newest first. `before` is the number of a line, for older ones. */
+export const activity = (before?: number): Promise<Lines> => invoke("activity", { before });
+/** Takes something back that was moved, renamed or sent to the Recycle Bin. Returns what came of it. */
+export const undo = (id: string): Promise<string> => invoke("undo", { id });
+/** The user does not want this kind to happen without a question any more. */
+export const askAgain = (kind: Kind): Promise<void> => invoke("ask_again", { kind });
+export const switchFolder = (which: UsualFolder, on: boolean): Promise<void> => invoke("switch_folder", { which, on });
+/** Opens the window of Windows in which one chooses a folder. */
+export const addFolder = (): Promise<void> => invoke("add_folder");
+export const removeFolder = (path: string): Promise<void> => invoke("remove_folder", { path });
+
+/** How large the words of the chip are. It appears as soon as the program knows. */
+export const sizeChip = (width: number, height: number): Promise<void> => invoke("size_chip", { width, height });
+
 /** How high the card beside the orb is. It appears as soon as the program knows. */
 export const sizeCard = (height: number): Promise<void> => invoke("size_card", { height });
 

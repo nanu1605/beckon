@@ -75,10 +75,13 @@ button:disabled { cursor: default; opacity: 0.5; }
 .page.wide h1 { font-size: 30px; line-height: 38px; }
 .page.wide .lead { margin-top: 2px; }
 .page.wide .footer { margin-top: 14px; }
-.columns { margin-top: 14px; width: 100%; max-width: 980px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-@media (max-width: 820px) { .columns { grid-template-columns: 1fr; } }
+.columns { margin-top: 14px; width: 100%; max-width: 980px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 820px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 .columns .card { width: 100%; margin-top: 0; padding: 14px 20px; gap: 4px; }
 .columns .card + .card { margin-top: 16px; }
+.columns .usual { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; }
+.path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field.short { width: 180px; height: 40px; padding: 0 12px; border-radius: 10px; font-size: 15px; }
 .columns .row { min-height: 50px; text-align: left; }
 .columns .stacked + .stacked { margin-top: 12px; }
 .row .keys { margin-top: 6px; }
@@ -97,6 +100,27 @@ button:disabled { cursor: default; opacity: 0.5; }
 .recorder { min-height: 76px; padding: 16px; border-radius: 14px; border: 1px dashed var(--accent); display: grid; place-items: center; }
 .actions { display: flex; gap: 10px; justify-content: flex-end; }
 .footer { margin-top: 24px; font-size: 14px; line-height: 20px; color: var(--muted); }
+.tabs { flex: none; display: flex; gap: 4px; padding: 10px 32px 0; }
+.tabs button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); }
+.tabs button:hover { background: var(--fill); }
+.tabs button[aria-current] { background: rgba(244, 241, 232, 0.1); color: var(--accent); font-weight: 500; }
+.waits { flex: none; width: 100%; max-width: 640px; margin: 14px auto 0; padding: 0 32px; }
+.waits .counts { padding: 12px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--fill); }
+
+/* The page "Activity" */
+.page.top { justify-content: flex-start; }
+.activity { width: 100%; max-width: 760px; text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
+.activity section { width: 100%; }
+.activity h2 { margin-bottom: 4px; font-size: 17px; line-height: 24px; font-weight: 500; }
+.activity ul { list-style: none; margin: 0; padding: 0; }
+.activity li { min-height: 58px; padding: 8px 0; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid rgba(244, 241, 232, 0.1); }
+.activity li:last-child { border-bottom: 0; }
+.activity time { width: 72px; flex: none; font-size: 13px; line-height: 21px; color: var(--muted); }
+.activity li > div { flex: 1; min-width: 0; }
+.activity p { overflow-wrap: anywhere; }
+.activity li p { display: flex; gap: 8px; }
+.activity li svg { flex: none; color: var(--amber); }
+.activity .aside { font-size: 13px; line-height: 18px; color: var(--muted); }
 
 /* The floating orb */
 .floating { touch-action: none; position: fixed; inset: 8px; border-radius: 50%; padding: 0; border: 1px solid rgba(244, 241, 232, 0.24); background: var(--glass-small); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45); display: grid; place-items: center; transition: opacity 0.25s; }
@@ -109,6 +133,10 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 /* The bubble beside the orb. It is measured before its window has the right size, so the window does not limit it. */
 .nudge { position: absolute; left: 0; top: 0; width: max-content; max-width: 560px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-small); font-size: 14px; line-height: 20px; text-align: left; }
+
+/* The chip at the top of the screen, measured like the bubble */
+.chip { position: absolute; left: 0; top: 0; height: 40px; padding: 0 18px 0 14px; display: flex; align-items: center; gap: 10px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); background: var(--glass-small); font-size: 14px; line-height: 20px; white-space: nowrap; }
+.chip svg { color: var(--accent); }
 
 /* What needs the user's yes. Amber is for this and for warnings only (15.2). */
 .approval { padding: 16px; border-radius: 14px; background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.5); display: flex; flex-direction: column; gap: 8px; text-align: left; }
@@ -160,6 +188,16 @@ button:disabled { cursor: default; opacity: 0.5; }
 .answer p + p { margin-top: 10px; }
 .answer .aside { font-size: 15px; line-height: 22px; color: var(--muted); }
 .answer .button { margin-top: 14px; }
+.answer ul { list-style: none; margin: 12px 0 0; padding: 0; font-size: 15px; line-height: 22px; }
+.answer ul:first-child { margin-top: 0; }
+.found button { width: 100%; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; display: flex; align-items: center; gap: 12px; text-align: left; }
+.found button:hover { background: rgba(244, 241, 232, 0.1); }
+.found svg { flex: none; color: var(--accent); }
+.found span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found small { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.sources { display: flex; flex-wrap: wrap; gap: 8px; }
+.sources button { min-height: 32px; padding: 0 12px; border: 1px solid rgba(244, 241, 232, 0.24); border-radius: 16px; background: transparent; font-size: 14px; }
+.sources button:hover { background: rgba(244, 241, 232, 0.1); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) { .quick:not(.away) .bar, .answer { animation: none; } }

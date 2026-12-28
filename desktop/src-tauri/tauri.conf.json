@@ -12,7 +12,7 @@
     "windows": [],
     "security": {
       "freezePrototype": true,
-      "capabilities": ["orb", "nudge", "quick-bar", "main"],
+      "capabilities": ["orb", "nudge", "card", "chip", "quick-bar", "main"],
       "csp": {
         "default-src": "'none'",
         "script-src": "'self'",

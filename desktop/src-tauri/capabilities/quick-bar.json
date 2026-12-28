@@ -13,6 +13,8 @@
     "allow-size-quick-bar",
     "allow-typing",
     "allow-mute",
-    "allow-help"
+    "allow-help",
+    "allow-open-found",
+    "allow-open-source"
   ]
 }

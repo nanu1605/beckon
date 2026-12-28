@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod act;
 mod app;
 mod commands;
 mod hotkeys;
@@ -13,15 +14,25 @@ mod win;
 
 use std::time::Duration;
 
-use tauri::{Manager, RunEvent, WindowEvent, async_runtime::spawn};
+use beckon_pc::toast::STARTED_BY_A_CLICK;
+use tauri::{
+    Manager, RunEvent, WindowEvent,
+    async_runtime::{spawn, spawn_blocking},
+};
 
 use crate::{app::App, win::listen::Change};
 
 fn main() {
+    win::ends_late();
+    // Windows starts the app for a click on a notification that is older than this run of it. Nobody expects a window then.
+    let for_a_click = |arguments: &[String]| arguments.iter().any(|argument| argument == STARTED_BY_A_CLICK);
+    let quietly = for_a_click(&std::env::args().collect::<Vec<_>>());
     tauri::Builder::default()
         // It has to be the first one. A second start only brings the first one to the front.
-        .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
-            if let Some(app) = handle.try_state::<App>() {
+        .plugin(tauri_plugin_single_instance::init(move |handle, arguments, _| {
+            if let Some(app) = handle.try_state::<App>()
+                && !for_a_click(&arguments)
+            {
                 app.open_main();
             }
         }))
@@ -32,6 +43,18 @@ fn main() {
             commands::hide_quick_bar,
             commands::size_quick_bar,
             commands::size_nudge,
+            commands::size_card,
+            commands::size_chip,
+            commands::answer_question,
+            commands::open_found,
+            commands::open_source,
+            commands::go_to,
+            commands::activity,
+            commands::undo,
+            commands::ask_again,
+            commands::switch_folder,
+            commands::add_folder,
+            commands::remove_folder,
             commands::typing,
             commands::mute,
             commands::help,
@@ -61,7 +84,7 @@ fn main() {
                 window.state::<App>().page_is_gone(window.label());
             }
         })
-        .setup(|setup| {
+        .setup(move |setup| {
             let handle = setup.handle();
             let app = App::new(handle)?;
             app.log.event_with("app.started", app::VERSION);
@@ -69,8 +92,12 @@ fn main() {
             note_crashes(handle);
             tray::create(handle)?;
             listen_to_windows(handle)?;
+            let clicks = handle.clone();
+            spawn_blocking(move || clicks.state::<App>().listen_to_toasts());
+            let clock = handle.clone();
+            spawn(async move { clock.state::<App>().watch_the_clock().await });
             let handle = handle.clone();
-            spawn(async move { handle.state::<App>().start().await });
+            spawn(async move { handle.state::<App>().start(quietly).await });
             Ok(())
         })
         .build(tauri::generate_context!())

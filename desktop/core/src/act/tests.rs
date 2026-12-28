@@ -2,7 +2,10 @@
 
 use std::sync::mpsc::channel;
 
-use beckon_protocol::protocol::{AppToServer, ApprovalOutcome, ResultCode};
+use beckon_protocol::{
+    identity::SHORT_NAME,
+    protocol::{AppToServer, ApprovalOutcome, ResultCode},
+};
 use serde_json::json;
 
 use super::{
@@ -113,7 +116,7 @@ fn an_app_is_opened_or_comes_to_the_front() {
     assert_eq!(said(&mut desk, json!({ "name": "Excel", "target": budget })), "Opened Budget 2026.xlsx with Excel.");
     let missing = desk.does("app.open", json!({ "name": "Photoshop" }));
     assert_eq!(missing.code, ResultCode::NotFound);
-    desk.does("app.open", json!({ "name": "Beckon" }));
+    desk.does("app.open", json!({ "name": SHORT_NAME }));
     assert_eq!(desk.done().last().unwrap(), "control Open");
 
     // Two that fit equally well: the user chooses.
@@ -631,20 +634,20 @@ fn copied_text_typing_and_notes() {
     assert_eq!(desk.does("type_text", json!({ "text": "a".repeat(5_001) })).code, ResultCode::NotSupported);
 
     let note = desk.does("create.note", json!({ "title": "Shopping: 28/12", "text": "Milk" }));
-    assert_eq!(note.summary, r"Saved the note Shopping: 28/12 in Documents\Beckon\Notes.");
+    assert_eq!(note.summary, format!(r"Saved the note Shopping: 28/12 in Documents\{SHORT_NAME}\Notes."));
     assert_eq!(
         desk.does("create.note", json!({ "text": "Eggs", "append_to": "shopping" })).summary,
         "Added it to the note Shopping 28 12."
     );
     assert_eq!(
-        desk.pc.world().disk[&format!(r"{HOME}\Documents\Beckon\Notes\Shopping 28 12.md")].text,
+        desk.pc.world().disk[&format!(r"{HOME}\Documents\{SHORT_NAME}\Notes\Shopping 28 12.md")].text,
         "# Shopping: 28/12\n\nMilk\n\nEggs\n"
     );
     assert_eq!(desk.does("create.note", json!({ "text": "x", "append_to": "Holidays" })).code, ResultCode::NotFound);
     let shot = desk.does("system.screenshot", json!({ "area": "screen" }));
     assert_eq!(
         (shot.summary.as_str(), &shot.data["name"]),
-        (r"Saved a screenshot in Pictures\Beckon\Screenshots.", &json!("Screenshot 2026-12-28 at 15.30.00.png"))
+        (format!(r"Saved a screenshot in Pictures\{SHORT_NAME}\Screenshots.").as_str(), &json!("Screenshot 2026-12-28 at 15.30.00.png"))
     );
 }
 

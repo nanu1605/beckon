@@ -111,6 +111,16 @@ pub fn split(path: &str) -> Option<(&str, &str)> {
     Some((folder, name))
 }
 
+/// The last part of a path: the name of a file or a folder.
+pub fn name_of(path: &str) -> &str {
+    split(path).map_or(path, |(_, name)| name)
+}
+
+/// The folder in which something lies.
+pub fn folder_of(path: &str) -> &str {
+    split(path).map_or(path, |(folder, _)| folder)
+}
+
 pub fn join(folder: &str, name: &str) -> String {
     format!(r"{}\{name}", folder.trim_end_matches('\\'))
 }

@@ -1,7 +1,10 @@
 //! What a conversation does with this PC: it opens the bar, listens, speaks, and shows what is said. When it does what is
 //! decided in [`beckon_core::talk`].
 
+use std::time::Duration;
+
 use beckon_core::{
+    act::hands::Order,
     link::LinkCommand,
     talk::{Body, Chime, Deaf, View},
 };
@@ -78,6 +81,10 @@ impl Body for Talker {
 
     fn send_sound(&mut self, frame: SoundFrame) {
         self.app().send(LinkCommand::Sound(frame));
+    }
+
+    fn asked(&mut self, last_word: Duration) {
+        self.app().order(Order::Asked(last_word));
     }
 
     fn show(&mut self, view: &View) {

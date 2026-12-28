@@ -1,9 +1,11 @@
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
+import { Activity } from "../activity.tsx";
+import { Waiting } from "../approval.tsx";
 import {
-  type AppState, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut, reopenBrowser, saveShortcut, sendCode,
-  setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices,
+  addFolder, type AppState, askAgain, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, goTo, type Line, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut,
+  removeFolder, reopenBrowser, saveShortcut, sendCode, setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices, switchFolder,
 } from "../bridge.ts";
 import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
 import { OrbView } from "../orb/orb.tsx";
@@ -263,7 +265,7 @@ const Assistant = ({ state }: { state: AppState }) => {
     addEventListener("focus", look);
     return () => removeEventListener("focus", look);
   }, []);
-  const { character, address, name, greeting, hindi_script, follow_up, sounds } = shown;
+  const { character, address, name, greeting, hindi_script, city, follow_up, sounds, email } = shown;
   const [microphone, speaker] = [present(devices.microphones, shown.microphone), present(devices.speakers, shown.speaker)];
   const set = <K extends keyof Preferences>(key: K) => (value: unknown): void => change(key, value as Preferences[K]);
 
@@ -291,6 +293,11 @@ const Assistant = ({ state }: { state: AppState }) => {
       <Choose title="How to address me" value={address} choices={addresses} onChoose={set("address")} />
       <Choose title="Greeting" value={greeting} choices={[{ value: "spoken", text: "Spoken" }, { value: "text", text: "Text only" }, { value: "off", text: "Off" }]} onChoose={set("greeting")} />
       <Choose title="Hindi in writing" value={hindi_script} choices={[{ value: "roman", text: "Theek hai" }, { value: "devanagari", text: "ठीक है" }]} onChoose={set("hindi_script")} />
+      <label class="row">
+        <span>My city, for the weather</span>
+        <input class="field short" maxLength={80} autocomplete="off" spellcheck={false} placeholder="Not set" value={city} onChange={(event) => { const words = event.currentTarget.value.trim(); if (words !== city) set("city")(words); }} />
+      </label>
+      <Choose title="Write emails in" value={email} choices={[{ value: "program", text: "My mail app" }, { value: "gmail", text: "Gmail in the browser" }, { value: "outlook", text: "Outlook.com" }, { value: "outlook_work", text: "Outlook for work" }]} onChoose={set("email")} />
       <Choose title="Microphone" value={microphone?.id ?? ""} choices={device(devices.microphones, microphone)} onChoose={pick("microphone", devices.microphones)} />
       <Choose title="Speaker" value={speaker?.id ?? ""} choices={device(devices.speakers, speaker)} onChoose={pick("speaker", devices.speakers)} />
       <Switch title="Keep listening after a reply" on={follow_up} onChange={set("follow_up")} />
@@ -299,6 +306,36 @@ const Assistant = ({ state }: { state: AppState }) => {
     </section>
   );
 };
+
+/** The folders in which the assistant may work (10.5, 13.6). */
+const Folders = ({ state }: { state: AppState }) => {
+  const { busy, problem, run } = useRequest();
+  const { usual, added } = state.rules;
+  return (
+    <section class="card" aria-label="Folders">
+      <div class="row">
+        <div><h2>Folders</h2><p>I find, open, move and save files only here.</p></div>
+        <button type="button" class="button" disabled={busy} onClick={() => void run(addFolder)}>Add</button>
+      </div>
+      {problem && <Note>{problem}</Note>}
+      {added.map((path) => (
+        <div key={path} class="row">
+          <span class="path" title={path}>{path}</span>
+          <button type="button" class="button" aria-label={`Remove ${path}`} onClick={() => void removeFolder(path)}>Remove</button>
+        </div>
+      ))}
+      <div class="usual">{usual.map(({ which, name, on }) => <Switch key={which} title={name} on={on} onChange={(now) => void switchFolder(which, now)} />)}</div>
+    </section>
+  );
+};
+
+/** What the user has always allowed, with a switch to take it back (10.4). */
+const Permissions = ({ state }: { state: AppState }) => (
+  <section class="card" aria-label="Permissions">
+    <div class="row"><div><h2>Always allowed</h2><p>{state.rules.always.length ? "I do this without asking. Switch it off, and I ask again." : "Nothing. I ask before I move, delete or shut down."}</p></div></div>
+    {state.rules.always.map(({ kind, covers }) => <Switch key={kind} title={covers} on onChange={() => void askAgain(kind)} />)}
+  </section>
+);
 
 /** What there is to set in this version. The full window comes in Phase 5. */
 const Home = ({ state, first }: { state: AppState; first: boolean }) => {
@@ -322,6 +359,11 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
         <div class="columns">
           <div>
             <Shortcuts state={state} />
+            <Folders state={state} />
+          </div>
+          <div>
+            <Assistant state={state} />
+            <Permissions state={state} />
             <section class="card" aria-label="Account">
               <div class="row">
                 <div><h2>Account</h2><p>{account!.email}</p></div>
@@ -329,7 +371,6 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
               </div>
             </section>
           </div>
-          <Assistant state={state} />
         </div>
       )}
       {first && !recording && <div class="stack"><button type="button" class="button main" onClick={() => void closeMain()}>Done</button></div>}
@@ -338,8 +379,18 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   );
 };
 
+/** The two pages of this version. The rail with all of them comes in Phase 5 (13.4). */
+const Tabs = ({ state }: { state: AppState }) => (
+  <nav class="tabs" aria-label="Pages">
+    {([["home", "Settings"], ["activity", "Activity"]] as const).map(([page, name]) => (
+      <button key={page} type="button" aria-current={state.page === page ? "page" : undefined} onClick={() => void goTo(page)}>{name}</button>
+    ))}
+  </nav>
+);
+
 const MainWindow = () => {
-  const state = useApp();
+  const [added, setAdded] = useState<Line>();
+  const state = useApp((event) => { if (event.kind === "activity") setAdded(event.line); });
   // Who has just signed in gets to know the shortcut first.
   const signedOutBefore = useRef(false);
   if (state && !state.account) signedOutBefore.current = true;
@@ -353,7 +404,11 @@ const MainWindow = () => {
           <button type="button" aria-label="Close to tray" onClick={() => void closeMain()}><CloseIcon /></button>
         </div>
       </header>
-      {state && (state.account ? <Home state={state} first={signedOutBefore.current} /> : <SignIn signedOut={state.signed_out} />)}
+      {state && !state.account && <SignIn signedOut={state.signed_out} />}
+      {state?.account && !signedOutBefore.current && <Tabs state={state} />}
+      {/* What waits for the user stands above everything else, whichever page is open (10.4). */}
+      {state?.account && state.card && <div class="waits"><Waiting card={state.card} /></div>}
+      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} /></main> : <Home state={state} first={signedOutBefore.current} />)}
     </div>
   );
 };

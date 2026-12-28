@@ -12,25 +12,33 @@ use windows::{
         Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1},
         Graphics::Gdi::{
             CombineRgn, CreateEllipticRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, HDC,
-            HMONITOR, MONITORINFO, RGN_OR, SetWindowRgn,
+            HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow, RGN_OR, SetWindowRgn,
         },
         Storage::FileSystem::GetDiskFreeSpaceExW,
         System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+                CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
             Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW, GetSystemWindowsDirectoryW},
+            Threading::{GetCurrentProcessId, SetProcessShutdownParameters},
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
             Shell::{
-                QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_QUIET_TIME, SHQueryUserNotificationState, ShellExecuteW,
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+                QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_QUIET_TIME, SHQueryUserNotificationState,
+                SIGDN_FILESYSPATH, ShellExecuteW,
             },
             WindowsAndMessaging::{
                 EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
-                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IsWindow, IsWindowVisible,
-                MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
+                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow,
+                IsWindowVisible, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
+                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
                 SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
                 SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -88,6 +96,9 @@ pub enum Shape {
     /// The bar, and the answer under it if there is one.
     Bar,
     Bubble,
+    Card,
+    /// As round as it can be.
+    Chip,
 }
 
 /// Puts a small window in its place above all others, without giving it the focus.
@@ -105,6 +116,8 @@ pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
         let region = match shape {
             Shape::Circle => CreateEllipticRgn(0, 0, width + 1, height + 1),
             Shape::Bubble => CreateRoundRectRgn(0, 0, width + 1, height + 1, pixels(24.0), pixels(24.0)),
+            Shape::Card => CreateRoundRectRgn(0, 0, width + 1, height + 1, pixels(40.0), pixels(40.0)),
+            Shape::Chip => CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height),
             Shape::Bar => {
                 let bar = CreateRoundRectRgn(0, 0, width + 1, pixels(BAR) + 1, pixels(BAR), pixels(BAR));
                 let answer_top = pixels(BAR + BAR_GAP);
@@ -194,6 +207,72 @@ pub fn hide(window: HWND) {
     let _ = unsafe { ShowWindow(window, SW_HIDE) };
 }
 
+/// The screen on which most of a window is.
+pub fn screen_of(window: HWND) -> Option<Screen> {
+    let mut info =
+        MONITORINFO { cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default(), ..Default::default() };
+    // SAFETY: Windows checks the handle itself, always names a screen, and writes only into `info`.
+    let known = unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &raw mut info) }.as_bool();
+    screens().into_iter().find(|screen| known && screen.all == rect(info.rcMonitor))
+}
+
+/// All windows of this app that stand by themselves, also those that Tauri knows nothing of, such as the glow.
+pub fn windows_of_this_app() -> Vec<isize> {
+    // SAFETY: the calls take nothing or a handle, and write only into `owner`.
+    let is_own = |window: HWND| unsafe {
+        let mut owner = 0;
+        GetWindowThreadProcessId(window, Some(&raw mut owner));
+        owner == GetCurrentProcessId()
+    };
+    all_windows().into_iter().filter(|window| is_own(*window)).map(|window| window.0 as isize).collect()
+}
+
+/// Whether the user wants nothing to move: the switch "Animation effects" of Windows (15.7).
+pub fn wants_calm() -> bool {
+    let mut moves = TRUE;
+    // SAFETY: Windows writes one truth value into `moves`.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut moves).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    asked.is_ok() && !moves.as_bool()
+}
+
+/// Lets Windows end the other apps first when it shuts down. If one of them asks whether to save and the user stays, this app is still
+/// there and can say so (action 11).
+pub fn ends_late() {
+    // SAFETY: the call takes two numbers and changes only the order in which Windows asks.
+    let _ = unsafe { SetProcessShutdownParameters(0x100, 0) };
+}
+
+/// Lets the user choose a folder in the window that Windows has for it. Never on the main thread: it returns when that window is
+/// closed. `owner` is the window of this app that waits for it.
+pub fn choose_folder(owner: Option<isize>) -> Option<String> {
+    let choose = move || {
+        // SAFETY: this thread belongs to this call alone, and everything that COM gives is dropped before COM ends.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok().ok()?;
+            let chosen = (|| {
+                let window: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                window.SetOptions(window.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+                window.SetTitle(w!("Choose a folder"))?;
+                window.Show(owner.map(|owner| HWND(owner as *mut _)))?;
+                let path = window.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let text = path.to_string();
+                CoTaskMemFree(Some(path.0 as *const c_void));
+                windows::core::Result::Ok(text.unwrap_or_default())
+            })();
+            CoUninitialize();
+            chosen.ok().filter(|path| !path.is_empty())
+        }
+    };
+    std::thread::spawn(choose).join().ok().flatten()
+}
+
 /// The window that the user is working in.
 pub fn foreground() -> HWND {
     // SAFETY: the call takes nothing and returns a handle or nothing.
@@ -220,6 +299,11 @@ fn open(address: &str) -> bool {
 /// Opens a page in the user's browser. Only pages of Google's sign-in come here.
 pub fn open_in_browser(address: &str) -> bool {
     address.starts_with("https://accounts.google.com/") && open(address)
+}
+
+/// Opens a web page in the user's browser. It has been checked before.
+pub fn open_page(address: &str) -> bool {
+    address.starts_with("https://") && open(address)
 }
 
 /// Opens the page in the settings of Windows that says which apps may use the microphone (13.5, 13.13).
@@ -251,6 +335,13 @@ pub fn wants_quiet() -> Option<String> {
 /// Whether a window covers a whole screen, as a film, a game or a presentation does. It need not be in front: the app has
 /// perhaps just opened its own window on another screen.
 fn something_fills_a_screen() -> bool {
+    let screens = screens();
+    let fills = |window: HWND| place_of(window).is_some_and(|place| screens.iter().any(|s| place.covers(&s.all)));
+    all_windows().into_iter().any(|window| fills(window) && is_looked_at(window))
+}
+
+/// Every window that stands by itself, also those that nobody sees.
+fn all_windows() -> Vec<HWND> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the address of the vector below, which lives until the enumeration returns, and nobody else uses it
         // meanwhile.
@@ -260,9 +351,7 @@ fn something_fills_a_screen() -> bool {
     let mut windows = Vec::new();
     // SAFETY: the function above has the form that Windows wants, and the vector outlives the call.
     let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut windows as isize)) };
-    let screens = screens();
-    let fills = |window: HWND| place_of(window).is_some_and(|place| screens.iter().any(|s| place.covers(&s.all)));
-    windows.into_iter().any(|window| fills(window) && is_looked_at(window))
+    windows
 }
 
 /// Whether a window is there for somebody to look at. The desktop is none of these, nor what some drivers lay over everything

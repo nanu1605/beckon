@@ -11,7 +11,7 @@ import { SHORT_NAME } from "../../shared/generated/typescript/identity.ts";
 
 const HERE = join(import.meta.dirname, "..");
 const OUT = join(HERE, "dist");
-const WINDOWS = { orb: SHORT_NAME, nudge: SHORT_NAME, card: SHORT_NAME, "quick-bar": `${SHORT_NAME} quick bar`, main: SHORT_NAME };
+const WINDOWS = { orb: SHORT_NAME, nudge: SHORT_NAME, card: SHORT_NAME, chip: SHORT_NAME, "quick-bar": `${SHORT_NAME} quick bar`, main: SHORT_NAME };
 const FONTS = ["latin-400", "latin-500", "latin-ext-400", "latin-ext-500"];
 
 rmSync(OUT, { recursive: true, force: true });

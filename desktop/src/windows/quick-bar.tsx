@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, sizeQuickBar, tellTyping } from "../bridge.ts";
-import { MicIcon, MicOffIcon } from "../icons.tsx";
+import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, openFound, openSource, sizeQuickBar, tellTyping } from "../bridge.ts";
+import { FileIcon, FolderIcon, MicIcon, MicOffIcon } from "../icons.tsx";
 import { NAME as STATE, OrbView } from "../orb/orb.tsx";
 import { level, useApp } from "../state.ts";
 
@@ -11,6 +11,8 @@ const READING_MS = 60;
 const FADE_MS = 300;
 const NAME = { sterling: "Sterling", vesper: "Vesper" };
 const OFFLINE = "I'm offline. I'll be back when the connection returns.";
+/** The site of an address, as people know it. */
+const siteOf = (address: string): string => new URL(address).hostname.replace(/^www\./, "");
 const HELP: Record<Help, string> = { privacy: "Open Windows settings", microphone: "Choose a microphone" };
 
 /** The bar that the Talk shortcut opens (13.1, 16.3): it listens, and one can type in it. The answer stands under it. */
@@ -87,6 +89,7 @@ const QuickBar = () => {
       }
     }
   });
+  const { found = [], sources = [] } = state ?? {};
   const { mode = "idle", live = false, muted = false, microphone = false, hears = "", says = "" } = state?.talking ?? {};
 
   // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked. That
@@ -124,12 +127,12 @@ const QuickBar = () => {
   }, []);
 
   // New words are an answer of their own.
-  useEffect(() => { saidAt.current = performance.now(); setGone(false); setLeaving(false); }, [says]);
+  useEffect(() => { saidAt.current = performance.now(); setGone(false); setLeaving(false); }, [says, found.length, sources.length]);
 
   // The answer stays while it is spoken, while the mouse is on it, and while something is typed. Then it fades. The bar goes
   // with it, unless the microphone is still open.
   const typing = text !== "";
-  const answered = !away && !gone && (note !== undefined || says !== "");
+  const answered = !away && !gone && (note !== undefined || says !== "" || found.length > 0 || sources.length > 0);
   const busy = waiting || mode === "working" || mode === "speaking";
   useEffect(() => {
     if (!answered || busy || held || typing) return undefined;
@@ -149,7 +152,7 @@ const QuickBar = () => {
   // The window is exactly as high as what it shows, so that a click beside it goes to the program below.
   useLayoutEffect(() => {
     if (state && !away && root.current) void sizeQuickBar(Math.ceil(root.current.getBoundingClientRect().height));
-  }, [state !== undefined, answered, note, says, away]);
+  }, [state !== undefined, answered, note, says, away, found.length, sources.length]);
 
   if (!state) return null;
   const character = state.account?.character ?? "sterling";
@@ -217,6 +220,20 @@ const QuickBar = () => {
           {says && <p>{says}</p>}
           {note && <p class={says ? "aside" : undefined}>{note.text}</p>}
           {note?.help && <button type="button" class="button main" onClick={() => void help(note.help!)}>{HELP[note.help]}</button>}
+          {found.length > 0 && (
+            <ul class="found" aria-label="Found">
+              {found.map(({ reference, name, folder, is_folder }) => (
+                <li key={reference}>
+                  <button type="button" onClick={() => void openFound(reference)}>{is_folder ? <FolderIcon /> : <FileIcon />}<span>{name}</span><small>{folder}</small></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {sources.length > 0 && (
+            <ul class="sources" aria-label="Sources">
+              {sources.map(({ title, url }) => <li key={url}><button type="button" title={title} onClick={() => void openSource(url)}>{siteOf(url)}</button></li>)}
+            </ul>
+          )}
         </section>
       )}
     </main>

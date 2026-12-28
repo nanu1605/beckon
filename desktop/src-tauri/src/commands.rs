@@ -3,6 +3,12 @@
 //! Commands without `async` run on the main thread. Everything that touches the shortcuts or a window has to.
 
 use beckon_core::{
+    act::{
+        approval::{Answer, Kind},
+        hands::Order,
+        history::Lines,
+        scope::Known,
+    },
     preferences::Change,
     shortcut::Pressed,
     sign_in::{Step, Ways},
@@ -13,7 +19,7 @@ use tauri::{State, WebviewWindow, ipc::Channel};
 use beckon_sound::Devices;
 
 use crate::{
-    app::{App, AppEvent, Checked, Help},
+    app::{App, AppEvent, Checked, Help, Page},
     hotkeys::Name,
     surfaces::ORB_WINDOW,
 };
@@ -65,6 +71,68 @@ pub fn size_quick_bar(app: State<'_, App>, height: f64) {
 #[tauri::command]
 pub fn size_nudge(app: State<'_, App>, width: f64, height: f64) {
     app.surfaces.size_nudge(width, height);
+}
+
+#[tauri::command]
+pub fn size_card(app: State<'_, App>, height: f64) {
+    app.surfaces.size_card(height);
+}
+
+#[tauri::command]
+pub fn size_chip(app: State<'_, App>, width: f64, height: f64) {
+    app.surfaces.size_chip(width, height);
+}
+
+/// The user has held a button on the card, or has cancelled.
+#[tauri::command]
+pub fn answer_question(app: State<'_, App>, id: String, answer: Answer) {
+    app.order(Order::Answer { id, answer });
+}
+
+/// A click on something that was found. It is checked like every other request to open something.
+#[tauri::command]
+pub fn open_found(app: State<'_, App>, reference: String) {
+    app.order(Order::Open(reference));
+}
+
+#[tauri::command]
+pub fn open_source(app: State<'_, App>, address: &str) {
+    app.open_source(address);
+}
+
+#[tauri::command]
+pub fn go_to(app: State<'_, App>, page: Page) {
+    app.go_to(page);
+}
+
+#[tauri::command]
+pub async fn activity(app: State<'_, App>, before: Option<i64>) -> Result<Lines, String> {
+    app.activity(before).await
+}
+
+#[tauri::command]
+pub async fn undo(app: State<'_, App>, id: String) -> Result<String, String> {
+    app.undo(id).await
+}
+
+#[tauri::command]
+pub fn ask_again(app: State<'_, App>, kind: Kind) {
+    app.ask_again(kind);
+}
+
+#[tauri::command]
+pub fn switch_folder(app: State<'_, App>, which: Known, on: bool) {
+    app.switch_folder(which, on);
+}
+
+#[tauri::command]
+pub async fn add_folder(app: State<'_, App>) -> Result<(), String> {
+    app.add_folder().await
+}
+
+#[tauri::command]
+pub fn remove_folder(app: State<'_, App>, path: &str) {
+    app.remove_folder(path);
 }
 
 #[tauri::command]

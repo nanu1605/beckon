@@ -41,6 +41,9 @@ struct Kept {
     waiting: Vec<Waiting>,
     /// The id and the time of those that were shown.
     shown: Vec<(String, String)>,
+    /// The last ones of these, because the user may put one off.
+    #[serde(default)]
+    last: Vec<Waiting>,
 }
 
 pub struct Reminders {
@@ -68,6 +71,19 @@ impl Reminders {
         self.save();
     }
 
+    /// The user wants to hear of it again later. The server is told as well, and what it says next counts.
+    pub fn snooze(&mut self, id: &str, minutes: i64, now: FileTime) {
+        let at = now + minutes * 60 * SECOND;
+        if let Some(known) = self.kept.waiting.iter_mut().find(|one| one.id == id) {
+            known.at = at;
+        } else if let Some(shown) = self.kept.last.iter().rev().find(|one| one.id == id) {
+            // It is another time of the same reminder, or it would count as shown.
+            let again = Waiting { at, due_at: format!("snoozed {at}"), ..shown.clone() };
+            self.kept.waiting.push(again);
+        }
+        self.save();
+    }
+
     /// The user has signed out. Nothing of them stays.
     pub fn forget(&mut self) {
         self.kept = Kept::default();
@@ -90,6 +106,10 @@ impl Reminders {
         self.kept.shown.extend(due.iter().map(|one| (one.id.clone(), one.due_at.clone())));
         let too_many = self.kept.shown.len().saturating_sub(MOST_SHOWN);
         self.kept.shown.drain(..too_many);
+        self.kept.last.retain(|one| !due.iter().any(|new| new.id == one.id));
+        self.kept.last.extend(due.iter().cloned());
+        let too_many = self.kept.last.len().saturating_sub(MOST_SHOWN);
+        self.kept.last.drain(..too_many);
         self.save();
         let mut due: Vec<Waiting> = due.into_iter().filter(|one| now - one.at < MISSED).collect();
         due.sort_by_key(|one| one.at);
@@ -193,6 +213,29 @@ mod tests {
         assert_eq!(after.next(), Some(at(60)));
         after.forget();
         assert_eq!(Reminders::new(settings).next(), None);
+    }
+
+    #[test]
+    fn one_that_was_put_off_comes_again_also_without_a_connection() {
+        let settings = Settings::in_memory();
+        let mut all = Reminders::new(settings.clone());
+        all.hear(&[one("bank", ReminderKind::Reminder, "Call the bank", 5)], at(0));
+        assert_eq!(all.due(at(5), INDIA).len(), 1);
+        all.snooze("bank", 10, at(20));
+        all.snooze("unknown", 10, at(20));
+        let mut after = Reminders::new(settings);
+        assert_eq!(after.next(), Some(at(620)));
+        assert_eq!(after.due(at(620), INDIA)[0].text, "Call the bank");
+        // The server has moved it as well.
+        after.snooze("bank", 10, at(700));
+        after.hear(
+            &[UpcomingReminder {
+                due_at: "later".to_owned(),
+                ..one("bank", ReminderKind::Reminder, "Call the bank", 600)
+            }],
+            at(702),
+        );
+        assert_eq!((after.next(), after.due(at(1_400), INDIA).len(), after.next()), (Some(at(1_302)), 1, None));
     }
 
     #[test]
