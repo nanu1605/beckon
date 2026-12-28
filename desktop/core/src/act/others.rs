@@ -1,0 +1,530 @@
+//! The other actions: lock, sleep and power, pictures, web pages, notes, documents and emails, the clipboard and typing.
+
+use std::time::Duration;
+
+use beckon_protocol::{
+    actions::{
+        ActionTier, ClipboardParameters, ClipboardParametersOp, CreateDocumentParameters,
+        CreateDocumentParametersFormat, CreateEmailDraftParameters, CreateNoteParameters, CreateSpreadsheetParameters,
+        ScreenExplainParametersArea, SystemPowerParametersMode, SystemScreenshotParametersArea as Area,
+        TypeTextParameters, WebOpenParameters, WebSearchPlayParameters, WebSearchPlayParametersWhere as Where,
+    },
+    identity::SHORT_NAME,
+    protocol::{ActionResult, ResultCode, Source},
+};
+
+use super::{
+    approval::Kind as Allowed,
+    documents,
+    hands::{
+        Act, BEFORE_POWER, BEFORE_SLEEP, Content, Countdown, Hands, LOCKING, Outside, RESTARTING, Request,
+        SHUTTING_DOWN, SLEEPING,
+    },
+    index::Wanted,
+    kinds,
+    mail::{self, Attachment, Draft, MailProgram, Setting, Way, Without},
+    names::{Meant, Query, pick},
+    paths,
+    pc::Pc,
+    results::{Or, With, done, listed, not, short},
+    scope::{Known, label},
+    web,
+    when::Local,
+};
+use crate::secret::random_text;
+
+/// Where the settings keep how emails are opened.
+pub const MAIL: &str = "mail";
+/// What one action types at most, and what the clipboard takes (10.3).
+const LONGEST_TYPED: usize = 5_000;
+const LONGEST_COPIED: usize = 20_000;
+/// A text up to this size goes with the result, and a longer one by itself.
+const SMALL: usize = 8_000;
+/// Outlook.com takes 25 MB, and on its way an attachment grows by a third.
+const LARGEST_ATTACHMENTS: usize = 18 * 1024 * 1024;
+/// So long it can take until a page begins to play.
+const BEGINS_TO_PLAY: Duration = Duration::from_secs(4);
+
+fn asked_by_nobody(source: Source) -> bool {
+    matches!(source, Source::Routine | Source::Task)
+}
+
+impl<P: Pc, O: Outside> Hands<P, O> {
+    // -- Lock, sleep, power ---------------------------------------------------------------------
+
+    pub(super) fn lock(&self, request: &Request<'_>) -> Act<P, O> {
+        let act = Act::everyday("Lock the PC?", |hands: &mut Self| hands.pc.lock());
+        if request.source != Source::Routine {
+            return act;
+        }
+        // At its time, a routine can come in the middle of a sentence.
+        let result = done("The PC locks in 5 seconds, unless the user stops it.")
+            .with("countdown_seconds", BEFORE_SLEEP.as_secs());
+        Act { countdown: Some(Countdown { text: LOCKING, lasts: BEFORE_SLEEP, result }), ..act }
+    }
+
+    pub(super) fn sleep(&self) -> Or<Act<P, O>> {
+        self.pc.can_sleep()?;
+        let result = done("The PC goes to sleep in 5 seconds, unless the user stops it.")
+            .with("countdown_seconds", BEFORE_SLEEP.as_secs());
+        Ok(Act {
+            countdown: Some(Countdown { text: SLEEPING, lasts: BEFORE_SLEEP, result }),
+            ..Act::everyday("Let the PC sleep?", |hands: &mut Self| hands.pc.sleep())
+        })
+    }
+
+    pub(super) fn power(mode: SystemPowerParametersMode) -> Act<P, O> {
+        let restart = mode == SystemPowerParametersMode::Restart;
+        let (question, text, does) = if restart {
+            ("Restart the PC?", RESTARTING, "restarts")
+        } else {
+            ("Shut down the PC?", SHUTTING_DOWN, "shuts down")
+        };
+        let result = done(format!("The PC {does} in 10 seconds, unless the user stops it."))
+            .with("countdown_seconds", BEFORE_POWER.as_secs());
+        Act {
+            tier: ActionTier::Risky,
+            kind: Some(Allowed::Power),
+            note: Some("Apps with unsaved work ask before they close."),
+            countdown: Some(Countdown { text, lasts: BEFORE_POWER, result }),
+            ..Act::everyday(question, move |hands: &mut Self| hands.pc.shut_down(restart))
+        }
+    }
+
+    // -- Pictures of the screen -----------------------------------------------------------------
+
+    pub(super) fn screenshot(&mut self, area: Area) -> Or<ActionResult> {
+        let folder = self.own_folder(Known::Pictures, &[SHORT_NAME, "Screenshots"])?;
+        let now = self.pc.now();
+        let name = format!("Screenshot {}.png", Local::at(now, self.pc.offset(now)).for_a_name());
+        let path = self.pc.screenshot(area, &folder, &name)?;
+        self.saved(&path, "Saved a screenshot")
+    }
+
+    pub(super) fn look(&self, area: ScreenExplainParametersArea, request: &Request<'_>) -> Act<P, O> {
+        let (id, conversation, source) = (request.id.to_owned(), request.conversation.to_owned(), request.source);
+        Act::everyday("Look at the screen?", move |hands: &mut Self| {
+            // Never on a schedule, and never on anybody else's wish (10.3, action 27).
+            if asked_by_nobody(source) {
+                return not(ResultCode::Denied, "The screen is only looked at when the user asks for it themselves.");
+            }
+            let mut look = match hands.pc.look(area == ScreenExplainParametersArea::ActiveWindow) {
+                Ok(look) => look,
+                Err(result) => return result,
+            };
+            hands.mark_outside(&conversation);
+            let picture = look.jpeg();
+            // It returns when nobody needs the picture any more, and only then the glow goes.
+            let arrived = !picture.is_empty() && hands.app.upload(&id, Content::Jpeg, picture, &look.about());
+            drop(look);
+            if arrived {
+                done("Looked at the screen.")
+            } else {
+                not(ResultCode::Failed, "The picture of the screen could not be sent, so nobody has seen it.")
+            }
+        })
+    }
+
+    // -- The web --------------------------------------------------------------------------------
+
+    pub(super) fn open_page(wish: &WebOpenParameters) -> Or<Act<P, O>> {
+        let Some(address) = wish.url.as_deref() else {
+            return Err(not(ResultCode::Failed, "It is not clear which website is meant."));
+        };
+        Self::open_address(address)
+    }
+
+    pub(super) fn open_address(address: &str) -> Or<Act<P, O>> {
+        let address = web::check(address).map_err(web::Refusal::result)?;
+        let site = web::site_of(&address);
+        // The question shows all of it, because the end of an address can carry something away.
+        Ok(Act::everyday(format!("Open {address}?"), move |hands: &mut Self| {
+            match hands.pc.open_address(address.as_str()) {
+                Ok(()) if web::is_video(&address) => {
+                    let plays = hands.pc.plays_soon(BEGINS_TO_PLAY);
+                    let said = if plays {
+                        "It plays."
+                    } else {
+                        "It is open, but nothing plays yet: the browser may wait for a click on Play."
+                    };
+                    done(format!("Opened {site}. {said}")).with("playing", plays)
+                }
+                Ok(()) => done(format!("Opened {site}.")),
+                Err(result) => result,
+            }
+        }))
+    }
+
+    pub(super) fn search(&self, wish: &WebSearchPlayParameters) -> Act<P, O> {
+        let spotify = wish.r#where == Where::Spotify && self.pc.program_for("spotify").is_some();
+        let (place, name) = match wish.r#where {
+            Where::Web => (web::Place::Web, "Google"),
+            Where::Images => (web::Place::Images, "Google Images"),
+            Where::Maps => (web::Place::Maps, "Google Maps"),
+            Where::Youtube => (web::Place::YouTube, "YouTube"),
+            Where::YoutubeMusic => (web::Place::YouTubeMusic, "YouTube Music"),
+            Where::Spotify if spotify => (web::Place::SpotifyApp, "Spotify"),
+            Where::Spotify => (web::Place::SpotifyWeb, "Spotify in the browser"),
+        };
+        let (query, address) = (short(&wish.query), web::search(place, &wish.query));
+        let to_play = wish.play || matches!(wish.r#where, Where::Spotify);
+        Act::everyday(format!("Search {name} for {query}?"), move |hands: &mut Self| {
+            if address.len() > mail::LINK_LIMIT {
+                return not(ResultCode::NotSupported, "This is too long for a search.");
+            }
+            match hands.pc.open_address(&address) {
+                Ok(()) if to_play => done(format!(
+                    "The results for {query} are open on {name}. Nothing plays yet: the user has to choose one."
+                ))
+                .with("playing", false),
+                Ok(()) => done(format!("The results for {query} are open on {name}.")),
+                Err(result) => result,
+            }
+        })
+    }
+
+    // -- Notes, documents, emails ---------------------------------------------------------------
+
+    /// A folder of our own, such as `Documents\Beckon\Notes`. It is made if it is not there.
+    fn own_folder(&self, base: Known, parts: &[&str]) -> Or<String> {
+        let start = self
+            .pc
+            .known(base)
+            .ok_or_else(|| not(ResultCode::NotFound, format!("Windows does not say where {} is.", base.name())))?;
+        let folders = self.folders();
+        parts.iter().try_fold(start, |parent, part| {
+            self.pc
+                .new_folder(&folders, &parent, part)
+                .map(|(item, _)| item.path)
+                .map_err(|refused| refused.result(part))
+        })
+    }
+
+    /// Something new is on the disk. `what` begins the sentence: "Saved a screenshot".
+    fn saved(&mut self, path: &str, what: &str) -> Or<ActionResult> {
+        let item = self.item(path)?;
+        self.know(&item);
+        let (folder, name) = paths::split(&item.path).unwrap_or_default();
+        let place = label(folder, &self.places());
+        Ok(done(format!("{what} in {place}."))
+            .with("ref", self.refs.of(&item.path))
+            .with("name", name)
+            .with("folder", place))
+    }
+
+    pub(super) fn note(&mut self, wish: CreateNoteParameters) -> Or<Act<P, O>> {
+        if wish.text.trim().is_empty() {
+            return Err(not(ResultCode::Failed, "There is nothing to write down yet. Ask what the note is to say."));
+        }
+        Ok(Act::everyday("Save a note?", move |hands: &mut Self| {
+            hands.write_note(&wish).unwrap_or_else(|result| result)
+        }))
+    }
+
+    fn write_note(&mut self, wish: &CreateNoteParameters) -> Or<ActionResult> {
+        let folder = self.own_folder(Known::Documents, &[SHORT_NAME, "Notes"])?;
+        let text = wish.text.trim().replace("\r\n", "\n");
+        if let Some(title) = wish.append_to.as_deref().map(str::trim).filter(|title| !title.is_empty()) {
+            let path = self.note_called(&folder, title)?;
+            self.pc.append(&self.folders(), &path, &format!("\n{text}\n"))?;
+            let name = paths::split(&path).map_or(title, |(_, name)| name.trim_end_matches(".md"));
+            return Ok(done(format!("Added it to the note {}.", short(name))).with("ref", self.refs.of(&path)));
+        }
+        let title = wish.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
+        let title = title.map_or_else(|| text.split_whitespace().take(6).collect::<Vec<_>>().join(" "), str::to_owned);
+        let content = format!("# {}\n\n{text}\n", title.replace(['\n', '\r'], " "));
+        let path = self.pc.save(
+            &self.folders(),
+            &folder,
+            &format!("{}.md", clean_name(&title, "Note")),
+            content.as_bytes(),
+        )?;
+        self.saved(&path, &format!("Saved the note {}", short(&title)))
+    }
+
+    /// The note with this title.
+    fn note_called(&self, folder: &str, title: &str) -> Or<String> {
+        let wanted = Wanted { folders: vec![folder.to_owned()], endings: vec!["md".to_owned()], ..Wanted::default() };
+        let notes = self.index.find(&wanted, self.pc.now()).unwrap_or_default();
+        let titles: Vec<(String, String)> =
+            notes.into_iter().map(|hit| (hit.entry.name.trim_end_matches(".md").to_owned(), hit.path)).collect();
+        match pick(&Query::of(title), &titles, |(name, _)| vec![name]) {
+            Meant::One((_, path)) => Ok(path.clone()),
+            Meant::Nothing => Err(not(
+                ResultCode::NotFound,
+                format!("There is no note called {}. A new one can be made.", short(title)),
+            )),
+            Meant::Unsure(several) => {
+                let options: Vec<serde_json::Value> = several.iter().map(|(name, _)| name.clone().into()).collect();
+                Err(not(ResultCode::NeedsChoice, format!("{} could mean {} notes.", short(title), options.len()))
+                    .with("options", options))
+            }
+        }
+    }
+
+    pub(super) fn spreadsheet(&mut self, wish: CreateSpreadsheetParameters) -> Or<Act<P, O>> {
+        let folder = self.folder_to_save(wish.save_to.as_deref())?;
+        Ok(Act::everyday("Make an Excel file?", move |hands: &mut Self| {
+            let made = documents::spreadsheet(&wish);
+            hands.make(made, folder, &wish.title, "xlsx", "Excel file", wish.open_after).unwrap_or_else(|result| result)
+        }))
+    }
+
+    pub(super) fn document(&mut self, wish: CreateDocumentParameters) -> Or<Act<P, O>> {
+        let folder = self.folder_to_save(wish.save_to.as_deref())?;
+        let (ending, what) =
+            if wish.format == CreateDocumentParametersFormat::Pdf { ("pdf", "PDF") } else { ("docx", "Word document") };
+        Ok(Act::everyday(format!("Make a {what}?"), move |hands: &mut Self| {
+            let made = documents::document(&wish);
+            hands.make(made, folder, &wish.title, ending, what, wish.open_after).unwrap_or_else(|result| result)
+        }))
+    }
+
+    /// The folder that the user has named, which has to be there. Without one it is ours, which is made when it is needed.
+    fn folder_to_save(&self, said: Option<&str>) -> Or<Option<String>> {
+        let Some(said) = said.map(str::trim).filter(|said| !said.is_empty()) else { return Ok(None) };
+        let own = format!(r"documents\{}", SHORT_NAME.to_lowercase());
+        if said.replace('/', r"\").to_lowercase().trim_end_matches('\\') == own {
+            return Ok(None);
+        }
+        let folder = self.folder_meant(said)?;
+        if self.item(&folder)?.folder {
+            Ok(Some(folder))
+        } else {
+            Err(not(ResultCode::NotFound, format!("{} is no folder.", short(said))))
+        }
+    }
+
+    fn make(
+        &mut self,
+        made: Result<Vec<u8>, String>,
+        folder: Option<String>,
+        title: &str,
+        ending: &str,
+        what: &str,
+        open: Option<bool>,
+    ) -> Or<ActionResult> {
+        let content = made.map_err(|why| not(ResultCode::Failed, why))?;
+        let folder = match folder {
+            Some(folder) => folder,
+            None => self.own_folder(Known::Documents, &[SHORT_NAME])?,
+        };
+        let path =
+            self.pc.save(&self.folders(), &folder, &format!("{}.{ending}", clean_name(title, "Document")), &content)?;
+        let result = self.saved(&path, &format!("Made the {what} {}", short(title)))?;
+        if !open.unwrap_or(false) {
+            return Ok(result);
+        }
+        // It is made, whatever becomes of opening it.
+        Ok(match self.pc.open(&self.folders(), &path, false) {
+            Ok(()) => ActionResult { summary: format!("{} It is open now.", result.summary), ..result },
+            Err(why) => ActionResult {
+                summary: format!("{} It could not be opened: {}", result.summary, why.summary),
+                ..result
+            },
+        })
+    }
+
+    pub(super) fn email(&mut self, wish: &CreateEmailDraftParameters) -> Or<Act<P, O>> {
+        let (to, mut unknown) = mail::split(wish.to.as_deref().unwrap_or_default());
+        let (cc, others) = mail::split(wish.cc.as_deref().unwrap_or_default());
+        unknown.extend(others);
+        let mut files = Vec::new();
+        for reference in wish.attachments.as_deref().unwrap_or_default() {
+            let path = self.refs.path(reference).map(str::to_owned);
+            let path = path.ok_or_else(|| {
+                not(ResultCode::NotFound, "One of the files to attach is not known. Look for it first.")
+            })?;
+            let item = self.item(&path)?;
+            if item.folder {
+                return Err(not(ResultCode::NotSupported, "A folder cannot be attached to an email. Its files can."));
+            }
+            files.push(item);
+        }
+        let size: u64 = files.iter().map(|item| item.size).sum();
+        if size > LARGEST_ATTACHMENTS as u64 {
+            return Err(not(
+                ResultCode::NotSupported,
+                "These files are too large for an email. Together they may have 18 MB.",
+            ));
+        }
+        let draft = Draft { to, cc, subject: wish.subject.clone(), body: wish.body.clone() };
+        Ok(Act::everyday("Open an email that is ready?", move |hands: &mut Self| {
+            let names: Vec<String> = files.iter().map(|item| item.path.clone()).collect();
+            hands.open_draft(&draft, &names, &unknown).unwrap_or_else(|result| result)
+        }))
+    }
+
+    fn open_draft(&mut self, draft: &Draft, files: &[String], unknown: &[String]) -> Or<ActionResult> {
+        let program = self.pc.program_for("mailto");
+        let kind = MailProgram::of(program.as_ref(), self.pc.program_for("https").as_ref());
+        let chosen = Setting::from_key(&self.settings.get(MAIL).unwrap_or_default());
+        let (way, instead) = match mail::way(chosen, kind, kind.habits(), draft, files.len()) {
+            // Most people here have Gmail. The settings can say otherwise.
+            Way::NoProgram => (mail::way(Setting::Gmail, kind, kind.habits(), draft, files.len()), true),
+            way => (way, false),
+        };
+        let (place, without) = match way {
+            Way::Link(link) => {
+                self.pc.open_address(&link)?;
+                (program.map(|program| program.name).unwrap_or_default(), Without::default())
+            }
+            Way::File => {
+                let folders = self.folders();
+                let mut attachments = Vec::new();
+                for path in files {
+                    let name = paths::split(path).map_or(path.as_str(), |(_, name)| name).to_owned();
+                    let bytes = self.pc.read(&folders, path, LARGEST_ATTACHMENTS as u64)?;
+                    attachments.push(Attachment { kind: mail::kind_of(&kinds::ending(&name)).to_owned(), name, bytes });
+                }
+                let unique: String = random_text(18).chars().filter(char::is_ascii_alphanumeric).collect();
+                self.pc.open_draft(&draft.file(&attachments, &unique, &self.date_for_mail()))?;
+                (program.map(|program| program.name).unwrap_or_default(), Without::default())
+            }
+            Way::Page { address, without } => {
+                self.pc.open_address(&address)?;
+                if without.text {
+                    self.pc.copy(&draft.body)?;
+                }
+                let web = if chosen == Setting::DefaultProgram || chosen == Setting::Gmail {
+                    "Gmail in the browser"
+                } else {
+                    "Outlook in the browser"
+                };
+                (web.to_owned(), without)
+            }
+            Way::NoProgram => {
+                return Err(not(
+                    ResultCode::NotFound,
+                    "There is no program for email on this PC. The user can choose Gmail or Outlook on the web in the settings.",
+                ));
+            }
+        };
+        let place = if place.is_empty() { "the program for email".to_owned() } else { place };
+        let mut said =
+            format!("The email is open in {place}. It was not sent: the user has to check it and press Send.");
+        if !unknown.is_empty() {
+            let names: Vec<String> = unknown.iter().map(|name| short(name)).collect();
+            said += &format!(" No address is known for {}, so the user has to put it in.", listed(&names));
+        }
+        if without.text {
+            said += " The text was too long for the address of the page. It is copied, and the user can paste it.";
+        }
+        if without.attachments {
+            said += " The files have to be attached by hand, because a web page does not take them.";
+        }
+        if instead {
+            said += " There is no program for email on this PC, so Gmail was used. The settings can change that.";
+        }
+        Ok(done(said))
+    }
+
+    /// Such as `Mon, 28 Dec 2026 12:00:00 +0530`.
+    fn date_for_mail(&self) -> String {
+        let now = self.pc.now();
+        let offset = self.pc.offset(now);
+        Local::at(now, offset).for_mail(offset)
+    }
+
+    // -- The clipboard and typing ---------------------------------------------------------------
+
+    pub(super) fn clipboard(&mut self, wish: ClipboardParameters, request: &Request<'_>) -> Or<Act<P, O>> {
+        let (id, conversation, source) = (request.id.to_owned(), request.conversation.to_owned(), request.source);
+        if wish.op == ClipboardParametersOp::Read {
+            return Ok(Act::everyday("Read what is copied?", move |hands: &mut Self| {
+                if asked_by_nobody(source) {
+                    return not(
+                        ResultCode::Denied,
+                        "What is copied is only read when the user asks for it themselves.",
+                    );
+                }
+                let text = match hands.pc.copied() {
+                    Ok(text) => text,
+                    Err(result) => return result,
+                };
+                hands.mark_outside(&conversation);
+                if text.len() <= SMALL {
+                    return done("Read what is copied.").with("text", text);
+                }
+                if hands.app.upload(&id, Content::Text, text.into_bytes(), "") {
+                    done("Read what is copied.")
+                } else {
+                    not(ResultCode::Offline, "The text could not be sent, so it was not read.")
+                }
+            }));
+        }
+        let text = wish
+            .text
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| not(ResultCode::Failed, "There is nothing to copy."))?;
+        if text.chars().count() > LONGEST_COPIED {
+            return Err(not(
+                ResultCode::NotSupported,
+                "This is too long to be copied. At most 20,000 letters are possible.",
+            ));
+        }
+        Ok(Act::everyday("Copy a text?", move |hands: &mut Self| match hands.pc.copy(&text) {
+            Ok(()) => done("It is copied, and can be pasted anywhere."),
+            Err(result) => result,
+        }))
+    }
+
+    pub(super) fn type_text(wish: TypeTextParameters) -> Or<Act<P, O>> {
+        let letters = wish.text.chars().count();
+        if letters == 0 && !wish.press_enter.unwrap_or(false) {
+            return Err(not(ResultCode::Failed, "There is nothing to type."));
+        }
+        if letters > LONGEST_TYPED {
+            return Err(not(
+                ResultCode::NotSupported,
+                "This is too long to be typed at once. At most 5,000 letters are possible.",
+            ));
+        }
+        Ok(Act::everyday("Type a text?", move |hands: &mut Self| {
+            hands.pc.type_text(&wish.text, wish.press_enter.unwrap_or(false), &hands.stop)
+        }))
+    }
+}
+
+/// A title as the name of a file: without the letters that Windows does not take, and not too long.
+fn clean_name(title: &str, instead: &str) -> String {
+    const MOST: usize = 80;
+    let plain: String = title
+        .chars()
+        .map(|letter| if letter.is_control() || r#"<>:"/\|?*"#.contains(letter) { ' ' } else { letter })
+        .collect();
+    let mut name = String::new();
+    for word in plain.split_whitespace() {
+        if name.chars().count() + word.chars().count() >= MOST {
+            break;
+        }
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        name.push_str(word);
+    }
+    let name = name.trim_matches(['.', ' ']);
+    // CON and NUL are no names, and an empty title says nothing.
+    if paths::check_new_name(name).is_ok() { name.to_owned() } else { instead.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_becomes_a_name_that_windows_takes() {
+        for (title, name) in [
+            ("Budget: 2026/27", "Budget 2026 27"),
+            ("  What's \"new\"? ", "What's new"),
+            ("बिजली का बिल", "बिजली का बिल"),
+            ("nul", "Note"),
+            ("...", "Note"),
+            ("", "Note"),
+            ("Report v1.2.", "Report v1.2"),
+        ] {
+            assert_eq!(clean_name(title, "Note"), name, "{title}");
+        }
+        assert!(clean_name(&"word ".repeat(100), "Note").chars().count() <= 80);
+    }
+}

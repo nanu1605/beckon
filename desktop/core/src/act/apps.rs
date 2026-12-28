@@ -1,0 +1,326 @@
+//! Opening, closing and switching apps (actions 1 to 4).
+
+use beckon_protocol::{
+    actions::{
+        ActionTier, AppCloseParameters, AppMinimiseParameters, AppMinimiseParametersState as State, AppOpenParameters,
+        AppSwitchParameters, AppSwitchParametersDirection as Direction, BeckonControlParameters,
+        BeckonControlParametersOp,
+    },
+    identity::SHORT_NAME,
+    protocol::{ActionResult, ResultCode},
+};
+use serde_json::Value;
+
+use super::{
+    hands::{Act, Hands, Outside},
+    names::{Meant, Query, pick},
+    pc::{App, Closed, Opening, Pc, Size, Window},
+    results::{Or, With, count, done, not, short},
+    web,
+    windows::{app_of, plain_name},
+};
+
+/// Nobody has more windows than this, and nobody waits longer.
+const MOST_WINDOWS: usize = 20;
+
+/// The window that the user is looking at.
+fn is_this(said: &str) -> bool {
+    let said = said.trim().to_lowercase();
+    [
+        "this",
+        "this window",
+        "this app",
+        "it",
+        "current",
+        "current window",
+        "the window",
+        "window",
+        "active window",
+        "yeh",
+        "ye",
+        "isko",
+        "ise",
+    ]
+    .contains(&said.as_str())
+}
+
+fn names_of(app: &App) -> Vec<&str> {
+    std::iter::once(&app.name).chain(&app.also).map(String::as_str).collect()
+}
+
+/// An open app, with its windows. The one used last comes first.
+struct Running {
+    name: String,
+    also: Vec<String>,
+    windows: Vec<Window>,
+}
+
+impl Running {
+    fn names(&self) -> Vec<&str> {
+        std::iter::once(&self.name).chain(&self.also).map(String::as_str).collect()
+    }
+}
+
+impl<P: Pc, O: Outside> Hands<P, O> {
+    /// The app that somebody means, or what to ask them.
+    fn app_meant(&self, said: &str) -> Or<App> {
+        let apps = self.pc.apps();
+        let query = Query::of_an_app(said);
+        match pick(&query, &apps, names_of) {
+            Meant::One(app) => Ok(app.clone()),
+            Meant::Nothing => Err(not(
+                ResultCode::NotFound,
+                format!("There is no app called {} on this PC. If it is a website, open that instead.", short(said)),
+            )),
+            Meant::Unsure(several) => {
+                let options: Vec<Value> = several.iter().map(|app| Value::from(app.name.clone())).collect();
+                let question = if options.len() == 1 {
+                    format!("There is no app called {}. {} sounds like it.", short(said), several[0].name)
+                } else {
+                    format!("{} could mean {} apps.", short(said), options.len())
+                };
+                Err(not(ResultCode::NeedsChoice, question).with("options", options))
+            }
+        }
+    }
+
+    pub(super) fn open_app(&mut self, wish: AppOpenParameters) -> Or<Act<P, O>> {
+        if wish.name.trim().eq_ignore_ascii_case(SHORT_NAME) && wish.target.is_none() {
+            let open = BeckonControlParameters {
+                op: BeckonControlParametersOp::Open,
+                page: None,
+                character: None,
+                state: None,
+            };
+            return Ok(Act::everyday("Open the app?", move |hands: &mut Self| hands.app.control(&open)));
+        }
+        let app = self.app_meant(&wish.name)?;
+        let name = short(&app.name);
+        let Some(target) = wish.target.as_deref().map(str::trim).filter(|target| !target.is_empty()) else {
+            let new_window = wish.new_window.unwrap_or(false);
+            return Ok(Act::everyday(format!("Open {name}?"), move |hands: &mut Self| hands.start(&app, new_window)));
+        };
+        if self.refs.path(target).is_none() && (target.contains("://") || target.starts_with("www.")) {
+            let address = if target.contains("://") { target.to_owned() } else { format!("https://{target}") };
+            let address = web::check(&address).map_err(web::Refusal::result)?;
+            let site = web::site_of(&address);
+            return Ok(Act::everyday(format!("Open {address} in {name}?"), move |hands: &mut Self| {
+                match hands.pc.start(&app, Some(address.as_str())) {
+                    Ok(()) => done(format!("Opened {site} in {name}.")),
+                    Err(result) => result,
+                }
+            }));
+        }
+        let path = self.folder_meant(target)?;
+        let item = self.item(&path)?;
+        // Whatever the app is: a program or a script asks for the same approval here as when it is opened by itself (10.4).
+        let runs = !item.folder && self.pc.opening(&item) != Opening::Shows;
+        let file = short(super::paths::split(&item.path).map_or(item.path.as_str(), |(_, name)| name));
+        let question = if runs {
+            format!("Open the program or shortcut {file} from {} with {name}?", self.place(&item.path))
+        } else {
+            format!("Open {file} with {name}?")
+        };
+        let act = Act::everyday(question, move |hands: &mut Self| {
+            match hands.item(&item.path).and_then(|item| hands.pc.start(&app, Some(&item.path))) {
+                Ok(()) => {
+                    let _ = hands.index.used(&item.path, hands.pc.now());
+                    done(format!("Opened {file} with {name}."))
+                }
+                Err(result) => result,
+            }
+        });
+        Ok(if runs {
+            Act { tier: ActionTier::Dangerous, note: Some("Only open it if you know where it comes from."), ..act }
+        } else {
+            act
+        })
+    }
+
+    fn start(&mut self, app: &App, new_window: bool) -> ActionResult {
+        let name = short(&app.name);
+        if !new_window {
+            let apps = self.pc.apps();
+            let open =
+                self.pc.windows().into_iter().find(|window| app_of(window, &apps).is_some_and(|other| other == app));
+            if let Some(window) = open {
+                return match self.pc.to_front(&window) {
+                    Ok(()) => done(format!("{name} was open already, and is in front now.")),
+                    Err(result) => result,
+                };
+            }
+        }
+        match self.pc.start(app, None) {
+            Ok(()) => done(format!("Opened {name}.")),
+            Err(result) => result,
+        }
+    }
+
+    // -- Open windows ---------------------------------------------------------------------------
+
+    /// All open apps, the one used last first.
+    fn running(&self) -> Vec<Running> {
+        let apps = self.pc.apps();
+        let mut all: Vec<Running> = Vec::new();
+        for window in self.pc.windows() {
+            let app = app_of(&window, &apps);
+            let name = app.map_or_else(|| plain_name(&window), |app| app.name.clone());
+            match all.iter_mut().find(|one| one.name == name) {
+                Some(one) => one.windows.push(window),
+                None => all.push(Running {
+                    name,
+                    also: app.map(|app| app.also.clone()).unwrap_or_default(),
+                    windows: vec![window],
+                }),
+            }
+        }
+        all
+    }
+
+    fn name_of_window(&self, window: &Window) -> String {
+        let apps = self.pc.apps();
+        short(&app_of(window, &apps).map_or_else(|| plain_name(window), |app| app.name.clone()))
+    }
+
+    /// The windows that somebody means: those of an app, or the one with these words in its title.
+    fn windows_meant(&self, said: &str) -> Or<(String, Vec<Window>)> {
+        if is_this(said) {
+            let window = self.pc.in_use().ok_or_else(|| not(ResultCode::NotFound, "No window is in use right now."))?;
+            return Ok((self.name_of_window(&window), vec![window]));
+        }
+        let (query, running) = (Query::of_an_app(said), self.running());
+        let found = match pick(&query, &running, Running::names) {
+            Meant::One(one) => return Ok((short(&one.name), one.windows.clone())),
+            Meant::Unsure(several) => several.into_iter().map(|one| one.name.clone()).collect::<Vec<_>>(),
+            Meant::Nothing => Vec::new(),
+        };
+        let windows: Vec<(String, Window)> = running
+            .iter()
+            .flat_map(|one| one.windows.iter().map(|window| (one.name.clone(), window.clone())))
+            .collect();
+        if let Meant::One((name, window)) = pick(&query, &windows, |(_, window)| vec![&window.title]) {
+            return Ok((short(name), vec![window.clone()]));
+        }
+        if found.is_empty() {
+            return Err(not(ResultCode::NotFound, format!("{} is not open.", short(said))));
+        }
+        let options: Vec<Value> = found.iter().map(|name| Value::from(name.clone())).collect();
+        Err(not(
+            ResultCode::NeedsChoice,
+            if options.len() == 1 {
+                format!("{} is not open. {} is.", short(said), found[0])
+            } else {
+                format!("{} could mean {} open apps.", short(said), options.len())
+            },
+        )
+        .with("options", options))
+    }
+
+    pub(super) fn close_app(&mut self, wish: &AppCloseParameters) -> Or<Act<P, O>> {
+        let (name, windows) = self.windows_meant(&wish.name)?;
+        let all = wish.all_windows.unwrap_or(false);
+        Ok(Act::everyday(format!("Close {name}?"), move |hands: &mut Self| hands.close(&name, &windows, all)))
+    }
+
+    fn close(&mut self, name: &str, windows: &[Window], all: bool) -> ActionResult {
+        let chosen = if all { &windows[..windows.len().min(MOST_WINDOWS)] } else { &windows[..windows.len().min(1)] };
+        let (mut closed, mut hidden) = (0, false);
+        for window in chosen {
+            match self.pc.close(window) {
+                Ok(Closed::Gone) => closed += 1,
+                Ok(Closed::Hidden) => {
+                    closed += 1;
+                    hidden = true;
+                }
+                Ok(Closed::Asks) => {
+                    return not(
+                        ResultCode::WaitingForUser,
+                        format!(
+                            "{name} is asking something first, mostly whether to save. The user has to answer it there.{}",
+                            so_far(closed)
+                        ),
+                    );
+                }
+                Ok(Closed::Still) => {
+                    return not(
+                        ResultCode::Timeout,
+                        format!("{name} was asked to close, but it is still open.{}", so_far(closed)),
+                    );
+                }
+                Err(result) => return result,
+            }
+        }
+        let left = windows.len() - closed;
+        if hidden {
+            return done(format!("The window of {name} is closed. The app itself may still run beside the clock."));
+        }
+        if left > 0 {
+            return done(format!(
+                "Closed one window of {name}. {} of it {} still open.",
+                count(left, "window", "windows"),
+                if left == 1 { "is" } else { "are" }
+            ))
+            .with("still_open", left);
+        }
+        done(if closed > 1 { format!("Closed all {closed} windows of {name}.") } else { format!("Closed {name}.") })
+    }
+
+    pub(super) fn switch(&mut self, wish: &AppSwitchParameters) -> Or<Act<P, O>> {
+        if let Some(name) = wish.name.as_deref().filter(|name| !name.trim().is_empty()) {
+            let (name, windows) = self.windows_meant(name)?;
+            return Ok(Act::everyday(format!("Go to {name}?"), move |hands: &mut Self| {
+                match windows.first().map(|window| hands.pc.to_front(window)) {
+                    Some(Ok(())) => done(format!("{name} is in front now.")),
+                    Some(Err(result)) => result,
+                    None => not(ResultCode::NotFound, format!("{name} is not open.")),
+                }
+            }));
+        }
+        let Some(direction) = wish.direction else {
+            return Err(not(ResultCode::Failed, "It is not clear which app is meant."));
+        };
+        Ok(Act::everyday("Go to another window?", move |hands: &mut Self| {
+            match hands.pc.step(direction == Direction::Previous) {
+                Ok(Some(window)) => done(format!("{} is in front now.", hands.name_of_window(&window))),
+                Ok(None) => not(ResultCode::NotFound, "There is no other window."),
+                Err(result) => result,
+            }
+        }))
+    }
+
+    pub(super) fn resize(&mut self, wish: &AppMinimiseParameters) -> Or<Act<P, O>> {
+        let state = wish.state;
+        let (to, now) = match state {
+            State::Minimise => (Size::Minimised, "is minimised"),
+            State::Maximise => (Size::Maximised, "fills the screen now"),
+            State::Restore => (Size::Normal, "is back to its normal size"),
+        };
+        if ["all", "all windows", "everything", "desktop", "sab"].contains(&wish.target.trim().to_lowercase().as_str())
+        {
+            if state == State::Maximise {
+                return Err(not(ResultCode::NotSupported, "One window at a time can fill the screen. Ask which one."));
+            }
+            return Ok(Act::everyday("Show the desktop?", |hands: &mut Self| match hands.pc.show_desktop() {
+                Ok(true) => done("The desktop is in view."),
+                Ok(false) => done("The windows are back."),
+                Err(result) => result,
+            }));
+        }
+        let (name, windows) = self.windows_meant(&wish.target)?;
+        Ok(Act::everyday(format!("Change the size of {name}?"), move |hands: &mut Self| {
+            match windows.first().map(|window| hands.pc.resize(window, to)) {
+                Some(Ok(())) => done(format!("{name} {now}.")),
+                Some(Err(result)) => result,
+                None => not(ResultCode::NotFound, format!("{name} is not open.")),
+            }
+        }))
+    }
+}
+
+fn so_far(closed: usize) -> String {
+    if closed == 0 {
+        String::new()
+    } else {
+        format!(" {} of it {} closed.", count(closed, "window", "windows"), if closed == 1 { "is" } else { "are" })
+    }
+}

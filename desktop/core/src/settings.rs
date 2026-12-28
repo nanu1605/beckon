@@ -1,13 +1,19 @@
 //! What the app remembers on this PC, in a small database in the user's own folder (spec 13.9). Secrets are not in it: they
 //! are kept in the [`Vault`](crate::session::Vault).
 
-use std::{fs, path::Path, sync::Mutex};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::secret::random_text;
 
-pub struct Settings(Mutex<Connection>);
+/// All clones are the same database.
+#[derive(Clone)]
+pub struct Settings(Arc<Mutex<Connection>>);
 
 impl Settings {
     /// Opens the database, and makes it if it is not there. A broken one is put aside, because nothing in it is worth more
@@ -22,20 +28,33 @@ impl Settings {
             })
             .or_else(|_| Self::connect(Path::new(":memory:")))
             .expect("a database in memory can always be opened");
-        Self(Mutex::new(database))
+        Self(Arc::new(Mutex::new(database)))
+    }
+
+    /// Only until the app ends, for tests.
+    pub fn in_memory() -> Self {
+        Self(Arc::new(Mutex::new(
+            Self::connect(Path::new(":memory:")).expect("a database in memory can always be opened"),
+        )))
+    }
+
+    /// For what else is kept in this database.
+    pub(crate) fn database(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().expect("no other thread has failed with the database")
     }
 
     fn connect(file: &Path) -> rusqlite::Result<Connection> {
         let database = Connection::open(file)?;
         database.pragma_update(None, "journal_mode", "WAL")?;
         database.execute_batch(
-            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
+            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS undo (number INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, items TEXT NOT NULL);",
         )?;
         Ok(database)
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
-        let database = self.0.lock().expect("no other thread has failed with the database");
+        let database = self.database();
         database
             .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0))
             .optional()
@@ -45,7 +64,7 @@ impl Settings {
 
     /// Returns whether it was saved. If not, the present value simply counts until the next start.
     pub fn set(&self, key: &str, value: &str) -> bool {
-        let database = self.0.lock().expect("no other thread has failed with the database");
+        let database = self.database();
         database
             .execute(
                 "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -55,7 +74,7 @@ impl Settings {
     }
 
     pub fn remove(&self, key: &str) {
-        let database = self.0.lock().expect("no other thread has failed with the database");
+        let database = self.database();
         let _ = database.execute("DELETE FROM settings WHERE key = ?1", params![key]);
     }
 

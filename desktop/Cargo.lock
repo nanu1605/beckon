@@ -240,6 +240,8 @@ dependencies = [
  "beckon-protocol",
  "futures-util",
  "getrandom 0.4.4",
+ "idna",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",

@@ -78,6 +78,17 @@ impl Index {
         ))
     }
 
+    /// For tests.
+    #[cfg(test)]
+    pub fn in_memory() -> Self {
+        Self(Mutex::new(Self::connect(Path::new(":memory:")).unwrap()))
+    }
+
+    #[cfg(test)]
+    pub fn folder_number(&self, path: &str) -> i64 {
+        known(&self.database(), path).unwrap().unwrap()
+    }
+
     fn connect(file: &Path) -> rusqlite::Result<Connection> {
         let database = Connection::open(file)?;
         database.pragma_update(None, "journal_mode", "WAL")?;
@@ -86,13 +97,14 @@ impl Index {
         let version: i64 = database.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version != VERSION {
             database.execute_batch(
-                "DROP TABLE IF EXISTS folder; DROP TABLE IF EXISTS file; DROP TABLE IF EXISTS used;
+                "DROP TABLE IF EXISTS folder; DROP TABLE IF EXISTS file; DROP TABLE IF EXISTS used; DROP TABLE IF EXISTS looked;
                  CREATE TABLE folder (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL);
                  CREATE TABLE file (
                      folder INTEGER NOT NULL, name TEXT NOT NULL, folded TEXT NOT NULL, letters INTEGER NOT NULL, is_folder INTEGER NOT NULL,
                      cloud INTEGER NOT NULL, size INTEGER NOT NULL, changed INTEGER NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (folder, name)
                  ) WITHOUT ROWID;
-                 CREATE TABLE used (key TEXT PRIMARY KEY, at INTEGER NOT NULL, times INTEGER NOT NULL) WITHOUT ROWID;",
+                 CREATE TABLE used (key TEXT PRIMARY KEY, at INTEGER NOT NULL, times INTEGER NOT NULL) WITHOUT ROWID;
+                 CREATE TABLE looked (key TEXT PRIMARY KEY) WITHOUT ROWID;",
             )?;
             database.pragma_update(None, "user_version", VERSION)?;
         }
@@ -145,7 +157,16 @@ impl Index {
         for id in gone.iter().filter(|id| !seen.contains(id)) {
             forget(&work, *id)?;
         }
+        work.execute("INSERT OR IGNORE INTO looked VALUES (?1)", [key])?;
         work.commit()
+    }
+
+    /// Whether all of these folders were looked through at least once. Until then, what is not found may still be there.
+    pub fn is_complete(&self, roots: &[String]) -> bool {
+        let database = self.database();
+        let looked =
+            |root: &String| database.query_row("SELECT 1 FROM looked WHERE key = ?1", [key(root)], |_| Ok(())).is_ok();
+        roots.iter().all(looked)
     }
 
     /// Something is new or different.
@@ -349,7 +370,7 @@ mod tests {
     }
 
     fn index() -> Index {
-        let index = Index(Mutex::new(Index::connect(Path::new(":memory:")).unwrap()));
+        let index = Index::in_memory();
         index
             .folder(
                 r"C:\Docs",
@@ -441,6 +462,10 @@ mod tests {
         assert!(
             names(&index, &Wanted::default()).contains(&"setup.exe".to_owned()),
             "the other folder was not looked at"
+        );
+        assert!(
+            index.is_complete(&[r"c:\docs".to_owned()])
+                && !index.is_complete(&[r"C:\Docs".to_owned(), r"C:\Down".to_owned()])
         );
         seen.clear();
         index.keep_only(&[r"C:\Docs".to_owned()]).unwrap();

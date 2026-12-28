@@ -88,6 +88,24 @@ impl Local {
         format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", self.seconds / 3_600, self.seconds / 60 % 60)
     }
 
+    /// For an email: `Mon, 28 Dec 2026 12:00:00 +0530`. `offset` is the same as in `at`.
+    pub fn for_mail(self, offset: i64) -> String {
+        const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+        const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let named = |names: &[&'static str], at: i64| {
+            usize::try_from(at).ok().and_then(|at| names.get(at).copied()).unwrap_or_default()
+        };
+        let Date { year, month, day } = self.date;
+        let (hours, minutes, seconds) = (self.seconds / 3_600, self.seconds / 60 % 60, self.seconds % 60);
+        let sign = if offset < 0 { '-' } else { '+' };
+        let (ahead, minutes_ahead) = (offset.abs() / 3_600, offset.abs() / 60 % 60);
+        format!(
+            "{}, {day:02} {} {year:04} {hours:02}:{minutes:02}:{seconds:02} {sign}{ahead:02}{minutes_ahead:02}",
+            named(&DAYS, self.date.weekday()),
+            named(&MONTHS, month - 1)
+        )
+    }
+
     /// For the name of a file: `2026-12-24 at 17.05.09`.
     pub fn for_a_name(self) -> String {
         let Date { year, month, day } = self.date;
@@ -280,6 +298,8 @@ mod tests {
         assert_eq!(Local::at(from, INDIA), Local { date: TODAY, seconds: 0 });
         assert_eq!(Local::at(from - 1, INDIA).written(), "2026-12-27 23:59");
         assert_eq!(Local::at(from + 61_509 * SECOND, INDIA).for_a_name(), "2026-12-28 at 17.05.09");
+        assert_eq!(Local::at(from + 61_509 * SECOND, INDIA).for_mail(INDIA), "Mon, 28 Dec 2026 17:05:09 +0530");
+        assert_eq!(Local::at(from, -12_600).for_mail(-12_600), "Sun, 27 Dec 2026 15:00:00 -0330");
 
         // In Berlin, the clocks go back on 25 October 2026 at 01:00 UTC, so that day has 25 hours.
         let change = 1_792_890_000;
