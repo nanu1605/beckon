@@ -1,6 +1,6 @@
 //! The connection to the server (spec 12.4). It comes back by itself, and picks up where it broke off.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 use beckon_protocol::{
     actions::CATALOGUE_VERSION,
@@ -29,6 +29,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// What can wait for a slow connection: 20 seconds of speech.
 const MOST_WAITING: usize = 1_024;
+/// So many messages are kept until the connection is back.
+const MOST_KEPT: usize = 100;
 
 /// What the rest of the app hears from the connection.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +84,19 @@ fn written(since: Duration) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", since.subsec_millis())
 }
 
+/// Whether the server still has to hear this when the connection is back: what was done on the PC, and which reminders it has shown.
+/// Everything else belongs to a conversation, and that is over by then.
+fn stays_true(message: &AppToServer) -> bool {
+    matches!(
+        message,
+        AppToServer::ActionResult(_)
+            | AppToServer::ActivityReport(_)
+            | AppToServer::ApprovalResolved(_)
+            | AppToServer::ReminderShown(_)
+            | AppToServer::ReminderAnswer(_)
+    )
+}
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 enum Ended {
@@ -99,6 +114,8 @@ pub struct Link {
     events: mpsc::UnboundedSender<LinkEvent>,
     commands: mpsc::Receiver<LinkCommand>,
     last_message_id: Option<String>,
+    /// What the server has to hear as soon as the connection is back.
+    kept: VecDeque<Box<AppToServer>>,
 }
 
 impl Link {
@@ -108,7 +125,24 @@ impl Link {
     ) -> (Self, mpsc::Sender<LinkCommand>, mpsc::UnboundedReceiver<LinkEvent>) {
         let (events, heard) = mpsc::unbounded_channel();
         let (tell, commands) = mpsc::channel(MOST_WAITING);
-        (Self { session, app_version: app_version.to_owned(), events, commands, last_message_id: None }, tell, heard)
+        let link = Self {
+            session,
+            app_version: app_version.to_owned(),
+            events,
+            commands,
+            last_message_id: None,
+            kept: VecDeque::new(),
+        };
+        (link, tell, heard)
+    }
+
+    fn keep(&mut self, message: Box<AppToServer>) {
+        if stays_true(&message) {
+            self.kept.push_back(message);
+            if self.kept.len() > MOST_KEPT {
+                self.kept.pop_front();
+            }
+        }
     }
 
     /// Runs until this PC is signed out or nobody listens any more.
@@ -130,7 +164,7 @@ impl Link {
         }
     }
 
-    /// Waits before the next try. Messages that come meanwhile are dropped, because the windows know that the app is
+    /// Waits before the next try. Most messages that come meanwhile are dropped, because the windows know that the app is
     /// offline and say so.
     async fn pause(&mut self, wait: Duration) -> bool {
         let until = Instant::now() + wait;
@@ -139,7 +173,8 @@ impl Link {
                 () = tokio::time::sleep_until(until) => return true,
                 command = self.commands.recv() => match command {
                     Some(LinkCommand::TryNow) => return true,
-                    Some(LinkCommand::Send(_) | LinkCommand::Sound(_)) => {}
+                    Some(LinkCommand::Send(message)) => self.keep(message),
+                    Some(LinkCommand::Sound(_)) => {}
                     None => return false,
                 },
             }
@@ -212,7 +247,16 @@ impl Link {
                             self.last_message_id = Some(id.to_owned());
                         }
                         let event = match message {
-                            ServerToApp::Welcome(welcome) => { welcomed = true; LinkEvent::Online(Box::new(welcome)) }
+                            ServerToApp::Welcome(welcome) => {
+                                welcomed = true;
+                                while let Some(message) = self.kept.pop_front() {
+                                    if send(&mut socket, &message).await.is_err() {
+                                        self.kept.push_front(message);
+                                        break;
+                                    }
+                                }
+                                LinkEvent::Online(Box::new(welcome))
+                            }
                             ServerToApp::Pong(_) | ServerToApp::Unknown => continue,
                             other => LinkEvent::Message(Box::new(other)),
                         };
@@ -235,7 +279,12 @@ impl Link {
                     Some(Err(_)) | None => break ended,
                 },
                 command = self.commands.recv() => match command {
-                    Some(LinkCommand::Send(message)) => if send(&mut socket, &message).await.is_err() { break ended },
+                    // Before the welcome, the server takes nothing.
+                    Some(LinkCommand::Send(message)) if !welcomed => self.keep(message),
+                    Some(LinkCommand::Send(message)) => if send(&mut socket, &message).await.is_err() {
+                        self.keep(message);
+                        break ended;
+                    },
                     Some(LinkCommand::Sound(frame)) => {
                         let Some(bytes) = frame.pack() else { continue };
                         if hand_over(&mut socket, Message::binary(bytes)).await.is_err() { break ended }

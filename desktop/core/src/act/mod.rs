@@ -18,6 +18,7 @@ pub mod pc;
 mod refs;
 pub mod remind;
 pub mod results;
+pub mod rules;
 pub mod scope;
 #[cfg(test)]
 mod tests;

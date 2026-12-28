@@ -84,6 +84,13 @@ const ORB_FROM_BOTTOM: f64 = 72.0;
 
 const BUBBLE_GAP: f64 = 12.0;
 
+/// The small card above the orb (16.5).
+pub const CARD: f64 = 400.0;
+const CARD_GAP: f64 = 16.0;
+
+/// How far below the edge of the screen the chip stands (16.3).
+const CHIP_FROM_TOP: f64 = 22.0;
+
 const MAIN: (f64, f64) = (1120.0, 720.0);
 const MAIN_AT_LEAST: (f64, f64) = (960.0, 600.0);
 /// So much of the title bar has to be on a screen that the user can take hold of it.
@@ -132,6 +139,31 @@ pub fn bubble(orb: Rect, screens: &[Screen], size: (f64, f64)) -> Option<Rect> {
     let left = orb.left - gap - width;
     let left = if left >= screen.work.left { left } else { orb.right + gap };
     Some(Rect::at(left, middle.1 - height / 2, width, height))
+}
+
+/// Where the small card stands: above the orb, and in line with its right edge. Below the orb if there is more room. `height` is at
+/// 100%, and the card never gets higher than the room that it has.
+pub fn card(orb: Rect, screens: &[Screen], height: f64) -> Option<Rect> {
+    let middle = (orb.left + orb.width() / 2, orb.top + orb.height() / 2);
+    let screen = screens.iter().find(|s| s.all.contains(middle.0, middle.1)).or(screens.first())?;
+    let (work, edge, gap) = (screen.work, screen.pixels(ORB_EDGE), screen.pixels(CARD_GAP));
+    let (width, height) = (screen.pixels(CARD).min(work.width()), screen.pixels(height));
+    let (above, below) = (orb.top + edge - gap, orb.bottom - edge + gap);
+    let (room_above, room_below) = (above - work.top, work.bottom - below);
+    let left = (orb.right - edge - width).clamp(work.left, work.right - width);
+    Some(if height <= room_above || room_above >= room_below {
+        let height = height.min(room_above.max(screen.pixels(100.0)));
+        Rect::at(left, above - height, width, height)
+    } else {
+        Rect::at(left, below, width, height.min(room_below))
+    })
+}
+
+/// Where the chip stands that says that the assistant looks at the screen: in the middle, at the top.
+pub fn chip(screen: &Screen, size: (f64, f64)) -> Rect {
+    let (width, height) = (screen.pixels(size.0).min(screen.all.width()), screen.pixels(size.1));
+    let left = screen.all.left + (screen.all.width() - width) / 2;
+    Rect::at(left, screen.all.top + screen.pixels(CHIP_FROM_TOP), width, height)
 }
 
 /// Names the arrangement of the screens. The place of the orb is remembered for each arrangement.
@@ -263,6 +295,27 @@ mod tests {
         assert_eq!((left.right, left.top + 21), (1440 - 28 - 76 - 12, 900 - 72 - 38), "as in the design");
         let moved = Rect::at(10, 300, 92, 92);
         assert_eq!(bubble(moved, &screens, (246.0, 42.0)).unwrap().left, 10 + 92 + 4, "no room on the left");
+    }
+
+    #[test]
+    fn the_card_stands_above_the_orb_and_never_leaves_the_screen() {
+        let screens = [screen(0, 0, 1440, 900, 48, 1.0)];
+        let window = orb(None, &screens).unwrap();
+        let first = card(window, &screens, 436.0).unwrap();
+        assert_eq!((first.right, first.bottom, first.width()), (1440 - 28, 900 - 164, 400), "as in the design");
+        let long = card(window, &screens, 2_000.0).unwrap();
+        assert_eq!((long.top, long.bottom), (0, 900 - 164), "it scrolls inside");
+        let at_the_top = card(Rect::at(700, 0, 92, 92), &screens, 300.0).unwrap();
+        assert_eq!((at_the_top.top, at_the_top.height()), (92 - 8 + 16, 300), "no room above");
+        assert_eq!(card(Rect::at(-40, 600, 92, 92), &screens, 300.0).unwrap().left, 0);
+        let dense = [screen(0, 0, 1920, 1080, 72, 1.5)];
+        assert_eq!(card(orb(None, &dense).unwrap(), &dense, 200.0).unwrap().width(), 600);
+    }
+
+    #[test]
+    fn the_chip_stands_in_the_middle_at_the_top() {
+        assert_eq!(chip(&screen(0, 0, 1440, 900, 48, 1.0), (262.0, 40.0)), Rect::at(589, 22, 262, 40));
+        assert_eq!(chip(&screen(1920, -200, 2560, 1440, 72, 2.0), (200.0, 40.0)), Rect::at(3000, -156, 400, 80));
     }
 
     #[test]

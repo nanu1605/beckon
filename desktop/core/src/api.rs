@@ -4,13 +4,17 @@ use std::{fmt, time::Duration};
 
 use beckon_protocol::{
     protocol::{
-        AppConfig, ChangeSettings, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice,
-        Refresh, SignInResult, Tokens,
+        ActivityPage, AppConfig, ChangeSettings, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me,
+        MoveDevice, Refresh, SignInResult, Tokens,
     },
     short_name,
 };
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, RequestBuilder, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
+
+/// A model may look at a picture for a while before the server answers.
+const LONGEST_LOOK: Duration = Duration::from_secs(60);
 
 /// What the app calls itself towards the server.
 pub(crate) const USER_AGENT: &str = concat!(short_name!(), "/", env!("CARGO_PKG_VERSION"));
@@ -54,6 +58,15 @@ impl fmt::Debug for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+/// A text or a picture that belongs to a request of the server.
+pub struct Belongs {
+    /// `text/plain` or `image/jpeg`
+    pub kind: &'static str,
+    pub bytes: Vec<u8>,
+    /// What a model has to know about a picture. Empty for a text.
+    pub about: String,
+}
 
 #[derive(Clone)]
 pub struct Api {
@@ -131,6 +144,22 @@ impl Api {
 
     pub async fn change_settings(&self, access_token: &str, change: &ChangeSettings) -> ApiResult<Me> {
         self.send(self.request(Method::PATCH, "/v1/me").bearer_auth(access_token).json(change)).await
+    }
+
+    /// What the assistant has done, the newest first. `before` is the number of a line, for the older ones.
+    pub async fn activity(&self, access_token: &str, before: Option<i64>) -> ApiResult<ActivityPage> {
+        let path = before.map_or_else(|| "/v1/activity".to_owned(), |before| format!("/v1/activity?before={before}"));
+        self.send(self.request(Method::GET, &path).bearer_auth(access_token)).await
+    }
+
+    /// Takes a text or a picture to the server that belongs to a request (12.10). Returns when the server does not need it any more.
+    pub async fn content(&self, access_token: &str, request: &str, content: &Belongs) -> ApiResult<()> {
+        let written = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+        let about =
+            if content.about.is_empty() { String::new() } else { format!("?about={}", written(&content.about)) };
+        let path = format!("/v1/actions/{}/content{about}", written(request));
+        let request = self.request(Method::POST, &path).bearer_auth(access_token).timeout(LONGEST_LOOK);
+        self.send(request.header("content-type", content.kind).body(content.bytes.clone())).await
     }
 
     pub async fn sign_out(&self, access_token: &str) -> ApiResult<()> {

@@ -8,20 +8,32 @@ use crate::settings::Settings;
 const KEPT: FileTime = 30 * 24 * 3_600 * 10_000_000;
 
 /// The log of one PC. It is kept in the database of the app.
-pub struct UndoLog(Settings);
-
-/// How an entry is called in results and in the page "Activity": `u_12`.
-fn name_of(number: i64) -> String {
-    format!("u_{number}")
+pub struct UndoLog {
+    settings: Settings,
+    /// A few letters of this installation.
+    here: String,
 }
 
-fn number_of(id: &str) -> Option<i64> {
-    id.strip_prefix("u_")?.parse().ok()
+/// Nothing can be undone any more.
+pub fn forget(settings: &Settings) {
+    let _ = settings.database().execute("DELETE FROM undo", []);
 }
 
 impl UndoLog {
     pub fn new(settings: Settings) -> Self {
-        Self(settings)
+        let here = settings.installation().chars().filter(char::is_ascii_alphanumeric).take(6).collect();
+        Self { settings, here }
+    }
+
+    /// How an entry is called in results and in the page "Activity": `u_12_a4Xb7c`. The page also shows what was done on the PC that the
+    /// user had before, and what has the same number here is something else.
+    fn name_of(&self, number: i64) -> String {
+        format!("u_{number}_{}", self.here)
+    }
+
+    fn number_of(&self, id: &str) -> Option<i64> {
+        let (number, here) = id.strip_prefix("u_")?.split_once('_')?;
+        if here == self.here { number.parse().ok() } else { None }
     }
 
     /// Writes down what was moved in one go. Nothing if it could not be written: then nobody may say that it can be undone.
@@ -30,19 +42,19 @@ impl UndoLog {
             return None;
         }
         let items = serde_json::to_string(moved).ok()?;
-        let database = self.0.database();
+        let database = self.settings.database();
         let _ = database.execute("DELETE FROM undo WHERE at < ?1", [now - KEPT]);
         database.execute("INSERT INTO undo (at, items) VALUES (?1, ?2)", params![now, items]).ok()?;
-        Some(name_of(database.last_insert_rowid()))
+        Some(self.name_of(database.last_insert_rowid()))
     }
 
     pub fn get(&self, id: &str, now: FileTime) -> Option<Vec<Moved>> {
         let found: Option<String> = self
-            .0
+            .settings
             .database()
             .query_row(
                 "SELECT items FROM undo WHERE number = ?1 AND at >= ?2",
-                params![number_of(id)?, now - KEPT],
+                params![self.number_of(id)?, now - KEPT],
                 |row| row.get(0),
             )
             .optional()
@@ -53,21 +65,22 @@ impl UndoLog {
     /// The last thing that can still be undone.
     pub fn last(&self, now: FileTime) -> Option<String> {
         let last = "SELECT number FROM undo WHERE at >= ?1 ORDER BY number DESC LIMIT 1";
-        self.0.database().query_row(last, [now - KEPT], |row| row.get(0)).optional().ok().flatten().map(name_of)
+        let number = self.settings.database().query_row(last, [now - KEPT], |row| row.get(0)).optional().ok().flatten();
+        number.map(|number| self.name_of(number))
     }
 
     /// Those of these entries that can still be undone, for the page.
     pub fn open(&self, now: FileTime) -> Vec<String> {
-        let database = self.0.database();
+        let database = self.settings.database();
         let Ok(mut all) = database.prepare("SELECT number FROM undo WHERE at >= ?1") else { return Vec::new() };
         let numbers = all.query_map([now - KEPT], |row| row.get(0));
-        numbers.map(|numbers| numbers.flatten().map(name_of).collect()).unwrap_or_default()
+        numbers.map(|numbers| numbers.flatten().map(|number| self.name_of(number)).collect()).unwrap_or_default()
     }
 
     /// What is `left` could not go back yet. Nothing left means that it is undone.
     pub fn undone(&self, id: &str, left: &[Moved]) {
-        let Some(number) = number_of(id) else { return };
-        let database = self.0.database();
+        let Some(number) = self.number_of(id) else { return };
+        let database = self.settings.database();
         let _ = match serde_json::to_string(left) {
             Ok(items) if !left.is_empty() => {
                 database.execute("UPDATE undo SET items = ?2 WHERE number = ?1", params![number, items])
@@ -104,8 +117,10 @@ mod tests {
         assert_eq!((log.get(&second, now + DAY), log.last(now + DAY)), (None, Some(first.clone())));
         assert!(log.get(&first, now + 30 * DAY).is_some());
         assert!(log.get(&first, now + 31 * DAY).is_none() && log.open(now + 31 * DAY).is_empty());
-        for wrong in ["", "u_", "u_x", "12", "u_99"] {
+        for wrong in ["", "u_", "u_x", "12", "u_99", "u_1", "u_1_other"] {
             assert_eq!(log.get(wrong, now), None, "{wrong}");
         }
+        let elsewhere = UndoLog::new(Settings::in_memory());
+        assert_ne!(elsewhere.add(&[moved(r"C:\a", r"C:\b")], now), Some(first), "another PC counts from one too");
     }
 }

@@ -6,13 +6,16 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use beckon_core::{
-    api::{Api, ApiError},
+    api::{Api, ApiError, Belongs},
     browser::BrowserSignIn,
     link::{Link, LinkCommand, LinkEvent, envelope},
     session::{Session, Vault},
     sign_in::{SignIn, Step, Ways},
 };
-use beckon_protocol::protocol::{AppToServer, EmailVerify, GoogleSignIn, ServerToApp, SignInResult, TextInputMessage};
+use beckon_protocol::protocol::{
+    ActivityReportMessage, AppToServer, EmailVerify, GoogleSignIn, ResultCode, ServerToApp, SignInResult, Source,
+    TextInputMessage,
+};
 use common::{Memory, TestServer, pc, sign_in, signed_in};
 use serde_json::json;
 use tokio::{sync::mpsc, time::timeout};
@@ -126,6 +129,59 @@ async fn the_app_and_the_server_work_together() {
     // What stands in front of the server may turn away a caller that does not say what it is.
     let me = concat!("Beckon/", env!("CARGO_PKG_VERSION"));
     assert_eq!(server.control("/callers", json!({})).await, json!([format!("request {me}"), format!("upgrade {me}")]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_done_reaches_the_server_also_after_a_break() {
+    // Without the voice, the server knows no actions either.
+    let server = TestServer::start(true);
+    let api = Api::new(&server.url);
+    let session = Session::open(api.clone(), Arc::new(Memory::default()));
+    session.begin(signed_in(sign_in(&server, &api, "asha@example.com", pc("OFFICE-PC")).await)).await.unwrap();
+    let (link, tell, mut events) = Link::new(session.clone(), "0.2.0");
+    tokio::spawn(link.run());
+    let say = async |summary: &str| {
+        let (id, v, ts) = envelope();
+        let (action, summary, code) = ("undo_last".to_owned(), summary.to_owned(), ResultCode::Done);
+        let report = AppToServer::ActivityReport(ActivityReportMessage { id, v, ts, action, summary, code });
+        tell.send(LinkCommand::Send(Box::new(report))).await.unwrap();
+    };
+    let added = async |events: &mut mpsc::UnboundedReceiver<LinkEvent>| loop {
+        if let LinkEvent::Message(message) = next(events).await
+            && let ServerToApp::ActivityAdded(added) = *message
+        {
+            break added.item;
+        }
+    };
+
+    // Before the server has said welcome, it takes nothing. This one waits for it.
+    say("First.").await;
+    online(&mut events).await;
+    assert_eq!(
+        (added(&mut events).await.summary.as_str(), session.activity(None).await.unwrap().items.len()),
+        ("First.", 1)
+    );
+
+    // The line breaks, and the user undoes something meanwhile.
+    server.control("/cut", json!({})).await;
+    while next(&mut events).await != LinkEvent::Offline {}
+    say("Second.").await;
+    say("Third.").await;
+    assert_eq!(
+        (added(&mut events).await.summary, added(&mut events).await.summary),
+        ("Second.".into(), "Third.".into())
+    );
+    let page = session.activity(None).await.unwrap();
+    let texts: Vec<_> = page.items.iter().map(|item| (item.summary.as_str(), item.source)).collect();
+    assert_eq!(texts, [("Third.", Source::App), ("Second.", Source::App), ("First.", Source::App)]);
+    assert!(!page.more);
+    let older = session.activity(Some(page.items[1].activity_id)).await.unwrap();
+    assert_eq!(older.items.len(), 1);
+
+    // Nobody can send a text or a picture that the server has not asked for.
+    let picture =
+        Belongs { kind: "image/jpeg", bytes: vec![0xff, 0xd8, 0xff], about: "Screen 1 of 2 & more".to_owned() };
+    assert_eq!(format!("{:?}", session.content("some/id?x", &picture).await.unwrap_err()), "refused 404 not_asked");
 }
 
 #[tokio::test(flavor = "multi_thread")]

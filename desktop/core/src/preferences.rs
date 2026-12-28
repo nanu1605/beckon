@@ -4,7 +4,11 @@
 use beckon_protocol::protocol::{self, ChangeSettings, Character, GreetingMode, HindiScript};
 use serde::{Deserialize, Serialize};
 
-use crate::{devices::Pick, settings::Settings};
+use crate::{
+    act::{MAIL, mail},
+    devices::Pick,
+    settings::Settings,
+};
 
 /// Everything that the page of the main window shows and changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -15,12 +19,16 @@ pub struct Preferences {
     pub name: Option<String>,
     pub greeting: GreetingMode,
     pub hindi_script: HindiScript,
+    /// For the weather. Empty as long as nobody has said it.
+    pub city: String,
     /// Whether the microphone stays open for a moment after a reply (7.7).
     pub follow_up: bool,
     pub sounds: bool,
     /// The devices that the user has picked. Without one, it is the one that Windows uses.
     pub microphone: Option<Pick>,
     pub speaker: Option<Pick>,
+    /// Where the assistant opens an email that it has written: `program`, `gmail`, `outlook` or `outlook_work`.
+    pub email: String,
 }
 
 /// One of them changes. A page sends it as `{ "sounds": false }`.
@@ -31,10 +39,12 @@ pub enum Change {
     Address(String),
     Greeting(GreetingMode),
     HindiScript(HindiScript),
+    City(String),
     FollowUp(bool),
     Sounds(bool),
     Microphone(Option<Pick>),
     Speaker(Option<Pick>),
+    Email(String),
 }
 
 const ACCOUNT: &str = "account";
@@ -56,10 +66,12 @@ impl Preferences {
             name: None,
             greeting: GreetingMode::Spoken,
             hindi_script: HindiScript::Roman,
+            city: String::new(),
             follow_up: on(FOLLOW_UP),
             sounds: on(SOUNDS),
             microphone: device(MICROPHONE),
             speaker: device(SPEAKER),
+            email: mail::Setting::from_key(&settings.get(MAIL).unwrap_or_default()).key().to_owned(),
         };
         if let Some(known) = settings.get(ACCOUNT).and_then(|text| serde_json::from_str(&text).ok()) {
             preferences.take_over(known);
@@ -68,10 +80,11 @@ impl Preferences {
     }
 
     fn take_over(&mut self, account: protocol::Settings) {
-        let protocol::Settings { character, address, name, greeting, hindi_script, .. } = account;
+        let protocol::Settings { character, address, name, greeting, hindi_script, city, .. } = account;
         // An older server knows no greeting.
         let greeting = greeting.unwrap_or(GreetingMode::Spoken);
-        *self = Self { character, address, name, greeting, hindi_script, ..self.clone() };
+        let city = city.unwrap_or_default();
+        *self = Self { character, address, name, greeting, hindi_script, city, ..self.clone() };
     }
 
     /// The server has said what the user has set.
@@ -106,6 +119,7 @@ impl Preferences {
             Change::Address(address) => return Some(ChangeSettings { address: Some(address), ..nothing }),
             Change::Greeting(greeting) => return Some(ChangeSettings { greeting: Some(greeting), ..nothing }),
             Change::HindiScript(script) => return Some(ChangeSettings { hindi_script: Some(script), ..nothing }),
+            Change::City(city) => return Some(ChangeSettings { city: Some(city), ..nothing }),
             Change::FollowUp(on) => {
                 self.follow_up = on;
                 (FOLLOW_UP, on_or_off(on).to_owned())
@@ -123,6 +137,11 @@ impl Preferences {
                 let value = written(&pick);
                 self.speaker = pick;
                 (SPEAKER, value)
+            }
+            Change::Email(key) => {
+                let key = mail::Setting::from_key(&key).key();
+                key.clone_into(&mut self.email);
+                (MAIL, key.to_owned())
             }
         };
         settings.set(key, &value);
@@ -162,6 +181,11 @@ mod tests {
             (preferences.follow_up, preferences.sounds, preferences.microphone.as_ref()),
             (false, false, Some(&headset))
         );
+        assert_eq!(preferences.email, "program");
+        assert_eq!(preferences.change(&settings, change(r#"{"email":"outlook_work"}"#)), None);
+        assert_eq!(Preferences::open(&settings).email, "outlook_work");
+        preferences.change(&settings, change(r#"{"email":"carrier pigeon"}"#));
+        assert_eq!(Preferences::open(&settings).email, "program");
         preferences.change(&settings, change(r#"{"microphone":null}"#));
         assert_eq!(Preferences::open(&settings).microphone, None);
 

@@ -10,6 +10,11 @@ pub fn random_text(bytes: usize) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(buffer)
 }
 
+/// What tells one text from another, without the text itself.
+pub fn hash(text: &str) -> String {
+    BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(text))
+}
+
 /// The two halves of PKCE. The browser carries only the hash, so whoever reads the address there cannot use the code.
 pub struct Pkce {
     pub verifier: String,
@@ -19,7 +24,7 @@ pub struct Pkce {
 impl Pkce {
     pub fn new() -> Self {
         let verifier = random_text(32);
-        let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
+        let challenge = hash(&verifier);
         Self { verifier, challenge }
     }
 }

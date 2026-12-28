@@ -15,7 +15,7 @@ use std::{
 use beckon_protocol::{
     actions::{ActionCall, ActionTier, BeckonControlParameters},
     protocol::{
-        ActionRequestMessage, ActionResult, ActionResultMessage, ActivityReportMessage, AppToServer,
+        Acting, ActionRequestMessage, ActionResult, ActionResultMessage, ActivityReportMessage, AppToServer,
         ApprovalOpenMessage, ApprovalOutcome, ApprovalQuestion, ApprovalResolvedAnsweredOn, ApprovalResolvedMessage,
         ResultCode, Source, Tier,
     },
@@ -111,6 +111,8 @@ pub enum Order {
     },
     /// The user has finished a sentence with this last word.
     Asked(Duration),
+    /// What the server allows.
+    Limits(Limits),
 }
 
 /// Gives orders from any thread.
@@ -231,6 +233,15 @@ pub struct Limits {
     pub bytes_to_read: u64,
 }
 
+impl From<&Acting> for Limits {
+    fn from(acting: &Acting) -> Self {
+        Self {
+            items_to_delete: usize::try_from(acting.delete_at_most).unwrap_or(1),
+            bytes_to_read: acting.read_megabytes.max(1).unsigned_abs() * 1024 * 1024,
+        }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self { items_to_delete: 200, bytes_to_read: 20 * 1024 * 1024 }
@@ -310,6 +321,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 let _ = tell.send(result);
             }
             Order::Asked(last_word) => self.last_word = Some(last_word),
+            Order::Limits(limits) => self.limits = limits,
         }
         self.show_card();
     }

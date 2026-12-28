@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::when::{FileTime, Local};
 use crate::settings::Settings;
 
-const KEY: &str = "reminders";
+pub(super) const KEY: &str = "reminders";
 const SECOND: FileTime = 10_000_000;
 /// Older ones are no news any more.
 const MISSED: FileTime = 24 * 3_600 * SECOND;

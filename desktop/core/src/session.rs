@@ -5,11 +5,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use beckon_protocol::protocol::{ChangeSettings, Character, Me, SignedIn, User};
+use beckon_protocol::protocol::{ActivityPage, ChangeSettings, Character, Me, SignedIn, User};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::api::{Api, ApiError, ApiResult};
+use crate::api::{Api, ApiError, ApiResult, Belongs};
 
 /// A safe place of the system for secrets. On Windows that is the Credential Manager (spec 13.9).
 pub trait Vault: Send + Sync {
@@ -133,17 +133,32 @@ impl Session {
         }
     }
 
-    /// Changes what the user has set, for all devices. Returns what counts from now on.
-    pub async fn change_settings(&self, change: &ChangeSettings) -> ApiResult<Me> {
+    /// Asks the server for something in the name of the user.
+    async fn ask<T>(&self, ask: impl AsyncFn(&str) -> ApiResult<T>) -> ApiResult<T> {
         let access = self.access().await?;
-        match self.api.change_settings(&access, change).await {
+        match ask(&access).await {
             // The server may have forgotten the token, for example after a move to another database. Once is enough.
             Err(error) if error.is_signed_out() => {
                 self.distrust(&access).await;
-                self.api.change_settings(&self.access().await?, change).await
+                ask(&self.access().await?).await
             }
             result => result,
         }
+    }
+
+    /// Changes what the user has set, for all devices. Returns what counts from now on.
+    pub async fn change_settings(&self, change: &ChangeSettings) -> ApiResult<Me> {
+        self.ask(async |access| self.api.change_settings(access, change).await).await
+    }
+
+    /// What the assistant has done (13.4).
+    pub async fn activity(&self, before: Option<i64>) -> ApiResult<ActivityPage> {
+        self.ask(async |access| self.api.activity(access, before).await).await
+    }
+
+    /// Takes something to the server that belongs to one of its requests.
+    pub async fn content(&self, request: &str, content: &Belongs) -> ApiResult<()> {
+        self.ask(async |access| self.api.content(access, request, content).await).await
     }
 
     /// Signs this PC out. It is forgotten here at once, and only then the server hears of it, which can take a while: the user may
