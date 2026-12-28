@@ -11,6 +11,9 @@ export const telling = (result: ActionResult): ActionResult => ({ ...result, dat
 /** Whether a result belongs into the page "Activity": something was done, or was wanted and not done. A question to the user is neither. */
 export const isActivity = ({ code, data }: ActionResult): boolean => code !== "needs_choice" && data["again"] !== true;
 
+/** The question is on the card now. */
+export const needsApproval = ({ code, data }: ActionResult): boolean => code === "waiting_for_user" && data["approval"] === true;
+
 /** Sentences that only tell the model how to go on. They stand at the end. */
 const HINT = /^(?:Ask |Say so |Do not call |Offer |Look for |If it is a website|After a yes|Write |Try again )/;
 const OF_THE_USER: [RegExp, string][] = [

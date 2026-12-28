@@ -17,9 +17,9 @@ import { fromOutside, hasSaid, hasSpoken, isNamedBy, isSaidBy, isYes, wantsEnter
 import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
 import type { Answer, Content, Requests } from "./requests.ts";
-import { count, cut, done, isActivity, not, telling } from "./results.ts";
+import { count, cut, done, isActivity, needsApproval, not, telling } from "./results.ts";
 import type { Routine, Routines } from "./routines.ts";
-import { addressOf, isKnownSite } from "./sites.ts";
+import { addressOf, isKnownSite, isTheirOwn } from "./sites.ts";
 
 /** Something that the assistant wants done, and who has asked for it. */
 export interface Wish {
@@ -67,6 +67,8 @@ export interface Told {
 export interface Outcome extends Told {
   /** The user has to approve it first, or it takes long. This brings how it has ended. */
   later?: Promise<Told>;
+  /** Whether the user can still say no. What the PC has begun, it brings to its end. */
+  waits?: () => boolean;
   /** For the screen: where an answer comes from. */
   sources?: WebSource[];
   /** How long the user had waited when it was done, as the PC has measured it. */
@@ -235,7 +237,9 @@ export class Desk {
       await this.didNotRun(routine, "the PC was not connected at its time");
       return undefined;
     }
-    const { result, outside = false } = await this.routine(routine, { ...user, userId: routine.user_id, conversationId: `routine-${randomUUID()}`, source: "routine", words: "", before: "", replied: "", outside: false, links: new Set(), alone: true });
+    const first = await this.routine(routine, { ...user, userId: routine.user_id, conversationId: `routine-${randomUUID()}`, source: "routine", words: "", before: "", replied: "", outside: false, links: new Set(), alone: true });
+    // Something that takes minutes is only written down when it is known how it has ended.
+    const { result, outside = false } = (await first.later) ?? first;
     await activity.write(routine.user_id, "routine", "routines", result);
     const worthTelling = (result.data["results"] as { action: string; ok: boolean }[]).filter(({ action, ok }) => !ok || TELLS.has(action));
     return worthTelling.length > 0 ? { text: JSON.stringify(worthTelling), outside } : undefined;
@@ -263,11 +267,15 @@ export class Desk {
       const result = worked === 0 ? not("failed", summary, data) : done(summary, data);
       return { result: missed && worked > 0 ? telling(result) : result, ...(all.some(({ told }) => told.outside) ? { outside: true as const } : {}) };
     };
-    const waits = outcomes.filter(({ outcome }) => outcome.later);
-    if (waits.length === 0) return ended(outcomes.map(({ action, outcome }) => ({ action, told: outcome })));
+    const later = outcomes.filter(({ outcome }) => outcome.later);
+    if (later.length === 0) return ended(outcomes.map(({ action, outcome }) => ({ action, told: outcome })));
+    const asks = later.filter(({ outcome }) => needsApproval(outcome.result));
     const some = ended(outcomes.filter(({ outcome }) => !outcome.later).map(({ action, outcome }) => ({ action, told: outcome })));
     return {
-      result: not("waiting_for_user", `The routine ${name} is not done yet: ${count(waits.length, "action")} still ${waits.length === 1 ? "needs" : "need"} the user's approval on the card, by holding the button.`, { ...some.result.data, approval: true }),
+      result: asks.length > 0
+        ? not("waiting_for_user", `The routine ${name} is not done yet: ${count(asks.length, "action")} still ${asks.length === 1 ? "needs" : "need"} the user's approval on the card, by holding the button.`, { ...some.result.data, approval: true })
+        : not("timeout", `The routine ${name} is still going on, and takes a while. Say so in one short sentence, and that you will tell them when it is done. Do not call it again.`, { ...some.result.data, still_going_on: true }),
+      waits: () => later.some(({ outcome }) => outcome.waits?.() ?? false),
       later: Promise.all(outcomes.map(async ({ action, outcome }) => ({ action, told: (await outcome.later) ?? outcome }))).then(ended), ...(outside ? { outside } : {}),
     };
   }
@@ -311,13 +319,13 @@ export class Desk {
   }
 
   /** Sends it to the PC. If the user has to approve it, that is the result for now. */
-  async #ask(pc: string, action: string, { userId, conversationId, source, outside, alone }: Wish, parameters: Record<string, unknown>, more: { mustAsk?: string | undefined; onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined> } = {}): Promise<Outcome & { content?: Content; later?: Promise<Answer> }> {
+  async #ask(pc: string, action: string, { userId, conversationId, source, outside, alone }: Wish, parameters: Record<string, unknown>, more: { mustAsk?: string | undefined; onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined> } = {}): Promise<Outcome & { content?: Content; later?: Promise<Answer>; waits?: () => boolean }> {
     const first = await this.#parts.requests.ask(pc, { userId, conversationId, source, action, parameters, outside, alone, ...more });
     if ("later" in first) {
       const result = first.approval
         ? not("waiting_for_user", "Nothing is done yet: the user has to approve it on the card on the screen, by holding the button. A spoken yes does not count.", { approval: true })
         : not("timeout", "It is still going on, and takes a while. Say so in one short sentence, and that you will tell them when it is done. Do not call it again.", { still_going_on: true });
-      return { result, later: first.later };
+      return { result, later: first.later, waits: first.waits };
     }
     const { result, requestId, content, waitedMs } = first;
     return { result, ...(requestId ? { requestId } : {}), ...(content ? { content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) };
@@ -339,21 +347,23 @@ export class Desk {
 
   /** The user has said it, a search has brought it, or everybody knows whose it is. */
   #isSure(address: string, { source, words, before, links }: Wish): boolean {
-    return source === "routine" || links.has(plainAddress(address)) || isKnownSite(address) || isSaidBy(address, `${words}\n${before}`);
+    return source === "routine" || links.has(plainAddress(address)) || isTheirOwn(address) || isSaidBy(address, `${words}\n${before}`);
   }
 
   /**
    * An address is never guessed (0013): the page of a bank that the model remembers wrongly can belong to somebody else. So it has to be one
    * that the user has said, that a search has brought, or that stands in our own list. For all others, a search for the name opens. When a
-   * text from outside is in play, it can stand there ("open the link in it"), so then the user sees it on the card and decides.
+   * text from outside is in play, it can stand there ("open the link in it"), so then the user sees it on the card and decides. So they do for
+   * a page at GitHub or Google Forms, where it can be anybody's: the title of a video could ask for it.
    */
   async #open(pc: string, wish: Wish): Promise<Outcome> {
     const { url, site } = wish.parameters as { url?: string; site?: string };
     const [given, bySite] = [url, site && addressOf(site)].map((one) => (one ? (asAddress(one) ?? one) : undefined));
     if (given !== undefined && !siteOf(given)) return { result: not("not_supported", "Only websites that begin with https or http can be opened.") };
     const all = [given, bySite].filter((one) => one !== undefined && siteOf(one) !== undefined) as string[];
-    const address = all.find((one) => this.#isSure(one, wish)) ?? (wish.outside ? all[0] : undefined);
-    if (address) return this.#ask(pc, "web.open", wish, { url: address }, { mustAsk: this.#mustAskFor(address, wish) });
+    const sure = all.find((one) => this.#isSure(one, wish));
+    const address = sure ?? (wish.outside ? all[0] : all.find(isKnownSite));
+    if (address) return this.#ask(pc, "web.open", wish, { url: address }, { mustAsk: this.#mustAskFor(address, wish) ?? (sure ? undefined : "You have not named this page yourself.") });
     const name = cut(site ?? "", 60) || (given && new URL(given).hostname.replace(/^www\./, ""));
     if (!name) return { result: not("needs_choice", "It is not clear which website is meant. Ask the user.") };
     const search = await this.#ask(pc, "web.search_play", wish, { query: name, where: "web", play: false });

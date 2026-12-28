@@ -18,3 +18,8 @@ const ENDS = rule(
 
 export const beginsDictation = (words: string): boolean => BEGINS.test(plain(words));
 export const endsDictation = (words: string): boolean => ENDS.test(plain(words));
+/** The user has said the last words of the text and "stop typing" in one breath. Returns the last words. */
+export const beforeTheEnd = (words: string): string | undefined => {
+  const [, text, last] = /^([^]*[.!?।…,;])\s*([^.!?।…,;]+[.!?।…]*)\s*$/u.exec(words) ?? [];
+  return text && last && endsDictation(last) ? text.replace(/[,;]$/, "") : undefined;
+};

@@ -45,8 +45,8 @@ export interface Answer {
   content?: Content;
   waitedMs?: number;
 }
-/** What comes first: the result, or that the user has to approve it, or that it takes long. Then `later` brings the result. */
-export type First = Answer | { approval?: ApprovalQuestion; later: Promise<Answer> };
+/** What comes first: the result, or that the user has to approve it, or that it takes long. Then `later` brings the result. `waits`: the user can still say no. */
+export type First = Answer | { approval?: ApprovalQuestion; later: Promise<Answer>; waits: () => boolean };
 
 interface Open extends Request {
   deviceId: string;
@@ -129,7 +129,7 @@ export class Requests {
   #tellLater(open: Open): void {
     if (open.told) return;
     open.told = true;
-    open.tell({ ...(open.approval ? { approval: open.approval } : {}), later: open.later.promise });
+    open.tell({ ...(open.approval ? { approval: open.approval } : {}), later: open.later.promise, waits: () => open.approval !== undefined && !open.answered });
   }
 
   result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {

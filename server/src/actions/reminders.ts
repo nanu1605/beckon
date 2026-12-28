@@ -50,6 +50,9 @@ const TIMER = /(?<![\p{L}\p{M}])(?:timers?|taimar|tymer|टाइमर|टा�
 const REMINDER = /(?<![\p{L}\p{M}])(?:reminders?|alarms?|alerts?|रिमाइंडर|रिमाइंडरों|रिमाइन्डर|अलार्म)(?![\p{L}\p{M}])/giu;
 /** "The first one" and "the next one" name none. The user has to be asked, unless there is only one. */
 const PLACE = /(?<![\p{L}\p{M}])(?:first|second|third|next|last|latest|other|old|new|running|current|only|single|pehla|pehli|doosra|doosri|agla|agli|aakhri|today's|tomorrow's|today|tomorrow|tonight|tonight's|aaj|kal|पहला|पहली|दूसरा|दूसरी|अगला|अगली|आख़िरी|आखिरी|आज|कल)(?![\p{L}\p{M}])/giu;
+const ALARM = /(?<![\p{L}\p{M}])(?:alarms?|अलार्म)(?![\p{L}\p{M}])/iu;
+/** What an alarm is for. Here it is a reminder like the others, but whoever cancels all alarms does not mean the rent. */
+const WAKES = /(?<![\p{L}\p{M}])(?:alarm|wak\p{L}*|get up|utha\p{L}*|uth ja\p{L}*|jaga\p{L}*|अलार्म|उठ[\p{L}\p{M}]*|जगा[\p{L}\p{M}]*)(?![\p{L}\p{M}])/iu;
 const AND = /(?<![\p{L}\p{M}])(?:and|or|aur|और)(?![\p{L}\p{M}])/giu;
 /** Short enough for a model, and one of four thousand million. */
 const REFERENCE = /\br_([0-9a-f]{8})\b/;
@@ -190,17 +193,22 @@ export class Reminders {
     const { sure, near, kind, everything } = this.#meant(wish, all, timeZone);
     if (sure.length === 0) return near.length > 0 ? this.#choose(near, timeZone, now, true) : this.#none(all, timeZone, now);
     if (sure.length > 1 && !everything) return this.#choose(sure, timeZone, now);
-    const [one] = sure as [Row];
-    if (sure.length === 1 && one.repeat && one.begins && wish.when !== undefined && !everything) {
-      // "Cancel today's tablets reminder" does not mean those of tomorrow.
-      const next = nextAfter(one.begins, one.repeat, timeZone, one.due_at)!;
-      await this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, one.id, next]);
-      this.#onChange(userId);
-      return telling(done(`Only the one for ${spoken(one.due_at, timeZone, now)} is left out. "${cut(one.text, 80)}" comes again ${spoken(next, timeZone, now)}, and then ${EVERY[one.repeat]}.`, { ref: referenceOf(one) }));
-    }
-    await this.#database.query("UPDATE reminders SET state = 'cancelled' WHERE user_id = $1 AND id = ANY($2)", [userId, sure.map(({ id }) => id)]);
+    if (everything && ALARM.test(wish.text ?? "") && !sure.every(({ text }) => WAKES.test(text))) return this.#choose(sure, timeZone, now);
+    // "Cancel today's tablets reminder", and "cancel everything for today", do not mean those of tomorrow.
+    const often = sure.filter((one): one is Row & { repeat: Repeat; begins: string } => one.repeat !== null && one.begins !== null);
+    const leftOut = wish.when === undefined ? [] : often.map((one) => ({ ...one, next: nextAfter(one.begins, one.repeat, timeZone, one.due_at)! }));
+    const gone = sure.filter(({ id }) => !leftOut.some((one) => one.id === id));
+    for (const { id, next } of leftOut) await this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, id, next]);
+    if (gone.length > 0) await this.#database.query("UPDATE reminders SET state = 'cancelled' WHERE user_id = $1 AND id = ANY($2)", [userId, gone.map(({ id }) => id)]);
     this.#onChange(userId);
-    if (sure.length > 1) return done(`All ${sure.length} ${kind === "timer" ? "timers" : kind === "reminder" ? "reminders" : "reminders and timers"} are cancelled.`);
+    const [one] = sure as [Row];
+    if (sure.length > 1) {
+      const names = (all: Row[]): string => `${all.slice(0, MOST_NAMED).map(({ text }) => `"${cut(text, 60)}"`).join(", ")}${all.length > MOST_NAMED ? " and others" : ""}`;
+      if (leftOut.length > 0) return telling(done(`${gone.length > 0 ? `${count(gone.length, "reminder")} ${gone.length === 1 ? "is" : "are"} cancelled. ` : ""}Of those that come again and again, only this one time is left out: ${names(leftOut)}.`));
+      const all = `All ${sure.length} ${kind === "timer" ? "timers" : kind === "reminder" ? "reminders" : "reminders and timers"} are cancelled`;
+      return often.length > 0 ? telling(done(`${all} for good, also what came again and again: ${names(often)}.`)) : done(`${all}.`);
+    }
+    if (leftOut[0]) return telling(done(`Only the one for ${spoken(one.due_at, timeZone, now)} is left out. "${cut(one.text, 80)}" comes again ${spoken(leftOut[0].next, timeZone, now)}, and then ${EVERY[leftOut[0].repeat]}.`, { ref: referenceOf(one) }));
     if (one.kind === "timer") return done(`The timer${one.text ? ` "${cut(one.text, 80)}"` : ""} is cancelled.`);
     if (one.repeat) return telling(done(`The reminder "${cut(one.text, 80)}" is cancelled for good. It came ${EVERY[one.repeat]}.`));
     return done(`The reminder "${cut(one.text, 80)}" for ${spoken(one.due_at, timeZone, now)} is cancelled.`);
@@ -279,14 +287,18 @@ export class Reminders {
   }
 
   /**
-   * The PC has shown it. `dueAt` says which time, because a repeated one can have moved on already. If it was put off there, this time comes
-   * from the clock of the PC, which is `behindMs` behind.
+   * The PC has shown it. `dueAt` says which time, because a repeated one can have moved on already, or the PC was off at the times before. If
+   * it was put off there, this time comes from the clock of the PC, which is `behindMs` behind.
    */
   async shown(userId: string, id: string, dueAt: string, behindMs = 0): Promise<void> {
     const row = await this.#one(userId, id);
-    const [due, said] = [row?.due_at.getTime() ?? NaN, Date.parse(dueAt)];
-    if (row?.state !== "waiting" || !(Math.abs(due - said) <= 1_000 || (row.shown_at !== null && Math.abs(due - said - behindMs) <= PUT_OFF_MS))) return;
-    await this.#database.query("UPDATE reminders SET shown_at = now(), shown_for = due_at WHERE user_id = $1 AND id = $2", [userId, id]);
+    const said = Date.parse(dueAt);
+    if (row?.state !== "waiting" || Number.isNaN(said)) return;
+    const [due, { repeat, begins }] = [row.due_at.getTime(), row];
+    const isIt = Math.abs(due - said) <= 1_000 || (row.shown_at !== null && Math.abs(due - said - behindMs) <= PUT_OFF_MS);
+    const isAnother = (): boolean => repeat !== null && begins !== null && said <= Date.now() + PUT_OFF_MS && Math.abs((nextAfter(begins, repeat, row.time_zone, new Date(said - 1_000))?.getTime() ?? 0) - said) <= 1_000;
+    if (!isIt && !isAnother()) return;
+    await this.#database.query("UPDATE reminders SET shown_at = now(), shown_for = $3 WHERE user_id = $1 AND id = $2", [userId, id, isIt ? row.due_at : new Date(said)]);
     await this.#over(userId, row, row.time_zone);
     if (row.repeat) this.#onChange(userId);
   }

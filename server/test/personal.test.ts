@@ -253,6 +253,52 @@ test("the PC knows every time of the next days, so that one for every day also c
   assert.equal((await reminders.upcoming(me)).filter(({ text }) => text === "Tablets").length, 7);
 });
 
+test("cancelling everything for today leaves tomorrow's tablets alone, and all alarms do not mean the rent", async () => {
+  const reminders = new Reminders(server.database, () => undefined);
+  const me = await someone();
+  const today = localOf(new Date(), INDIA).slice(0, 10);
+  const soon = localOf(new Date(Date.now() + 20 * 60_000), INDIA);
+  if (!soon.startsWith(today)) return; // twenty minutes before midnight, nothing is left of today
+  await reminders.act(me, INDIA, { op: "create", text: "Tablets", when: soon, repeat: "daily" });
+  await reminders.act(me, INDIA, { op: "create", text: "Water the plants", when: soon, repeat: "weekly" });
+  await reminders.act(me, INDIA, { op: "create", text: "Call the bank", when: soon });
+  const all = await reminders.act(me, INDIA, { op: "cancel", text: "all reminders", when: `${today}T00:00` });
+  assert.deepEqual([all.ok, all.data["tell"], all.summary], [true, true, '1 reminder is cancelled. Of those that come again and again, only this one time is left out: "Tablets", "Water the plants".']);
+  assert.deepEqual((await reminders.upcoming(me)).filter(({ text, due_at }) => text !== "Tablets" || localOf(new Date(due_at), INDIA).startsWith(today)), []);
+  assert.equal((await reminders.upcoming(me)).filter(({ text }) => text === "Tablets").length, 6, "from tomorrow on");
+
+  await reminders.act(me, INDIA, { op: "create", text: "Wake up", when: soon });
+  const alarms = await reminders.act(me, INDIA, { op: "cancel", text: "all alarms" });
+  assert.deepEqual([alarms.code, (alarms.data["options"] as unknown[]).length], ["needs_choice", 3]);
+  const good = await reminders.act(me, INDIA, { op: "cancel", text: "all reminders" });
+  assert.deepEqual([good.data["tell"], good.summary], [true, 'All 3 reminders are cancelled for good, also what came again and again: "Tablets", "Water the plants".']);
+  await reminders.act(me, INDIA, { op: "create", text: "Alarm", when: soon });
+  await reminders.act(me, INDIA, { op: "create", text: "Wake up, second time", when: soon });
+  assert.equal((await reminders.act(me, INDIA, { op: "cancel", text: "all alarms" })).summary, "All 2 reminders are cancelled.");
+});
+
+test("a daily one that comes after days without the PC is said aloud, and can be put off", async () => {
+  const reminders = new Reminders(server.database, () => undefined);
+  const me = await someone();
+  // Every day, and it was due a minute ago. The server still waits for the one of three days ago, or already for tomorrow's.
+  const at = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 60_000);
+  const day = 86_400_000;
+  for (const [text, waits] of [["Tablets", -3 * day], ["Walk", day]] as const) {
+    const { data } = await reminders.act(me, INDIA, { op: "create", text, when: localOf(new Date(at.getTime() + 7 * day), INDIA), repeat: "daily" });
+    const { rows } = await server.database.query<{ id: string }>("UPDATE reminders SET begins = $3, due_at = $4 WHERE user_id = $1 AND text = $2 RETURNING id", [me, text, localOf(new Date(at.getTime() - 5 * day), INDIA), new Date(at.getTime() + waits)]);
+    const { id } = rows[0]!;
+    assert.ok(id.startsWith(String(data["ref"]).slice(2)));
+    await reminders.shown(me, id, at.toISOString());
+    const now = await reminders.justShown(me, id);
+    assert.deepEqual([now?.text, now?.for.getTime()], [text, at.getTime()]);
+    const again = await reminders.act(me, INDIA, { op: "snooze", text });
+    assert.match(again.summary, /^"\w+" comes again today|^"\w+" comes again tomorrow at 12:0/);
+    // A time that is none of its own is not taken.
+    await reminders.shown(me, id, new Date(at.getTime() + 7 * 60_000).toISOString());
+    assert.equal((await reminders.justShown(me, id))?.for.getTime(), at.getTime());
+  }
+});
+
 test("one that was put off without a connection comes only once, also if the clock of the PC is wrong", async () => {
   const reminders = new Reminders(server.database, () => undefined);
   const HOUR = 3_600_000;

@@ -205,7 +205,7 @@ phone फ़ोन, mobile मोबाइल, smartphone स्मार्ट�
 B बी, D डी, F एफ, H एच, J जे, L एल, M एम, N एन, R आर, S एस, T टी, V वी, W डब्ल्यू, X एक्स, Y वाई, Z ज़ेड, Rs रु
 
 # Apps and companies
-Chrome क्रोम, Google गूगल, YouTube यूट्यूब यू-ट्यूब, WhatsApp व्हाट्सएप व्हाट्सऐप व्हाट्सअप व्हाट्सैप व्हाट्सप्प वॉट्सएप वॉट्सऐप वाट्सएप वाट्सऐप, Gmail जीमेल, Facebook फ़ेसबुक, Instagram इंस्टाग्राम, Insta इंस्टा, Twitter ट्विटर, Telegram टेलीग्राम, LinkedIn लिंक्डइन लिंकडइन, Netflix नेटफ़्लिक्स, Amazon अमेज़न एमेज़ॉन अमेज़ॉन, Flipkart फ़्लिपकार्ट
+Chrome क्रोम, Google गूगल, YouTube यूट्यूब यू-ट्यूब, WhatsApp व्हाट्सएप व्हाट्सऐप व्हाट्सअप व्हाट्सैप व्हाट्सप्प वॉट्सएप वॉट्सऐप वाट्सएप वाट्सऐप, Gmail जीमेल, Facebook फ़ेसबुक, Instagram इंस्टाग्राम, Insta इंस्टा, Twitter ट्विटर, Telegram टेलीग्राम, GitHub गिटहब गिट-हब, Gemini जेमिनी जेमिनाई, LinkedIn लिंक्डइन लिंकडइन, Netflix नेटफ़्लिक्स, Amazon अमेज़न एमेज़ॉन अमेज़ॉन, Flipkart फ़्लिपकार्ट
 Spotify स्पॉटिफ़ाई स्पॉटिफ़ाय, Microsoft माइक्रोसॉफ़्ट, Word वर्ड, Excel एक्सेल एक्सल, PowerPoint पावरपॉइंट पावर-पॉइंट पावरप्वाइंट, Outlook आउटलुक आउट-लुक, OneDrive वनड्राइव वन-ड्राइव, OneNote वननोट वन-नोट, Teams टीम्स, Skype स्काइप, Slack स्लैक, Photoshop फ़ोटोशॉप, Notepad नोटपैड, VS वीएस, VS Code वीएसकोड वीएस-कोड, Firefox फ़ायरफ़ॉक्स, Edge एज
 Uber ऊबर उबर, Ola ओला, Zomato ज़ोमैटो ज़ोमाटो, Swiggy स्विगी, Paytm पेटीएम, PhonePe फ़ोनपे, Jio जियो, Airtel एयरटेल, Samsung सैमसंग, Apple एप्पल, Android एंड्रॉयड एंड्रॉइड, iPhone आईफ़ोन, iPad आईपैड, Dell डेल, HP एचपी, Lenovo लेनोवो, IRCTC आईआरसीटीसी, ChatGPT चैटजीपीटी चैट-जीपीटी, Discord डिस्कॉर्ड, Steam स्टीम, Xbox एक्सबॉक्स, Canva कैनवा, Wikipedia विकिपीडिया, Hotstar हॉटस्टार, Truecaller ट्रूकॉलर
 

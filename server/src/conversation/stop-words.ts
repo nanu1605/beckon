@@ -42,6 +42,12 @@ const KEEPS_ON = new RegExp(`${word("don't|do not|never|mat|मत")}(?: [^| ]+)
 const BEGINS_WITH_NO = new RegExp(`^${word(`${NOT}|${STOP}`)}`, "u");
 const ENDS_WITH_NO = /(?:mat|nahi|nahin|मत|नहीं) (?:karo|karna|kar|करो|करना|कर|करिए|कीजिए)$/u;
 
+/** What nobody is asked about on a card. "Stop the music" and "cancel my four o'clock alarm" are wishes of their own. */
+const OTHER = new RegExp(word("music|songs?|playlist|gaan[ae]|gan[ae]|videos?|films?|movies?|timers?|alarms?|reminders?|volume|sound|awaa?z|brightness|bluetooth|wi-?fi|typing|dictation|meetings?|appointments?|routines?|म्यूज़िक|म्यूजिक|संगीत|गान[ाे]|वीडियो|फ़िल्म|फिल्म|मूवी|टाइमर|अलार्म|रिमाइंडर|वॉल्यूम|आवाज़|आवाज|ब्राइटनेस|ब्लूटूथ|मीटिंग"), "u");
+const DO_NOT = new RegExp(word("don't|do not|never|mat|मत"), "u");
+/** Begins with a no, and is none: "No problem, I'll press it." */
+const NO_AS_SUCH = new RegExp(word("no (?:problem|worries|issue|hurry|rush)|don't worry|(?:i'll|i will|let me|i'm) (?:press|hold|click|holding|pressing|do it|approve)\\S*|daba(?:ta|ti|unga|ungi|dunga|dungi)|daba (?:raha|rahi|dunga|dungi|deta|deti)|दबा(?:ता|ती|ऊँगा|ऊंगा|ऊँगी|ऊंगी)|दबा (?:रहा|रही|दूँगा|दूंगा|देता|देती)"), "u");
+
 /**
  * A sentence that wants what waits not to happen: "Cancel the shutdown", "nahi, cancel kar do", "no, don't delete them". It can hold more, so
  * the assistant still answers it. A countdown ends by itself, so there any no and any stop counts. A card does nothing without the user's
@@ -50,6 +56,7 @@ const ENDS_WITH_NO = /(?:mat|nahi|nahin|मत|नहीं) (?:karo|karna|kar|�
 export const cancels = (words: string, countsDown: boolean): boolean => {
   const plain = plainly(words).normalize("NFC");
   if (KEEPS_ON.test(words.normalize("NFC").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}'\s]+/gu, " | ").replace(/\s+/g, " "))) return false;
+  if (!countsDown && (NO_AS_SUCH.test(plain) || (OTHER.test(plain) && !DO_NOT.test(plain)))) return false;
   if (CANCELS.test(plain) || LEAVES.test(plain) || BEGINS_WITH_NO.test(plain) || ENDS_WITH_NO.test(plain)) return true;
   return countsDown && HOLDS.test(plain);
 };

@@ -17,7 +17,7 @@ import { readUser } from "../users/users.ts";
 import { heardPart } from "../voice/heard.ts";
 import { type ErrorKind, INPUT_RATE, OUTPUT_RATE, type ProviderError, type ProviderUsage, SPEAKS_ON_MS, type ToolCall, VoiceFailure, type VoiceProvider, type VoiceSession } from "../voice/provider.ts";
 import type { Announcements } from "./announcements.ts";
-import { beginsDictation, endsDictation } from "./dictation.ts";
+import { beforeTheEnd, beginsDictation, endsDictation } from "./dictation.ts";
 import { keepSummary, lastGreetings, markOutside, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
 import { contextFor, greetingFor, instructionsFor, SUMMARY_ORDER } from "./prompt.ts";
 import { cancels, isNo, isStop } from "./stop-words.ts";
@@ -213,7 +213,7 @@ export class Conversation {
   /** Actions that wait for the user's approval, or that take long. */
   #approvals = 0;
   /** Those that the user can still stop. The model has to know at once when they do. */
-  readonly #stoppable = new Map<string, { session: VoiceSession; told: boolean }>();
+  readonly #stoppable = new Map<string, { session: VoiceSession; told: boolean; waits: () => boolean }>();
   /** Until then, everything that the user says is typed, and the model is not asked. */
   #dictatesUntil = 0;
   /** What waits until everything that was typed has its answer. */
@@ -352,7 +352,7 @@ export class Conversation {
   /** Something typed. It is answered in writing (8.9). */
   async typed(text: string, deviceId: string): Promise<void> {
     this.#rest();
-    const stopped = this.#stopsWith(text);
+    const stopped = this.#stopsWith(text, true);
     if (stopped) {
       this.#typed = this.#typed.filter((one) => one.deviceId !== deviceId);
       if (this.#turn?.how === "typed") this.#stop(0);
@@ -706,16 +706,22 @@ export class Conversation {
     if (!desk || !this.#acts) return;
     if (performance.now() > this.#dictatesUntil) this.#dictatesUntil = beginsDictation(words) ? performance.now() + DICTATES_MS : 0;
     else if (endsDictation(words)) this.#dictatesUntil = 0;
-    else void this.#dictate(turn);
+    else {
+      const last = beforeTheEnd(words);
+      if (last === undefined) return void this.#dictate(turn, turn.heard);
+      // "See you tomorrow. Stop typing.", in one breath.
+      void this.#dictate(turn, last);
+      this.#dictatesUntil = 0;
+    }
   }
 
   /** What was said goes to the window in front as it is, without the model. */
-  async #dictate(turn: Turn): Promise<void> {
+  async #dictate(turn: Turn, words: string): Promise<void> {
     this.#stop(0);
     turn.dictated = true;
     this.#dictatesUntil = performance.now() + DICTATES_MS;
     // One sentence follows the other without a new line.
-    const { result } = await this.#run(turn, "type_text", { text: `${this.#shown(turn.heard)} ` }, { dictated: true });
+    const { result } = await this.#run(turn, "type_text", { text: `${this.#shown(words)} ` }, { dictated: true });
     if (result.ok || this.#ended) return;
     // Nobody may go on speaking into nothing.
     this.#dictatesUntil = 0;
@@ -726,15 +732,17 @@ export class Conversation {
    * "Stop" and "cancel", spoken or typed (7.7, 10.4). It returns something if that is all that was said, so that nobody has to be asked. A
    * sentence such as "no, cancel the shutdown" stops what waits as well, and still gets its answer.
    */
-  #stopsWith(words: string): "left" | "quiet" | undefined {
+  #stopsWith(words: string, typed = false): "left" | "quiet" | undefined {
     const { desk } = this.#parts;
     const waits = desk?.waits(this.#userId);
     const no = waits !== undefined && isNo(words);
     if (isStop(words) || no) {
       this.#dictatesUntil = 0;
       // "Wait a minute" is no answer to the question on the card, but it stops a countdown, and everything that is going on.
-      if (waits !== "approval" || no) this.#cancel(false, isStop(words) && isNo(words));
-      return no || waits === "countdown" ? "left" : "quiet";
+      const how = no || waits === "countdown" ? "left" : "quiet";
+      // What is typed is answered at once. What is said is answered by the late result.
+      if (waits !== "approval" || no) this.#cancel(typed && how === "left", isStop(words) && isNo(words));
+      return how;
     }
     if (waits && cancels(words, waits === "countdown")) this.#cancel(true);
     return undefined;
@@ -743,6 +751,8 @@ export class Conversation {
   /** `told`: the assistant answers the words that have stopped it, so nothing more has to be said about it. `everything`: "Cancel" and nothing else, so it also means a question after a click. */
   #cancel(told: boolean, everything = false): void {
     for (const [callId, one] of this.#stoppable) {
+      // What the PC has begun, it brings to its end. The model must not hear that it was not done.
+      if (!one.waits()) continue;
       one.told ||= told;
       if (this.#voice?.session === one.session) one.session.sendToolResult(callId, not("cancelled", "The user has just cancelled it, so it was not done."));
     }
@@ -774,7 +784,7 @@ export class Conversation {
     const tool = desk.tools.find((one) => one.name === name);
     const changes = tool !== undefined && !onlyLooks(tool, parameters);
     if (changes) turn.doing += 1;
-    const { result, later, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable ? { unreadable } : {});
+    const { result, later, waits, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable ? { unreadable } : {});
     if (outside) this.#markOutside();
     if (sources?.length) {
       for (const { url } of sources) this.#links.add(plainAddress(url));
@@ -786,16 +796,12 @@ export class Conversation {
       if (waitedMs !== undefined) turn.heardActedMs = waitedMs;
     }
     session.sendToolResult(callId, result, say);
-    const seconds = result.data["countdown_seconds"];
-    if (typeof seconds === "number") {
-      this.#stoppable.set(callId, { session, told: true });
-      setTimeout(() => this.#stoppable.delete(callId), seconds * 1_000).unref();
-    }
+    this.#countsDown(session, callId, result);
     if (changes) turn.doing -= 1;
     if (later) {
       // The user knows that it waits for them, or that it goes on.
       turn.did.push(forTheUser(result.summary));
-      return this.#endsLater(session, callId, turn, later, result.data["still_going_on"] ? "finished" : "approved");
+      return this.#endsLater(session, callId, turn, later, result.data["still_going_on"] ? "finished" : "approved", waits ?? (() => false));
     }
     if (!changes || !isActivity(result)) return;
     turn.did.push(forTheUser(result.summary));
@@ -803,8 +809,16 @@ export class Conversation {
     if (turn.over && turn.failure) this.#tellAnswer(turn, { result, ...(say ? { say } : {}), ...(outside ? { outside } : {}) }, "finished");
   }
 
-  async #endsLater(session: VoiceSession, callId: string, turn: Turn, later: Promise<Told>, kind: "approved" | "finished"): Promise<void> {
-    const wait = { session, told: false };
+  /** The PC does it in a few seconds. Until then, the user can stop it. */
+  #countsDown(session: VoiceSession, callId: string, { data }: Told["result"]): void {
+    const seconds = data["countdown_seconds"];
+    if (typeof seconds !== "number") return;
+    this.#stoppable.set(callId, { session, told: true, waits: () => true });
+    setTimeout(() => this.#stoppable.delete(callId), seconds * 1_000).unref();
+  }
+
+  async #endsLater(session: VoiceSession, callId: string, turn: Turn, later: Promise<Told>, kind: "approved" | "finished", waits: () => boolean): Promise<void> {
+    const wait = { session, told: false, waits };
     this.#stoppable.set(callId, wait);
     this.#approvals += 1;
     const answer = await later;
@@ -812,6 +826,7 @@ export class Conversation {
     this.#stoppable.delete(callId);
     if (answer.outside) this.#markOutside();
     if (this.#voice?.session === session) session.sendToolResult(callId, answer.result);
+    this.#countsDown(session, callId, answer.result);
     const { code } = answer.result;
     if (!(wait.told && code === "cancelled")) this.#tellAnswer(turn, answer, kind);
   }

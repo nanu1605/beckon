@@ -341,6 +341,16 @@ test("Enter is pressed only when the user says so, and what they read is in thei
   me.close();
 });
 
+test("the last words of a dictation can come in one breath with its end", async () => {
+  const [me, pc] = await acting.user({ turns: [[{ heard: "Type what I say." }, { say: "Go ahead." }], [{ heard: "See you tomorrow. Stop typing." }], [{ heard: "Open Chrome." }, { call: "app_open", args: { name: "Chrome" } }, { say: "It is open." }]] });
+  await me.ready();
+  me.say(); await me.replied();
+  me.say(); await eventually(() => assert.equal(pc.asked.length, 1));
+  me.say(); await me.replied();
+  assert.deepEqual(pc.wishes, [["type_text", { text: "See you tomorrow. " }], ["app.open", { name: "Chrome" }]]);
+  me.close();
+});
+
 test("dictation: from \"type what I say\" to \"stop typing\", the words go straight to the PC", async () => {
   const [me, pc] = await user({ turns: [
     [{ heard: "Type what I say." }, { call: "type_text", args: { text: "what I say" } }, { say: "Go ahead." }],

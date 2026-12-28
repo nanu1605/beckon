@@ -433,11 +433,34 @@ const LOOKED: [RegExp, string][] = [
 const LIES = /^(?:up|on|off|in|saved|ready|with)$/i;
 
 /**
- * What a sentence claims beyond this, when the assistant has only looked something up: that it has looked, and what it has found. With
- * `inAList`, it has only searched for files, so it does not know either how things are on the PC.
+ * What has happened by itself, or was done by somebody else: "Download पूरा हो गया है", "Email भेज दिया गया है", "Ravi ने message भेज दिया है". One sees
+ * that on a screen and reads it in a letter. "Excel बंद कर दिया" and "मैंने भेज दिया" say what the assistant has done.
  */
-export const claimAfterLooking = (sentence: string, inAList: boolean, onlyTalks = false, asked: About = "pc"): Claim | undefined => {
-  const rest = LOOKED.reduce((text, [words, instead]) => text.replace(words, instead), sentence.normalize("NFC"));
+const SEEN: [RegExp, string][] = [
+  [/(?<![\p{L}\p{M}])(?!(?:मैं|हम)ने(?![\p{L}\p{M}]))[\p{L}\p{M}\d]+ने (?:[^।.!?,;]*(?:दिया|दी|दिए|दिये|दीं|लिया|ली|लिए|लिये|लीं)(?: (?:है|हैं|था|थी|थे))?)/giu, "Somebody"],
+  [/(?<![\p{L}\p{M}])(?!(?:मैं|हम) ?ने(?![\p{L}\p{M}]))[\p{L}\p{M}\d]+ ने (?:[^।.!?,;]*(?:दिया|दी|दिए|दिये|दीं|लिया|ली|लिए|लिये|लीं)(?: (?:है|हैं|था|थी|थे))?)/giu, "Somebody"],
+  [/(?<![\p{L}\p{M}])(?:हो|रुक|आ|लग|चल|(?:दिया|दी|दिए|दिये|लिया|ली|लिए|लिये|किया|की|किए|किये)) (?:गया|गई|गए|गयी|गये|गईं)(?![\p{L}\p{M}])/giu, "दिखा"],
+];
+/** "Restarting the PC should fix it" is advice. "Restarting the PC now" is not. */
+const ADVICE = /\b(?:should|would|may|might|can|could|helps?|helped|fix(?:es)?|solves?|usually|often|works?)\b/i;
+
+/** An order for the PC, and not only to look, to read or to tell. */
+export const ordersThePc = (words: string): boolean => {
+  const noted = partsOf(tokensOf(words.trim().replace(POLITE, "").replace(ONLY_LOOK, " "))).map(lineOf);
+  const inHindi = words.replace(ONLY_LOOK, " ");
+  return noted.some((line) => SURELY_ORDERS.test(line)) || ((ORDERS_IN_HINDI.test(inHindi.replace(TALK_IN_HINDI, " ")) || ORDERS_IN_ROMAN.test(inHindi)) && noted.some((line) => /\b(?:ours|app|thing)\b/.test(line)));
+};
+const ONLY_LOOK = /\b(?:look (?:at|up)|have a look(?: at)?|read|explain|summari[sz]e|tell me|show me|check|see|dekh(?:o|kar|ke|na)?|batao|bata do|padh(?:o|kar|ke)|samjhao)\b|(?<![\p{L}\p{M}])(?:देख(?:ो|कर|के|ना)?|बताओ|बता दो|पढ़(?:ो|कर|के)?|पढ\u093c(?:ो|कर|के)?|समझाओ)(?![\p{L}\p{M}])/giu;
+
+/**
+ * What a sentence claims beyond this, when the assistant has only looked something up: that it has looked, and what it has found. With
+ * `inAList`, it has only searched for files, so it does not know either how things are on the PC. `ordered`: the user wants something done
+ * as well, so what "has happened" could be that.
+ */
+export const claimAfterLooking = (sentence: string, inAList: boolean, onlyTalks = false, asked: About = "pc", ordered = false): Claim | undefined => {
+  if (!inAList && !ordered && ADVICE.test(sentence) && /^\s*(?:\w+ly\s+)?\w+ing\b/i.test(sentence)) return undefined;
+  const seen = inAList || ordered ? LOOKED : [...LOOKED, ...SEEN];
+  const rest = seen.reduce((text, [words, instead]) => text.replace(words, instead), sentence.normalize("NFC"));
   const claim = claimIn(rest, onlyTalks, asked);
   if (claim !== "state") return claim;
   return inAList && tokensOf(rest).some(({ word, kinds }) => ["state", "open", "done", "now", "plays", "level", "runs", "going"].some((kind) => kinds.has(kind)) && !LIES.test(word)) ? "state" : undefined;

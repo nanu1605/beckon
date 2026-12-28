@@ -3,8 +3,9 @@
  * that only the model keeps is no protection. So what could do harm is checked here, with the user's own words.
  */
 
+import { romanise } from "../lib/romanise.ts";
 import { plain, siteOf } from "./address.ts";
-import { isKnownSite } from "./sites.ts";
+import { isKnownSite, namesOf } from "./sites.ts";
 
 /** How a text from outside stands in the result of an action. */
 export const fromOutside = (text: string, where: string): Record<string, string> => ({
@@ -32,16 +33,18 @@ export const isSaidBy = (address: string, words: string): boolean => {
 };
 
 /**
- * Whether the user has named this address themselves. "GitHub kholo" names github.com, because everybody knows whose it is, but no page of it
- * and nothing in front of it: an address can carry away what was read before in each of its parts. Any other address has to stand in their
- * words as it is.
+ * Whether the user has named this address themselves. "GitHub kholo" names github.com, and "जीमेल खोलो" the page of Gmail, because everybody
+ * knows whose they are. But no other page of it and nothing in front of it: an address can carry away what was read before in each of its
+ * parts. Any other address has to stand in their words as it is.
  */
 export const isNamedBy = (address: string, words: string): boolean => {
   if (isSaidBy(address, words)) return true;
   if (!isKnownSite(address)) return false;
+  const said = saidWords(`${words}\n${romanise(words)}`);
+  if (namesOf(address).some((name) => saysIt(said, plain(name)))) return true;
   const { hostname, pathname, search, hash } = new URL(address);
   if (pathname.length > 1 || search || hash) return false;
-  const [said, parts, site] = [saidWords(words), hostname.replace(/^www\./, "").split("."), siteOf(address)!];
+  const [parts, site] = [hostname.replace(/^www\./, "").split("."), siteOf(address)!];
   return saysIt(said, plain(site)) && parts.slice(0, parts.indexOf(site)).every((part) => said.includes(part));
 };
 
@@ -70,12 +73,13 @@ const YES = new Set(["yes", "yes please", "yeah", "yep", "sure", "sure please", 
   "हाँ", "हां", "हाँ जी", "जी हाँ", "जी हां", "जी", "हाँ कर दो", "हां कर दो", "कर दो", "ठीक है", "बिल्कुल", "ज़रूर", "जरूर", "सही है", "ओके", "यस"].map((words) => words.normalize("NFD")));
 /** "Yes, that's right." "Haan, yaad rakho." Any other word, such as a "but", makes it something else. */
 const [BEGINS_YES, SAYS_NOTHING_ELSE] = [
-  "yes yeah yep yup sure ok okay correct right exactly absolutely definitely haan ha han haanji ji bilkul zaroor zarur हाँ हां जी बिल्कुल बिलकुल ज़रूर जरूर ओके यस",
+  "yes yeah yep yup sure ok okay correct right exactly absolutely definitely theek thik ठीक haan ha han haanji ji bilkul zaroor zarur हाँ हां जी बिल्कुल बिलकुल ज़रूर जरूर ओके यस",
   "that that's s is it this these those them all both do so go on ahead please thanks thank you save remember keep note add set up make of course perfect great good fine then now " +
     "yaad rakho rakh lo rakhna rakhiye lijiye sahi hai theek thik kar do dijiye dena karo kijiye haan ji याद रखो रख लो रखना रखिए लीजिए सही है ठीक कर दो दीजिए देना करो कीजिए",
 ].map((list) => new Set(list.split(" ").map((word) => word.normalize("NFD")))) as [Set<string>, Set<string>];
 export const isYes = (words: string): boolean => {
-  const said = words.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{M}]+/gu, " ").replace(/(?<![\p{L}\p{M}])(?:please|sterling|vesper|sir|boss|ma am|yaar)(?![\p{L}\p{M}])/gu, " ").replace(/ +/g, " ").trim();
+  const whole = words.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{M}]+/gu, " ").trim();
+  const said = whole.replace(/(?<![\p{L}\p{M}])(?:please|sterling|vesper|sir|boss|ma am|yaar)(?![\p{L}\p{M}])/gu, " ").replace(/ +/g, " ").trim();
   const all = said.split(" ");
-  return YES.has(said) || (BEGINS_YES.has(all[0]!) && all.length <= 8 && all.every((word) => BEGINS_YES.has(word) || SAYS_NOTHING_ELSE.has(word)));
+  return YES.has(whole) || YES.has(said) || (BEGINS_YES.has(all[0]!) && all.length <= 8 && all.every((word) => BEGINS_YES.has(word) || SAYS_NOTHING_ELSE.has(word)));
 };
