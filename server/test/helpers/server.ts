@@ -163,8 +163,8 @@ export class Line {
   readonly closed: Promise<number>;
   #number = 0;
 
-  constructor(server: TestServer, token?: string) {
-    this.socket = new WebSocket(`${server.url.replace("http", "ws")}/v1/connect`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+  constructor(server: TestServer, token?: string, headers: Record<string, string> = {}) {
+    this.socket = new WebSocket(`${server.url.replace("http", "ws")}/v1/connect`, { headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
     this.socket.on("message", (data, isBinary) => {
       if (isBinary) this.sounds.push(readSound(data as Buffer)!);
       else this.received.push(JSON.parse((data as Buffer).toString("utf8")) as ServerToApp);

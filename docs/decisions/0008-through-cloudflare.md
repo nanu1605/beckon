@@ -19,5 +19,5 @@ At the owner's first try, the server ran, but nobody reached it. The guide had l
 ## What it means
 
 - **Cloudflare can read what passes through it.** It has to open the encryption on the way. For tests that is acceptable. Before the first customers, the privacy policy has to name it (17.7).
-- **It can be slower for some users in India.** Several reports of December 2026 say that providers such as Airtel lead free domains of Cloudflare through Europe, which adds about 0.2 seconds each way and back. For the voice that is much. Phase 2 measures it on the owner's connection.
+- **It can be slower for some users in India.** Several reports of December 2026 say that providers such as Airtel lead free domains of Cloudflare through Europe, which adds about 0.2 seconds each way and back. For the voice that is much. Phase 2 measures it on the owner's connection. *28 December 2026:* on the owner's PC, the way to the server and back took about 0.35 seconds ([decision 0012](0012-gate-2.md)). The server now notes the place of Cloudflare that it goes through.
 - **The live server needs a decision before Phase 6.** The specification calls it `api.beckon.jainavinfotech.in` (3.1), and that name has two levels. It is in the [spec review](../spec-review.md).

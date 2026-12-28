@@ -1,15 +1,15 @@
 # Beckon: notes for Claude Code
 
-**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets (`0004-gate-0-the-voice.md`), and the default shortcuts are others too (`0007-shortcuts-and-small-windows.md`). At Gate 1, the owner settled what the microphone does after a greeting and that Windows 10 is supported (`0009-gate-1.md`). The voices are final: George for Sterling and Isabella for Vesper, and nothing of HeyGen (`0010-the-voices.md`). Read all four with the specification. What Phase 2 chose where the specification leaves it open, and the few places where it departs from it, is in `0011-phase-2-working-choices.md`.
+**The specification is `docs/BECKON_SPEC.md`. It is the single source of truth.** Read all of it before writing code, and read the sections for the current phase again when a phase starts. Only a decision of the owner in `docs/decisions/` counts more. Gate 0 changed the voice model, the plan limits and the speed targets (`0004-gate-0-the-voice.md`), and the default shortcuts are others too (`0007-shortcuts-and-small-windows.md`). At Gate 1, the owner settled what the microphone does after a greeting and that Windows 10 is supported (`0009-gate-1.md`). The voices are final: George for Sterling and Isabella for Vesper, and nothing of HeyGen (`0010-the-voices.md`). At Gate 2, the owner allowed typing into terminals and did not want Beckon to look at the files selected in File Explorer (`0012-gate-2.md`). Read all five with the specification. What Phase 2 chose where the specification leaves it open, and the few places where it departs from it, is in `0011-phase-2-working-choices.md`.
 
 ## Where we are
 
 | | |
 |---|---|
-| Current phase | **Phase 2: voice on Windows** (spec section 19.1), started on 26 December 2026 |
-| Gate | **Gate 2.** The owner has a fluent conversation in English and Hinglish, judges how good the Hinglish of George and Isabella is, and the speed targets of `docs/decisions/0004-gate-0-the-voice.md` are met. The report is `docs/phase-reports/phase-2.md`. Now the owner tries it |
-| Not allowed yet | Anything of Phase 3 or later |
-| Done | Phase 0, the voice test, and Phase 1, the foundations. Both gates were decided on 26 December 2026. The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
+| Current phase | **Phase 3: simple PC actions** (spec section 19.1), started on 28 December 2026 |
+| Gate | **Gate 3.** The command test set reaches its pass marks on a real PC with an account without administrator rights. The report will be `docs/phase-reports/phase-3.md` |
+| Not allowed yet | Anything of Phase 4 or later |
+| Done | Phase 0, the voice test, Phase 1, the foundations, and Phase 2, the voice on Windows. The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
 
 Update this table when a gate is passed. Decisions go in `docs/decisions/`, one short file each. Gate reports go in `docs/phase-reports/`.
 

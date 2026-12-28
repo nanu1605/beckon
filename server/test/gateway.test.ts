@@ -63,6 +63,30 @@ test("each device has one connection, and the newer one wins", async () => {
   second.socket.close();
 });
 
+test("the way to an app and back is timed, with the place of Cloudflare that it goes through", async () => {
+  const lineFrom = async (headers: Record<string, string>): Promise<[Line, string]> => {
+    const me = await account();
+    const line = new Line(server, me.tokens.access_token, headers);
+    await line.opened();
+    return [line, me.device_id];
+  };
+  const [through, id] = await lineFrom({ "x-forwarded-for": "172.70.1.1", "cf-ray": "8f2b3c4d5e6f7a8b-BOM" });
+  const { gateway } = server.app;
+  // The app answers without knowing it, and several of them do not get mixed up.
+  for (const way of await Promise.all([gateway.way(id), gateway.way(id)])) assert.ok(way && way.through === "BOM" && way.ms > 0 && way.ms < 1_000, JSON.stringify(way));
+  assert.deepEqual(through.received, []);
+  // Anybody can write such a line, and only Cloudflare is believed. Nor does everything look like a place.
+  for (const headers of [{ "x-forwarded-for": "203.0.113.9", "cf-ray": "8f2b3c4d5e6f7a8b-BOM" }, { "x-forwarded-for": "172.70.1.1", "cf-ray": "8f2b3c4d5e6f7a8b-<b>" }, {}]) {
+    const [line, other] = await lineFrom(headers);
+    assert.equal((await gateway.way(other))?.through, null, JSON.stringify(headers));
+    line.socket.close();
+  }
+  through.socket.close();
+  await through.closed;
+  await wait(20);
+  assert.equal(await gateway.way(id), undefined, "nobody is there any more");
+});
+
 test("nobody can say hello as another device", async () => {
   const [me, other] = [await account(), await account()];
   const line = new Line(server, me.tokens.access_token);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
 import { packSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import { type Client, type Database, inTransaction } from "../db/database.ts";
+import type { Way } from "../gateway/gateway.ts";
 import type { Outgoing } from "../gateway/outbox.ts";
 import type { Log } from "../lib/log.ts";
 import { romanise } from "../lib/romanise.ts";
@@ -33,6 +34,8 @@ export interface ConversationParts {
   voices: VoiceChooser;
   send(deviceId: string, message: Outgoing): void;
   sendSound(deviceId: string, bytes: Uint8Array): void;
+  /** How long a message needs to the device and back. Nobody waits for it. */
+  way(deviceId: string): Promise<Way | undefined>;
 }
 
 /** What the user reads when there is nothing to hear. */
@@ -135,6 +138,8 @@ interface Turn {
   soundMs: number;
   /** How long the user has really waited, if the app has said so before the turn was over. */
   waited?: [firstSoundMs: number, answerMs: number | undefined];
+  /** The way to the app and back while the user waited: they waited so much longer than the server knows. */
+  way?: Way;
   /** Who worked on it, and whether that was the reserve. */
   provider: string;
   backup: boolean;
@@ -252,6 +257,7 @@ export class Conversation {
     turn.held = silence_ms === 0; // only then nobody had to wait for a silence
     this.#commit(turn, (voice) => voice.commitUserTurn(turn.held));
     this.#state("working", number);
+    void this.#parts.way(place.deviceId).then((way) => { if (way) turn.way = way; }, () => undefined);
     return true;
   }
 
@@ -465,7 +471,7 @@ export class Conversation {
         if (how === "greeting" && turn.said && turn.order !== USED_UP_ORDER) await writeGreeting(client, this.#userId, turn.said);
         await usage.writeTurn({
           id: turn.id, userId: this.#userId, how, provider, backup, voiceInMs: turn.voiceInMs, voiceOutMs: turn.voiceOutMs, wordsMs: turn.wordsMs, firstSoundMs: turn.firstSoundMs,
-          answerMs: turn.answerMs, doneMs, interrupted: turn.interrupted !== undefined, failed: failure && `${failure.kind}.${failure.code}`,
+          answerMs: turn.answerMs, doneMs, interrupted: turn.interrupted !== undefined, failed: failure && `${failure.kind}.${failure.code}`, way: turn.way,
         }, client);
         if (turn.waited) await usage.writeHeard(turn.id, this.#userId, ...turn.waited, client);
       }));

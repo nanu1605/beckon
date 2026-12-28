@@ -1,5 +1,6 @@
 import type { Plan, Usage } from "../../../shared/generated/typescript/protocol.ts";
 import type { Client, Database } from "../db/database.ts";
+import type { Way } from "../gateway/gateway.ts";
 import type { Log } from "../lib/log.ts";
 import type { Settings } from "../lib/settings.ts";
 import { planOf } from "../plans/plans.ts";
@@ -53,6 +54,7 @@ export interface TurnRow {
   doneMs: number;
   interrupted: boolean;
   failed: string | undefined;
+  way: Way | undefined;
 }
 
 /** The day of a user, in their own time zone. It is what the allowance of a day is counted by (8.9). */
@@ -109,9 +111,9 @@ export class UsageBook {
   /** Writes down a turn that is over. Its voice counts against the allowance. */
   async writeTurn(turn: TurnRow, client: Client | Database = this.#database): Promise<void> {
     await client.query(
-      `INSERT INTO turns (id, user_id, how, provider, backup, voice_in_ms, voice_out_ms, words_ms, first_sound_ms, answer_ms, done_ms, interrupted, failed)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-      [turn.id, turn.userId, turn.how, turn.provider, turn.backup, whole(turn.voiceInMs), whole(turn.voiceOutMs), whole(turn.wordsMs), whole(turn.firstSoundMs), whole(turn.answerMs), whole(turn.doneMs), turn.interrupted, turn.failed ?? null]);
+      `INSERT INTO turns (id, user_id, how, provider, backup, voice_in_ms, voice_out_ms, words_ms, first_sound_ms, answer_ms, done_ms, interrupted, failed, way_ms, way_through)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [turn.id, turn.userId, turn.how, turn.provider, turn.backup, whole(turn.voiceInMs), whole(turn.voiceOutMs), whole(turn.wordsMs), whole(turn.firstSoundMs), whole(turn.answerMs), whole(turn.doneMs), turn.interrupted, turn.failed ?? null, whole(turn.way?.ms), turn.way?.through ?? null]);
     const voice = whole(turn.voiceInMs + turn.voiceOutMs)!;
     if (voice > 0) await client.query(`INSERT INTO usage_daily (user_id, day, voice_ms) SELECT u.id, ${TODAY}, $2 FROM users u WHERE u.id = $1 ON CONFLICT (user_id, day) DO UPDATE SET voice_ms = usage_daily.voice_ms + excluded.voice_ms`, [turn.userId, voice]);
   }

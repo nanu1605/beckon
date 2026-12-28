@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { WebSocket } from "@fastify/websocket";
 import type { AppToServer, HelloMessage, ServerToApp } from "../../../shared/generated/typescript/protocol.ts";
 import { readSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
@@ -17,6 +18,8 @@ const MESSAGES_IN_10_S = 100;
 /** Somebody who speaks sends 50 pieces of sound a second. What was said before the voice was ready comes all at once. */
 const SOUNDS_IN_10_S = 1_000;
 const BAD_MESSAGES = 3;
+/** A device that has not answered by then is not timed. */
+const WAY_MS = 5_000;
 /** A client that has stopped reading. More would only fill the memory. A long answer in sound has 3 megabytes in a minute. */
 const LONGEST_QUEUE = 8 * 1024 * 1024;
 
@@ -33,9 +36,17 @@ export interface GatewayParts {
   silentMs?: number;
 }
 
+/** The way to a device and back. */
+export interface Way {
+  ms: number;
+  /** The place of Cloudflare that it goes through, as three letters. Null if it does not. */
+  through: string | null;
+}
+
 interface Connection {
   caller: Caller;
   socket: WebSocket;
+  through: string | null;
   heardAt: number;
   greeted: boolean;
 }
@@ -69,10 +80,26 @@ export class Gateway {
     if (connection?.greeted) this.#write(connection, full);
   }
 
-  /** Sends a piece of sound. Without a connection it is lost, because nobody wants to hear it later. */
   /** Everybody whose app is connected now. */
   callers(): Caller[] { return [...this.#connections.values()].map(({ caller }) => caller); }
 
+  /** Times the way to a device and back. The app itself does nothing for it: its connection answers. */
+  async way(deviceId: string): Promise<Way | undefined> {
+    const connection = this.#connections.get(deviceId);
+    if (!connection || connection.socket.readyState !== connection.socket.OPEN) return undefined;
+    const { socket, through } = connection;
+    const [mark, from, { promise, resolve }] = [randomBytes(8), performance.now(), Promise.withResolvers<Way | undefined>()];
+    const back = (data: Buffer): void => { if (mark.equals(data)) resolve({ ms: performance.now() - from, through }); };
+    const late = setTimeout(() => resolve(undefined), WAY_MS);
+    socket.on("pong", back);
+    socket.ping(mark);
+    const way = await promise;
+    clearTimeout(late);
+    socket.off("pong", back);
+    return way;
+  }
+
+  /** Sends a piece of sound. Without a connection it is lost, because nobody wants to hear it later. */
   sendSound(deviceId: string, bytes: Uint8Array): void {
     const connection = this.#connections.get(deviceId);
     if (!connection?.greeted || connection.socket.readyState !== connection.socket.OPEN) return;
@@ -89,10 +116,10 @@ export class Gateway {
   stop(): void { clearInterval(this.#sweep); }
 
   /** Takes over a new connection. Who it is was checked before. */
-  accept(socket: WebSocket, caller: Caller): void {
+  accept(socket: WebSocket, caller: Caller, through: string | null = null): void {
     const { log } = this.#parts;
     const { deviceId } = caller;
-    const connection: Connection = { caller, socket, heardAt: Date.now(), greeted: false };
+    const connection: Connection = { caller, socket, through, heardAt: Date.now(), greeted: false };
     this.#connections.get(deviceId)?.socket.close(CLOSE.replaced, "replaced");
     this.#connections.set(deviceId, connection);
     log.info({ device: deviceId }, "gateway.opened");

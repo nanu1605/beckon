@@ -17,7 +17,7 @@ import { type Log } from "./lib/log.ts";
 import { Problem } from "./lib/problem.ts";
 import { body, lenient, schemas, strict } from "./lib/schemas.ts";
 import { createSettings } from "./lib/settings.ts";
-import { visitor } from "./lib/visitor.ts";
+import { placeOfCloudflare, visitor } from "./lib/visitor.ts";
 import type { Mailer } from "./mail/mail.ts";
 import { planOf } from "./plans/plans.ts";
 import { UsageBook } from "./usage/usage.ts";
@@ -81,7 +81,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const checkGoogle = google ? createGoogle(google) : undefined;
   const usage = new UsageBook(database, log, settings, onCap);
   const conversations = voices && new Conversations({
-    database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes),
+    database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes), way: (deviceId) => gateway.way(deviceId),
   });
   /** What a feature needs has to be there too, not only its switch. */
   const featuresNow = async (): Promise<Record<string, boolean>> => {
@@ -283,7 +283,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     return reply.code(204).send();
   });
 
-  http.get("/v1/connect", { websocket: true }, (socket, { caller }) => gateway.accept(socket, caller!));
+  http.get("/v1/connect", { websocket: true }, (socket, request) => gateway.accept(socket, request.caller!, placeOfCloudflare(request)));
 
   http.addHook("onClose", async () => {
     await conversations?.stop();

@@ -64,6 +64,7 @@ test("a spoken turn goes all the way: words, first words, answer, what it took, 
     const [turn] = await rows<Record<string, number | string | boolean>>("SELECT * FROM turns WHERE user_id = $1", me);
     assert.deepEqual([turn!["how"], turn!["provider"], turn!["backup"], turn!["voice_in_ms"], turn!["voice_out_ms"], turn!["interrupted"], turn!["failed"], turn!["heard_first_ms"], turn!["heard_answer_ms"]],
       ["voice", "main", false, 1_600, spoken - 1_600, false, null, 940, 1_100]);
+    assert.ok(typeof turn!["way_ms"] === "number" && turn!["way_ms"] < 500 && turn!["way_through"] === null, "the way to the app");
     assert.ok(Number(turn!["words_ms"]) >= 600 && Number(turn!["first_sound_ms"]) >= Number(turn!["words_ms"]) && Number(turn!["answer_ms"]) >= Number(turn!["first_sound_ms"]) + 25, JSON.stringify(turn));
     const costs = await rows<{ kind: string; lane: number; cost_inr: string; estimated: boolean; turn_id: string }>("SELECT * FROM usage_events WHERE user_id = $1 ORDER BY id", me);
     assert.deepEqual(costs.map((c) => [c.kind, c.lane, Number(c.cost_inr), c.estimated, c.turn_id === turn!["id"]]), [["voice", 1, 0.09286, false, true], ["voice", 1, 371.44, true, true]]);
@@ -72,9 +73,15 @@ test("a spoken turn goes all the way: words, first words, answer, what it took, 
   });
   assert.deepEqual(await said(me), [{ role: "user", how: "voice", text: "What time is it?" }, { role: "assistant", how: "voice", text: "One moment, sir. It is four. Tea time." }]);
   // What the owner can look up about it.
+  await server.database.query("INSERT INTO usage_events (kind, lane, provider, model, used, cost_inr, estimated) VALUES ('service', 1, 'main', 'mock', '{}', 0.25, false)");
   const report = (await timesOf(server.database, 24)).join("\n");
-  for (const line of [/^Answers {9}1 spoken, 0 typed, 0 greetings, 0 interrupted$/m, /^First sound {5}0\.94 s for half of them, 0\.94 s for 19 of 20/m, /^The answer {6}1\.10 s for half/m, /^Cost {12}₹371\.53 in all$/m, /^Voices {10}main 1$/m, /^Failed {10}none$/m]) assert.match(report, line);
+  for (const line of [/^Answers {9}1 spoken, 0 typed, 0 greetings, 0 interrupted$/m, /^First sound {5}0\.94 s for half of them, 0\.94 s for 19 of 20/m, /^The answer {6}1\.10 s for half/m, /^The way {9}0\.\d\d s to the app and back$/m, /^Cost {12}₹371\.78 in all, ₹0\.25 for checks and ready-made words$/m, /^Voices {10}main 1$/m, /^Failed {10}none$/m]) assert.match(report, line);
   assert.ok(!report.includes("time") && !report.includes("Tea"), "no content");
+  // Behind Cloudflare, it says where. And what is paid for nobody in particular does not make talking look dearer than it is.
+  await server.database.query("UPDATE turns SET way_ms = 340, way_through = 'FRA', voice_out_ms = 120000 - voice_in_ms");
+  const later = (await timesOf(server.database, 24)).join("\n");
+  assert.match(later, /^The way {9}0\.34 s to the app and back, through Cloudflare in FRA$/m);
+  assert.match(later, /^Cost {12}₹371\.78 in all, ₹185\.77 for a voice minute, ₹0\.25 for checks and ready-made words$/m);
   await server.database.query("DELETE FROM usage_events");
   fine();
   me.close();

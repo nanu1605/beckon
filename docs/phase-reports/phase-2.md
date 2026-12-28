@@ -2,7 +2,17 @@
 
 **Date:** 27 December 2026
 **Gate 2:** you have a fluent conversation in English and in Hinglish, and the speed targets are met.
-**Now it is your turn:** [your guide](../guide-phase-2.md) leads you to the first conversation in about 15 minutes.
+**Decided on 28 December 2026:** you have talked with it, everything works as expected, and Phase 3 begins ([decision 0012](../decisions/0012-gate-2.md)). What follows is the report as it was before.
+
+## On your PC, 28 December 2026
+
+| What | Target | Seven answers |
+|---|---|---|
+| Last word to the first sound, for half | 1.0 s | 1.1 s |
+| The same, for 19 of 20 | 1.8 s | 1.6 s |
+| Last word to the answer itself, for half | 4.0 s | 2.5 s |
+
+About 0.35 seconds of each are the way between your PC and your server, there and back. Inside India, I would expect less than 0.1, and then all targets would be met. Your server now measures this way by itself, and I bring you a solution before Phase 6.
 
 ## The result in short
 

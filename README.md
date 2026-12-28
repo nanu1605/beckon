@@ -5,6 +5,6 @@ A voice assistant for Windows PCs with a companion phone app, in English, Hindi 
 - **Specification:** [`docs/BECKON_SPEC.md`](docs/BECKON_SPEC.md)
 - **Open questions about the specification:** [`docs/spec-review.md`](docs/spec-review.md)
 - **Folders and tests:** [`CLAUDE.md`](CLAUDE.md)
-- **Status:** Phase 2, the voice on Windows, is built and waits for the owner's judgement at Gate 2 ([guide](docs/guide-phase-2.md)). Phase 1, the Windows app without its voice and its server, was accepted on 26 December 2026 ([decision](docs/decisions/0009-gate-1.md), [report](docs/phase-reports/phase-1.md)). The voice was chosen on the same day ([decision](docs/decisions/0004-gate-0-the-voice.md), [report](docs/phase-reports/phase-0.md)).
+- **Status:** Phase 3, simple actions on the PC, is being built. Phase 2, the voice on Windows, was accepted on 28 December 2026 ([decision](docs/decisions/0012-gate-2.md), [report](docs/phase-reports/phase-2.md)), and Phase 1, the Windows app and its server, on 26 December 2026 ([decision](docs/decisions/0009-gate-1.md), [report](docs/phase-reports/phase-1.md)). The voice was chosen on the same day ([decision](docs/decisions/0004-gate-0-the-voice.md), [report](docs/phase-reports/phase-0.md)).
 
 The build runs in phases (section 19 of the specification). Each one ends at a gate where the owner tries the result and approves it before the next one starts.

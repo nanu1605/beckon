@@ -19,8 +19,18 @@ for (const range of CLOUDFLARE) {
  * Behind Cloudflare, a request comes from one of Cloudflare's addresses and names the real one. Anybody else who names an
  * address could make it up, so that one is not believed.
  */
-export const visitor = ({ ip, headers }: FastifyRequest): string => {
+export const visitor = (request: FastifyRequest): string => {
+  const named = request.headers["cf-connecting-ip"];
+  return typeof named === "string" && isIP(named) && isThroughCloudflare(request) ? normalizeIP(named) : normalizeIP(request.ip);
+};
+
+const isThroughCloudflare = ({ ip }: FastifyRequest): boolean => {
   const near = normalizeIP(ip);
-  const named = headers["cf-connecting-ip"];
-  return typeof named === "string" && isIP(named) && cloudflare.check(near, isIPv6(near) ? "ipv6" : "ipv4") ? normalizeIP(named) : near;
+  return cloudflare.check(near, isIPv6(near) ? "ipv6" : "ipv4");
+};
+
+/** The place where Cloudflare has taken over a request, as the three letters of the nearest airport. Null if it came another way. */
+export const placeOfCloudflare = (request: FastifyRequest): string | null => {
+  const ray = request.headers["cf-ray"];
+  return (typeof ray === "string" && isThroughCloudflare(request) && /^[0-9a-f]{16}-([A-Z]{3})$/.exec(ray)?.[1]) || null;
 };

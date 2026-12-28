@@ -38,4 +38,6 @@ Where this decision and the specification differ, this decision counts.
 
 *Later the same day:* HeyGen answered, and the owner chose George for Sterling and Isabella for Vesper for good ([decision 0010](0010-the-voices.md)). So Kokoro speaks instead of HeyGen Voice Turbo, also through OpenRouter. Everything else on this page stays.
 
+*At Gate 2,* on 28 December 2026, the first sound came after 1.1 seconds on the owner's PC, and the owner accepted that for now ([decision 0012](0012-gate-2.md)).
+
 This settles decisions 1, 3, 4, 5, 6, 19 and 20 of the [spec review](../spec-review.md), and decision 2 as far as the number of hard tasks goes. OpenRouter's answer about Qwen ([decision 0003](0003-qwen-through-openrouter.md)) is no longer needed.
