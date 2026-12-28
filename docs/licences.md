@@ -2,11 +2,11 @@
 
 Every outside package, model and other work that Beckon uses, with its licence (spec 17.9). Nothing with a non-commercial licence may ship. Each line was read from the package itself.
 
-**No package below has a non-commercial licence.** The first part is about the app and its server, read on 26 December 2026. The rest is about the voice lab, the test tool of Phase 0. That runs on the owner's own server and is not given to customers.
+**No package below has a non-commercial licence.** The first part is about the app and its server, read on 28 December 2026. The rest is about the voice lab, the test tool of Phase 0. That runs on the owner's own server and is not given to customers.
 
 ## The Windows app
 
-The installer holds 277 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0. Nothing in them was changed, so Beckon's own code can stay closed. But everybody who gets the app has to be told where the source of these five is, so `licences.txt` begins with their addresses.
+The installer holds 339 parts, nearly all of them packages for Rust. `node scripts/licences.ts --list` in `desktop/` counts them, puts all licence texts into the file `licences.txt` beside the program, and fails if one appears that a paid product cannot use. Nearly all are under MIT or Apache-2.0, some under BSD, ISC, Zlib or Unicode-3.0. Five are under MPL-2.0. Nothing in them was changed, so Beckon's own code can stay closed. But everybody who gets the app has to be told where the source of these five is, so `licences.txt` begins with their addresses.
 
 These are used directly:
 
@@ -22,6 +22,16 @@ These are used directly:
 | `tokio`, `futures-util` | 1.55.0, 0.3.34 | MIT, MIT or Apache-2.0 | Doing several things at the same time |
 | `rusqlite` with SQLite | 0.44.0 | MIT, SQLite is in the public domain | The settings on the PC |
 | `serde`, `serde_json`, `base64`, `sha2`, `getrandom` | 1.0.230, 1.0.157, 0.23.1, 0.11.3, 0.4.4 | MIT or Apache-2.0 | Messages and random numbers |
+| `idna`, `percent-encoding` | 1.1.0, 2.3.2 | MIT or Apache-2.0 | What an address really says, before it is opened |
+| `calamine` | 0.41.0 | MIT | Reads Excel files |
+| `quick-xml`, `zip` | 0.42.0, 9.10.1 | MIT | Reads and writes Word files, reads PowerPoint files |
+| `hayro-interpret` | 0.10.0 | Apache-2.0 or MIT | Finds the letters in a PDF |
+| `encoding_rs` | 0.8.44 | Apache-2.0 or MIT, and BSD-3-Clause | Text files in older encodings |
+| `rust_xlsxwriter` | 0.107.0 | MIT or Apache-2.0 | Writes Excel files |
+| `krilla`, `harfrust`, `skrifa` | 0.8.2, 0.16.2, 0.50.0 | MIT or Apache-2.0, MIT | Writes PDFs, also in Hindi |
+| Mukta, a font by Ek Type | Regular and SemiBold | OFL-1.1 | The letters of new PDFs. The licence stands in `desktop/documents/fonts/OFL.txt`, and says that documents made with the font are not bound by it |
+| `png`, `fast_image_resize` | 0.18.1, 6.2.0 | MIT or Apache-2.0 | Pictures of the screen |
+| `webview2-com` | 0.39.1 | MIT | Notices when the browser part behind the windows fails |
 | `preact` | 11.3.0 | MIT | The pages |
 | `@tauri-apps/api` | 2.13.0 | Apache-2.0 or MIT | The pages talk to the program |
 | Outfit, a font | 6.0.0 of `@fontsource/outfit` | OFL-1.1 | All texts |

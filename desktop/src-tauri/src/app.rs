@@ -591,7 +591,7 @@ impl App {
 
     /// Nobody is signed in any more.
     fn leave(&self, because: Option<&'static str>) {
-        locked(&self.reminders).forget();
+        self.forget_reminders();
         self.talk(Event::StopEverything);
         self.talk(Event::Offline);
         // Without anybody who could tell it something, the connection ends.

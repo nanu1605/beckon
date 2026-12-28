@@ -23,15 +23,14 @@ use windows::{
     UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotificationMode},
     Win32::{
         Foundation::{
-            CLASS_E_NOAGGREGATION, ERROR_FILE_NOT_FOUND, ERROR_TIMEOUT, WPN_E_NOTIFICATION_DISABLED,
-            WPN_E_NOTIFICATION_HIDDEN,
+            CLASS_E_NOAGGREGATION, ERROR_TIMEOUT, WPN_E_NOTIFICATION_DISABLED, WPN_E_NOTIFICATION_HIDDEN,
         },
         System::{
             Com::{
                 CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoInitializeEx, CoRegisterClassObject, CoRevokeClassObject,
                 CoUninitialize, IClassFactory, IClassFactory_Impl, REGCLS_MULTIPLEUSE,
             },
-            Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW, RegSetKeyValueW},
+            Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},
         },
         UI::{
             Notifications::{
@@ -88,17 +87,10 @@ fn set(key: &str, name: &str, value: &OsStr) -> Result<()> {
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(value.as_ptr().cast()), size) }.ok()
 }
 
-/// Takes everything back: what is still shown, and what `introduce` has written. For the uninstaller.
-pub fn forget(app: &str) -> Result<()> {
-    let name = HSTRING::from(app);
-    // If Windows knows of none, there is nothing to take away.
-    let _ = ask(move || ToastNotificationManager::History()?.ClearWithId(&name));
-    let (about, clicks) = keys(app);
-    [about, clicks].iter().try_for_each(|key| {
-        // SAFETY: Windows only reads the name. The key belongs to this app alone.
-        let gone = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) };
-        if gone == ERROR_FILE_NOT_FOUND { Ok(()) } else { gone.ok() }
-    })
+/// Takes everything off the screen and out of the notification centre, because nobody is signed in any more.
+pub fn clear(app: &str) -> Result<()> {
+    let app = HSTRING::from(app);
+    ask(move || ToastNotificationManager::History()?.ClearWithId(&app))
 }
 
 /// Asks the service of Windows on a thread of its own. After the limit, nobody knows whether it was done.

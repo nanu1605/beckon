@@ -39,9 +39,22 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | If the PC can't do something, such as Bluetooth on a PC that does not allow it, the right page of the Windows settings opens | 10.3 asks for this for Bluetooth |
 | Without a program for mail, the draft opens in Gmail in the browser, and the assistant says so. The setting "Write emails in" changes it | Many people have no mail app. A link to nothing would only show an error |
 | The PC shows reminders and timers by itself, also without a connection. One that was missed while the PC was off is shown afterwards for up to a day, with the time at which it was due | 10.3 wants it for timers. For reminders it is the same work |
+| "Quit" waits until the action that is running is done, and then the app ends by itself | A move to another disk that stopped in the middle would leave half of the files here and half of them there |
 | "Lock the PC in ten minutes" is a routine that runs once and is then forgotten. A routine that comes more than 5 minutes late is left out | Nobody wants the PC to lock an hour later |
 | Routines that run by themselves can hold everyday actions only | 10.4, rule 5 |
 | Passwords, PINs, card numbers and ID numbers are never remembered, whoever asks for it. The server checks this itself, and not only the model | 10.3 |
+
+## Documents (10.3, actions 18 to 20)
+
+| Choice | Why |
+|---|---|
+| A document is read by a second start of the app, which first limits itself: half a gigabyte of memory, 15 seconds, and no way to start anything else | A file of two kilobytes can unpack to a gigabyte. That may end the reader, but never the app |
+| Old Excel files (`.xls`) can be read too. Old Word and PowerPoint files (`.doc`, `.ppt`) can't, and the assistant offers to open them | The first cost nothing. The others are not in the specification and would make the installer larger |
+| A scan holds only pictures, and the assistant says so | Reading letters out of pictures is a part of its own |
+| Hindi in an old typeface such as Kruti Dev is left out, and the assistant says so | Such a file holds other letters than it shows, so anything read from it would be invented |
+| Formulas in a new Excel file may only calculate. One that would fetch something from the internet is refused | What a web page has said could end up in a formula, and carry cells away |
+| Rupees are written as ₹1,25,000 | So are they in India |
+| New PDFs use the font Mukta, which is free to use, for English and Hindi. A text in another Indian script is offered as a Word file | Windows' own fonts may not be put into files that easily, and few fonts have both scripts |
 
 ## Answers from the web, the screen and documents (8.8, 17.2)
 

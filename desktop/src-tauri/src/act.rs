@@ -522,6 +522,13 @@ impl App {
         self.rings.notify_one();
     }
 
+    /// Nobody is signed in any more. What the last user wanted to be reminded of is nobody else's business.
+    pub fn forget_reminders(&self) {
+        locked(&self.reminders).forget();
+        self.rings.notify_one();
+        spawn_blocking(|| toast::clear(APP_ID));
+    }
+
     /// Something was added to the list of what was done.
     pub fn activity_added(&self, item: ActivityItem) {
         let line = history::line(&self.settings, item, system::now());

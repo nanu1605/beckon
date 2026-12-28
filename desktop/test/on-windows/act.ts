@@ -4,7 +4,8 @@
  *
  *   node test/on-windows/act.ts path/to/setup.exe folder/for/pictures
  *
- * With AS=self, it is the user of the machine, who has a taskbar and notifications.
+ * With AS=self, it is the one who has signed in, and who has a taskbar and notifications: on GitHub an administrator, or with
+ * own-desktop.ps1 a user without administrator rights.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -22,13 +23,15 @@ const [DOWNLOADS, DOCUMENTS, PICTURES] = ["Downloads", "Documents", "Pictures"].
 const A = 0x41;
 const C = 0x43;
 
-/** Types a word into the bar, and the played model calls this. Returns what it is told at once. */
-const act = async (tool: string, args: Record<string, unknown> = {}, seconds = 40): Promise<Result> => {
+/** Types a word into the bar, and the played model calls this. Returns what it is told at once. Whoever says "in Hindi" gets Hindi letters. */
+const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40): Promise<Result> => {
   const before = ((await control("/results")) as Result[]).length;
   await control("/next", { steps: [{ call: tool, args }, { say: "That was it." }] });
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 8);
-  await hands("type", { text: "go" });
+  await hands("type", { text: words });
+  const field = (await page("quick-bar")).getByRole("textbox");
+  await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}`); throw error; });
   const asked = performance.now();
   await hands("press", { keys: [ENTER], hold: 30 });
   const result = await until(`the result of ${tool}`, async () => ((await control("/results")) as Result[])[before], seconds);
@@ -77,6 +80,8 @@ await step("the app is installed and somebody is signed in", async () => {
   spawnSync("attrib", ["+h", join(DOCUMENTS, "hidden plan.txt")]);
   copyFileSync("C:\\Windows\\System32\\whoami.exe", join(DOWNLOADS, "small tool.exe"));
   await startServer({ WITH_VOICE: "yes" });
+  // A customer in the trial may not type as much as this test does.
+  await control("/sql", { text: "UPDATE plans SET typed_messages_a_day = 1000, live_answers_a_day = 1000 WHERE id = 'trial'" });
   assert.ok(await hands("animate"));
   await start();
   await until("the main window", mainWindow, 40);
@@ -97,6 +102,12 @@ await step("files are found soon after the first start, also with the word of th
   assert.equal((await act("files_find", { query: "hidden plan" })).code, "not_found");
   assert.equal((await act("files_find", { query: "invoices", kind: "folder" })).data["files"][0].folder, "Documents");
   await closeBar();
+});
+
+await step("the apps of this PC are known", async () => {
+  const apps = await until("the list of apps", async () => existsSync(join(DATA, "apps.json")) && (JSON.parse(readFileSync(join(DATA, "apps.json"), "utf8")) as { name: string; also: string[] }[]), 30);
+  say(`        ${apps.length} apps: ${apps.map(({ name, also }) => [name, ...also].join(" = ")).join(", ")}`);
+  assert.ok(apps.some(({ name, also }) => [name, ...also].some((one) => /^notepad$/i.test(one))), "Notepad is one of them");
 });
 
 await step("what changes on the disk is found at once", async () => {
@@ -120,7 +131,7 @@ await step("an app opens and comes to the front", async () => {
 await step("something is typed into it, in three alphabets", async () => {
   await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 10);
   const text = "Hello Meera, नमस्ते 😀 (100% sure).";
-  const result = await act("type_text", { text });
+  const result = await act("type_text", { text }, "type this in Hindi");
   assert.equal(result.ok, true, result.summary);
   await sleep(300);
   await closeBar();
@@ -134,7 +145,7 @@ await step("something is typed into it, in three alphabets", async () => {
   assert.equal(copied.ok, true, copied.summary);
   await until("the text at the server", async () => (await control("/shown")).texts.some((one: string) => one.trim() === text) || JSON.stringify(copied.data).includes("Meera"), 5);
   assert.equal((await act("clipboard", { op: "write", text: "नया text" })).ok, true);
-  assert.equal((await hands<string>("clipboard")).trim(), "नया text");
+  assert.equal((await hands<string>("clipboard")).trim(), "naya text", "in the letters that the user reads");
   await closeBar();
 });
 
@@ -257,7 +268,12 @@ await step("a program waits for the button that is held, and Cancel is a no", as
   await closeBar();
 });
 
-const inBin = (): string[] => readdirSync("C:\\$Recycle.Bin", { recursive: true }).map(String).filter((name) => /\$R/.test(basename(name)));
+/** Everybody has an own part of the bin, and may look into no other. */
+const inBin = (): string[] => {
+  const who = SELF ? /S-1-5-21-[\d-]+/.exec(spawnSync("whoami", ["/user"], { encoding: "utf8" }).stdout)?.[0] : undefined;
+  const bin = join("C:\\$Recycle.Bin", who ?? "");
+  return existsSync(bin) ? readdirSync(bin, { recursive: true }).map(String).filter((name) => /\$R/.test(basename(name))) : [];
+};
 
 await step("files are moved after an approval, and come back with Undo", async () => {
   const [a, b] = await Promise.all(["Invoice 0412", "Invoice 0418"].map(async (name) => (await act("files_find", { query: name })).data["files"][0])).catch(async () => {
@@ -361,6 +377,7 @@ await step("a screenshot is saved, without the app's own windows", async () => {
 await step("while the assistant looks at the screen, everybody can see it", async () => {
   const before = (await control("/shown")).pictures.length;
   const looking = act("screen_explain", { area: "screen", question: "What is there?" });
+  looking.catch(() => undefined); // it is awaited below, unless something fails before
   await until("the picture at the server", async () => (await control("/shown")).pictures.length > before, 20);
   await sleep(700);
   await picture("looking");
@@ -449,7 +466,7 @@ await step("the app comes back by itself when the browser part behind its window
 });
 
 await step("the PC locks", async () => {
-  if (SELF) return; // it would take the screen from everything after it
+  if (SELF && !process.env["MAY_LOCK"]) return; // it would take the screen of the machine
   const result = await act("system_lock");
   assert.equal(result.ok, true, result.summary);
   await sleep(1_500);

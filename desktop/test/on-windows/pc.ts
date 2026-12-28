@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
@@ -149,6 +149,7 @@ export const step = async (name: string, work: () => Promise<void>): Promise<voi
     failed += 1;
     await hands("press", { keys: [ESCAPE], hold: 30 }).catch(() => undefined); // so that an open menu does not spoil the next step
     say(`FAILED  ${name}: ${(error as Error).stack}`);
+    say(readFileSync(join(DATA, "beckon.log"), { encoding: "utf8", flag: "a+" }).trimEnd().split("\n").slice(-6).map((line) => `        ${line}`).join("\n"));
     await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch((e: unknown) => say(`        no picture: ${String(e)}`));
     if (!existsSync(APP) && needed) process.exit(1);
   }
@@ -201,6 +202,8 @@ export const finish = (): never => {
   writeFileSync(join(pictures, "measures.json"), JSON.stringify(measures, null, 2));
   say(JSON.stringify(measures, null, 2));
   say(failed ? `${failed} steps failed` : "everything works");
+  // It holds no word of the user, so it can stay with the pictures.
+  if (existsSync(join(DATA, "beckon.log"))) copyFileSync(join(DATA, "beckon.log"), join(pictures, "beckon.log"));
   helper.kill();
   server?.process.stdin?.end();
   spawnSync("taskkill", ["/F", "/T", "/IM", "beckon.exe"], { stdio: "ignore" });
