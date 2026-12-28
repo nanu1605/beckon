@@ -88,6 +88,13 @@ impl Local {
         format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", self.seconds / 3_600, self.seconds / 60 % 60)
     }
 
+    /// As people say it: `9:30 PM`.
+    pub fn clock(self) -> String {
+        let (hours, minutes) = (self.seconds / 3_600, self.seconds / 60 % 60);
+        let twelve = if hours % 12 == 0 { 12 } else { hours % 12 };
+        format!("{twelve}:{minutes:02} {}", if hours < 12 { "AM" } else { "PM" })
+    }
+
     /// For an email: `Mon, 28 Dec 2026 12:00:00 +0530`. `offset` is the same as in `at`.
     pub fn for_mail(self, offset: i64) -> String {
         const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -297,6 +304,10 @@ mod tests {
         assert_eq!((to_unix(from), to - from), (1_798_396_200, 86_400 * SECOND));
         assert_eq!(Local::at(from, INDIA), Local { date: TODAY, seconds: 0 });
         assert_eq!(Local::at(from - 1, INDIA).written(), "2026-12-27 23:59");
+        assert_eq!(
+            [0, 5, 12 * 60, 21 * 60 + 30].map(|minutes| Local::at(from + minutes * 60 * SECOND, INDIA).clock()),
+            ["12:00 AM", "12:05 AM", "12:00 PM", "9:30 PM"]
+        );
         assert_eq!(Local::at(from + 61_509 * SECOND, INDIA).for_a_name(), "2026-12-28 at 17.05.09");
         assert_eq!(Local::at(from + 61_509 * SECOND, INDIA).for_mail(INDIA), "Mon, 28 Dec 2026 17:05:09 +0530");
         assert_eq!(Local::at(from, -12_600).for_mail(-12_600), "Sun, 27 Dec 2026 15:00:00 -0330");

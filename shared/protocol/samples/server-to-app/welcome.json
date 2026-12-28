@@ -41,6 +41,14 @@
     "silence_ms": 600,
     "follow_up_ms": 8000
   },
+  "acting": {
+    "delete_at_most": 200,
+    "read_megabytes": 20,
+    "read_pages": 50,
+    "read_words": 30000,
+    "picture_side": 1568,
+    "large_picture_side": 2560
+  },
   "features": {
     "typed_chat": false
   },

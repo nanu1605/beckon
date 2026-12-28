@@ -452,6 +452,7 @@ test("the last sentence of the day is spoken also at its second try, whatever th
 
 test("a slip in the settings stops no conversation and no ceiling, and stands in the log", async () => {
   await change("conversation", { remember_hours: 1.5, silence_ms: 1 });
+  await server.database.query("INSERT INTO settings (key, value) VALUES ('acting', '{\"delete_at_most\": 0, \"read_pages\": 80}')");
   await server.database.query("UPDATE settings SET value = '{\"cap_a_user_a_day_inr\": 1}' WHERE key = 'money'");
   const paid = { usage: usageOf("mock", { output: { text: 100_000, audio: 0 } }) };
   const me = await talker({ turns: [[{ heard: "One." }, { say: "Yes." }, paid], [{ heard: "Two." }, { say: "Yes." }]] });
@@ -463,6 +464,7 @@ test("a slip in the settings stops no conversation and no ceiling, and stands in
   assert.equal((await rows<{ cost_inr: string }>("SELECT cost_inr FROM usage_daily WHERE user_id = $1", me)).length, 1);
   await change("conversation", { remember_hours: 12, silence_ms: 600 });
   await change("money", { cap_a_user_a_day_inr: 100 });
+  await server.database.query("DELETE FROM settings WHERE key = 'acting'");
   me.close();
 });
 

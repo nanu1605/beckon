@@ -570,6 +570,29 @@ pub enum GreetingMode {
     Unknown,
 }
 
+/// Limits for the actions on the PC (10.3). The numbers are settings on the server. One from before the actions does not name them.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Acting {
+    /// So many files can go to the Recycle Bin at once.
+    pub delete_at_most: i64,
+    /// A larger file is not read.
+    pub read_megabytes: i64,
+    /// So many pages, slides or sheets of a document are read.
+    pub read_pages: i64,
+    /// So many words of a document are read.
+    pub read_words: i64,
+    /// The longest side of a picture of the screen, in points.
+    pub picture_side: i64,
+    /// The same for a screen that is wider than 2560 points.
+    pub large_picture_side: i64,
+}
+
+impl std::fmt::Debug for Acting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Acting")
+    }
+}
+
 /// How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Listening {
@@ -1167,6 +1190,8 @@ pub struct WelcomeMessage {
     pub usage: Usage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening: Option<Listening>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<Acting>,
     /// Switches for features, set on the server.
     pub features: std::collections::BTreeMap<String, bool>,
     /// Older apps have to update.

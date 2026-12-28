@@ -288,7 +288,10 @@ export class Desk {
     if (!found) return this.#ask(pc, "web.search_play", wish, { query, where, play: false });
     const outcome = await this.#ask(pc, "web.open", wish, { url: found.url });
     if (!outcome.result.ok) return outcome;
-    return { ...outcome, result: done(`Playing ${cut(found.title, 120)} on YouTube.`, { playing: true, title: cut(found.title, 120) }) };
+    const title = cut(found.title, 120);
+    // A browser that was closed before often waits for a click.
+    if (outcome.result.data["playing"] === false) return { ...outcome, result: done(`${title} is open on YouTube, but it does not play yet: the browser waits for a click on Play.`, { playing: false, title }) };
+    return { ...outcome, result: done(`Playing ${title} on YouTube.`, { playing: true, title }) };
   }
 
   /** Enter is only pressed when the user says so, whatever the model thinks (10.3, action 29). `asked` is the text in the letters that the user has spoken. */

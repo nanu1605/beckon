@@ -155,7 +155,7 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
 
     async eyes({ picture, question, hindi, signal, spent }) {
       const messages = [{ role: "system", content: LOOK }, { role: "user", content: [
-        { type: "text", text: `Question: ${question}\nLanguage of the answer: ${tongue(hindi)}` },
+        { type: "text", text: `Question: ${question}\nLanguage of the answer: ${tongue(hindi)}${picture.about ? `\nAbout the picture: ${picture.about}` : ""}` },
         { type: "image_url", image_url: { url: `data:${picture.type};base64,${picture.bytes.toString("base64")}`, detail: "high" } },
       ] }];
       signal.throwIfAborted();

@@ -16,6 +16,7 @@ mod others;
 pub mod paths;
 pub mod pc;
 mod refs;
+pub mod remind;
 pub mod results;
 pub mod scope;
 #[cfg(test)]

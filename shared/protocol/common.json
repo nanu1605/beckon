@@ -698,6 +698,57 @@
         "off"
       ]
     },
+    "acting": {
+      "type": "object",
+      "description": "Limits for the actions on the PC (10.3). The numbers are settings on the server. One from before the actions does not name them.",
+      "properties": {
+        "delete_at_most": {
+          "type": "integer",
+          "description": "So many files can go to the Recycle Bin at once.",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "read_megabytes": {
+          "type": "integer",
+          "description": "A larger file is not read.",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "read_pages": {
+          "type": "integer",
+          "description": "So many pages, slides or sheets of a document are read.",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "read_words": {
+          "type": "integer",
+          "description": "So many words of a document are read.",
+          "minimum": 100,
+          "maximum": 200000
+        },
+        "picture_side": {
+          "type": "integer",
+          "description": "The longest side of a picture of the screen, in points.",
+          "minimum": 400,
+          "maximum": 8000
+        },
+        "large_picture_side": {
+          "type": "integer",
+          "description": "The same for a screen that is wider than 2560 points.",
+          "minimum": 400,
+          "maximum": 8000
+        }
+      },
+      "required": [
+        "delete_at_most",
+        "read_megabytes",
+        "read_pages",
+        "read_words",
+        "picture_side",
+        "large_picture_side"
+      ],
+      "additionalProperties": false
+    },
     "listening": {
       "type": "object",
       "description": "How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.",

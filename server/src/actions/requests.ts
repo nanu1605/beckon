@@ -12,7 +12,12 @@ const APPROVAL_MS = 130_000;
 const LONGEST_MS = 10 * 60_000;
 
 /** A text or a picture that belongs to a result, and is too large for a message. It is held here until the request is over, and never written down. */
-export interface Content { type: string; bytes: Buffer }
+export interface Content {
+  type: string;
+  bytes: Buffer;
+  /** What the PC says about a picture: which screen it is, and where the pointer stands. */
+  about?: string;
+}
 
 export interface Request {
   userId: string;
@@ -47,6 +52,8 @@ interface Open extends Request {
 export class Requests {
   readonly #send: (deviceId: string, message: Outgoing) => string | undefined;
   readonly #open = new Map<string, Open>();
+  /** The PC has answered these, and does them only in a few seconds. Until then, the user can stop them. */
+  readonly #counting = new Map<string, { userId: string; deviceId: string }>();
   readonly #resultMs: number;
 
   /** `send` returns the id of the message, or nothing if the device is not there. */
@@ -95,7 +102,13 @@ export class Requests {
   result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {
     const open = this.#of(deviceId, id);
     // Only "done" is done (10.1).
-    if (open) this.#finish(id, open, { ...result, ok: result.code === "done" }, waitedMs);
+    if (!open) return;
+    const seconds = result.data["countdown_seconds"];
+    if (typeof seconds === "number" && seconds > 0 && seconds < 60) {
+      this.#counting.set(id, { userId: open.userId, deviceId });
+      setTimeout(() => this.#counting.delete(id), (seconds + 1) * 1_000).unref();
+    }
+    this.#finish(id, open, { ...result, ok: result.code === "done" }, waitedMs);
   }
 
   progress(deviceId: string, { request_id: id }: ActionProgressMessage): void {
@@ -134,7 +147,7 @@ export class Requests {
 
   /** The user does not want it any more: a question for an approval closes, and a countdown stops. What has begun goes on. */
   cancel(userId: string): void {
-    for (const [id, open] of this.#open) if (open.userId === userId) this.#send(open.deviceId, { type: "action.cancel", request_id: id });
+    for (const [id, open] of [...this.#open, ...this.#counting]) if (open.userId === userId) this.#send(open.deviceId, { type: "action.cancel", request_id: id });
   }
 
   /** The device is gone for good, or signed out. */

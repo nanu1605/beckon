@@ -18,12 +18,13 @@ test("without a valid token there is no connection", async () => {
 test("hello is answered with who is signed in, the plan and the settings", async () => {
   const me = await account();
   const line = await connect(server, me);
-  const { user, settings, plan, usage, listening, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
+  const { user, settings, plan, usage, listening, acting, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
   assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata", greeting: "spoken" });
   assert.equal(user.id, me.user.id);
   assert.equal(plan.id, "trial");
   assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });
   assert.deepEqual(listening, { silence_ms: 600, follow_up_ms: 8_000 });
+  assert.deepEqual(acting, { delete_at_most: 200, read_megabytes: 20, read_pages: 50, read_words: 30_000, picture_side: 1_568, large_picture_side: 2_560 });
   assert.deepEqual([features, min_app_version, resumed, v], [{ typed_chat: false, voice: false, actions: false }, "0.1.0", false, 1]);
   assert.match(id, /^[0-9a-f]{12}-1$/);
   assert.ok(Math.abs(Date.parse(ts) - Date.now()) < 5_000);

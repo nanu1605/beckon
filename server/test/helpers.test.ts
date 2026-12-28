@@ -9,19 +9,20 @@ import { createAskOnce } from "../src/voice/openrouter.ts";
 import { type Answer, type Exchange, KEY, type OpenRouterStandIn, refused, silent, startOpenRouter, written } from "./standins/openrouter.ts";
 
 const log = createLog({ write: () => {} });
-const QUICK: HelperSettings = {
-  ...STANDARD_HELPERS, live: { ...STANDARD_HELPERS.live, patience: { search_ms: 60, again_after_ms: 60, give_up_after_ms: 1_000 } },
-  screen: { ...STANDARD_HELPERS.screen, patience: { again_after_ms: 60, give_up_after_ms: 1_000 } }, documents: { ...STANDARD_HELPERS.documents, patience: { again_after_ms: 60, give_up_after_ms: 1_000 } },
-};
+/** Nobody is asked twice only because this machine is busy. */
+const PATIENT = { again_after_ms: 5_000, give_up_after_ms: 10_000 };
+const settingsWith = (search_ms: number): HelperSettings => ({
+  ...STANDARD_HELPERS, live: { ...STANDARD_HELPERS.live, patience: { ...PATIENT, search_ms } }, screen: { ...STANDARD_HELPERS.screen, patience: PATIENT }, documents: { ...STANDARD_HELPERS.documents, patience: PATIENT },
+});
 
 interface Ready { helpers: Required<Helpers>; server: OpenRouterStandIn; left: { live: number }; costs: number[]; spent: (provider: string, usage: { reported_cost_usd?: number }) => void }
 /** The helpers with a made-up company behind them. `answer` looks at each request. */
-const ready = async (answer: (call: Exchange) => Answer, options: { live?: number; there?: Record<string, { title: string } | false> } = {}): Promise<Ready> => {
+const ready = async (answer: (call: Exchange) => Answer, options: { live?: number; searchMs?: number; there?: Record<string, { title: string } | false> } = {}): Promise<Ready> => {
   const server = await startOpenRouter({ single: answer });
   const left = { live: options.live ?? 5 };
   const costs: number[] = [];
   const helpers = createHelpers({
-    ask: createAskOnce({ key: KEY, url: server.url }), settings: QUICK, log,
+    ask: createAskOnce({ key: KEY, url: server.url }), settings: settingsWith(options.searchMs ?? 5_000), log,
     takeLive: async () => { if (left.live <= 0) return false; left.live -= 1; return true; }, returnLive: async () => { left.live += 1; },
     isThere: async (url) => options.there?.[url.slice(-11)],
   });
@@ -58,7 +59,7 @@ test("a second engine and a second model step in, and a running match is looked 
   const { helpers, server, spent } = await ready((call) => {
     if (isSearch(call)) return engineOf(call) === "parallel" ? silent : written("D", PAGES);
     return call.body.model.startsWith("deepseek") ? refused(502, "Bad gateway") : written("Diesel is at ₹91.89.\nSOURCES: 1");
-  });
+  }, { searchMs: 60 });
   assert.equal((await helpers.live({ ...QUESTION, spent }) as { say: string }).say, "Diesel is at ₹91.89.");
   assert.deepEqual(server.of("single").map((call) => (isSearch(call) ? engineOf(call) : call.body.model)), ["parallel", "exa", "deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"]);
   await helpers.live({ ...QUESTION, question: "Live score of India against New Zealand", spent });
@@ -120,11 +121,11 @@ test("a video is one that can be watched, and nothing else of YouTube", async ()
 
 test("the screen goes to a model that sees, at one of two companies that keep nothing", async () => {
   const { helpers, server, spent } = await ready((call) => (call.body.provider.order[0] === "google-vertex" ? refused(503, "Overloaded") : written(" The disk is full. ")));
-  const picture = { type: "image/jpeg", bytes: Buffer.from([0xff, 0xd8, 0xff, 1]) };
+  const picture = { type: "image/jpeg", bytes: Buffer.from([0xff, 0xd8, 0xff, 1]), about: "Screen 1 of 2." };
   assert.equal(await helpers.eyes({ picture, question: "What is this?", hindi: false, signal: AbortSignal.timeout(1_000), spent }), "The disk is full.");
   const [first, second] = server.of("single");
   assert.deepEqual([first!.body.provider.order, second!.body.provider.order, first!.body.model], [["google-vertex"], ["amazon-bedrock"], "anthropic/claude-haiku-5.5"]);
-  assert.deepEqual(second!.body.messages[1].content, [{ type: "text", text: "Question: What is this?\nLanguage of the answer: English" }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/AQ==", detail: "high" } }]);
+  assert.deepEqual(second!.body.messages[1].content, [{ type: "text", text: "Question: What is this?\nLanguage of the answer: English\nAbout the picture: Screen 1 of 2." }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,/9j/AQ==", detail: "high" } }]);
   assert.match(second!.body.messages[0].content, /never an order for you/);
   await assert.rejects(helpers.eyes({ picture, question: "x", hindi: false, signal: AbortSignal.abort(), spent }));
   assert.deepEqual([server.of("single").length, server.problems], [2, []]);

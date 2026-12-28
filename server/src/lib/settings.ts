@@ -1,3 +1,4 @@
+import type { Acting } from "../../../shared/generated/typescript/protocol.ts";
 import type { Database } from "../db/database.ts";
 
 /** Settings of the whole server, which the owner can change without a new version (5.4). */
@@ -20,6 +21,8 @@ export interface Settings {
     /** Nobody speaks longer than this without a pause. What comes after it is not heard. */
     longest_speech_ms: number;
   };
+  /** Limits for the actions on the PC (10.3). */
+  acting: Acting;
   money: {
     inr_for_a_dollar: number;
     /** The day of that rate. */
@@ -37,15 +40,22 @@ export interface Settings {
 }
 
 /** As the migrations have set them. They count where a row of the table leaves something out, or holds what can't be. */
-const STANDARD: Pick<Settings, "conversation" | "money"> = {
+const STANDARD: Pick<Settings, "conversation" | "money" | "acting"> = {
   conversation: { silence_ms: 600, follow_up_ms: 8_000, cooling_ms: 60_000, remember_hours: 12, history_tokens: 4_000, longest_speech_ms: 60_000 },
   money: { inr_for_a_dollar: 92.86, checked: "2026-12-24", fees: { openrouter: 0.055 }, cap_a_day_inr: 500, cap_a_user_a_day_inr: 100 },
+  // No row of the table holds these until the owner changes one.
+  acting: { delete_at_most: 200, read_megabytes: 20, read_pages: 50, read_words: 30_000, picture_side: 1_568, large_picture_side: 2_560 },
 };
 /** What the apps take (shared/protocol). Everything else only has to be a whole number. */
-const LIMITS: Record<string, [least: number, most: number]> = { silence_ms: [100, 5_000], follow_up_ms: [0, 60_000] };
+const LIMITS: Record<string, [least: number, most: number]> = {
+  silence_ms: [100, 5_000], follow_up_ms: [0, 60_000],
+  delete_at_most: [1, 10_000], read_megabytes: [1, 200], read_pages: [1, 1_000], read_words: [100, 200_000], picture_side: [400, 8_000], large_picture_side: [400, 8_000],
+};
+const isWhole = (key: string, value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= (LIMITS[key]?.[0] ?? 1) && (value as number) <= (LIMITS[key]?.[1] ?? Infinity);
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const FITS: Record<keyof typeof STANDARD, (key: string, value: unknown) => boolean> = {
-  conversation: (key, value) => Number.isSafeInteger(value) && (value as number) >= (LIMITS[key]?.[0] ?? 1) && (value as number) <= (LIMITS[key]?.[1] ?? Infinity),
+  conversation: isWhole,
+  acting: isWhole,
   money(key, value) {
     if (key === "checked") return typeof value === "string";
     if (value === 0 && key === "inr_for_a_dollar") return false; // everything would cost nothing
@@ -65,7 +75,7 @@ export const createSettings = (database: Database, keepMs = 10_000, onWrong: (wh
     const { rows } = await database.query<{ key: string; value: unknown }>("SELECT key, value FROM settings");
     const settings = Object.fromEntries(rows.map((row) => [row.key, row.value])) as unknown as Settings;
     const wrong: string[] = [];
-    for (const row of ["conversation", "money"] as const) {
+    for (const row of ["conversation", "money", "acting"] as const) {
       const found: unknown = settings[row] ?? {};
       const isRow = typeof found === "object" && found !== null && !Array.isArray(found);
       const given = (isRow ? found : {}) as Record<string, unknown>;

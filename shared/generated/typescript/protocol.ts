@@ -247,6 +247,22 @@ export type Humour = "serious" | "light" | "playful";
 /** How the assistant greets when the app starts (7.4). */
 export type GreetingMode = "spoken" | "text" | "off";
 
+/** Limits for the actions on the PC (10.3). The numbers are settings on the server. One from before the actions does not name them. */
+export interface Acting {
+  /** So many files can go to the Recycle Bin at once. */
+  delete_at_most: number;
+  /** A larger file is not read. */
+  read_megabytes: number;
+  /** So many pages, slides or sheets of a document are read. */
+  read_pages: number;
+  /** So many words of a document are read. */
+  read_words: number;
+  /** The longest side of a picture of the screen, in points. */
+  picture_side: number;
+  /** The same for a screen that is wider than 2560 points. */
+  large_picture_side: number;
+}
+
 /** How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them. */
 export interface Listening {
   /** So much silence ends what the user says. */
@@ -546,6 +562,7 @@ export interface WelcomeMessage {
   plan: Plan;
   usage: Usage;
   listening?: Listening;
+  acting?: Acting;
   /** Switches for features, set on the server. */
   features: Record<string, boolean>;
   /** Older apps have to update. */

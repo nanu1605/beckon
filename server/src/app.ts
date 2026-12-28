@@ -103,8 +103,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     log,
     ...(limits.silentMs ? { silentMs: limits.silentMs } : {}),
     async welcome({ userId }) {
-      const [{ user, settings: mine }, left, features, { min_app_version, conversation: { silence_ms, follow_up_ms } }] = await Promise.all([readUser(database, userId), usage.left(userId), featuresNow(), settings()]);
-      return { user, settings: mine, ...left, listening: { silence_ms, follow_up_ms }, features, min_app_version };
+      const [{ user, settings: mine }, left, features, { min_app_version, acting, conversation: { silence_ms, follow_up_ms } }] = await Promise.all([readUser(database, userId), usage.left(userId), featuresNow(), settings()]);
+      return { user, settings: mine, ...left, listening: { silence_ms, follow_up_ms }, acting, features, min_app_version };
     },
     // The device may have been signed out while it was connecting, and the token was checked before.
     async onHello({ deviceId, sessionId }, { app_version }) {
@@ -303,8 +303,9 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   // What belongs to the result of an action and is too large for a message. It is used once and written down nowhere (12.10).
   await http.register(async (scope) => {
     scope.addContentTypeParser(["text/plain", "image/jpeg", "image/png"], { parseAs: "buffer", bodyLimit: LONGEST_CONTENT }, (_request, bytes, done) => done(null, bytes));
-    scope.post<{ Params: { id: string }; Body: Buffer }>("/v1/actions/:id/content", { bodyLimit: LONGEST_CONTENT, schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", maxLength: 64 } } } } }, async ({ caller, params, headers, body: bytes }, reply) => {
-      const known = Buffer.isBuffer(bytes) && (await actions?.content(caller!, params.id, { type: String(headers["content-type"]).split(";")[0]!, bytes }));
+    const asked = { params: { type: "object", required: ["id"], properties: { id: { type: "string", maxLength: 64 } } }, querystring: { type: "object", properties: { about: { type: "string", maxLength: 400 } } } };
+    scope.post<{ Params: { id: string }; Querystring: { about?: string }; Body: Buffer }>("/v1/actions/:id/content", { bodyLimit: LONGEST_CONTENT, schema: asked }, async ({ caller, params, query: { about }, headers, body: bytes }, reply) => {
+      const known = Buffer.isBuffer(bytes) && (await actions?.content(caller!, params.id, { type: String(headers["content-type"]).split(";")[0]!, bytes, ...(about ? { about } : {}) }));
       if (!known) throw new Problem(404, "not_asked", "Nobody has asked for this, or it comes too late.");
       return reply.code(204).send();
     });

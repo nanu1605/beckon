@@ -719,6 +719,42 @@ enum GreetingMode {
   static GreetingMode fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
 }
 
+/// Limits for the actions on the PC (10.3). The numbers are settings on the server. One from before the actions does not name them.
+final class Acting {
+  const Acting({required this.deleteAtMost, required this.readMegabytes, required this.readPages, required this.readWords, required this.pictureSide, required this.largePictureSide});
+
+  factory Acting.fromJson(Map<String, Object?> json) => Acting(
+        deleteAtMost: json['delete_at_most'] as int,
+        readMegabytes: json['read_megabytes'] as int,
+        readPages: json['read_pages'] as int,
+        readWords: json['read_words'] as int,
+        pictureSide: json['picture_side'] as int,
+        largePictureSide: json['large_picture_side'] as int,
+      );
+
+  /// So many files can go to the Recycle Bin at once.
+  final int deleteAtMost;
+  /// A larger file is not read.
+  final int readMegabytes;
+  /// So many pages, slides or sheets of a document are read.
+  final int readPages;
+  /// So many words of a document are read.
+  final int readWords;
+  /// The longest side of a picture of the screen, in points.
+  final int pictureSide;
+  /// The same for a screen that is wider than 2560 points.
+  final int largePictureSide;
+
+  Map<String, Object?> toJson() => {
+        'delete_at_most': deleteAtMost,
+        'read_megabytes': readMegabytes,
+        'read_pages': readPages,
+        'read_words': readWords,
+        'picture_side': pictureSide,
+        'large_picture_side': largePictureSide,
+      };
+}
+
 /// How the app listens (7.7, 8.3). The numbers are settings on the server. One from before the voice does not name them.
 final class Listening {
   const Listening({required this.silenceMs, required this.followUpMs});
@@ -1524,7 +1560,7 @@ final class UnknownAppToServer implements AppToServer {
 
 /// The answer to hello.
 final class WelcomeMessage implements ServerToApp {
-  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.settings, required this.plan, required this.usage, this.listening, required this.features, required this.minAppVersion, required this.resumed});
+  const WelcomeMessage({required this.id, required this.v, required this.ts, required this.user, required this.settings, required this.plan, required this.usage, this.listening, this.acting, required this.features, required this.minAppVersion, required this.resumed});
 
   factory WelcomeMessage.fromJson(Map<String, Object?> json) => WelcomeMessage(
         id: json['id'] as String,
@@ -1535,6 +1571,7 @@ final class WelcomeMessage implements ServerToApp {
         plan: Plan.fromJson(json['plan'] as Map<String, Object?>),
         usage: Usage.fromJson(json['usage'] as Map<String, Object?>),
         listening: json['listening'] == null ? null : Listening.fromJson(json['listening'] as Map<String, Object?>),
+        acting: json['acting'] == null ? null : Acting.fromJson(json['acting'] as Map<String, Object?>),
         features: {for (final e in (json['features'] as Map<String, Object?>).entries) e.key: e.value as bool},
         minAppVersion: json['min_app_version'] as String,
         resumed: json['resumed'] as bool,
@@ -1548,6 +1585,7 @@ final class WelcomeMessage implements ServerToApp {
   final Plan plan;
   final Usage usage;
   final Listening? listening;
+  final Acting? acting;
   /// Switches for features, set on the server.
   final Map<String, bool> features;
   /// Older apps have to update.
@@ -1566,6 +1604,7 @@ final class WelcomeMessage implements ServerToApp {
         'plan': plan.toJson(),
         'usage': usage.toJson(),
         if (listening != null) 'listening': listening!.toJson(),
+        if (acting != null) 'acting': acting!.toJson(),
         'features': features,
         'min_app_version': minAppVersion,
         'resumed': resumed,

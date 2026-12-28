@@ -197,6 +197,18 @@ test("cancel closes the question, a no as well, and after nobody has answered no
   me.close();
 });
 
+test("a countdown on the PC can be stopped by voice, although the PC has answered already", async () => {
+  const [me, pc] = await user({ turns: [[{ heard: "Go to sleep." }, { call: "system_sleep", args: {} }, { say: "Good night." }], [{ heard: "Cancel." }]] });
+  pc.answers["system.sleep"] = () => ({ summary: "The PC goes to sleep in 5 seconds, unless the user stops it.", data: { countdown_seconds: 5 } });
+  await me.ready();
+  me.say();
+  await me.replied();
+  assert.equal(results()[0]!.ok, true);
+  me.say();
+  await eventually(() => assert.deepEqual(pc.cancelled, [pc.asked[0]!.id]));
+  me.close();
+});
+
 test("what is typed gets everything in writing, also what comes of an approval", async () => {
   const [me, pc] = await user({ turns: [[{ call: "files_delete", args: { items: ["f_1"] } }, { say: "That needs your approval first." }]] });
   let answer!: (outcome: "once") => void;
@@ -348,13 +360,18 @@ test("dictation: from \"type what I say\" to \"stop typing\", the words go strai
 });
 
 test("a song on YouTube plays when a video was found, and otherwise the results are open and nobody claims more", async () => {
-  const [me, pc] = await user({ turns: [[{ heard: "Play lo-fi on YouTube." }, { call: "web_search_play", args: { query: "lo-fi", where: "youtube", play: true } }, { say: "Playing." }], [{ heard: "Play xyz." }, { call: "web_search_play", args: { query: "xyz", where: "youtube", play: true } }, { say: "Hm." }], [{ heard: "Open the Bank of Dharwad site" }, { call: "web_open", args: { site: "Bank of Dharwad" } }, { say: "Hm." }]] });
+  const [me, pc] = await user({ turns: [[{ heard: "Play lo-fi on YouTube." }, { call: "web_search_play", args: { query: "lo-fi", where: "youtube", play: true } }, { say: "Playing." }], [{ heard: "Play xyz." }, { call: "web_search_play", args: { query: "xyz", where: "youtube", play: true } }, { say: "Hm." }], [{ heard: "Open the Bank of Dharwad site" }, { call: "web_open", args: { site: "Bank of Dharwad" } }, { say: "Hm." }], [{ heard: "Play lo-fi again." }, { call: "web_search_play", args: { query: "lo-fi", where: "youtube", play: true } }, { say: "Hm." }]] });
   helpers = { video: async ({ query }) => (query === "lo-fi" ? { url: "https://www.youtube.com/watch?v=abcdefghijk", title: "Calm lo-fi" } : undefined) };
   await me.ready();
   for (let turn = 0; turn < 3; turn += 1) { me.say(); await me.replied(); }
   assert.deepEqual(pc.wishes, [["web.open", { url: "https://www.youtube.com/watch?v=abcdefghijk" }], ["web.search_play", { query: "xyz", where: "youtube", play: false }], ["web.search_play", { query: "Bank of Dharwad", where: "web", play: false }]]);
   assert.deepEqual([results()[0]!.summary, results()[0]!.data], ["Playing Calm lo-fi on YouTube.", { playing: true, title: "Calm lo-fi" }]);
   assert.match(results()[2]!.summary, /address of Bank of Dharwad is not known/);
+  // The browser was closed before, and wants a click.
+  pc.answers["web.open"] = () => ({ summary: "Opened youtube.com.", data: { playing: false } });
+  me.say();
+  await me.replied();
+  assert.deepEqual([results()[3]!.data["playing"], results()[3]!.ok, /does not play yet/.test(results()[3]!.summary)], [false, true, true]);
   await eventually(async () => assert.deepEqual((await activity(me)).items.map(({ action, summary }) => [action, summary]).at(-1), ["web.search_play", "Playing Calm lo-fi on YouTube."]));
   me.close();
 });
