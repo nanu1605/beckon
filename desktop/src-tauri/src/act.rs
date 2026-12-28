@@ -51,7 +51,7 @@ use tokio::time::Instant;
 
 use crate::{
     app::{App, AppEvent, Page, locked},
-    surfaces::MAIN,
+    surfaces::{MAIN, Surfaces},
     win,
 };
 
@@ -123,16 +123,20 @@ impl Outside for Near {
         self.app().inform_next(text, None);
     }
 
-    fn working(&self, request: &str) -> Box<dyn Send> {
-        let (app, request) = (self.app.clone(), request.to_owned());
-        Box::new(Still(spawn(async move {
-            loop {
-                tokio::time::sleep(STILL_AT_IT).await;
-                let (id, v, ts) = envelope();
-                let progress = ActionProgressMessage { id, v, ts, request_id: request.clone(), done: 0, total: 1 };
-                app.state::<App>().send(LinkCommand::Send(Box::new(AppToServer::ActionProgress(progress))));
-            }
-        })))
+    fn working(&self, request: Option<&str>) -> Box<dyn Send> {
+        self.app().busy.fetch_add(1, SeqCst);
+        let tells = request.map(str::to_owned).map(|request| {
+            let app = self.app.clone();
+            spawn(async move {
+                loop {
+                    tokio::time::sleep(STILL_AT_IT).await;
+                    let (id, v, ts) = envelope();
+                    let progress = ActionProgressMessage { id, v, ts, request_id: request.clone(), done: 0, total: 1 };
+                    app.state::<App>().send(LinkCommand::Send(Box::new(AppToServer::ActionProgress(progress))));
+                }
+            })
+        });
+        Box::new(Still { app: self.app.clone(), tells })
     }
 
     fn front(&self, app: Option<String>) {
@@ -144,12 +148,26 @@ impl Outside for Near {
     }
 }
 
-/// Tells the server that an action goes on, until this is dropped.
-struct Still(JoinHandle<()>);
+/// An action goes on until this is dropped. The server hears of it, and the app does not end meanwhile.
+struct Still {
+    app: AppHandle,
+    tells: Option<JoinHandle<()>>,
+}
 
 impl Drop for Still {
     fn drop(&mut self) {
-        self.0.abort();
+        if let Some(tells) = &self.tells {
+            tells.abort();
+        }
+        let app = self.app.state::<App>();
+        if app.busy.fetch_sub(1, SeqCst) == 1 && app.ends.load(SeqCst) {
+            // The user has said "Quit" meanwhile. What came of the action is still on its way to the server.
+            let handle = self.app.clone();
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                handle.exit(0);
+            });
+        }
     }
 }
 
@@ -194,10 +212,21 @@ impl Home for Here {
         self.app().folder.join(DRAFTS)
     }
 
+    fn step_aside(&self) {
+        if self.app().surfaces.bar_is_open() {
+            self.app().surfaces.on_main_thread(Surfaces::close_quick_bar);
+            // The window needs a moment to get the keyboard.
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
+
     fn be_silent(&self) {
+        // The conversation has to know first, or it would open both again.
         self.app().talk(Event::Escape);
-        // The microphone closes on a thread of its own.
-        thread::sleep(Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(100));
+        self.app().sound.rest();
+        // Both close on threads of their own.
+        thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -219,9 +248,9 @@ impl Doing {
 impl App {
     // -- What the server asks for ---------------------------------------------------------------
 
-    /// Gives an order, if somebody is signed in.
+    /// Gives an order, if somebody is signed in. An app that is about to end begins nothing any more.
     pub fn order(&self, order: Order) {
-        if let Some(doing) = self.doing.get() {
+        if let Some(doing) = self.doing.get().filter(|_| !self.ends.load(SeqCst)) {
             doing.orders.give(order);
         }
     }
@@ -498,5 +527,4 @@ impl App {
         let line = history::line(&self.settings, item, system::now());
         self.tell(MAIN, AppEvent::Activity { line: Box::new(line) });
     }
-
 }

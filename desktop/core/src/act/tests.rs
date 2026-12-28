@@ -364,9 +364,15 @@ fn moving_asks_once_for_all_and_can_be_undone() {
         r"Documents\Invoices"
     );
 
+    let worked = desk.pc.world().worked;
     let back = desk.does("undo_last", json!({}));
     assert_eq!((back.ok, back.summary.as_str()), (true, "All 2 files are back where they were."));
     assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Downloads\Invoice 0418.pdf"));
+    // The app does not end in the middle of this either, whoever wants it.
+    let (tell, hear) = std::sync::mpsc::channel();
+    desk.hands.follow(Order::Undo { id: "u_1_nothing".into(), tell });
+    assert_eq!(hear.recv().unwrap().code, ResultCode::NotFound);
+    assert_eq!(desk.pc.world().worked, worked + 2);
     assert_eq!(desk.does("undo_last", json!({})).code, ResultCode::NotFound, "once is enough");
     assert_eq!(desk.hands.undo(&result.undo_id.unwrap()).code, ResultCode::NotFound);
 }
@@ -638,6 +644,9 @@ fn copied_text_typing_and_notes() {
     desk.pc.world().copied = "long ".repeat(3_000);
     assert!(desk.does("clipboard", json!({ "op": "read" })).data.is_empty());
     assert_eq!(desk.pc.world().uploads[0].2.len(), 15_000);
+    desk.pc.world().copied = "x".repeat(20_001);
+    assert!(desk.does("clipboard", json!({ "op": "read" })).summary.contains("There is more of it"));
+    assert_eq!(desk.pc.world().uploads[1].2.len(), 20_000);
     assert!(desk.does("clipboard", json!({ "op": "write", "text": "Bye" })).ok && desk.pc.world().copied == "Bye");
     desk.does("type_text", json!({ "text": "ls -la", "press_enter": true }));
     assert_eq!(desk.done(), ["type ls -la and Enter"]);
@@ -662,6 +671,23 @@ fn copied_text_typing_and_notes() {
             &json!("Screenshot 2026-12-28 at 15.30.00.png")
         )
     );
+}
+
+#[test]
+fn files_are_made_in_our_own_folder_and_opened_if_the_user_wants_that() {
+    let mut desk = Desk::new();
+    let sheet = json!({ "title": "Rent 2026", "sheets": [{ "name": "Rent", "columns": ["Month", "Rupees"], "rows": [["January", "12000"]] }], "open_after": true });
+    let made = desk.does("create.spreadsheet", sheet.clone());
+    assert!(made.ok && made.summary.ends_with("It is open now."), "{}", made.summary);
+    assert!(desk.has(&format!(r"Documents\{SHORT_NAME}\Rent 2026.xlsx")));
+    let again = desk.does("create.spreadsheet", sheet);
+    assert!(again.ok && desk.has(&format!(r"Documents\{SHORT_NAME}\Rent 2026 (2).xlsx")), "nothing is overwritten");
+    let letter = |format: &str, save_to: &str| json!({ "format": format, "title": "Letter: bank?", "blocks": [{ "kind": "paragraph", "text": "Hello" }], "save_to": save_to });
+    assert!(desk.does("create.document", letter("pdf", "desktop")).ok && desk.has(r"Desktop\Letter bank.pdf"));
+    assert!(desk.does("create.document", letter("docx", "documents")).ok && desk.has(r"Documents\Letter bank.docx"));
+    assert_eq!(desk.does("create.document", letter("docx", r"C:\Windows")).code, ResultCode::OutOfScope);
+    let nothing = json!({ "format": "docx", "title": "x", "blocks": [{ "kind": "table" }] });
+    assert!(desk.does("create.document", nothing).summary.contains("missing"));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
 use beckon_core::act::{
-    documents::Text,
+    documents::{Limits, Text},
     pc::{App, Back, Closed, Item, Look, Move, Moved, NoBin, Opening, Pc, Program, Size, Window},
     results::Or,
     scope::{Folders, Known, Refused},
@@ -17,7 +17,7 @@ use beckon_protocol::{
     protocol::ActionResult,
 };
 
-use crate::{apps, clipboard, files, screen, system, typing, web};
+use crate::{apps, clipboard, files, screen, shell, system, typing, web};
 
 /// What the actions have to know about the app that they belong to.
 pub trait Home: Send + Sync + 'static {
@@ -37,6 +37,8 @@ pub trait Home: Send + Sync + 'static {
     fn drafts(&self) -> PathBuf;
     /// Ends the conversation and lets go of the microphone and the loudspeaker. An open one keeps a laptop awake.
     fn be_silent(&self);
+    /// Closes the quick bar, so that the window of the user has the keyboard again.
+    fn step_aside(&self);
 }
 
 pub struct Windows<H> {
@@ -47,6 +49,7 @@ pub struct Windows<H> {
 impl<H: Home> Windows<H> {
     /// Begins to read the list of apps, and to follow which window is used. `folder` is that of this app.
     pub fn new(home: H, folder: &std::path::Path) -> Self {
+        shell::keep_com();
         Self { home, apps: apps::Apps::new(folder) }
     }
 }
@@ -189,8 +192,8 @@ impl<H: Home> Pc for Windows<H> {
         files::read(allowed, path, most)
     }
 
-    fn text_of(&self, name: &str, content: Vec<u8>) -> Or<Text> {
-        files::text_of(name, content)
+    fn text_of(&self, name: &str, content: Vec<u8>, limits: Limits) -> Or<Text> {
+        files::text_of(name, content, limits)
     }
 
     fn save(&self, allowed: &Folders, folder: &str, name: &str, content: &[u8]) -> Or<String> {
@@ -221,7 +224,7 @@ impl<H: Home> Pc for Windows<H> {
         screen::look(&self.home, window)
     }
 
-    fn copied(&self) -> Or<String> {
+    fn copied(&self) -> Or<(String, bool)> {
         clipboard::read()
     }
 
@@ -230,7 +233,10 @@ impl<H: Home> Pc for Windows<H> {
     }
 
     fn type_text(&self, text: &str, enter: bool, stop: &AtomicBool) -> ActionResult {
-        typing::type_text(self.in_use(), text, enter, stop)
+        // While the bar is open, only it knows which window the user means.
+        let window = self.in_use();
+        self.home.step_aside();
+        typing::type_text(window, text, enter, stop)
     }
 
     fn status(&self) -> ActionResult {

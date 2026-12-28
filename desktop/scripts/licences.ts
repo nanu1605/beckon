@@ -57,8 +57,12 @@ for (const name of ["preact", "@tauri-apps/api", "@fontsource/outfit"]) {
   const { version, license } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { version: string; license: string };
   parts.push({ name: name === "@fontsource/outfit" ? "Outfit (font)" : name, version, licence: license.replace(" or ", " OR "), texts: textsIn(folder), source: "" });
 }
-const own = (name: string, licence: string, file: string): Part => ({ name, version: "", licence, texts: [readFileSync(join(HERE, "licences", file), "utf8").replaceAll("\r\n", "\n").trim()], source: "" });
-parts.push(own("Lucide (icons)", "ISC", "lucide.txt"), own("Silero VAD (the model that notices speech)", "MIT", "silero-vad.txt"), own("WebRTC (the echo canceller in sonora-aec3)", "BSD-3-Clause", "webrtc.txt"), own("PowerToys (list of known shortcuts)", "MIT", "powertoys.txt"), own("Microsoft WebView2 SDK (loader)", "BSD-3-Clause", "webview2-sdk.txt"));
+const own = (name: string, licence: string, file: string): Part => ({ name, version: "", licence, texts: [readFileSync(join(HERE, file), "utf8").replaceAll("\r\n", "\n").trim()], source: "" });
+parts.push(
+  own("Lucide (icons)", "ISC", "licences/lucide.txt"), own("Silero VAD (the model that notices speech)", "MIT", "licences/silero-vad.txt"),
+  own("WebRTC (the echo canceller in sonora-aec3)", "BSD-3-Clause", "licences/webrtc.txt"), own("PowerToys (list of known shortcuts)", "MIT", "licences/powertoys.txt"),
+  own("Microsoft WebView2 SDK (loader)", "BSD-3-Clause", "licences/webview2-sdk.txt"), own("Mukta (font of the PDFs)", "OFL-1.1", "documents/fonts/OFL.txt"),
+);
 
 const wrong = parts.filter(({ licence }) => !allowed(licence));
 if (wrong.length) throw new Error(`These licences have to be looked at first: ${wrong.map(({ name, licence }) => `${name} (${licence})`).join(", ")}`);

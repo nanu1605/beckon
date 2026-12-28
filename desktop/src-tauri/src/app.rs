@@ -27,6 +27,7 @@ use beckon_core::{
     sign_in::{Failure, SignIn, Step, Ways},
     talk::{self, Event, Mode, Talk},
 };
+use beckon_pc::toast::Listening as Clicks;
 use beckon_protocol::{
     identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
@@ -35,7 +36,6 @@ use beckon_protocol::{
     },
     short_name,
 };
-use beckon_pc::toast::Listening as Clicks;
 use beckon_sound::{Chosen, Sound};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, async_runtime::spawn, ipc::Channel};
@@ -239,7 +239,7 @@ pub struct App {
     link: Mutex<Option<mpsc::Sender<LinkCommand>>>,
     /// What happens in the conversation goes in here.
     talk: mpsc::UnboundedSender<Event>,
-    sound: Sound,
+    pub sound: Sound,
     /// Counts the bubbles, so that the end of one does not end the next.
     nudges: AtomicU32,
     greeting: Mutex<Greeting>,
@@ -262,6 +262,11 @@ pub struct App {
     pub picture_sides: Mutex<(u32, u32)>,
     /// Hears the clicks on notifications as long as it is there.
     pub clicks: Mutex<Option<Clicks>>,
+    /// How many actions are being done right now, and whether the app is to end after them.
+    pub busy: AtomicU32,
+    pub ends: AtomicBool,
+    /// The app is about to start again by itself.
+    starts_again: AtomicBool,
 }
 
 pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -361,6 +366,9 @@ impl App {
             front: Mutex::default(),
             picture_sides: Mutex::new((1_568, 2_560)),
             clicks: Mutex::default(),
+            busy: AtomicU32::new(0),
+            ends: AtomicBool::new(false),
+            starts_again: AtomicBool::new(false),
         })
     }
 
@@ -393,10 +401,50 @@ impl App {
             while !win::microphone_is_allowed() || app.surfaces.bar_is_open() || locked(&app.view).talking.live {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            app.log.event("app.starts_again");
-            app.settings.set(AGAIN, if app.surfaces.main_is_open() { WITH_ITS_WINDOW } else { "" });
-            handle.request_restart();
+            app.start_again("microphone").await;
         });
+    }
+
+    /// Ends the app and starts it anew, as soon as nothing is being done.
+    async fn start_again(&self, why: &str) {
+        if self.starts_again.swap(true, SeqCst) {
+            return;
+        }
+        while self.busy.load(SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        self.log.event_with("app.starts_again", why);
+        self.settings.set(AGAIN, if self.surfaces.main_is_open() { WITH_ITS_WINDOW } else { "" });
+        self.handle.request_restart();
+    }
+
+    /// The browser processes behind all windows have ended, and nothing is left of the windows but empty frames. Windows does that when
+    /// the user stops a shutdown at the last moment (action 11), and they can also fail. Only a new start brings them back. If they fail
+    /// again and again, this happens at most once a minute.
+    pub fn browser_is_gone(&self) {
+        let handle = self.handle.clone();
+        spawn(async move {
+            let app = handle.state::<Self>();
+            tokio::time::sleep_until(app.start + Duration::from_secs(60)).await;
+            app.start_again("browser").await;
+        });
+    }
+
+    /// The user wants to quit. Returns whether the app can end now. What is being done comes to its end first: if a move to another disk
+    /// stopped in the middle, half of the files would be here and half of them there, and nobody could undo it. Has to be called on the
+    /// main thread.
+    pub fn may_end(&self) -> bool {
+        self.ends.store(true, SeqCst);
+        if self.busy.load(SeqCst) == 0 {
+            return true;
+        }
+        self.log.event("app.ends_later");
+        self.talk(Event::Escape);
+        hotkeys::rest();
+        self.surfaces.remove_small();
+        self.close_main();
+        tray::ends_later(&self.handle);
+        false
     }
 
     // The pages.
@@ -514,6 +562,8 @@ impl App {
         self.follow_the_folders();
         self.change(|view| {
             view.account = Some(account.into());
+            // Another person has other folders and other approvals.
+            view.rules = Rules::open(&self.settings);
             view.signed_out = None;
             view.online = true;
         });
@@ -680,6 +730,8 @@ impl App {
     pub fn awake(&self) {
         self.talk(Event::Escape);
         self.send(LinkCommand::TryNow);
+        // The clock has gone on while the PC slept.
+        self.rings.notify_one();
     }
 
     /// Windows is locked, or open again.

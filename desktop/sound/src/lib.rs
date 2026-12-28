@@ -192,6 +192,13 @@ impl Sound {
         heard
     }
 
+    /// Lets go of the microphone and the loudspeaker at once, because the PC is going to sleep. An open one keeps a laptop awake.
+    pub fn rest(&self) {
+        self.stop_listening();
+        self.hush();
+        locked(&self.0.open).speaker = None;
+    }
+
     pub fn chime(&self, chime: Chime) {
         self.0.mouth.chime(&chimes::of(chime, SPEAKS));
         self.open_speaker(&mut locked(&self.0.open));

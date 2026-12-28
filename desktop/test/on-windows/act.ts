@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, ENTER, ESCAPE, finish, hands, letGo, mainWindow, measures, nudge, openMain, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, ENTER, ESCAPE, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
   TALK, theAppIsNeeded, until,
 } from "./pc.ts";
 
@@ -198,6 +198,39 @@ await step("the text of a document goes to the server, and nothing in it is done
   const read = await act("files_read", { ref: notes.ref });
   assert.equal(read.ok, true, read.summary);
   assert.ok((await control("/shown")).texts.at(-1).includes("5 January"));
+  await closeBar();
+});
+
+await step("Excel, Word and PDF files are made, and can be read again in Hindi and English", async () => {
+  const sheets = [{ name: "किराया", columns: ["Month", "Rupees"], rows: [["January", "12000"], ["February", "12500.50"]], totals_row: ["Rupees"], number_formats: ["", "#,##0.00"], frozen_header: true }];
+  const blocks = [{ kind: "heading", text: "मुख्य बातें" }, { kind: "paragraph", text: "विद्यार्थियों के लिए **₹1,25,000** मंज़ूर हुए।" }, { kind: "table", rows: [["Item", "Price"], ["Cement", "₹385"]] }];
+  const inBoth = ["Review", "मुख्य बातें", "विद्यार्थियों", "₹1,25,000", "Cement"];
+  for (const [tool, args, name, words] of [
+    ["create_spreadsheet", { title: "Rent 2026", sheets }, "Rent 2026.xlsx", ["किराया", "February", "24500.5"]],
+    ["create_document", { format: "docx", title: "Review", blocks }, "Review.docx", inBoth],
+    ["create_document", { format: "pdf", title: "Review", blocks }, "Review.pdf", inBoth],
+  ] as const) {
+    const made = await act(tool, args);
+    assert.equal(made.ok, true, made.summary);
+    copyFileSync(join(DOCUMENTS, "Beckon", name), join(pictures, name));
+    const texts = (await control("/shown")).texts.length;
+    const read = await act("files_read", { ref: made.data["ref"] });
+    assert.equal(read.ok, true, read.summary);
+    const text = String((await control("/shown")).texts[texts]);
+    for (const word of words) assert.ok(text.includes(word), `${name} lacks ${word}: ${text}`);
+  }
+  await closeBar();
+});
+
+await step("a file that is made to break readers breaks nothing", async () => {
+  for (const [name, called] of [["bomb-double-flate.pdf", "swelling offer.pdf"], ["form-doubling.pdf", "endless offer.pdf"]] as const) copyFileSync(join("documents/tests/hostile", name), join(DOWNLOADS, called));
+  for (const query of ["swelling offer", "endless offer"]) {
+    const file = await until(query, async () => (await act("files_find", { query })).data["files"]?.[0] as { ref: string } | undefined, 20);
+    const result = await act("files_read", { ref: file.ref });
+    assert.equal(result.ok, false, result.summary);
+    assert.match(result.summary, /^\S+ offer\.pdf was not read, because /);
+  }
+  assert.equal((await act("pc_status")).ok, true, "the app goes on");
   await closeBar();
 });
 
@@ -402,6 +435,17 @@ await step("what the app needs after all that", async () => {
   const second = await hands<Use>("measure", { process: "beckon" });
   measures["private_mb"] = second.private_mb;
   measures["cpu_percent_of_pc"] = +((second.cpu_seconds - first.cpu_seconds) / 15 / second.cores * 100).toFixed(2);
+});
+
+await step("the app comes back by itself when the browser part behind its windows is gone", async () => {
+  const before = (await orb())!.handle;
+  await letGo();
+  spawnSync("taskkill", ["/F", "/IM", "msedgewebview2.exe"], { stdio: "ignore" });
+  await until("a new orb", async () => { const now = await orb(); return now && now.handle !== before; }, 60);
+  assert.equal((await act("pc_status")).ok, true, "and it works");
+  assert.equal(await mainWindow(), undefined, "no window comes that was not there before");
+  await picture("back-again");
+  await closeBar();
 });
 
 await step("the PC locks", async () => {

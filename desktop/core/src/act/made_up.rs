@@ -17,7 +17,7 @@ use beckon_protocol::{
 use serde_json::{Value, json};
 
 use super::{
-    documents::Text,
+    documents::{Limits, Text},
     hands::{Card, Content, Hands, Order, Outside, Shown},
     index::{Entry, Index},
     kinds::{self, Opens},
@@ -372,7 +372,7 @@ impl Pc for MadeUp {
         }
         Ok(self.world().disk[&item.path].text.clone().into_bytes())
     }
-    fn text_of(&self, _: &str, content: Vec<u8>) -> Or<Text> {
+    fn text_of(&self, _: &str, content: Vec<u8>, _: Limits) -> Or<Text> {
         Ok(Text { text: String::from_utf8(content).unwrap(), parts: 1, ..Text::default() })
     }
     fn save(&self, allowed: &Folders, folder: &str, name: &str, content: &[u8]) -> Or<String> {
@@ -415,8 +415,10 @@ impl Pc for MadeUp {
         self.world().glows = true;
         Ok(Box::new(Glow(self.clone())))
     }
-    fn copied(&self) -> Or<String> {
-        Ok(self.world().copied.clone())
+    fn copied(&self) -> Or<(String, bool)> {
+        let copied = self.world().copied.clone();
+        let more = copied.chars().count() > 20_000;
+        Ok((copied.chars().take(20_000).collect(), more))
     }
     fn copy(&self, text: &str) -> Or<()> {
         text.clone_into(&mut self.world().copied);
@@ -452,8 +454,8 @@ impl Outside for MadeUp {
     fn found(&self, items: Vec<Shown>) {
         self.world().found = items;
     }
-    fn working(&self, request: &str) -> Box<dyn Send> {
-        self.world().at_work.push(request.to_owned());
+    fn working(&self, request: Option<&str>) -> Box<dyn Send> {
+        self.world().at_work.push(request.unwrap_or("a click").to_owned());
         Box::new(AtWork(self.clone()))
     }
     fn front(&self, app: Option<String>) {

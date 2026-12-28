@@ -54,6 +54,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The user has quit, and something still has to come to its end.
+pub fn ends_later(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(ID) {
+        let _ = tray.set_tooltip(Some(concat!(short_name!(), " finishes something, and then it ends")));
+    }
+}
+
 /// Takes the icon and the words that fit the present state and the colours of the taskbar.
 pub fn show(app: &AppHandle, online: bool, muted: bool) {
     let Some(tray) = app.tray_by_id(ID) else { return };

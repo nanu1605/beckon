@@ -3,7 +3,7 @@
 //! limit, nobody knows whether it was done, unless somebody looks.
 
 use std::{
-    sync::mpsc::sync_channel,
+    sync::{Once, mpsc::sync_channel},
     thread,
     time::{Duration, Instant},
 };
@@ -11,10 +11,16 @@ use std::{
 use beckon_core::act::paths::LONGEST_FOR_THE_SHELL;
 use windows::{
     Win32::{
-        Foundation::{ERROR_ACCESS_DENIED, ERROR_FILENAME_EXCED_RANGE, HWND, WIN32_ERROR},
-        System::Com::{
-            COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED, CoInitializeEx,
-            CoTaskMemFree, CoUninitialize,
+        Foundation::{ERROR_ACCESS_DENIED, ERROR_FILENAME_EXCED_RANGE, HANDLE, HWND, WIN32_ERROR},
+        System::{
+            Com::{
+                COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED, CoIncrementMTAUsage,
+                CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
+            StationsAndDesktops::{
+                CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop,
+                UOI_NAME,
+            },
         },
         UI::{
             Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH},
@@ -33,6 +39,11 @@ pub fn handle(number: isize) -> HWND {
     HWND(number as *mut _)
 }
 
+/// The size of a value, as Windows wants to know it.
+pub fn size<T>() -> u32 {
+    u32::try_from(size_of::<T>()).unwrap_or_default()
+}
+
 /// Does something with the shell on a thread of its own, of the kind that the shell wants (STA). Nothing if it took longer than
 /// `limit`. The thread lives on for two seconds afterwards, because what an "Open with" handler has begun would end with it.
 pub fn with_shell<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -42,6 +53,17 @@ pub fn with_shell<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T +
 /// Does something with a driver or a service of Windows on a thread of its own (MTA).
 pub fn with_com<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     on_own_thread(COINIT_MULTITHREADED, limit, work, || {})
+}
+
+/// Lets COM run on between two calls of `with_com`, for as long as the app lives. To be called before the first of them. The
+/// crate `windows` keeps some objects of WinRT for good, but with the last thread that ends COM, Windows unloads the libraries
+/// that they come from. The next picture or notification would then crash the app.
+pub fn keep_com() {
+    static KEPT: Once = Once::new();
+    KEPT.call_once(|| {
+        // SAFETY: the call takes nothing, and what it returns would only be needed to end it again.
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
 }
 
 fn on_own_thread<T: Send + 'static>(
@@ -134,4 +156,20 @@ pub fn wait(limit: Duration, is_so: impl Fn() -> bool) -> bool {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether the user's own desktop is what one sees, and what gets the keys. While the PC is locked, or Windows asks for a
+/// password or for permission, another one does, and no app of the user can open that.
+pub fn own_desktop_is_in_front() -> bool {
+    let mut name = [0_u16; 32];
+    let size = u32::try_from(size_of_val(&name)).unwrap_or_default();
+    // SAFETY: Windows writes no more than there is room for, and the handle is closed again.
+    let known = unsafe {
+        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else { return false };
+        let place = Some((&raw mut name).cast());
+        let known = GetUserObjectInformationW(HANDLE(desktop.0), UOI_NAME, place, size, None);
+        let _ = CloseDesktop(desktop);
+        known
+    };
+    known.is_ok() && until_zero(&name) == "Default"
 }

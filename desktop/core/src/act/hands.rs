@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::{
     approval::{self, Answer, Kind, Needs, Question, WAITS},
+    documents,
     index::Index,
     pc::Pc,
     refs::Refs,
@@ -85,9 +86,9 @@ pub trait Outside: Send + 'static {
     fn found(&self, items: Vec<Shown>);
     /// Something that the user should know although nobody waits for it any more.
     fn tell(&self, text: &str);
-    /// This request is being worked on. As long as what this returns lives, the server hears that the PC is still at it: moving a film to
-    /// another disk takes minutes.
-    fn working(&self, request: &str) -> Box<dyn Send>;
+    /// Something is being done now. As long as what this returns lives, the app does not end in the middle of it, and the server hears that
+    /// the PC is still at this request: moving a film to another disk takes minutes. A click in the app has no request.
+    fn working(&self, request: Option<&str>) -> Box<dyn Send>;
     /// The name of the app that the user works in. Never the title of its window, which can name a document or a person.
     fn front(&self, app: Option<String>);
     /// The app itself: its window, the character, the microphone (10.6).
@@ -234,10 +235,12 @@ pub struct Hands<P, O> {
 }
 
 /// Numbers that the owner can change on the server (10.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub items_to_delete: usize,
     pub bytes_to_read: u64,
+    /// How much of a document is read.
+    pub document: documents::Limits,
 }
 
 impl From<&Acting> for Limits {
@@ -245,13 +248,18 @@ impl From<&Acting> for Limits {
         Self {
             items_to_delete: usize::try_from(acting.delete_at_most).unwrap_or(1),
             bytes_to_read: acting.read_megabytes.max(1).unsigned_abs() * 1024 * 1024,
+            document: documents::Limits {
+                pages: usize::try_from(acting.read_pages).unwrap_or(1),
+                words: usize::try_from(acting.read_words).unwrap_or(100),
+                ..documents::Limits::default()
+            },
         }
     }
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { items_to_delete: 200, bytes_to_read: 20 * 1024 * 1024 }
+        Self { items_to_delete: 200, bytes_to_read: 20 * 1024 * 1024, document: documents::Limits::default() }
     }
 }
 
@@ -323,9 +331,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 self.go_on(For::App { action: "files.open" }, act, false, None);
             }
             Order::Undo { id, tell } => {
+                let still = self.app.working(None);
                 let result = self.undo(&id);
                 self.report("undo_last", &result);
                 let _ = tell.send(result);
+                drop(still);
             }
             Order::Asked(last_word) => self.last_word = Some(last_word),
             Order::Limits(limits) => self.limits = limits,
@@ -463,10 +473,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     fn begin(&mut self, wish: For, act: Act<P, O>) {
         let Some(Countdown { text, lasts, result }) = act.countdown else {
-            let still = if let For::Server { request, .. } = &wish { Some(self.app.working(request)) } else { None };
+            let still = self.app.working(if let For::Server { request, .. } = &wish { Some(request) } else { None });
             let result = (act.work)(self);
-            drop(still);
-            return self.answer(&wish, result);
+            self.answer(&wish, result);
+            return drop(still);
         };
         // Two at a time make no sense: whoever wants to shut down now does not want to sleep any more.
         self.stop_counting();

@@ -116,7 +116,13 @@ impl Surfaces {
         if let Ok(handle) = window.hwnd() {
             win::prepare_small(handle);
         }
+        self.watch_the_browser(&window);
         Ok(window)
+    }
+
+    fn watch_the_browser(&self, window: &WebviewWindow) {
+        let app = self.app.clone();
+        win::watch_the_browser(window, move || app.state::<App>().browser_is_gone());
     }
 
     /// Makes the orb and the quick bar. The bar is made in advance, because it has to be there within 100 ms (8.8). Never
@@ -450,6 +456,7 @@ impl Surfaces {
             WindowEvent::CloseRequested { .. } => app.state::<App>().surfaces.save_main_place(),
             _ => {}
         });
+        self.watch_the_browser(&window);
         self.main_sleeps.store(false, SeqCst);
         window.show()?;
         win::may_come_to_the_front();

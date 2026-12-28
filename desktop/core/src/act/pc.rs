@@ -19,8 +19,9 @@ use super::{
     when::FileTime,
 };
 
-/// An entry of the list of apps.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// An entry of the list of apps. The list is kept on the disk, so that it is there at the next start.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct App {
     /// Windows starts it under this name, `shell:AppsFolder\<id>`. It is the same in every language.
     pub id: String,
@@ -237,7 +238,7 @@ pub trait Pc: Send + 'static {
     /// The content of a file up to `most` bytes. More is `not_supported`.
     fn read(&self, allowed: &Folders, path: &str, most: u64) -> Or<Vec<u8>>;
     /// The text of a document, read in a place where a broken or hostile file can do no harm.
-    fn text_of(&self, name: &str, content: Vec<u8>) -> Or<super::documents::Text>;
+    fn text_of(&self, name: &str, content: Vec<u8>, limits: super::documents::Limits) -> Or<super::documents::Text>;
     /// Saves something new. A name that is taken gets a number behind it. Returns the path.
     fn save(&self, allowed: &Folders, folder: &str, name: &str, content: &[u8]) -> Or<String>;
     /// Adds to the end of a text file.
@@ -258,7 +259,8 @@ pub trait Pc: Send + 'static {
 
     /// Takes a picture for the assistant to look at. The screen shows it at the same moment.
     fn look(&self, window: bool) -> Or<Box<dyn Look>>;
-    fn copied(&self) -> Or<String>;
+    /// The copied text, and whether there was more than the 20,000 letters that are read of it.
+    fn copied(&self) -> Or<(String, bool)>;
     fn copy(&self, text: &str) -> Or<()>;
     /// Types into the window that the user works in. Ends in the middle as soon as `stop` is set.
     fn type_text(&self, text: &str, enter: bool, stop: &AtomicBool) -> ActionResult;

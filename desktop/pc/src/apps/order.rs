@@ -1,0 +1,120 @@
+//! In which order the windows were used, and going to the next one.
+//!
+//! Windows does not tell anybody when a window was last used. So this app remembers it itself from its start on: Windows calls it
+//! whenever another window comes to the front. That costs nothing while nothing happens.
+
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use beckon_core::act::{pc::Window, results::Or};
+use windows::Win32::{
+    Foundation::HWND,
+    UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+        WindowsAndMessaging::{
+            DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, MSG, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
+        },
+    },
+};
+
+use super::{
+    front::bring_to_front,
+    not_in_front,
+    open_windows::{all, desktops, in_front, is_in_alt_tab, main_window_of},
+};
+use crate::{
+    app_rules::{Trail, order},
+    shell::{handle, number},
+};
+
+/// The windows that were in front, the last one first. More than this nobody goes back.
+static USED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+const MOST: usize = 200;
+/// Within this time, "next" goes on from where the last one led.
+const GOES_ON: Duration = Duration::from_secs(20);
+
+fn used() -> MutexGuard<'static, Vec<isize>> {
+    USED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn note(window: HWND) {
+    let window = number(main_window_of(window));
+    let mut used = used();
+    used.retain(|other| *other != window);
+    used.insert(0, window);
+    used.truncate(MOST);
+}
+
+unsafe extern "system" fn came_to_the_front(
+    _: HWINEVENTHOOK,
+    _: u32,
+    window: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if object == OBJID_WINDOW.0 {
+        note(window);
+    }
+}
+
+/// Listens for as long as the app runs. Windows reports to the thread that has asked, and only while it fetches its messages.
+pub fn listen() {
+    let listen = || {
+        let event = EVENT_SYSTEM_FOREGROUND;
+        let mut message = MSG::default();
+        // SAFETY: the function above has the form that Windows wants, and it lives as long as the app. Windows writes only into
+        // `message`, and gets back what it has written.
+        unsafe {
+            SetWinEventHook(event, event, None, Some(came_to_the_front), 0, 0, WINEVENT_OUTOFCONTEXT);
+            while GetMessageW(&raw mut message, None, 0, 0).0 > 0 {
+                DispatchMessageW(&raw const message);
+            }
+        }
+    };
+    let _ = thread::Builder::new().name("windows in use".to_owned()).spawn(listen);
+}
+
+fn sorted(mut windows: Vec<Window>) -> Vec<Window> {
+    // The one that was in front when this app began has never come there since.
+    note(in_front());
+    let lying: Vec<isize> = windows.iter().map(|window| window.handle).collect();
+    let order = order(&lying, &used());
+    windows.sort_by_key(|window| order.iter().position(|one| *one == window.handle));
+    windows
+}
+
+/// All windows but those of this app, also on other desktops. The one used last comes first.
+pub fn windows(own: &[isize]) -> Vec<Window> {
+    sorted(all(own, desktops().as_ref()))
+}
+
+/// Where the last step has led, and when it was.
+pub type LastStep = Mutex<Option<(Trail, Instant)>>;
+
+/// Goes to the next window, or to the one before. Only those on the present desktop count, as with Alt + Tab.
+pub fn step(back: bool, own: &[isize], last: &LastStep) -> Or<Option<Window>> {
+    let windows = sorted(all(own, None));
+    let now: Vec<isize> = windows.iter().map(|window| window.handle).collect();
+    let mut front = number(main_window_of(in_front()));
+    // Whoever types into the quick bar is still in the window behind it. The main window of this app is one to go away from.
+    if own.contains(&front) && !is_in_alt_tab(handle(front), None) {
+        front = now.first().copied().unwrap_or_default();
+    }
+    let to = {
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        let (trail, when) = last.take().unzip();
+        let goes_on = when.is_some_and(|when: Instant| when.elapsed() < GOES_ON);
+        let mut trail: Trail = trail.unwrap_or_default();
+        let to = trail.step(now, front, goes_on, back);
+        *last = Some((trail, Instant::now()));
+        to
+    };
+    let Some(window) = windows.into_iter().find(|window| Some(window.handle) == to) else { return Ok(None) };
+    let there = handle(window.handle);
+    if bring_to_front(there) { Ok(Some(window)) } else { Err(not_in_front(there)) }
+}

@@ -14,15 +14,20 @@ mod win;
 
 use std::time::Duration;
 
+use beckon_core::act::documents;
 use beckon_pc::toast::STARTED_BY_A_CLICK;
 use tauri::{
-    Manager, RunEvent, WindowEvent,
+    Manager, RESTART_EXIT_CODE, RunEvent, WindowEvent,
     async_runtime::{spawn, spawn_blocking},
 };
 
 use crate::{app::App, win::listen::Change};
 
 fn main() {
+    // This program starts itself once more to read a document, and that second one does nothing else.
+    if let Some(code) = documents::child::serve() {
+        std::process::exit(code);
+    }
     win::ends_late();
     // Windows starts the app for a click on a notification that is older than this run of it. Nobody expects a window then.
     let for_a_click = |arguments: &[String]| arguments.iter().any(|argument| argument == STARTED_BY_A_CLICK);
@@ -102,9 +107,10 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("the app can start")
-        .run(|_, event| {
+        .run(|handle, event| {
+            let RunEvent::ExitRequested { code, api, .. } = event else { return };
             // The app stays in the tray when its last window is closed. Only "Quit" ends it, and that has a code.
-            if let RunEvent::ExitRequested { code: None, api, .. } = event {
+            if code.is_none() || code != Some(RESTART_EXIT_CODE) && !handle.state::<App>().may_end() {
                 api.prevent_exit();
             }
         });

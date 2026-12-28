@@ -438,16 +438,21 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                         "What is copied is only read when the user asks for it themselves.",
                     );
                 }
-                let text = match hands.pc.copied() {
-                    Ok(text) => text,
+                let (text, more) = match hands.pc.copied() {
+                    Ok(copied) => copied,
                     Err(result) => return result,
                 };
                 hands.mark_outside(&conversation);
+                let read = done(if more {
+                    "Read the first 20,000 letters of what is copied. There is more of it."
+                } else {
+                    "Read what is copied."
+                });
                 if text.len() <= SMALL {
-                    return done("Read what is copied.").with("text", text);
+                    return read.with("text", text);
                 }
                 if hands.app.upload(&id, Content::Text, text.into_bytes(), "") {
-                    done("Read what is copied.")
+                    read
                 } else {
                     not(ResultCode::Offline, "The text could not be sent, so it was not read.")
                 }

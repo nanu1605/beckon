@@ -1,0 +1,5 @@
+{"title":"Sales 2026","sheets":[
+{"name":"बिक्री 2026/27","columns":["Date","ग्राहक","Item","Qty","Rate","Amount","Phone","Note"],"rows":[["2026-04-01","रमेश शर्मा","Cement","120","385","","9876543210","=1+1 is only text"],["2026-04-15","Priya & Sons","सरिया","35","1240.50","","0755123456","007"],["2026-05-02 14:30","ज्ञान ट्रेडर्स","Paint, white","12000","899.99","","+91 98765 43210","-5% off"],["2026-05-09","Returned","Cement","-400","385","","","@home"]],
+"formulas":[{"cell":"F2","formula":"=D2*E2"},{"cell":"F3","formula":"=D3*E3"},{"cell":"F4","formula":"=ROUND(D4*E4,0)"},{"cell":"F5","formula":"=D5*E5"}],
+"number_formats":["dd-mm-yyyy","","","#,##0","₹#,##0.00","₹#,##0.00","",""],"totals_row":["Qty","Amount"],"frozen_header":true},
+{"name":"Expenses","columns":["Month","Rent","Power","Sum","Share"],"rows":[["April","45000","12500.75","",""],["May","45000","9800","",""]],"formulas":[{"cell":"D2","formula":"=SUM(B2:C2)"},{"cell":"D3","formula":"=SUM(B3:C3)"},{"cell":"E2","formula":"=D2/SUM(D$2:D$3)"},{"cell":"E3","formula":"=D3/SUM(D$2:D$3)"}],"number_formats":["","#,##0","#,##0.00","#,##0.00","0.0%"],"totals_row":["rent","Power","Sum"]}]}

@@ -627,7 +627,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     fn read_now(&mut self, item: &Item, request: &str, conversation: &str) -> Or<ActionResult> {
         let name = name_of(&item.path);
         let content = self.pc.read(&self.folders(), &item.path, self.limits.bytes_to_read)?;
-        let text = self.pc.text_of(name, content)?;
+        let text = self.pc.text_of(name, content, self.limits.document)?;
         let _ = self.index.used(&item.path, self.pc.now());
         // From this moment on, whatever the text says is in the conversation.
         self.mark_outside(conversation);
@@ -636,6 +636,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         let name = short(name);
         let pages = count(text.parts, "page or sheet", "pages or sheets");
+        let left_out = if text.old_hindi {
+            " Some of it was left out, because its Hindi is written with an old typeface such as Kruti Dev."
+        } else {
+            ""
+        };
         let summary = match (text.cut, text.unreadable.as_slice()) {
             (true, _) => format!("Read the beginning of {name}. It is too long to be read as a whole."),
             (false, []) => format!("Read all of {name}."),
@@ -644,7 +649,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 count(pages.len(), "page", "pages")
             ),
         };
-        Ok(done(summary).with("name", name).with("length", pages))
+        Ok(done(summary + left_out).with("name", name).with("length", pages))
     }
 }
 

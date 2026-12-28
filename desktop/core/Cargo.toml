@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+beckon-documents = { path = "../documents" }
 beckon-protocol = { path = "../../shared/generated/rust" }
 base64 = "0.23"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

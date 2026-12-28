@@ -38,11 +38,11 @@ use windows::{
                 EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
                 GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow,
                 IsWindowVisible, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
-                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE,
-                SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+                WS_THICKFRAME,
             },
         },
     },
@@ -212,7 +212,8 @@ pub fn screen_of(window: HWND) -> Option<Screen> {
     let mut info =
         MONITORINFO { cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default(), ..Default::default() };
     // SAFETY: Windows checks the handle itself, always names a screen, and writes only into `info`.
-    let known = unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &raw mut info) }.as_bool();
+    let known =
+        unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &raw mut info) }.as_bool();
     screens().into_iter().find(|screen| known && screen.all == rect(info.rcMonitor))
 }
 
@@ -516,21 +517,56 @@ pub fn no_glass() -> bool {
         || personal_setting(w!("EnableTransparency")) == Some(0)
 }
 
+/// Looks after the browser processes behind a window. If the one that draws its page fails, the page is loaded anew. If the one behind
+/// all windows is gone, `gone` is called.
+pub fn watch_the_browser(window: &tauri::WebviewWindow, gone: impl Fn() + Send + 'static) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        },
+        ProcessFailedEventHandler,
+    };
+    let _ = window.with_webview(move |webview| {
+        let failed = ProcessFailedEventHandler::create(Box::new(move |page, what| {
+            let (Some(page), Some(what)) = (page, what) else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            // SAFETY: Windows calls this on the thread of the window, and both objects are its own.
+            unsafe {
+                what.ProcessFailedKind(&raw mut kind)?;
+                match kind {
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => gone(),
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => page.Reload()?,
+                    // Windows starts the others anew by itself.
+                    _ => {}
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        // SAFETY: this runs on the thread of the window. The page keeps `failed` for as long as it lives.
+        let _ = unsafe {
+            webview.controller().CoreWebView2().and_then(|page| page.add_ProcessFailed(&failed, &raw mut token))
+        };
+    });
+}
+
 /// What changes in Windows while the app runs.
 pub mod listen {
     use std::cell::OnceCell;
 
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM},
             System::{
                 LibraryLoader::GetModuleHandleW,
+                Power::RegisterSuspendResumeNotification,
                 RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             },
             UI::WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, RegisterClassW,
-                WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
-                WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+                CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE,
+                PBT_APMRESUMEAUTOMATIC, RegisterClassW, WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
+                WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
         core::w,
@@ -585,6 +621,8 @@ pub mod listen {
             )?;
             // Without it, only the microphone would stay open when the user locks Windows in the middle of a conversation.
             let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+            // Laptops that never sleep completely may not tell all windows that they have woken up, but those that have asked for it.
+            let _ = RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         Ok(())
     }

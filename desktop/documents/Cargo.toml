@@ -1,0 +1,44 @@
+[package]
+name = "beckon-documents"
+description = "Reads the text of documents, and writes Excel, Word and PDF files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Only for the tests: it does what the app does when it reads a document in a process of its own.
+[[bin]]
+name = "read-document"
+path = "src/bin/read-document.rs"
+test = false
+
+# Those with "=" are young and change their interface now and then. Whoever takes a newer one has to look at the pages again.
+[dependencies]
+calamine = "=0.41.0"
+encoding_rs = "0.8.44"
+harfrust = "=0.16.2"
+# Without its fonts, because the reader hands it our own, and without the letter tables for old Chinese and Japanese files.
+hayro-interpret = { version = "=0.10.0", default-features = false }
+# Without "simple-text", which would bring rustybuzz. That is no longer looked after (RUSTSEC-2026-0206).
+krilla = { version = "=0.8.2", default-features = false }
+# The version that calamine and Tauri use, so that it is in the program only once.
+quick-xml = "0.42"
+rust_xlsxwriter = "=0.107.0"
+skrifa = "0.50"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+]

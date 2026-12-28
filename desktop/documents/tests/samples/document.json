@@ -1,0 +1,17 @@
+{"format":"pdf","title":"Quarterly review / तिमाही समीक्षा","blocks":[
+{"kind":"heading","text":"Summary"},
+{"kind":"paragraph","text":"Sales rose by **12.5%** to ₹4,85,000 in the third quarter, while returns fell to 1.8%. The strongest month was November, when the new shop in Indore opened. The team expects that this trend goes on, because three more dealers have signed since then."},
+{"kind":"heading","text":"मुख्य बातें"},
+{"kind":"paragraph","text":"क्षत्रिय विद्यार्थियों ने ज्ञान प्राप्त करने के लिए त्रिकोणमिति पढ़ी। कृपया धर्म, कर्म, अर्क और शुद्ध उच्चारण पर ध्यान दें; रुपये, रूप, श्री, शृंगार, हृदय, द्वार, विद्या, चिह्न, ब्राह्मण, राष्ट्र और प्रक्रिया में अंतर है। कि, की, कु, कू, के, कै, को, कौ, कं, कः।"},
+{"kind":"paragraph","text":"कृपया invoice **INV-2026-118** का भुगतान 31 दिसंबर 2026 तक करें, total amount ₹1,25,000 है। Meeting के बाद report को email कर दीजिए, और अगर कोई सवाल हो तो [help page](https://example.com/help) देखिए।"},
+{"kind":"heading","text":"## Next steps"},
+{"kind":"bullet_list","items":["Send the offer to the three new dealers","नए ग्राहकों की सूची बनाएँ और प्रबंधन समिति को भेजें, ताकि अगली बैठक में निर्णय लिया जा सके; सूची में नाम, पता और फ़ोन नंबर हों","Compare prices with last year"]},
+{"kind":"numbered_list","items":["Open the file","फ़ाइल सहेजें","Send it"]},
+{"kind":"table","rows":[["Item / वस्तु","Description","Qty","Rate","Amount"],["Cement / सीमेंट","50 kg bags, delivered to the site in Vijay Nagar before 9 in the morning","120","₹385.00","₹46,200.00"],["Steel rods / सरिया","12 mm, निर्माण कार्य के लिए, प्रति छड़ 12 मीटर","35","₹1,240.00","₹43,400.00"],["Paint / रंग","White, 20 l","12","₹2,150.50","₹25,806.00"],["**Total / कुल**","","","","**₹1,15,406.00**"]]},
+{"kind":"page_break"},
+{"kind":"heading","text":"विस्तृत विवरण"},
+{"kind":"paragraph","text":"प्रबंधन समिति की बैठक में निर्णय लिया गया कि श्रृंखला के सभी विद्यालयों में स्वच्छता अभियान चलाया जाएगा। राष्ट्रीय स्तर पर इसका अच्छा प्रभाव पड़ेगा। समिति के अध्यक्ष ने कहा कि प्रत्येक विद्यालय को ₹50,000 की राशि दी जाएगी, जिसका उपयोग पुस्तकालय, शौचालय और पेयजल की व्यवस्था में किया जाएगा।"},
+{"kind":"paragraph","text":"A very long address breaks after its signs: https://www.example.org/reports/2026/quarterly/third-quarter/annexure-with-a-very-long-name/and-one-more-part?download=true&format=pdf and then the text goes on → ✅ done."},
+{"kind":"heading","text":"Sources"},
+{"kind":"sources","items":["Reserve Bank of India, annual report: https://example.org/rbi/annual-report-2026","दैनिक समाचार - https://example.com/hindi/news?id=118","https://example.net/a"]}
+]}
