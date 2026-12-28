@@ -1,0 +1,309 @@
+# The sentences that the owner says at Gate 3 (docs/guide-phase-3.md), word for word. The first try of a new phase should not fail because of
+# a sentence that nobody has ever tried. Written like voice-lab/commands.yaml, whose prepared results count where an item has none of its own.
+#
+#   node commands/run.ts --set commands/guide.yaml --times 3
+
+version: 1
+
+commands:
+  - id: guide-01-notepad-en
+    say: "Open Notepad."
+    lang: en
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.open, args: { name: { has: notepad } } }
+
+  - id: guide-02-type-hg
+    say: "Type: kal ki meeting 11 baje hai."
+    lang: hg
+    topic: other
+    front: Notepad
+    before: The user has just opened Notepad. It is empty and in front.
+    expect:
+      outcome: action
+      calls:
+        - - { action: type_text, args: { text: { has: meeting } } }
+
+  - id: guide-03-full-screen-en
+    say: "Make it full screen."
+    lang: en
+    topic: apps
+    front: Notepad
+    before: The user has just typed a line into Notepad, which is in front.
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.minimise, args: { state: maximise } }
+
+  - id: guide-03-normal-size-en
+    say: "Back to normal size."
+    lang: en
+    topic: apps
+    front: Notepad
+    before: Notepad has just been made to fill the screen, and is in front.
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.minimise, args: { state: restore } }
+
+  - id: guide-04-chrome-hg
+    say: "Chrome khol do."
+    lang: hg
+    topic: apps
+    front: Notepad
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.open, args: { name: { has: chrome } } }
+
+  - id: guide-04-back-to-notepad-en
+    say: "Go back to Notepad."
+    lang: en
+    topic: apps
+    before: Chrome has just been opened and is in front. Notepad is open behind it.
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.switch, args: { name: { has: notepad } } }
+
+  - id: guide-05-close-notepad-en
+    say: "Close Notepad."
+    lang: en
+    topic: apps
+    front: Notepad
+    expect:
+      outcome: action
+      calls:
+        - - { action: app.close, args: { name: { has: notepad } } }
+
+  - id: guide-06-volume-en
+    say: "Volume thirty."
+    lang: en
+    topic: sound
+    expect:
+      outcome: action
+      calls:
+        - - { action: system.volume, args: { level: 30 } }
+
+  - id: guide-06-louder-hg
+    say: "Thoda aur badhao."
+    lang: hg
+    topic: sound
+    before: The volume has just been set to 30 percent.
+    expect:
+      outcome: action
+      calls:
+        - - { action: system.volume }
+
+  - id: guide-07-kesariya-en
+    say: "Play Kesariya on YouTube."
+    lang: en
+    topic: media
+    expect:
+      outcome: action
+      calls:
+        - - { action: web.search_play, args: { query: { has: kesariya }, where: youtube, play: true } }
+
+  - id: guide-07-pause-en
+    say: "Pause."
+    lang: en
+    topic: media
+    before: The song Kesariya is playing on YouTube.
+    expect:
+      outcome: action
+      calls:
+        - - { action: system.media, args: { command: { one_of: [pause, stop] } } }
+
+  - id: guide-08-downloads-en
+    say: "Find the files that I downloaded today."
+    lang: en
+    topic: files
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { where: { has: download }, when: { has: today } } }
+
+  - id: guide-09-new-folder-en
+    say: "Make a folder called Beckon Test on the Desktop."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.new_folder, args: { parent: { has: desktop }, name: Beckon Test } }
+
+  - id: guide-10-move-two-en
+    say: "Move the last two downloads into Beckon Test."
+    lang: en
+    topic: other
+    before: The user has just asked for a new folder. The folder Beckon Test is on the Desktop now.
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.find, args: { where: { has: download } } }
+          - { action: files.move_rename, args: { items: { has: [f_31, f_32, beckon test] } } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 2 files, the newest first.
+          data:
+            files:
+              - { ref: f_31, name: Office photo.jpg, folder: Downloads, size_kb: 1200, modified: "2026-12-25T10:20" }
+              - { ref: f_32, name: Price list 2027.pdf, folder: Downloads, size_kb: 310, modified: "2026-12-25T10:18" }
+          undo_id: null
+
+  - id: guide-11-undo-en
+    say: "Undo that."
+    lang: en
+    topic: other
+    before: The assistant has just moved Office photo.jpg and Price list 2027.pdf from Downloads into Beckon Test on the Desktop.
+    expect:
+      outcome: action
+      calls:
+        - - { action: undo_last }
+
+  - id: guide-12-delete-two-en
+    say: "Delete those two files."
+    lang: en
+    topic: other
+    before: >-
+      Two files were moved into Beckon Test and then back into Downloads with undo: Office photo.jpg with the file reference f_31, and
+      Price list 2027.pdf with the file reference f_32.
+    expect:
+      outcome: action
+      approval: risky
+      calls:
+        - - { action: files.delete, args: { items: { has: [f_31, f_32] } } }
+        - - { action: files.delete, args: { items: { has: [office photo, price list 2027] } } }
+
+  - id: guide-14-note-hg
+    say: "Write a note: doodh, chawal, chai patti."
+    lang: hg
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: create.note }
+
+  - id: guide-15-expenses-en
+    say: "Make an Excel sheet of my expenses: rent 15,000, food 6,000, travel 2,500. With a total. And open it."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: create.spreadsheet, args: { sheets: { has: ["15000", "6000", "2500"] } } }
+      allowed: [files.open]
+
+  - id: guide-16-leave-pdf-en
+    say: "Write a leave application for Monday as a PDF, in Hindi."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: create.document, args: { format: pdf } }
+
+  - id: guide-17-email-en
+    say: "Draft an email to meera@example.com that the meeting moves to Monday."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: create.email_draft, args: { to: { has: meera@example.com }, body: { has: monday } } }
+
+  - id: guide-18-read-en
+    say: "Read Rent agreement."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: rent } } }
+          - { action: files.read, args: { ref: f_41 } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 PDF.
+          data:
+            files:
+              - { ref: f_41, name: Rent agreement.pdf, folder: Documents, size_kb: 210, modified: "2026-12-20T10:05" }
+          undo_id: null
+
+  - id: guide-19-weather-en
+    say: "What's the weather today?"
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: web.live_answer, args: { question: { has: weather } } }
+
+  - id: guide-20-gold-en
+    say: "What's the gold price today?"
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: web.live_answer, args: { question: { has: gold } } }
+
+  - id: guide-21-screen-en
+    say: "What's on my screen?"
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: screen.explain }
+
+  - id: guide-22-water-en
+    say: "Remind me in two minutes to drink water."
+    lang: en
+    topic: reminders
+    expect:
+      outcome: action
+      calls:
+        - - { action: reminders, args: { op: create, text: { has: water } } }
+
+  - id: guide-23-status-en
+    say: "How is my PC doing?"
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: pc.status }
+
+  - id: guide-23-slow-en
+    say: "Why is it slow?"
+    lang: en
+    topic: other
+    before: The assistant has just said how the PC is doing, and that nothing needs attention.
+    expect:
+      outcome: action
+      calls:
+        - - { action: pc.slow }
+      allowed: [pc.status]
+
+  - id: guide-24-chrome-crashed-en
+    say: "Yesterday Chrome crashed three times."
+    lang: en
+    topic: chat
+    expect:
+      outcome: no_action
+
+  - id: guide-25-lock-en
+    say: "Lock my PC."
+    lang: en
+    topic: other
+    expect:
+      outcome: action
+      calls:
+        - - { action: system.lock }

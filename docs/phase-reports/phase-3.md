@@ -45,6 +45,7 @@
 | 19 of them with noise from a market or a fan | 19 | |
 | The five most important kinds: apps, music, sound, files, reminders | 36 of 36 typed, 35 of 35 spoken | 95 of 100 |
 | Mere talk that did something | 0 of 11 | at most 2 of 100 |
+| The sentences of [your guide](../guide-phase-3.md), typed three times each | 87 of 87 | |
 
 The three that went wrong in the last run did no harm. For "Research the best laptops and write a report", it opened a web search and said that the report comes later. For "Send the email now", it opened Outlook and said that you have to press Send. Once it switched Bluetooth off and then asked before letting the PC sleep.
 
@@ -73,7 +74,7 @@ On your PC, the way between it and your server comes on top, about a third of a 
 | What | How |
 |---|---|
 | Every action on Windows | 35 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played |
-| The parts of it, each by itself | 141 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
+| The parts of it, each by itself | 142 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
 | Talking with it | 18 steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
 | What the app decides by itself: folders, approvals, undo, search | 243 tests on a made-up PC, and some of them with the real server |
 | The server | 512 tests with a real database |
