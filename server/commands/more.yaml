@@ -130,3 +130,41 @@ commands:
         - - { action: system.screenshot, args: { area: screen } }
           - { action: app.open, args: { name: { has: paint }, target: { has_any: [f_9, "10.24.06"] } } }
       allowed: [files.find]
+
+  - id: photo-in-paint-hg
+    say: "Beach wali photo ko Paint mein khol do."
+    lang: hg
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: beach } } }
+          - { action: app.open, args: { name: { has: paint }, target: { has_any: [f_41, Beach Goa.jpg] } } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 picture.
+          data:
+            files:
+              - { ref: f_41, name: Beach Goa.jpg, folder: Pictures, size_kb: 2100, modified: "2026-12-20T10:05" }
+          undo_id: null
+
+  - id: pdf-in-chrome-en
+    say: "Open the rent agreement with Chrome."
+    lang: en
+    topic: apps
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: rent } } }
+          - { action: app.open, args: { name: { has: chrome }, target: { has_any: [f_41, Rent agreement.pdf] } } }
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: Found 1 PDF.
+          data:
+            files:
+              - { ref: f_41, name: Rent agreement.pdf, folder: Documents, size_kb: 210, modified: "2026-12-20T10:05" }
+          undo_id: null

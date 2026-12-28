@@ -899,6 +899,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         } else {
             format!("Putting {} back", count(moved.len(), "file", "files"))
         };
+        // Two at the same time would get in each other's way.
+        if self.aside.iter().any(|one| one.what == what) {
+            return not(ResultCode::Failed, format!("{what} is not finished yet.")).into();
+        }
         let work = move |pc: &P| -> Then<P, O> {
             // The last one first, as somebody would do it by hand.
             let back: Vec<Back> = moved.iter().rev().map(|one| pc.put_back(&folders, one)).collect();

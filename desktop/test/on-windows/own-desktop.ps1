@@ -41,7 +41,7 @@ set TEST_DATABASE_URL=$env:TEST_DATABASE_URL
 set PATH=$(Split-Path $node);%PATH%
 cd /d $desktop
 "$node" test\on-windows\act.ts "$Setup" "$Pictures" > "$Pictures\run.txt" 2>&1
-echo %ERRORLEVEL%> "$Pictures\ended.txt"
+(echo %ERRORLEVEL%)> "$Pictures\ended.txt"
 "@ | Set-Content -Encoding ascii C:\Users\Public\trial.cmd
 '@start "" /min cmd /c C:\Users\Public\trial.cmd' | Set-Content -Encoding ascii "$startup\trial.cmd"
 

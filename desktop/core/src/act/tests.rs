@@ -12,7 +12,7 @@ use super::{
     approval::{Answer, Kind},
     hands::{Card, Order, always_allow, always_allowed, set_folders},
     made_up::{Desk, HOME, from_routine, question},
-    pc::{Closed, Program},
+    pc::{Closed, Pc, Program},
     results::not,
     rules::belongs_to,
     scope::{Folders, Known},
@@ -40,6 +40,11 @@ impl Desk {
 
     fn asks(&self) -> String {
         question(self.pc.world().card.as_ref()).text.clone()
+    }
+
+    /// What "undo that" would take back.
+    fn undo_id(&self) -> String {
+        self.hands.undo.last(self.pc.now()).unwrap()
     }
 
     fn outcomes(&self) -> Vec<ApprovalOutcome> {
@@ -1658,7 +1663,23 @@ fn a_long_way_holds_up_nobody() {
     assert!(desk.pc.world().at_work.is_empty() && desk.has(r"Videos\holiday.mp4"));
     assert_eq!(desk.does("undo_last", json!({})).code, ResultCode::NotFound);
     belongs_to(&desk.settings, "asha@example.com");
-    assert_eq!(desk.does("undo_last", json!({})).summary, "holiday.mp4 is back in Downloads.");
+
+    // The way back takes as long, and a second click on Undo does not begin it again.
+    let (arrives, far) = channel();
+    desk.pc.world().far = Some(far);
+    let id = desk.undo_id();
+    let (tell, hear) = channel();
+    desk.hands.follow(Order::Undo { id: id.clone(), tell });
+    assert!(hear.try_recv().is_err());
+    assert_eq!(desk.undo(&id).summary, "Putting holiday.mp4 back is not finished yet.");
+    drop(arrives);
+    let back = loop {
+        desk.hands.look_at_the_clock();
+        if let Ok(back) = hear.try_recv() {
+            break back;
+        }
+    };
+    assert_eq!(back.summary, "holiday.mp4 is back in Downloads.");
 }
 
 #[test]

@@ -550,5 +550,10 @@ fn real_apps_come_to_the_front_and_go() {
         // Every Windows has this one.
         assert!(is_back || said != "edge");
     }
+    // Whatever has not come yet would come in the middle of the next test.
+    for browser in ["msedge.exe", "chrome.exe", "firefox.exe"] {
+        let _ =
+            Command::new("taskkill").args(["/F", "/IM", browser]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
     let _ = fs::remove_dir_all(&folder);
 }

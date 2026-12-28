@@ -112,6 +112,11 @@ jobs:
           workspaces: desktop
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # A browser that is opened for the first time would only talk about itself, and its window comes in the middle of the next test.
+      - run: |
+          $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+          New-Item -Force $edge | Out-Null
+          Set-ItemProperty $edge 'HideFirstRunExperience' 1 -Type DWord
       - run: cargo test --package beckon-documents --package beckon-pc --no-fail-fast -- --nocapture --test-threads 2
 
   # Installs the app that was just built, and lets it do everything that it can do (test/on-windows/act.ts): once for a user without
