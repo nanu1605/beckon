@@ -361,6 +361,54 @@ await step("if Windows does not allow the microphone, the app says so and helps"
   await quiet(5);
 });
 
+await step("a song in the browser stops, goes on and gets quieter when the user says so", async () => {
+  // It says in the title of its window whether it plays, and tells Windows its name, as YouTube does.
+  writeFileSync(join(WORDS, "player.html"), `<!doctype html><meta charset="utf-8"><title>The song loads</title><audio id="song" src="story.wav" loop></audio><script>
+    const song = document.getElementById("song");
+    for (const event of ["play", "playing", "pause"]) song.addEventListener(event, () => { document.title = song.paused ? "The song is silent" : "The song plays"; });
+    navigator.mediaSession.metadata = new MediaMetadata({ title: "Dragon song", artist: "Somebody" });
+    song.play().catch((error) => { document.title = "The song fails: " + error.name; });
+  </script>`);
+  interface Result { ok: boolean; code: string; summary: string; data: Record<string, unknown> }
+  /** Says something for which the played model calls this, and returns what it is told. */
+  const wish = async (call: string, args: object): Promise<Result> => {
+    const before = ((await control("/results")) as Result[]).length;
+    await control("/next", { steps: [{ call, args }, { say: "Very well." }] });
+    await tap();
+    await shows("Listening");
+    await sleep(300);
+    const { to_ms } = await room.say(QUESTION);
+    const result = await until(`the result of ${call}`, async () => ((await control("/results")) as Result[])[before], 20);
+    say(`        ${call} ${JSON.stringify(args)}: ${Math.round(Date.now() - to_ms)} ms after the last word, ${JSON.stringify(result)}`);
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await quiet(5);
+    return result;
+  };
+  const titles = async (): Promise<string[]> => ((await hands<{ title: string }[]>("all_windows")) ?? []).map(({ title }) => title);
+  const song = (state: string): Promise<unknown> => until(`"The song ${state}"`, async () => (await titles()).some((title) => title.includes(`The song ${state}`)), 20);
+  asUser(String.raw`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`, String.raw`--user-data-dir=C:\Users\Public\edge-trial --no-first-run --autoplay-policy=no-user-gesture-required --app=file:///C:/beckon-test/words/player.html`, false);
+  try {
+    await song("plays");
+    assert.ok(await room.sound_after(Date.now(), 10_000), "the song is heard");
+    await sleep(1_500);
+    const paused = await wish("system_media", { command: "pause" });
+    await song("is silent");
+    assert.equal(paused.ok, true, paused.summary);
+    const on = await wish("system_media", { command: "play" });
+    await song("plays");
+    assert.equal(on.ok, true, on.summary);
+    const softer = await wish("system_volume", { level: 30 });
+    assert.deepEqual([softer.ok, softer.data["level"]], [true, 30], softer.summary);
+    const louder = await wish("system_volume", { change: 10 });
+    assert.deepEqual([louder.ok, louder.data["level"]], [true, 40], louder.summary);
+    assert.equal((await wish("system_volume", { level: 100 })).ok, true);
+  } catch (error) {
+    say(`        windows: ${(await titles()).join(" | ")}`);
+    await picture("song");
+    throw error;
+  } finally { spawnSync("taskkill", ["/F", "/T", "/IM", "msedge.exe"], { stdio: "ignore" }); }
+});
+
 await step("what the app needs while it listens and speaks", async () => {
   await letGo();
   interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
