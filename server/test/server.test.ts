@@ -87,7 +87,7 @@ test("an app learns what it needs before anybody has signed in", async () => {
   const server = await startServer();
   try {
     const { body } = await call<AppConfig>(server, "GET", "/v1/app/config");
-    assert.deepEqual(body, { min_app_version: "0.1.0", protocol_version: 1, features: { typed_chat: false, voice: false }, email_sign_in: true, google_client_id: "test-client.apps.example" });
+    assert.deepEqual(body, { min_app_version: "0.1.0", protocol_version: 1, features: { typed_chat: false, voice: false, actions: false }, email_sign_in: true, google_client_id: "test-client.apps.example" });
   } finally { await server.stop(); }
 });
 

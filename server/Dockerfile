@@ -10,6 +10,7 @@ ENV NODE_ENV=production
 WORKDIR /beckon/server
 COPY --from=packages /beckon/server/node_modules node_modules
 COPY shared/protocol /beckon/shared/protocol
+COPY shared/actions /beckon/shared/actions
 COPY shared/generated/typescript /beckon/shared/generated/typescript
 COPY server/package.json ./
 COPY server/data data

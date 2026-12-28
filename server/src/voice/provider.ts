@@ -118,7 +118,11 @@ export interface VoiceSession {
   sendText(text: string, spoken: boolean): void;
   /** Lets the assistant say something by itself, such as a greeting (A.5). The instruction is the server's, not the user's. */
   prompt(instruction: string, spoken: boolean): void;
-  /** Also after an interruption, because the action was still done, and the model should know. */
+  /**
+   * Also after an interruption, because the action was still done, and the model should know. If the user has to approve it first, the
+   * result for now is "waiting_for_user" with `approval` in its data. The assistant says so, and the turn ends. The real result comes
+   * later for the same call, and takes its place.
+   */
   sendToolResult(callId: string, result: ActionResult): void;
   /**
    * The user has talked over the reply, or stopped it, after hearing this much of it. The conversation is cut back to that. If

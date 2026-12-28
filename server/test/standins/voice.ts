@@ -232,7 +232,9 @@ export class MockSession extends Emitter implements VoiceSession {
   }
 
   sendToolResult(callId: string, result: ActionResult): void {
+    // What the user has to approve gets a second result.
     if (!this.#calls.delete(callId)) return this.#wrong("a result belongs to no action that is still open");
+    if (result.code === "waiting_for_user" && result.data["approval"] === true) this.#calls.add(callId);
     this.results.push({ callId, result });
     const turn = this.#turn;
     if (turn?.waiting.delete(callId) && turn.waiting.size === 0) turn.goOn();

@@ -492,6 +492,29 @@
         "error"
       ],
       "additionalProperties": false
+    },
+    "activity_page": {
+      "type": "object",
+      "description": "GET /v1/activity?before=ID. The lines before this one, or the newest.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "description": "The newest first.",
+          "items": {
+            "$ref": "common.json#/definitions/activity_item"
+          },
+          "maxItems": 100
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Whether there are older ones."
+        }
+      },
+      "required": [
+        "items",
+        "more"
+      ],
+      "additionalProperties": false
     }
   }
 }

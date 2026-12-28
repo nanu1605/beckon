@@ -1,0 +1,146 @@
+import type { ActionProgressMessage, ActionResult, ActionResultMessage, ApprovalOpenMessage, ApprovalQuestion, Source } from "../../../shared/generated/typescript/protocol.ts";
+import type { Outgoing } from "../gateway/outbox.ts";
+import { not } from "./results.ts";
+
+/** What a PC is asked to do, and what becomes of it (12.4, C.3). The PC decides by itself whether the user has to approve it. */
+
+/** So long a PC may take for a result. A long action says in between how far it is. */
+const RESULT_MS = 15_000;
+/** The PC gives the user two minutes for an answer, and says so by itself. This is for the case that it says nothing. */
+const APPROVAL_MS = 130_000;
+/** Whoever holds a request for longer than this is not working on it any more. */
+const LONGEST_MS = 10 * 60_000;
+
+/** A text or a picture that belongs to a result, and is too large for a message. It is held here until the request is over, and never written down. */
+export interface Content { type: string; bytes: Buffer }
+
+export interface Request {
+  userId: string;
+  /** The conversation it belongs to, or the routine. */
+  conversationId: string;
+  action: string;
+  parameters: Record<string, unknown>;
+  source: Source;
+  /** Text from outside is in play (10.4). */
+  outside: boolean;
+  /** Why the user has to be asked in any case. */
+  mustAsk?: string | undefined;
+  /** Takes the content while the PC waits. What it returns is the result, and the one of the PC does not count any more. */
+  onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined>;
+}
+
+/** What comes first: the result, or that the user has to approve it. Then `later` brings the result. */
+export type First = { result: ActionResult; content?: Content; waitedMs?: number } | { approval: ApprovalQuestion; later: Promise<ActionResult> };
+
+interface Open extends Request {
+  deviceId: string;
+  since: number;
+  timer: NodeJS.Timeout;
+  stop: AbortController;
+  content?: Content;
+  approval?: ApprovalQuestion;
+  tell: (first: First) => void;
+  /** The result, when the user has to approve it first. */
+  later: PromiseWithResolvers<ActionResult>;
+}
+
+export class Requests {
+  readonly #send: (deviceId: string, message: Outgoing) => string | undefined;
+  readonly #open = new Map<string, Open>();
+  readonly #resultMs: number;
+
+  /** `send` returns the id of the message, or nothing if the device is not there. */
+  constructor(send: (deviceId: string, message: Outgoing) => string | undefined, resultMs = RESULT_MS) {
+    this.#send = send;
+    this.#resultMs = resultMs;
+  }
+
+  get size(): number { return this.#open.size; }
+
+  ask(deviceId: string, request: Request): Promise<First> {
+    const { conversationId, action, parameters, source, outside, mustAsk } = request;
+    const id = this.#send(deviceId, { type: "action.request", action, parameters, source, conversation_id: conversationId, untrusted_content: outside, ...(mustAsk ? { must_ask: mustAsk } : {}) });
+    if (!id) return Promise.resolve({ result: not("offline", "The PC is not connected.") });
+    const { promise, resolve } = Promise.withResolvers<First>();
+    this.#open.set(id, { ...request, deviceId, since: performance.now(), stop: new AbortController(), timer: setTimeout(() => this.#late(id), this.#resultMs), tell: resolve, later: Promise.withResolvers() });
+    return promise;
+  }
+
+  /** The request of this device. Nobody can answer for somebody else (17.6). */
+  #of(deviceId: string, id: string): Open | undefined {
+    const open = this.#open.get(id);
+    return open?.deviceId === deviceId ? open : undefined;
+  }
+
+  #wait(id: string, open: Open, ms: number): void {
+    clearTimeout(open.timer);
+    open.timer = setTimeout(() => this.#late(id), ms);
+  }
+
+  #late(id: string): void {
+    const open = this.#open.get(id);
+    if (!open) return;
+    this.#send(open.deviceId, { type: "action.cancel", request_id: id });
+    this.#finish(id, open, not("timeout", open.approval ? "The user has not answered." : "The PC has not answered in time, so it is not known whether it was done."));
+  }
+
+  #finish(id: string, open: Open, result: ActionResult, waitedMs?: number): void {
+    if (!this.#open.delete(id)) return;
+    clearTimeout(open.timer);
+    open.stop.abort();
+    if (open.approval) open.later.resolve(result);
+    else open.tell({ result, ...(open.content ? { content: open.content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) });
+  }
+
+  result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {
+    const open = this.#of(deviceId, id);
+    // Only "done" is done (10.1).
+    if (open) this.#finish(id, open, { ...result, ok: result.code === "done" }, waitedMs);
+  }
+
+  progress(deviceId: string, { request_id: id }: ActionProgressMessage): void {
+    const open = this.#of(deviceId, id);
+    if (open && !open.approval && performance.now() - open.since < LONGEST_MS) this.#wait(id, open, this.#resultMs);
+  }
+
+  approval(deviceId: string, { approval }: ApprovalOpenMessage): void {
+    const open = this.#of(deviceId, approval.request_id);
+    if (!open || open.approval) return;
+    open.approval = approval;
+    this.#wait(approval.request_id, open, APPROVAL_MS);
+    open.tell({ approval, later: open.later.promise });
+  }
+
+  /** The user has answered, so from now on the PC works on it. Its result says what the answer was. */
+  resolved(deviceId: string, approvalId: string): void {
+    for (const [id, open] of this.#open) if (open.deviceId === deviceId && open.approval?.approval_id === approvalId) this.#wait(id, open, this.#resultMs * 2);
+  }
+
+  /** Takes what belongs to a request. False if nobody has asked for it. It returns when the content is not needed any more. */
+  async content(deviceId: string, id: string, content: Content): Promise<boolean> {
+    const open = this.#of(deviceId, id);
+    if (!open) return false;
+    if (!open.onContent) {
+      open.content = content;
+      this.#wait(id, open, this.#resultMs);
+      return true;
+    }
+    // A model is asked now, and that has its own time limit.
+    this.#wait(id, open, LONGEST_MS);
+    const result = await open.onContent(content, open.stop.signal);
+    if (result) this.#finish(id, open, result);
+    return true;
+  }
+
+  /** The user does not want it any more: a question for an approval closes, and a countdown stops. What has begun goes on. */
+  cancel(userId: string): void {
+    for (const [id, open] of this.#open) if (open.userId === userId) this.#send(open.deviceId, { type: "action.cancel", request_id: id });
+  }
+
+  /** The device is gone for good, or signed out. */
+  gone(deviceId: string): void {
+    for (const [id, open] of this.#open) if (open.deviceId === deviceId) this.#finish(id, open, not("offline", "The PC has lost its connection, so it is not known whether it was done."));
+  }
+
+  stop(): void { for (const [id, open] of this.#open) this.#finish(id, open, not("cancelled", "The server was stopped.")); }
+}

@@ -4,7 +4,8 @@ import type { AppToServer, ServerToApp } from "./protocol.ts";
 
 export const APP_TO_SERVER_SAMPLES: AppToServer[] = [
   {"id":"msg-0008-sample","type":"action.progress","v":1,"ts":"2026-12-26T09:30:00.000Z","request_id":"msg-0100-sample","done":3,"total":14} satisfies AppToServer,
-  {"id":"msg-0007-sample","type":"action.result","v":1,"ts":"2026-12-26T09:30:00.000Z","request_id":"msg-0100-sample","result":{"ok":false,"code":"needs_choice","summary":"Two files match.","data":{"options":[{"name":"report.docx"},{"name":"report-old.docx"}],"count":2},"undo_id":null}} satisfies AppToServer,
+  {"id":"msg-0007-sample","type":"action.result","v":1,"ts":"2026-12-26T09:30:00.000Z","request_id":"msg-0100-sample","result":{"ok":false,"code":"needs_choice","summary":"Two files match.","data":{"options":[{"name":"report.docx"},{"name":"report-old.docx"}],"count":2},"undo_id":null},"waited_ms":1840} satisfies AppToServer,
+  {"id":"msg-0033-sample","type":"activity.report","v":1,"ts":"2026-12-26T09:30:00.000Z","action":"undo_last","summary":"Moved 2 files back to Downloads.","code":"done"} satisfies AppToServer,
   {"id":"msg-0011-sample","type":"approval.answer","v":1,"ts":"2026-12-26T09:30:00.000Z","answer":{"approval_id":"appr-0001","answer":"once","proof":"c2FtcGxlLXByb29mLW5vdC1yZWFs"}} satisfies AppToServer,
   {"id":"msg-0009-sample","type":"approval.open","v":1,"ts":"2026-12-26T09:30:00.000Z","approval":{"approval_id":"appr-0001","request_id":"msg-0100-sample","action":"files.move_rename","tier":"risky","question":"Move 2 invoices from Downloads into Documents\\Invoices?","details":["invoice-1.pdf","invoice-2.pdf"],"may_always_allow":true,"always_allow_covers":"Moving and renaming files. You can change this in Settings.","expires_at":"2026-12-26T09:32:00.000Z"}} satisfies AppToServer,
   {"id":"msg-0010-sample","type":"approval.resolved","v":1,"ts":"2026-12-26T09:30:00.000Z","approval_id":"appr-0001","outcome":"once","answered_on":"phone"} satisfies AppToServer,
@@ -13,6 +14,8 @@ export const APP_TO_SERVER_SAMPLES: AppToServer[] = [
   {"id":"msg-0014-sample","type":"pc.status","v":1,"ts":"2026-12-26T09:30:00.000Z","status":{"online":true,"locked":false,"processor_percent":12,"memory_percent":48,"disk_percent":91,"battery":{"percent":76,"charging":false},"foreground_app":"Excel","untrusted_content":false}} satisfies AppToServer,
   {"id":"msg-0016-sample","type":"ping","v":1,"ts":"2026-12-26T09:30:00.000Z"} satisfies AppToServer,
   {"id":"msg-0013-sample","type":"quick.action","v":1,"ts":"2026-12-26T09:30:00.000Z","control":"get_file","path":"C:\\Users\\sample\\Documents\\notes.txt"} satisfies AppToServer,
+  {"id":"msg-0032-sample","type":"reminder.answer","v":1,"ts":"2026-12-26T09:30:00.000Z","reminder_id":"rem-0001","answer":"snooze","minutes":10} satisfies AppToServer,
+  {"id":"msg-0031-sample","type":"reminder.shown","v":1,"ts":"2026-12-26T09:30:00.000Z","reminder_id":"rem-0001","due_at":"2026-12-26T09:30:00.000Z"} satisfies AppToServer,
   {"id":"msg-0006-sample","type":"session.end","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b"} satisfies AppToServer,
   {"id":"msg-0002-sample","type":"session.start","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","trigger":"hotkey","codec":"pcm16","push_to_talk":false} satisfies AppToServer,
   {"id":"msg-0003-sample","type":"speech.end","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","turn":1,"silence_ms":600} satisfies AppToServer,
@@ -23,7 +26,10 @@ export const APP_TO_SERVER_SAMPLES: AppToServer[] = [
 ];
 
 export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [
-  {"id":"msg-0021-sample","type":"action.request","v":1,"ts":"2026-12-26T09:30:00.000Z","action":"system.volume","parameters":{"level":30},"source":"voice","untrusted_content":false} satisfies ServerToApp,
+  {"id":"msg-0131-sample","type":"action.cancel","v":1,"ts":"2026-12-26T09:30:00.000Z","request_id":"msg-0100-sample"} satisfies ServerToApp,
+  {"id":"msg-0021-sample","type":"action.request","v":1,"ts":"2026-12-26T09:30:00.000Z","action":"system.volume","parameters":{"level":30},"source":"voice","untrusted_content":false,"conversation_id":"conv-0001"} satisfies ServerToApp,
+  {"id":"msg-0134-sample","type":"activity.added","v":1,"ts":"2026-12-26T09:30:00.000Z","item":{"activity_id":412,"at":"2026-12-26T09:29:58.120Z","source":"voice","action":"files.move_rename","summary":"Moved 2 files to Documents\\Invoices.","code":"done","undo_id":"u_7"}} satisfies ServerToApp,
+  {"id":"msg-0132-sample","type":"announce","v":1,"ts":"2026-12-26T09:30:00.000Z","announcement_id":"ann-0001"} satisfies ServerToApp,
   {"id":"msg-0026-sample","type":"answer.panel","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","text":"It is 24 degrees and clear.","sources":[{"title":"Sample weather","url":"https://example.com/weather"}],"suggestions":[{"label":"Remind me to take a jacket","say":"Remind me to take a jacket"}]} satisfies ServerToApp,
   {"id":"msg-0024-sample","type":"approval.answer","v":1,"ts":"2026-12-26T09:30:00.000Z","answer":{"approval_id":"appr-0001","answer":"once","proof":"c2FtcGxlLXByb29mLW5vdC1yZWFs"}} satisfies ServerToApp,
   {"id":"msg-0022-sample","type":"approval.request","v":1,"ts":"2026-12-26T09:30:00.000Z","approval":{"approval_id":"appr-0001","request_id":"msg-0100-sample","action":"files.move_rename","tier":"risky","question":"Move 2 invoices from Downloads into Documents\\Invoices?","details":["invoice-1.pdf","invoice-2.pdf"],"may_always_allow":true,"always_allow_covers":"Moving and renaming files. You can change this in Settings.","expires_at":"2026-12-26T09:32:00.000Z"}} satisfies ServerToApp,
@@ -34,6 +40,7 @@ export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [
   {"id":"msg-0030-sample","type":"pc.status","v":1,"ts":"2026-12-26T09:30:00.000Z","status":{"online":false,"locked":false,"untrusted_content":false}} satisfies ServerToApp,
   {"id":"msg-0033-sample","type":"pong","v":1,"ts":"2026-12-26T09:30:00.000Z","about":"msg-0016-sample"} satisfies ServerToApp,
   {"id":"msg-0029-sample","type":"reminder.fire","v":1,"ts":"2026-12-26T09:30:00.000Z","reminder_id":"rem-0001","kind":"reminder","text":"Call the bank.","due_at":"2026-12-26T10:30:00.000Z"} satisfies ServerToApp,
+  {"id":"msg-0133-sample","type":"reminders.upcoming","v":1,"ts":"2026-12-26T09:30:00.000Z","reminders":[{"reminder_id":"rem-0002","kind":"timer","text":"","due_at":"2026-12-26T09:40:00.000Z","in_seconds":600},{"reminder_id":"rem-0001","kind":"reminder","text":"Call the bank","due_at":"2026-12-26T10:30:00.000Z","in_seconds":3600}]} satisfies ServerToApp,
   {"id":"msg-0018-sample","type":"session.ready","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","backup_voice":false,"speech_rate":24000} satisfies ServerToApp,
   {"id":"msg-0020-sample","type":"state","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","turn":1,"state":"speaking"} satisfies ServerToApp,
   {"id":"msg-0025-sample","type":"task.update","v":1,"ts":"2026-12-26T09:30:00.000Z","task_id":"task-0001","title":"File the invoices","steps":[{"number":1,"label":"Finding the invoices","state":"done"},{"number":2,"label":"Moving them","state":"needs_approval"}],"current_step":2,"state":"needs_approval"} satisfies ServerToApp,

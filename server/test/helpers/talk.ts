@@ -52,16 +52,17 @@ export class Talker {
     this.account = account;
   }
 
-  static async on(server: TestServer, email: string): Promise<Talker> {
+  /** With version 2 of the action list, the app can also do something. */
+  static async on(server: TestServer, email: string, catalogue?: number): Promise<Talker> {
     const account = await signedIn(server, email, pc());
-    return new Talker(await connect(server, account), account);
+    return new Talker(await connect(server, account, undefined, catalogue), account);
   }
 
-  start(trigger: SessionStartTrigger = "hotkey"): void {
+  start(trigger: SessionStartTrigger = "hotkey", about?: string): void {
     this.session = randomUUID();
     this.turn = 0;
     this.#pieces = 0;
-    this.line.send({ type: "session.start", session_id: this.session, trigger, codec: "pcm16", push_to_talk: false });
+    this.line.send({ type: "session.start", session_id: this.session, trigger, codec: "pcm16", push_to_talk: false, ...(about ? { about } : {}) });
   }
 
   async ready(trigger?: SessionStartTrigger): Promise<this> {

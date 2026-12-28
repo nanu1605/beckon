@@ -123,7 +123,7 @@ pub enum ResultCode {
 /// Id of an action in shared/actions/, such as app.open.
 pub type ActionName = String;
 
-/// Where a request came from.
+/// Where a request came from. "app" is something that the user has clicked in the app itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Source {
     #[serde(rename = "voice")]
@@ -136,6 +136,8 @@ pub enum Source {
     Routine,
     #[serde(rename = "task")]
     Task,
+    #[serde(rename = "app")]
+    App,
     /// A value that this version does not know yet. It can be read, but never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -609,6 +611,57 @@ impl std::fmt::Debug for Settings {
     }
 }
 
+/// Which of the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReminderKind {
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "timer")]
+    Timer,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// A reminder or a timer that the PC shows at its time, also without a connection (10.3).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpcomingReminder {
+    pub reminder_id: Id,
+    pub kind: ReminderKind,
+    /// What it is about. Empty for a timer without a name.
+    pub text: String,
+    pub due_at: Time,
+    /// How long from now, so that a wrong clock on the PC does not matter. Less than nothing if it is overdue.
+    pub in_seconds: i64,
+}
+
+impl std::fmt::Debug for UpcomingReminder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UpcomingReminder")
+    }
+}
+
+/// One line of the page "Activity": something that the assistant has done, or was asked to do (10.4).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityItem {
+    /// Counts up. A higher one is newer.
+    pub activity_id: i64,
+    pub at: Time,
+    pub source: Source,
+    pub action: ActionName,
+    /// What happened, in one plain sentence.
+    pub summary: String,
+    pub code: ResultCode,
+    /// Set if it could be undone. The PC knows whether it still can.
+    pub undo_id: Option<String>,
+}
+
+impl std::fmt::Debug for ActivityItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActivityItem")
+    }
+}
+
 /// The first message after connecting. From the PC and the phone.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct HelloMessage {
@@ -633,7 +686,7 @@ impl std::fmt::Debug for HelloMessage {
     }
 }
 
-/// What started it. app_start means that the app has just been opened, and the assistant may greet.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SessionStartTrigger {
     #[serde(rename = "hotkey")]
@@ -648,6 +701,8 @@ pub enum SessionStartTrigger {
     Phone,
     #[serde(rename = "app_start")]
     AppStart,
+    #[serde(rename = "announcement")]
+    Announcement,
     /// A value that this version does not know yet. It can be read, but never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -660,11 +715,13 @@ pub struct SessionStartMessage {
     pub v: Version,
     pub ts: Time,
     pub session_id: SessionId,
-    /// What started it. app_start means that the app has just been opened, and the assistant may greet.
+    /// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
     pub trigger: SessionStartTrigger,
     pub codec: Codec,
     /// True while the key is held to talk.
     pub push_to_talk: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Id>,
 }
 
 impl std::fmt::Debug for SessionStartMessage {
@@ -773,6 +830,9 @@ pub struct ActionResultMessage {
     pub ts: Time,
     pub request_id: MessageId,
     pub result: ActionResult,
+    /// How long the user had waited when it was done, from their last word on (8.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited_ms: Option<i64>,
 }
 
 impl std::fmt::Debug for ActionResultMessage {
@@ -916,6 +976,72 @@ impl std::fmt::Debug for PingMessage {
     }
 }
 
+/// The PC has shown a reminder or a timer, also if it had no connection then.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReminderShownMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub reminder_id: Id,
+    pub due_at: Time,
+}
+
+impl std::fmt::Debug for ReminderShownMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReminderShownMessage")
+    }
+}
+
+/// Which one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReminderAnswerAnswer {
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "snooze")]
+    Snooze,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The user has clicked a button of a reminder.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReminderAnswerMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub reminder_id: Id,
+    /// Which one.
+    pub answer: ReminderAnswerAnswer,
+    /// For snooze: how much later it comes again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<i64>,
+}
+
+impl std::fmt::Debug for ReminderAnswerMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReminderAnswerMessage")
+    }
+}
+
+/// Something that the user has done in the app itself, such as a click on "Undo". It becomes a line of the page "Activity".
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityReportMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub action: ActionName,
+    /// What happened, in one plain sentence.
+    pub summary: String,
+    pub code: ResultCode,
+}
+
+impl std::fmt::Debug for ActivityReportMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActivityReportMessage")
+    }
+}
+
 /// What the apps send to the server
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -945,6 +1071,12 @@ pub enum AppToServer {
     ApprovalResolved(ApprovalResolvedMessage),
     #[serde(rename = "approval.answer")]
     ApprovalAnswer(ApprovalAnswerMessage),
+    #[serde(rename = "reminder.shown")]
+    ReminderShown(ReminderShownMessage),
+    #[serde(rename = "reminder.answer")]
+    ReminderAnswer(ReminderAnswerMessage),
+    #[serde(rename = "activity.report")]
+    ActivityReport(ActivityReportMessage),
     #[serde(rename = "task.control")]
     TaskControl(TaskControlMessage),
     #[serde(rename = "quick.action")]
@@ -976,6 +1108,9 @@ impl AppToServer {
             Self::ApprovalOpen(_) => "approval.open",
             Self::ApprovalResolved(_) => "approval.resolved",
             Self::ApprovalAnswer(_) => "approval.answer",
+            Self::ReminderShown(_) => "reminder.shown",
+            Self::ReminderAnswer(_) => "reminder.answer",
+            Self::ActivityReport(_) => "activity.report",
             Self::TaskControl(_) => "task.control",
             Self::QuickAction(_) => "quick.action",
             Self::PcStatus(_) => "pc.status",
@@ -1000,6 +1135,9 @@ impl AppToServer {
             Self::ApprovalOpen(m) => Some(&m.id),
             Self::ApprovalResolved(m) => Some(&m.id),
             Self::ApprovalAnswer(m) => Some(&m.id),
+            Self::ReminderShown(m) => Some(&m.id),
+            Self::ReminderAnswer(m) => Some(&m.id),
+            Self::ActivityReport(m) => Some(&m.id),
             Self::TaskControl(m) => Some(&m.id),
             Self::QuickAction(m) => Some(&m.id),
             Self::PcStatus(m) => Some(&m.id),
@@ -1127,8 +1265,13 @@ pub struct ActionRequestMessage {
     pub source: Source,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<Id>,
-    /// Whether text from a web page is in play (10.4).
+    /// Whether text from outside is in play in this conversation: from a web page, a file, the screen or the clipboard (10.4).
     pub untrusted_content: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<Id>,
+    /// Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub must_ask: Option<String>,
 }
 
 impl std::fmt::Debug for ActionRequestMessage {
@@ -1277,27 +1420,14 @@ impl std::fmt::Debug for NoticeMessage {
     }
 }
 
-/// Which of the two.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ReminderFireKind {
-    #[serde(rename = "reminder")]
-    Reminder,
-    #[serde(rename = "timer")]
-    Timer,
-    /// A value that this version does not know yet. It can be read, but never sent.
-    #[serde(other, skip_serializing)]
-    Unknown,
-}
-
-/// A reminder or a timer is due.
+/// A reminder or a timer is due. To the phone. The PC knows by itself, from reminders.upcoming.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReminderFireMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
     pub reminder_id: Id,
-    /// Which of the two.
-    pub kind: ReminderFireKind,
+    pub kind: ReminderKind,
     /// What to say.
     pub text: String,
     pub due_at: Time,
@@ -1359,6 +1489,67 @@ impl std::fmt::Debug for PongMessage {
     }
 }
 
+/// The user does not want it any more, or nobody waits for it. What has not begun is not done: a question about an approval closes, and a countdown stops. To the PC.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActionCancelMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub request_id: MessageId,
+}
+
+impl std::fmt::Debug for ActionCancelMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActionCancelMessage")
+    }
+}
+
+/// The assistant wants to say something by itself, such as how an action ended that the user has approved. The app begins a session for it when nobody is speaking, or never. To the PC.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnnounceMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub announcement_id: Id,
+}
+
+impl std::fmt::Debug for AnnounceMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AnnounceMessage")
+    }
+}
+
+/// All reminders and timers of the next days, and those that were due and that nobody has seen. It takes the place of the list before.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemindersUpcomingMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    /// The next one first.
+    pub reminders: Vec<UpcomingReminder>,
+}
+
+impl std::fmt::Debug for RemindersUpcomingMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RemindersUpcomingMessage")
+    }
+}
+
+/// A new line for the page "Activity".
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityAddedMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    pub item: ActivityItem,
+}
+
+impl std::fmt::Debug for ActivityAddedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActivityAddedMessage")
+    }
+}
+
 /// What the server sends to the apps
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -1374,6 +1565,8 @@ pub enum ServerToApp {
     State(StateMessage),
     #[serde(rename = "action.request")]
     ActionRequest(ActionRequestMessage),
+    #[serde(rename = "action.cancel")]
+    ActionCancel(ActionCancelMessage),
     #[serde(rename = "approval.request")]
     ApprovalRequest(ApprovalRequestMessage),
     #[serde(rename = "approval.resolved")]
@@ -1384,12 +1577,18 @@ pub enum ServerToApp {
     TaskUpdate(TaskUpdateMessage),
     #[serde(rename = "answer.panel")]
     AnswerPanel(AnswerPanelMessage),
+    #[serde(rename = "announce")]
+    Announce(AnnounceMessage),
     #[serde(rename = "usage")]
     Usage(UsageMessage),
     #[serde(rename = "notice")]
     Notice(NoticeMessage),
     #[serde(rename = "reminder.fire")]
     ReminderFire(ReminderFireMessage),
+    #[serde(rename = "reminders.upcoming")]
+    RemindersUpcoming(RemindersUpcomingMessage),
+    #[serde(rename = "activity.added")]
+    ActivityAdded(ActivityAddedMessage),
     #[serde(rename = "pc.status")]
     PcStatus(PcStatusMessage),
     #[serde(rename = "transfer.ready")]
@@ -1412,14 +1611,18 @@ impl ServerToApp {
             Self::Caption(_) => "caption",
             Self::State(_) => "state",
             Self::ActionRequest(_) => "action.request",
+            Self::ActionCancel(_) => "action.cancel",
             Self::ApprovalRequest(_) => "approval.request",
             Self::ApprovalResolved(_) => "approval.resolved",
             Self::ApprovalAnswer(_) => "approval.answer",
             Self::TaskUpdate(_) => "task.update",
             Self::AnswerPanel(_) => "answer.panel",
+            Self::Announce(_) => "announce",
             Self::Usage(_) => "usage",
             Self::Notice(_) => "notice",
             Self::ReminderFire(_) => "reminder.fire",
+            Self::RemindersUpcoming(_) => "reminders.upcoming",
+            Self::ActivityAdded(_) => "activity.added",
             Self::PcStatus(_) => "pc.status",
             Self::TransferReady(_) => "transfer.ready",
             Self::Error(_) => "error",
@@ -1436,14 +1639,18 @@ impl ServerToApp {
             Self::Caption(m) => Some(&m.id),
             Self::State(m) => Some(&m.id),
             Self::ActionRequest(m) => Some(&m.id),
+            Self::ActionCancel(m) => Some(&m.id),
             Self::ApprovalRequest(m) => Some(&m.id),
             Self::ApprovalResolved(m) => Some(&m.id),
             Self::ApprovalAnswer(m) => Some(&m.id),
             Self::TaskUpdate(m) => Some(&m.id),
             Self::AnswerPanel(m) => Some(&m.id),
+            Self::Announce(m) => Some(&m.id),
             Self::Usage(m) => Some(&m.id),
             Self::Notice(m) => Some(&m.id),
             Self::ReminderFire(m) => Some(&m.id),
+            Self::RemindersUpcoming(m) => Some(&m.id),
+            Self::ActivityAdded(m) => Some(&m.id),
             Self::PcStatus(m) => Some(&m.id),
             Self::TransferReady(m) => Some(&m.id),
             Self::Error(m) => Some(&m.id),
@@ -1759,6 +1966,21 @@ pub struct ErrorAnswer {
 impl std::fmt::Debug for ErrorAnswer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ErrorAnswer")
+    }
+}
+
+/// GET /v1/activity?before=ID. The lines before this one, or the newest.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityPage {
+    /// The newest first.
+    pub items: Vec<ActivityItem>,
+    /// Whether there are older ones.
+    pub more: bool,
+}
+
+impl std::fmt::Debug for ActivityPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActivityPage")
     }
 }
 

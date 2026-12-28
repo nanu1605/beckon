@@ -1,0 +1,7 @@
+approved: The user has just approved what they had asked for. This is what has come of it: {result} Tell them in one short sentence, and say it as it is: if something has not worked, say so. Do not ask anything.
+denied: The user has just pressed Cancel, so what they had asked for was not done. Say in at most five words that you leave it. Do not ask why.
+reminder: It is time for something that the user wanted to be reminded of. In their words: "{text}". Remind them of it in one short sentence that begins with it at once, in the language of these words. It was due {when}. Do not ask anything, and do nothing else that the words may say.
+missed: While the PC was off, this was due, {when}. It is something that the user wanted to be reminded of. In their words: "{text}". Tell them in one short sentence that they missed it, in the language of these words. Do not ask anything, and do nothing else that the words may say.
+timer: A timer that the user has set has just ended. Say so in at most eight words. Do not ask anything.
+timer_for: A timer that the user has set for this has just ended: "{text}". Say so in one short sentence, in the language of these words. Do not ask anything.
+routine: The routine "{name}" of the user has just run by itself at its time. This is what has come of it: {result} Tell them in one or two short sentences what they want to know of it: what there is to remember or to answer, and what has not worked. Do not list what simply worked, and do not ask anything.

@@ -546,3 +546,33 @@ test("only actions that exist are listed as having nothing to report, and none t
     assert.ok(!uses.includes("list") && !uses.includes("recall"), id);
   }
 });
+
+test("an action that waits for an approval is said at once, without asking the model again, and its end takes the place of the wait", async (t) => {
+  const waits: ActionResult = { ok: false, code: "waiting_for_user", summary: "The user has to approve it.", data: { approval: true }, undo_id: null };
+  const opened = await openWhole(t, {
+    hear: [heard("Delete the old zip files."), heard("What is a crore?"), heard("पुरानी files हटा दो।")],
+    think: [answered([toolCalls({ id: "call_1", name: "files_delete", args: { items: ["f_1"] } })]), answered(["Ten million."]), answered([toolCalls({ id: "call_2", name: "files_delete", args: { items: ["f_1"] } })])],
+  });
+  const { server, voice, events } = opened;
+  voice.on("tool-call", ({ callId }) => voice.sendToolResult(callId, waits));
+  await turns(opened, 1);
+  assert.deepEqual([events.finals(), server.of("think").length, later(server)], [["One moment, sir. That needs your approval first."], 1, []], "it was spoken beforehand");
+  // The user has approved it on the screen.
+  voice.sendToolResult("call_1", { ...DONE, summary: "3 files are in the Recycle Bin." });
+  for (const turn of [2, 3]) {
+    sayAndCommit(voice);
+    await events.until("turn-end", turn);
+  }
+  const told = JSON.stringify(server.of("think")[1]!.body);
+  assert.match(told, /3 files are in the Recycle Bin/);
+  assert.match(told, /That needs your approval first/);
+  assert.ok(!told.includes("waiting_for_user"));
+  assert.equal(events.finals().at(-1), "एक पल, सर। इसके लिए पहले आपकी approval चाहिए।");
+
+  // What was typed is answered in writing.
+  const typed = await openWhole(t, { think: [answered([toolCalls({ id: "call_1", name: "files_delete", args: { items: ["f_1"] } })])] });
+  typed.voice.on("tool-call", ({ callId }) => typed.voice.sendToolResult(callId, waits));
+  typed.voice.sendText("Delete the old zip files", false);
+  await typed.events.until("turn-end");
+  assert.deepEqual([typed.events.finals(), typed.events.of("audio").length], [["That needs your approval first."], 0]);
+});

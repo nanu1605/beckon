@@ -72,7 +72,7 @@ export class ReadyWords {
 
   /** The user can have changed the form of address. Without any, a phrase such as "Yes." could as well be the answer. */
   #without(reply: string, title: string): string {
-    const known = [title, "sir", "ma'am", "boss"].flatMap((name) => [name, inHindiLetters(name)]).flatMap((title) => [this.#phrases.english, this.#phrases.hindi].flatMap(({ thanks: _, ...phrases }) => Object.values(phrases).flat().map((phrase) => addressed(phrase, title))));
+    const known = [title, "sir", "ma'am", "boss"].flatMap((name) => [name, inHindiLetters(name)]).flatMap((title) => [this.#phrases.english, this.#phrases.hindi].flatMap(({ thanks: _, approval: __, ...phrases }) => Object.values(phrases).flat().map((phrase) => addressed(phrase, title))));
     let rest = reply;
     // "One moment, sir. I'm checking now." are two of them.
     for (let i = 0; i < 2; i += 1) rest = rest.slice(known.find((phrase) => rest.startsWith(phrase))?.length ?? 0).trimStart();

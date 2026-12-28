@@ -1,0 +1,22 @@
+{
+  "id": "msg-0133-sample",
+  "type": "reminders.upcoming",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "reminders": [
+    {
+      "reminder_id": "rem-0002",
+      "kind": "timer",
+      "text": "",
+      "due_at": "2026-12-26T09:40:00.000Z",
+      "in_seconds": 600
+    },
+    {
+      "reminder_id": "rem-0001",
+      "kind": "reminder",
+      "text": "Call the bank",
+      "due_at": "2026-12-26T10:30:00.000Z",
+      "in_seconds": 3600
+    }
+  ]
+}

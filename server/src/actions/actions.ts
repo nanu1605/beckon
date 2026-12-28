@@ -1,0 +1,119 @@
+import type { ActivityPage, AppToServer } from "../../../shared/generated/typescript/protocol.ts";
+import type { Caller } from "../auth/sessions.ts";
+import { Announcements } from "../conversation/announcements.ts";
+import type { Database } from "../db/database.ts";
+import type { Outgoing } from "../gateway/outbox.ts";
+import type { Log } from "../lib/log.ts";
+import { romanise } from "../lib/romanise.ts";
+import type { UsageBook } from "../usage/usage.ts";
+import { readUser } from "../users/users.ts";
+import { Activity } from "./activity.ts";
+import { CATALOGUE_VERSION } from "./catalogue.ts";
+import { Clock } from "./clock.ts";
+import { Desk } from "./desk.ts";
+import { Facts } from "./facts.ts";
+import type { Helpers } from "./helpers.ts";
+import { Reminders } from "./reminders.ts";
+import { type Content, Requests } from "./requests.ts";
+import { Routines } from "./routines.ts";
+import { spoken } from "./when.ts";
+
+/** The messages of an app that are about actions. */
+export type ActionTalk = Extract<AppToServer, { type: "action.result" | "action.progress" | "approval.open" | "approval.resolved" | "reminder.shown" | "reminder.answer" | "activity.report" }>;
+
+export interface ActionParts {
+  database: Database;
+  log: Log;
+  usage: UsageBook;
+  helpers: Helpers;
+  /** Returns the id of the message, or nothing without a connection. */
+  sendNow(deviceId: string, message: Outgoing): string | undefined;
+  /** The PC of a user that knows this version of the action list. */
+  pcOf(userId: string, catalogue: number): string | undefined;
+  /** How long a PC may take for a result. Only the tests change it. */
+  resultMs?: number | undefined;
+}
+
+/** Everything about actions in one place: what they are, who runs them, and what comes of them (12.1, "tools"). */
+export interface Actions {
+  desk: Desk;
+  announcements: Announcements;
+  hear(caller: Caller, message: ActionTalk): Promise<void>;
+  /** Takes a text or a picture that belongs to a request. False if nobody has asked this device for it. */
+  content(caller: Caller, requestId: string, content: Content): Promise<boolean>;
+  activity(userId: string, before?: number): Promise<ActivityPage>;
+  /** An app has connected, and learns what is due. */
+  ready(caller: Caller): Promise<void>;
+  /** The device was signed out. */
+  gone(deviceId: string): void;
+  /** Runs the routines that are due. The clock does it by itself, and the tests do. */
+  look(): Promise<void>;
+  stop(): void;
+}
+
+export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, resultMs }: ActionParts): Actions => {
+  const pc = (userId: string): string | undefined => pcOf(userId, CATALOGUE_VERSION);
+
+  const tellReminders = async (userId: string): Promise<void> => {
+    const device = pc(userId);
+    if (!device) return;
+    const [reminders, { settings }] = await Promise.all([all.upcoming(userId), readUser(database, userId)]);
+    sendNow(device, { type: "reminders.upcoming", reminders: reminders.map((one) => ({ ...one, text: settings.hindi_script === "roman" ? romanise(one.text) : one.text })) });
+  };
+  const soon = (work: Promise<unknown>): void => void work.catch((err: unknown) => log.error({ err }, "actions.failed"));
+
+  const all = new Reminders(database, (userId) => soon(tellReminders(userId)));
+  const activity = new Activity(database, (userId, item) => { const device = pc(userId); if (device) sendNow(device, { type: "activity.added", item }); });
+  const requests = new Requests(sendNow, resultMs);
+  const routines = new Routines(database, () => void clock.look());
+  const desk = new Desk({ log, requests, pcOf: pc, activity, reminders: all, facts: new Facts(database), routines, helpers });
+  const announcements = new Announcements({
+    sendNow,
+    async reminder(userId, id) {
+      const [due, { settings }] = await Promise.all([all.justShown(userId, id), readUser(database, userId)]);
+      if (!due) return undefined;
+      if (due.kind === "timer") return due.text ? { kind: "timer_for", text: due.text } : { kind: "timer" };
+      return { kind: due.late ? "missed" : "reminder", text: due.text, when: spoken(due.for, settings.time_zone, new Date()) };
+    },
+  });
+  const clock: Clock = new Clock(routines, async (routine, late) => {
+    const { settings: { time_zone: timeZone, city, hindi_script } } = await readUser(database, routine.user_id);
+    const result = await desk.atItsTime(routine, late, { timeZone, city, roman: hindi_script === "roman", spent: (kind, provider, used) => soon(usage.writeCost(routine.user_id, undefined, kind, provider, used)) });
+    const device = pc(routine.user_id);
+    if (result && device) announcements.offer(routine.user_id, device, { kind: "routine", name: routine.name, result });
+  }, log);
+  void clock.look();
+  // The PC knows the next days. An app that is never closed has to hear of the days after them.
+  const twiceADay = setInterval(() => { for (const userId of connected) soon(tellReminders(userId)); }, 12 * 60 * 60_000);
+  twiceADay.unref();
+  const connected = new Set<string>();
+
+  return {
+    desk, announcements,
+    async hear({ userId, deviceId }, message) {
+      switch (message.type) {
+        case "action.result": return requests.result(deviceId, message);
+        case "action.progress": return requests.progress(deviceId, message);
+        case "approval.open": return requests.approval(deviceId, message);
+        case "approval.resolved": return requests.resolved(deviceId, message.approval_id);
+        case "reminder.shown": return all.shown(userId, message.reminder_id, message.due_at);
+        case "reminder.answer": return all.answer(userId, message.reminder_id, message.answer, message.minutes);
+        case "activity.report": return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null });
+      }
+    },
+    content: ({ deviceId }, requestId, content) => requests.content(deviceId, requestId, content),
+    activity: (userId, before) => activity.page(userId, before),
+    async ready({ userId, deviceId }) {
+      if (pc(userId) !== deviceId) return;
+      connected.add(userId);
+      await tellReminders(userId);
+    },
+    gone: (deviceId) => requests.gone(deviceId),
+    look: () => clock.look(),
+    stop() {
+      clearInterval(twiceADay);
+      clock.stop();
+      requests.stop();
+    },
+  };
+};

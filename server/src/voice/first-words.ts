@@ -16,8 +16,13 @@ export type Kind =
   | "talk"
   /** A word or two, mostly the answer to a question of the assistant. */
   | "go_on";
-/** `look_up` comes after them, once the model has asked for something that takes a moment to find. `thanks` is the whole answer to nothing but thanks. */
-export type Phrase = Kind | "look_up" | "thanks";
+/**
+ * `look_up` comes after them, once the model has asked for something that takes a moment to find. The others are whole answers: `thanks`
+ * to nothing but thanks, and `approval` when an action waits for the user's approval on the screen.
+ */
+export type Phrase = Kind | "look_up" | WholeAnswer;
+export type WholeAnswer = "thanks" | "approval";
+export const isWholeAnswer = (kind: Phrase): kind is WholeAnswer => kind === "thanks" || kind === "approval";
 export type Phrases = Record<Phrase, string[]>;
 export type FirstWords = Record<"english" | "hindi", Phrases>;
 

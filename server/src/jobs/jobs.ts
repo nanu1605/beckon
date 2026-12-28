@@ -16,6 +16,9 @@ export const cleanUp = async (database: Database): Promise<number> => {
     // What was said is kept for 30 days, and so is every summary of it (12.10).
     database.query("DELETE FROM messages WHERE at < now() - interval '30 days'"),
     database.query("DELETE FROM greetings WHERE at < now() - interval '30 days'"),
+    database.query("DELETE FROM activity WHERE at < now() - interval '30 days'"),
+    // Those that are still to come stay until the user deletes them.
+    database.query("DELETE FROM reminders WHERE state <> 'waiting' AND coalesce(shown_at, created_at) < now() - interval '30 days'"),
   ]);
   // Only now, because a conversation takes its messages along.
   deleted.push(await database.query("DELETE FROM conversations WHERE last_at < now() - interval '30 days'"));

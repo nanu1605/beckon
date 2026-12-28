@@ -1119,7 +1119,7 @@ impl std::fmt::Debug for BeckonControlParameters {
 }
 
 /// Version of the action list, which the app names in its first message.
-pub const CATALOGUE_VERSION: i64 = 1;
+pub const CATALOGUE_VERSION: i64 = 2;
 
 /// How careful an action has to be (10.4). An action can turn out to be more dangerous than its tier says, and never less.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -2,6 +2,7 @@
 *
 !shared/protocol
 shared/protocol/samples
+!shared/actions
 !shared/generated/typescript
 !server/package.json
 !server/package-lock.json

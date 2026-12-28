@@ -3,8 +3,10 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, LogController } from "fastify";
-import type { AppConfig, ChangeSettings, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
+import type { ActivityPage, AppConfig, ChangeSettings, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
 import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts";
+import { type Actions, createActions } from "./actions/actions.ts";
+import type { Helpers } from "./actions/helpers.ts";
 import { createCodes } from "./auth/codes.ts";
 import { createGoogle, type GoogleSettings } from "./auth/google.ts";
 import { type Caller, createSessions } from "./auth/sessions.ts";
@@ -37,27 +39,32 @@ export interface Parts {
   google: GoogleSettings | undefined;
   /** Without it, the assistant can neither talk nor answer, and says so. */
   voices?: VoiceChooser | undefined;
+  /** Other models and services that some actions need. Without them, these say that they do not work. */
+  helpers?: Helpers | undefined;
   /** Hears once a day that the money for all users together is used up. */
   onCap?: (inr: number) => void;
   /** Hears which settings in the database do not count, because they can't be. */
   onWrongSettings?: (which: string) => void;
   build: string;
   /** Only the tests change these. */
-  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number; usageMs?: number };
+  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number; usageMs?: number; resultMs?: number };
 }
 
 export interface App {
   http: FastifyInstance;
   gateway: Gateway;
+  actions: Actions | undefined;
   /** From now on the health check says "stopping", so that nobody sends new requests. */
   beginStopping(): void;
 }
 
 const MINUTE = 60_000;
+/** A document of 50 pages, or a picture of the screen (10.3). */
+const LONGEST_CONTENT = 3 * 1024 * 1024;
 
 const inWords = (seconds: number): string => (seconds < 120 ? `${seconds} seconds` : seconds < 7_200 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3_600)} hours`);
 
-export const createApp = async ({ database, log, mailer, tokenKey, google, voices, onCap, onWrongSettings, build, limits = {} }: Parts): Promise<App> => {
+export const createApp = async ({ database, log, mailer, tokenKey, google, voices, helpers = {}, onCap, onWrongSettings, build, limits = {} }: Parts): Promise<App> => {
   const http = Fastify({
     loggerInstance: log,
     logController: new LogController({ disableRequestLogging: true }), // its own lines hold whole addresses and error texts
@@ -76,17 +83,20 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     log.error({}, "server.settings_wrong");
     onWrongSettings?.(which);
   });
-  const sessions = createSessions(database, tokenKey, (deviceId) => gateway.signOut(deviceId));
+  const sessions = createSessions(database, tokenKey, (deviceId) => signOut(deviceId));
   const codes = createCodes(database, mailer, tokenKey);
   const checkGoogle = google ? createGoogle(google) : undefined;
   const usage = new UsageBook(database, log, settings, onCap);
+  // Without the voice, nobody asks for an action.
+  const actions = voices && createActions({ database, log, usage, helpers, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), resultMs: limits.resultMs });
   const conversations = voices && new Conversations({
     database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes), way: (deviceId) => gateway.way(deviceId),
+    desk: actions?.desk, announcements: actions?.announcements,
   });
   /** What a feature needs has to be there too, not only its switch. */
   const featuresNow = async (): Promise<Record<string, boolean>> => {
     const { features } = await settings();
-    return conversations ? features : { ...features, voice: false, typed_chat: false };
+    return conversations ? features : { ...features, voice: false, typed_chat: false, actions: false };
   };
 
   const gateway = new Gateway({
@@ -112,13 +122,20 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
           send({ type: "notice", kind: "voice_down", text: "I can't talk yet: the voice is not set up on this server." });
           return send({ type: "state", session_id: message.session_id, state: "idle" });
         case "speech.end": case "interrupt": case "session.end": case "turn.heard": case "pc.status": return conversations?.hear(caller, message);
-        // Actions, tasks and the phone come with later versions.
+        case "action.result": case "action.progress": case "approval.open": case "approval.resolved": case "reminder.shown": case "reminder.answer": case "activity.report": return actions?.hear(caller, message);
+        // Tasks and the phone come with later versions.
         default: send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
       }
     },
     onSound: (caller, frame) => conversations?.sound(caller, frame),
+    onReady: (caller) => void actions?.ready(caller).catch((err: unknown) => log.error({ err, device: caller.deviceId }, "actions.failed")),
     onGone: (caller) => conversations?.gone(caller),
   });
+
+  const signOut = (deviceId: string): void => {
+    gateway.signOut(deviceId);
+    actions?.gone(deviceId);
+  };
 
   // An app that stays connected overnight has to hear that the minutes of a new day are there (8.9).
   const tellUsage = async (): Promise<void> => {
@@ -213,7 +230,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
       return { placed, tokens, user, isNew, timeZone: mine.time_zone };
     });
     const { placed } = result;
-    for (const id of placed.signedOut) gateway.signOut(id);
+    for (const id of placed.signedOut) signOut(id);
     if (placed.kind === "taken") return { type: "device_taken", ticket: placed.ticket, other_device: placed.otherDevice, moves_left: placed.movesLeft };
     const { tokens, user, isNew, timeZone } = result as Extract<typeof result, { tokens: Tokens }>;
     // An email that fails must not stop the sign-in, which has already happened.
@@ -253,7 +270,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const leave = async (caller: Caller, deviceId: string, because: "removed" | "signed_out"): Promise<boolean> => {
     const removed = await removeDevice(database, caller.userId, deviceId, because);
     if (removed) {
-      gateway.signOut(deviceId);
+      signOut(deviceId);
       await database.query("INSERT INTO audit_log (event, user_id, device_id) VALUES ($1, $2, $3)", [`device_${because}`, caller.userId, deviceId]);
     }
     return removed;
@@ -283,11 +300,25 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     return reply.code(204).send();
   });
 
+  // What belongs to the result of an action and is too large for a message. It is used once and written down nowhere (12.10).
+  await http.register(async (scope) => {
+    scope.addContentTypeParser(["text/plain", "image/jpeg", "image/png"], { parseAs: "buffer", bodyLimit: LONGEST_CONTENT }, (_request, bytes, done) => done(null, bytes));
+    scope.post<{ Params: { id: string }; Body: Buffer }>("/v1/actions/:id/content", { bodyLimit: LONGEST_CONTENT, schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string", maxLength: 64 } } } } }, async ({ caller, params, headers, body: bytes }, reply) => {
+      const known = Buffer.isBuffer(bytes) && (await actions?.content(caller!, params.id, { type: String(headers["content-type"]).split(";")[0]!, bytes }));
+      if (!known) throw new Problem(404, "not_asked", "Nobody has asked for this, or it comes too late.");
+      return reply.code(204).send();
+    });
+  });
+
+  http.get<{ Querystring: { before?: number } }>("/v1/activity", { schema: { querystring: { type: "object", properties: { before: { type: "integer", minimum: 1 } } }, response: { 200: body("activity_page") } } }, async ({ caller, query }): Promise<ActivityPage> =>
+    actions?.activity(caller!.userId, query.before) ?? { items: [], more: false });
+
   http.get("/v1/connect", { websocket: true }, (socket, request) => gateway.accept(socket, request.caller!, placeOfCloudflare(request)));
 
   http.addHook("onClose", async () => {
+    actions?.stop();
     await conversations?.stop();
     gateway.stop();
   });
-  return { http, gateway, beginStopping: () => { stopping = true; } };
+  return { http, gateway, actions, beginStopping: () => { stopping = true; } };
 };

@@ -15,3 +15,10 @@ export const isStop = (words: string): boolean => {
   const plain = words.normalize("NFD").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}']+/gu, " ").trim();
   return STOPS.has(plain) || STOPS.has(plain.replace(BESIDE, " ").replace(/ +/g, " ").trim());
 };
+
+/** While a question for an approval is on the screen, these mean "Cancel". Alone, "no" is an answer like any other. */
+const NOES = new Set(["no", "no no", "no thanks", "no thank you", "don't", "do not", "don't do it", "don't do that", "nahi", "nahin", "nahi nahi", "mat karo", "nahi karna", "rehne do", "नहीं", "नहीं नहीं", "ना", "मत करो", "नहीं करना", "नहीं करना है", "मत करना", "नो"].map((words) => words.normalize("NFD")));
+export const isNo = (words: string): boolean => {
+  const plain = words.normalize("NFD").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}']+/gu, " ").replace(BESIDE, " ").replace(/ +/g, " ").trim();
+  return NOES.has(plain);
+};

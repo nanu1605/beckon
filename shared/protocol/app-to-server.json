@@ -40,6 +40,15 @@
       "$ref": "common.json#/definitions/approval_answer_message"
     },
     {
+      "$ref": "#/definitions/reminder_shown_message"
+    },
+    {
+      "$ref": "#/definitions/reminder_answer_message"
+    },
+    {
+      "$ref": "#/definitions/activity_report_message"
+    },
+    {
       "$ref": "#/definitions/task_control_message"
     },
     {
@@ -136,14 +145,15 @@
         },
         "trigger": {
           "type": "string",
-          "description": "What started it. app_start means that the app has just been opened, and the assistant may greet.",
+          "description": "What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what \"about\" names.",
           "enum": [
             "hotkey",
             "wake_word",
             "orb",
             "typed",
             "phone",
-            "app_start"
+            "app_start",
+            "announcement"
           ]
         },
         "codec": {
@@ -152,6 +162,9 @@
         "push_to_talk": {
           "type": "boolean",
           "description": "True while the key is held to talk."
+        },
+        "about": {
+          "$ref": "common.json#/definitions/id"
         }
       },
       "required": [
@@ -386,6 +399,12 @@
         },
         "result": {
           "$ref": "common.json#/definitions/action_result"
+        },
+        "waited_ms": {
+          "type": "integer",
+          "description": "How long the user had waited when it was done, from their last word on (8.8).",
+          "minimum": 0,
+          "maximum": 3600000
         }
       },
       "required": [
@@ -608,6 +627,125 @@
         "type",
         "v",
         "ts"
+      ],
+      "additionalProperties": false
+    },
+    "reminder_shown_message": {
+      "type": "object",
+      "title": "reminder.shown",
+      "description": "The PC has shown a reminder or a timer, also if it had no connection then.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "reminder.shown"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "due_at": {
+          "$ref": "common.json#/definitions/time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "reminder_id",
+        "due_at"
+      ],
+      "additionalProperties": false
+    },
+    "reminder_answer_message": {
+      "type": "object",
+      "title": "reminder.answer",
+      "description": "The user has clicked a button of a reminder.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "reminder.answer"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "reminder_id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "answer": {
+          "type": "string",
+          "description": "Which one.",
+          "enum": [
+            "done",
+            "snooze"
+          ]
+        },
+        "minutes": {
+          "type": "integer",
+          "description": "For snooze: how much later it comes again.",
+          "minimum": 1,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "reminder_id",
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    "activity_report_message": {
+      "type": "object",
+      "title": "activity.report",
+      "description": "Something that the user has done in the app itself, such as a click on \"Undo\". It becomes a line of the page \"Activity\".",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "activity.report"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "action": {
+          "$ref": "common.json#/definitions/action_name"
+        },
+        "summary": {
+          "type": "string",
+          "description": "What happened, in one plain sentence.",
+          "maxLength": 500
+        },
+        "code": {
+          "$ref": "common.json#/definitions/result_code"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "action",
+        "summary",
+        "code"
       ],
       "additionalProperties": false
     }

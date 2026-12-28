@@ -6,6 +6,7 @@ import type { Character, Humour, Plan, Settings } from "../../../shared/generate
 const read = (name: string): string => readFileSync(new URL(`../../prompts/${name}.txt`, import.meta.url), "utf8").trimEnd();
 const [RULES, TALKING, ACTING, CONTEXT, GREETING, SUMMARY] = ["rules", "talking", "acting", "context", "greeting", "summary"].map(read) as [string, string, string, string, string, string];
 const CHARACTERS: Record<Character, string> = { sterling: read("sterling"), vesper: read("vesper") };
+const ANNOUNCEMENTS = new Map(read("announcements").split("\n").map((line) => { const at = line.indexOf(": "); return [line.slice(0, at), line.slice(at + 2)] as const; }));
 const IDEAS = read("greeting-ideas").split("\n").map((line) => line.split(": ") as ["first" | "later", string]);
 
 export const NAMES: Record<Character, string> = { sterling: "Sterling", vesper: "Vesper" };
@@ -45,13 +46,27 @@ export interface Situation {
   /** What was said earlier. Empty if there is nothing. */
   summary: string;
   now: Date;
+  /** The app that the user has in front of them. */
+  front?: string | undefined;
+  /** What they want to be remembered, and their routines with the phrases that start them. */
+  facts?: string[];
+  routines?: { name: string; phrases: string[] }[];
 }
 
+/** What a page of facts or routines may take. Every word of it is read again in every turn. */
+const MOST_LETTERS = 2_000;
+/** As many as fit, in quotes and one after another. */
+const inOneLine = (texts: string[]): string => {
+  let left = MOST_LETTERS;
+  return texts.map((text) => `"${oneLine(text).replaceAll('"', "'")}"`).filter((text) => (left -= text.length + 1) >= 0).join(" ");
+};
+
 /** What changes from one conversation to the next (A.4). */
-export const contextFor = ({ settings, plan, voiceSecondsLeft, device, summary, now }: Situation): string => {
+export const contextFor = ({ settings, plan, voiceSecondsLeft, device, summary, now, front = "", facts = [], routines = [] }: Situation): string => {
   const values: Record<string, string> = {
     name: oneLine(settings.name ?? ""), address: oneLine(settings.address) || "not at all", humour: HUMOUR[settings.humour], now: inWords(now, settings.time_zone), device,
     plan: plan.name, minutes_left: String(Math.floor(voiceSecondsLeft / 60)), summary: oneLine(summary),
+    city: oneLine(settings.city ?? ""), front: oneLine(front), facts: inOneLine(facts), routines: inOneLine(routines.map(({ name, phrases }) => (phrases.length ? `${name} (${phrases.join(", ")})` : name))),
   };
   const lines = CONTEXT.split("\n").filter((line) => ![...line.matchAll(/\{([a-z_]+)\}/g)].some(([, name]) => values[name!] === ""));
   return fill(lines.join("\n"), values);
@@ -81,5 +96,18 @@ export const greetingFor = ({ first, settings, now, facts, recent, chance = Math
     recent: recent.length ? recent.map((text) => `"${oneLine(text)}"`).join(" ") : "(none yet)",
   });
 };
+
+/** What the assistant is to say by itself. */
+export type Announcement =
+  | { kind: "approved"; result: string }
+  | { kind: "denied" }
+  | { kind: "reminder" | "missed"; text: string; when: string }
+  | { kind: "timer" }
+  | { kind: "timer_for"; text: string }
+  | { kind: "routine"; name: string; result: string };
+
+/** The order for it. The user's own words stand in it as one line in quotes, so that they can't be taken for a part of the order. */
+export const announcementFor = ({ kind, ...values }: Announcement): string =>
+  fill(ANNOUNCEMENTS.get(kind)!, Object.fromEntries(Object.entries(values as Record<string, string>).map(([name, value]) => [name, oneLine(value).replaceAll('"', "'")])));
 
 export const SUMMARY_ORDER = SUMMARY;

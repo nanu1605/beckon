@@ -4,7 +4,7 @@ import type { ActionResult } from "../../../shared/generated/typescript/protocol
 import type { Log } from "../lib/log.ts";
 import { type About, aboutOf, asksForWords, beginsText, type Claim, claimIn } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
-import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
+import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, isWholeAnswer, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
 import { Book, patiently, Try } from "./patience.ts";
 import { type ProviderUsage, SPEAKS_ON_MS, type ToolDefinition, VoiceFailure, type VoiceProvider, type VoiceSession, type VoiceSessionEvents, type VoiceSessionOptions } from "./provider.ts";
@@ -112,6 +112,8 @@ interface Turn {
   /** An action has worked, so something may be called done. And one has at least given a result to speak of. */
   worked: boolean;
   answered: boolean;
+  /** An action waits for the user's approval. */
+  asks: boolean;
   /** How often the model wanted to say that something is done, although no action has worked: with the call for it, and in plain words. */
   empty: number;
   claims: number;
@@ -173,6 +175,7 @@ const answered = (said: { role: "user" | "assistant"; text: string }[]): Message
   const next = said[i + 1];
   return hasWords(text) && (role === "assistant" || (next?.role === "assistant" && hasWords(next.text)));
 });
+const needsApproval = ({ code, data }: ActionResult): boolean => code === "waiting_for_user" && data["approval"] === true;
 const textOf = (turn: Turn): string => turn.replies.map(({ text }) => text).filter(Boolean).join(" ");
 /** Leaves out the silence before the voice begins. It is the only thing that the user waits for at that moment. */
 const fromTheVoice = (job: Job<Uint8Array>): Job<Uint8Array> => ({ usage: () => job.usage(), [Symbol.asyncIterator]: () => withoutLead(job) });
@@ -355,6 +358,7 @@ class ChainSession extends Emitter implements VoiceSession {
     turn.answered = true;
     if (result.ok) turn.worked = this.#acted = true;
     else turn.failed = true;
+    if (needsApproval(result)) turn.asks = true;
     if (turn.waiting.size === 0) turn.goOn();
   }
 
@@ -414,7 +418,7 @@ class ChainSession extends Emitter implements VoiceSession {
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
       how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {},
-      rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
+      rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, asks: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
@@ -551,9 +555,9 @@ class ChainSession extends Emitter implements VoiceSession {
     const { text, sound } = found;
     turn.addressed ||= withoutAddress(text, this.#address) !== text;
     const reply: Reply = { role: "assistant", text };
-    const sentence: Sentence = { reply, text, ...(kind === "thanks" ? {} : { ready: kind }), ms: 0, complete: true, out: Promise.resolve() };
-    // Of first words, the model is told by itself. This is a whole answer.
-    if (kind === "thanks") this.#messages.push(reply);
+    const sentence: Sentence = { reply, text, ...(isWholeAnswer(kind) ? {} : { ready: kind }), ms: 0, complete: true, out: Promise.resolve() };
+    // Of first words, the model is told by itself.
+    if (isWholeAnswer(kind)) this.#messages.push(reply);
     turn.replies.push(reply);
     turn.sentences.push(sentence);
     this.#show(turn);
@@ -688,12 +692,26 @@ class ChainSession extends Emitter implements VoiceSession {
         });
       }
       signal.throwIfAborted();
-      if (this.#finishLines(turn, made)) return false;
+      const finished = this.#finishLines(turn, made);
+      if (turn.asks) return this.#askForApproval(turn);
+      if (finished) return false;
       // Some hosts pass on a call that was not allowed. That could go on for ever, and every reply is paid for.
       if (!made.mayCall && (turn.unasked += 1) > MOST_UNASKED) return this.#sayNotDone(turn, reply, textOf(turn));
       if (made.count > 0 || made.claim === undefined) return true;
     }
     return made.claim === undefined ? false : this.#correct(turn, reply, made.claim.text);
+  }
+
+  /** The question is on the screen, and there is nothing to think about. How it ends is told when the user has answered. */
+  #askForApproval(turn: Turn): false {
+    if (this.#playReady(turn, "approval")) return false;
+    const [text] = this.#settings.first_words[turn.hindi ? "hindi" : "english"].approval;
+    if (!text) return false;
+    const reply: Reply = { role: "assistant", text: null };
+    this.#messages.push(reply);
+    turn.replies.push(reply);
+    this.#add(turn, reply, addressed(text, ""));
+    return false;
   }
 
   /** The model has claimed something that was not done, and nobody has heard it. It is told so once. The next time, something true is said for it. */

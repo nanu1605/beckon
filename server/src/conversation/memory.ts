@@ -11,6 +11,8 @@ export interface Memory {
   conversationId: string;
   summary: string;
   said: Remembered[];
+  /** Text from a web page, a file, the screen or the clipboard is in play (10.4). */
+  outside: boolean;
 }
 
 /** After a crash there can be much that was never summed up. More than this would only cost money. */
@@ -21,17 +23,19 @@ const PAUSE_AFTER_A_DAY = "30 minutes";
 
 /** Goes on with the last conversation if it is not long ago, or begins a new one (8.4). */
 export const recall = async (database: Database, userId: string, hours: number): Promise<Memory> => {
-  const { rows } = await database.query<{ id: string; summary: string | null }>(
-    `SELECT id, summary FROM conversations WHERE user_id = $1 AND last_at > now() - make_interval(hours => $2)
+  const { rows } = await database.query<{ id: string; summary: string | null; outside_text: boolean }>(
+    `SELECT id, summary, outside_text FROM conversations WHERE user_id = $1 AND last_at > now() - make_interval(hours => $2)
        AND (started_at > now() - make_interval(hours => $3) OR last_at > now() - interval '${PAUSE_AFTER_A_DAY}') ORDER BY last_at DESC LIMIT 1`, [userId, hours, LONGEST_HOURS]);
   const last = rows[0];
   if (!last) {
     const { rows: made } = await database.query<{ id: string }>("INSERT INTO conversations (user_id) VALUES ($1) RETURNING id", [userId]);
-    return { conversationId: made[0]!.id, summary: "", said: [] };
+    return { conversationId: made[0]!.id, summary: "", said: [], outside: false };
   }
   const { rows: said } = await database.query<{ id: string; role: Said["who"]; text: string }>("SELECT id, role, text FROM messages WHERE conversation_id = $1 AND NOT summed_up ORDER BY id DESC LIMIT $2", [last.id, MOST_WORD_BY_WORD]);
-  return { conversationId: last.id, summary: last.summary ?? "", said: said.reverse().map(({ id, role, text }) => ({ id, who: role, text })) };
+  return { conversationId: last.id, summary: last.summary ?? "", said: said.reverse().map(({ id, role, text }) => ({ id, who: role, text })), outside: last.outside_text };
 };
+
+export const markOutside = async (database: Database, conversationId: string): Promise<void> => { await database.query("UPDATE conversations SET outside_text = true WHERE id = $1", [conversationId]); };
 
 /** Writes down what was said in a turn. The entries get their place in the database. */
 export const writeDown = async (client: Client, conversationId: string, how: "voice" | "typed" | "greeting", said: Remembered[]): Promise<void> => {

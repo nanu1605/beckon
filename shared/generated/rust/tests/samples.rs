@@ -27,7 +27,7 @@ fn samples(folder: &str) -> Vec<(String, Value)> {
 #[test]
 fn every_message_from_the_apps_survives_the_way_there_and_back() {
     let all = samples("app-to-server");
-    assert_eq!(all.len(), 17);
+    assert_eq!(all.len(), 20);
     for (name, value) in all {
         let message: AppToServer = serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(message.kind(), name);
@@ -38,7 +38,7 @@ fn every_message_from_the_apps_survives_the_way_there_and_back() {
 #[test]
 fn every_message_from_the_server_survives_the_way_there_and_back() {
     let all = samples("server-to-app");
-    assert_eq!(all.len(), 17);
+    assert_eq!(all.len(), 21);
     for (name, value) in all {
         let message: ServerToApp = serde_json::from_value(value.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(message.kind(), name);

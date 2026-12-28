@@ -109,13 +109,14 @@
     },
     "source": {
       "type": "string",
-      "description": "Where a request came from.",
+      "description": "Where a request came from. \"app\" is something that the user has clicked in the app itself.",
       "enum": [
         "voice",
         "typed",
         "phone",
         "routine",
-        "task"
+        "task",
+        "app"
       ]
     },
     "action_result": {
@@ -763,6 +764,92 @@
         "humour",
         "hindi_script",
         "time_zone"
+      ],
+      "additionalProperties": false
+    },
+    "reminder_kind": {
+      "type": "string",
+      "description": "Which of the two.",
+      "enum": [
+        "reminder",
+        "timer"
+      ]
+    },
+    "upcoming_reminder": {
+      "type": "object",
+      "description": "A reminder or a timer that the PC shows at its time, also without a connection (10.3).",
+      "properties": {
+        "reminder_id": {
+          "$ref": "#/definitions/id"
+        },
+        "kind": {
+          "$ref": "#/definitions/reminder_kind"
+        },
+        "text": {
+          "type": "string",
+          "description": "What it is about. Empty for a timer without a name.",
+          "maxLength": 500
+        },
+        "due_at": {
+          "$ref": "#/definitions/time"
+        },
+        "in_seconds": {
+          "type": "integer",
+          "description": "How long from now, so that a wrong clock on the PC does not matter. Less than nothing if it is overdue."
+        }
+      },
+      "required": [
+        "reminder_id",
+        "kind",
+        "text",
+        "due_at",
+        "in_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "activity_item": {
+      "type": "object",
+      "description": "One line of the page \"Activity\": something that the assistant has done, or was asked to do (10.4).",
+      "properties": {
+        "activity_id": {
+          "type": "integer",
+          "description": "Counts up. A higher one is newer.",
+          "minimum": 1
+        },
+        "at": {
+          "$ref": "#/definitions/time"
+        },
+        "source": {
+          "$ref": "#/definitions/source"
+        },
+        "action": {
+          "$ref": "#/definitions/action_name"
+        },
+        "summary": {
+          "type": "string",
+          "description": "What happened, in one plain sentence.",
+          "maxLength": 500
+        },
+        "code": {
+          "$ref": "#/definitions/result_code"
+        },
+        "undo_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Set if it could be undone. The PC knows whether it still can.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "activity_id",
+        "at",
+        "source",
+        "action",
+        "summary",
+        "code",
+        "undo_id"
       ],
       "additionalProperties": false
     }

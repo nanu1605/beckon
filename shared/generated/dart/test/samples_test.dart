@@ -20,7 +20,7 @@ Map<String, Map<String, Object?>> samples(String folder) {
 void main() {
   test('every message from the apps survives the way there and back', () {
     final all = samples('app-to-server');
-    expect(all, hasLength(17));
+    expect(all, hasLength(20));
     all.forEach((name, json) {
       final message = AppToServer.fromJson(json);
       expect(message, isNot(isA<UnknownAppToServer>()), reason: name);
@@ -30,7 +30,7 @@ void main() {
 
   test('every message from the server survives the way there and back', () {
     final all = samples('server-to-app');
-    expect(all, hasLength(17));
+    expect(all, hasLength(21));
     all.forEach((name, json) {
       final message = ServerToApp.fromJson(json);
       expect(message, isNot(isA<UnknownServerToApp>()), reason: name);

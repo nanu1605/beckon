@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import type { DeviceInfo, ServerToApp, SignedIn, SignInResult } from "../../../shared/generated/typescript/protocol.ts";
 import { readSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import { type App, createApp, type Parts } from "../../src/app.ts";
+import type { Helpers } from "../../src/actions/helpers.ts";
 import type { VoiceChooser } from "../../src/conversation/conversation.ts";
 import { type Database, openDatabase } from "../../src/db/database.ts";
 import { migrate } from "../../src/db/migrate.ts";
@@ -83,7 +84,7 @@ export interface TestServer {
 
 export const TOKEN_KEY = randomBytes(32);
 
-export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1_000, voices, on }: { mailPerDay?: number; voices?: VoiceChooser; on?: TestDatabase } = {}): Promise<TestServer> => {
+export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1_000, voices, helpers, on }: { mailPerDay?: number; voices?: VoiceChooser; helpers?: Helpers; on?: TestDatabase } = {}): Promise<TestServer> => {
   const [postgres, google] = await Promise.all([on ?? startDatabase(), startGoogle()]);
   await migrate(postgres.url);
   const log: string[] = [];
@@ -96,7 +97,7 @@ export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1
     mails.push(mail);
   });
   const app = await createApp({
-    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test", voices,
+    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test", voices, helpers,
     google: { clientId: google.clientId, clientSecret: "test-secret", tokenUrl: google.tokenUrl, keysUrl: google.keysUrl },
     limits: { perAddress: 100_000, signIns: 100_000, codesADay: 100_000, refreshes: 100_000, perUser: 100_000, settingsMs: 0, ...limits },
   });
@@ -188,8 +189,9 @@ export class Line {
     return id;
   }
 
-  hello(deviceId: string, lastMessageId?: string): string {
-    return this.send({ type: "hello", device_id: deviceId, app_version: "0.2.0", platform: "windows", codecs: ["pcm16"], catalogue_version: 1, ...(lastMessageId ? { last_message_id: lastMessageId } : {}) });
+  /** Version 1 of the action list is that of an app that can't do anything yet. */
+  hello(deviceId: string, lastMessageId?: string, catalogue = 1): string {
+    return this.send({ type: "hello", device_id: deviceId, app_version: "0.2.0", platform: "windows", codecs: ["pcm16"], catalogue_version: catalogue, ...(lastMessageId ? { last_message_id: lastMessageId } : {}) });
   }
 
   async next<T extends ServerToApp["type"]>(type: T, after = 0): Promise<Extract<ServerToApp, { type: T }>> {
@@ -202,10 +204,10 @@ export class Line {
   }
 }
 
-export const connect = async (server: TestServer, account: SignedIn, lastMessageId?: string): Promise<Line> => {
+export const connect = async (server: TestServer, account: SignedIn, lastMessageId?: string, catalogue?: number): Promise<Line> => {
   const line = new Line(server, account.tokens.access_token);
   await line.opened();
-  line.hello(account.device_id, lastMessageId);
+  line.hello(account.device_id, lastMessageId, catalogue);
   await line.next("welcome");
   return line;
 };

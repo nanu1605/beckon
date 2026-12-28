@@ -465,7 +465,7 @@ export interface BeckonControlParameters {
 }
 
 /** Version of the action list, which the app names in its first message. */
-export const CATALOGUE_VERSION = 1;
+export const CATALOGUE_VERSION = 2;
 
 /** The parameters of every action, by its id. */
 export interface ActionParameters {

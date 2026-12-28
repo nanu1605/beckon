@@ -14,7 +14,7 @@ export const MODELS = STANDARD_VOICE.companies.openrouter;
 /** As it is used, with ready-made first words. */
 export const WHOLE: ChainSettings = { ...STANDARD_VOICE.chain, voices: MODELS.voices };
 /** Most tests are about the parts without them. */
-export const PLAIN: ChainSettings = { ...WHOLE, say_when_done: [], first_words: Object.fromEntries(["english", "hindi"].map((language) => [language, { request: [], question: [], personal: [], talk: [], go_on: [], look_up: [], thanks: [] }])) as unknown as FirstWords };
+export const PLAIN: ChainSettings = { ...WHOLE, say_when_done: [], first_words: Object.fromEntries(["english", "hindi"].map((language) => [language, { request: [], question: [], personal: [], talk: [], go_on: [], look_up: [], thanks: [], approval: [] }])) as unknown as FirstWords };
 interface Action { id: string; tier: string; description: string; parameters: { properties?: Record<string, { enum?: string[] }> } }
 export const ACTIONS = (JSON.parse(readFileSync(new URL("../../../../shared/actions/catalogue.json", import.meta.url), "utf8")) as { actions: Action[] }).actions;
 export const TOOLS: ToolDefinition[] = ACTIONS.map(({ id, description, parameters }) => ({ name: id.replaceAll(".", "_"), description, parameters }));

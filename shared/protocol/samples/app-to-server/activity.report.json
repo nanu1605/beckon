@@ -1,0 +1,9 @@
+{
+  "id": "msg-0033-sample",
+  "type": "activity.report",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "action": "undo_last",
+  "summary": "Moved 2 files back to Downloads.",
+  "code": "done"
+}

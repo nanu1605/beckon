@@ -4,8 +4,11 @@ import { PROTOCOL_VERSION, type ServerToApp } from "../../../shared/generated/ty
 const KEEP_MS = 2 * 60_000;
 const KEEP_MESSAGES = 200;
 
-/** Lost with the connection, and no harm done: the app gets the present state again when it comes back. */
-const FLEETING = new Set<ServerToApp["type"]>(["welcome", "pong", "state", "caption", "error"]);
+/**
+ * Lost with the connection, and no harm done: the app gets the present state again when it comes back. And nobody expects an action to
+ * happen minutes after they have asked for it.
+ */
+const FLEETING = new Set<ServerToApp["type"]>(["welcome", "pong", "state", "caption", "error", "action.request", "action.cancel", "announce", "reminders.upcoming", "activity.added"]);
 
 type WithoutEnvelope<T> = T extends unknown ? Omit<T, "id" | "v" | "ts"> : never;
 /** A message to an app, still without its id, version and time. */

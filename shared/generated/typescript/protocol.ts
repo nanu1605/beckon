@@ -39,8 +39,8 @@ export type ResultCode = "done" | "not_found" | "needs_choice" | "waiting_for_us
 /** Id of an action in shared/actions/, such as app.open. */
 export type ActionName = string;
 
-/** Where a request came from. */
-export type Source = "voice" | "typed" | "phone" | "routine" | "task";
+/** Where a request came from. "app" is something that the user has clicked in the app itself. */
+export type Source = "voice" | "typed" | "phone" | "routine" | "task" | "app";
 
 /** What an action did (10.1). ok is true only for the code done. */
 export interface ActionResult {
@@ -271,6 +271,34 @@ export interface Settings {
   greeting?: GreetingMode;
 }
 
+/** Which of the two. */
+export type ReminderKind = "reminder" | "timer";
+
+/** A reminder or a timer that the PC shows at its time, also without a connection (10.3). */
+export interface UpcomingReminder {
+  reminder_id: Id;
+  kind: ReminderKind;
+  /** What it is about. Empty for a timer without a name. */
+  text: string;
+  due_at: Time;
+  /** How long from now, so that a wrong clock on the PC does not matter. Less than nothing if it is overdue. */
+  in_seconds: number;
+}
+
+/** One line of the page "Activity": something that the assistant has done, or was asked to do (10.4). */
+export interface ActivityItem {
+  /** Counts up. A higher one is newer. */
+  activity_id: number;
+  at: Time;
+  source: Source;
+  action: ActionName;
+  /** What happened, in one plain sentence. */
+  summary: string;
+  code: ResultCode;
+  /** Set if it could be undone. The PC knows whether it still can. */
+  undo_id: string | null;
+}
+
 /** The first message after connecting. From the PC and the phone. */
 export interface HelloMessage {
   id: MessageId;
@@ -288,8 +316,8 @@ export interface HelloMessage {
   last_message_id?: MessageId;
 }
 
-/** What started it. app_start means that the app has just been opened, and the assistant may greet. */
-export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone" | "app_start";
+/** What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names. */
+export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone" | "app_start" | "announcement";
 
 /** A conversation begins. */
 export interface SessionStartMessage {
@@ -298,11 +326,12 @@ export interface SessionStartMessage {
   v: Version;
   ts: Time;
   session_id: SessionId;
-  /** What started it. app_start means that the app has just been opened, and the assistant may greet. */
+  /** What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names. */
   trigger: SessionStartTrigger;
   codec: Codec;
   /** True while the key is held to talk. */
   push_to_talk: boolean;
+  about?: Id;
 }
 
 /** The user has stopped speaking. */
@@ -373,6 +402,8 @@ export interface ActionResultMessage {
   ts: Time;
   request_id: MessageId;
   result: ActionResult;
+  /** How long the user had waited when it was done, from their last word on (8.8). */
+  waited_ms?: number;
 }
 
 /** How far a long action is. From the PC. */
@@ -443,6 +474,44 @@ export interface PingMessage {
   ts: Time;
 }
 
+/** The PC has shown a reminder or a timer, also if it had no connection then. */
+export interface ReminderShownMessage {
+  id: MessageId;
+  type: "reminder.shown";
+  v: Version;
+  ts: Time;
+  reminder_id: Id;
+  due_at: Time;
+}
+
+/** Which one. */
+export type ReminderAnswerAnswer = "done" | "snooze";
+
+/** The user has clicked a button of a reminder. */
+export interface ReminderAnswerMessage {
+  id: MessageId;
+  type: "reminder.answer";
+  v: Version;
+  ts: Time;
+  reminder_id: Id;
+  /** Which one. */
+  answer: ReminderAnswerAnswer;
+  /** For snooze: how much later it comes again. */
+  minutes?: number;
+}
+
+/** Something that the user has done in the app itself, such as a click on "Undo". It becomes a line of the page "Activity". */
+export interface ActivityReportMessage {
+  id: MessageId;
+  type: "activity.report";
+  v: Version;
+  ts: Time;
+  action: ActionName;
+  /** What happened, in one plain sentence. */
+  summary: string;
+  code: ResultCode;
+}
+
 /** What the apps send to the server */
 export type AppToServer =
   | HelloMessage
@@ -457,6 +526,9 @@ export type AppToServer =
   | ApprovalOpenMessage
   | ApprovalResolvedMessage
   | ApprovalAnswerMessage
+  | ReminderShownMessage
+  | ReminderAnswerMessage
+  | ActivityReportMessage
   | TaskControlMessage
   | QuickActionMessage
   | PcStatusMessage
@@ -536,8 +608,11 @@ export interface ActionRequestMessage {
   parameters: Record<string, unknown>;
   source: Source;
   task_id?: Id;
-  /** Whether text from a web page is in play (10.4). */
+  /** Whether text from outside is in play in this conversation: from a web page, a file, the screen or the clipboard (10.4). */
   untrusted_content: boolean;
+  conversation_id?: Id;
+  /** Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it. */
+  must_ask?: string;
 }
 
 /** Show this question. To the phone. */
@@ -608,18 +683,14 @@ export interface NoticeMessage {
   text: string;
 }
 
-/** Which of the two. */
-export type ReminderFireKind = "reminder" | "timer";
-
-/** A reminder or a timer is due. */
+/** A reminder or a timer is due. To the phone. The PC knows by itself, from reminders.upcoming. */
 export interface ReminderFireMessage {
   id: MessageId;
   type: "reminder.fire";
   v: Version;
   ts: Time;
   reminder_id: Id;
-  /** Which of the two. */
-  kind: ReminderFireKind;
+  kind: ReminderKind;
   /** What to say. */
   text: string;
   due_at: Time;
@@ -656,6 +727,43 @@ export interface PongMessage {
   about: MessageId;
 }
 
+/** The user does not want it any more, or nobody waits for it. What has not begun is not done: a question about an approval closes, and a countdown stops. To the PC. */
+export interface ActionCancelMessage {
+  id: MessageId;
+  type: "action.cancel";
+  v: Version;
+  ts: Time;
+  request_id: MessageId;
+}
+
+/** The assistant wants to say something by itself, such as how an action ended that the user has approved. The app begins a session for it when nobody is speaking, or never. To the PC. */
+export interface AnnounceMessage {
+  id: MessageId;
+  type: "announce";
+  v: Version;
+  ts: Time;
+  announcement_id: Id;
+}
+
+/** All reminders and timers of the next days, and those that were due and that nobody has seen. It takes the place of the list before. */
+export interface RemindersUpcomingMessage {
+  id: MessageId;
+  type: "reminders.upcoming";
+  v: Version;
+  ts: Time;
+  /** The next one first. */
+  reminders: UpcomingReminder[];
+}
+
+/** A new line for the page "Activity". */
+export interface ActivityAddedMessage {
+  id: MessageId;
+  type: "activity.added";
+  v: Version;
+  ts: Time;
+  item: ActivityItem;
+}
+
 /** What the server sends to the apps */
 export type ServerToApp =
   | WelcomeMessage
@@ -663,14 +771,18 @@ export type ServerToApp =
   | CaptionMessage
   | StateMessage
   | ActionRequestMessage
+  | ActionCancelMessage
   | ApprovalRequestMessage
   | ApprovalResolvedMessage
   | ApprovalAnswerMessage
   | TaskUpdateMessage
   | AnswerPanelMessage
+  | AnnounceMessage
   | UsageMessage
   | NoticeMessage
   | ReminderFireMessage
+  | RemindersUpcomingMessage
+  | ActivityAddedMessage
   | PcStatusMessage
   | TransferReadyMessage
   | ErrorMessage
@@ -841,6 +953,14 @@ export interface Problem {
 /** The body of every answer that is not a success. */
 export interface ErrorAnswer {
   error: Problem;
+}
+
+/** GET /v1/activity?before=ID. The lines before this one, or the newest. */
+export interface ActivityPage {
+  /** The newest first. */
+  items: ActivityItem[];
+  /** Whether there are older ones. */
+  more: boolean;
 }
 
 /** The answer to a sign-in. */

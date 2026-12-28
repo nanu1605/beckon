@@ -1,0 +1,15 @@
+{
+  "id": "msg-0134-sample",
+  "type": "activity.added",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "item": {
+    "activity_id": 412,
+    "at": "2026-12-26T09:29:58.120Z",
+    "source": "voice",
+    "action": "files.move_rename",
+    "summary": "Moved 2 files to Documents\\Invoices.",
+    "code": "done",
+    "undo_id": "u_7"
+  }
+}

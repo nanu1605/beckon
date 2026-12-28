@@ -106,13 +106,14 @@ enum ResultCode {
   static ResultCode fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
 }
 
-/// Where a request came from.
+/// Where a request came from. "app" is something that the user has clicked in the app itself.
 enum Source {
   voice('voice'),
   typed('typed'),
   phone('phone'),
   routine('routine'),
   task('task'),
+  app('app'),
 
   /// A value that this version does not know yet.
   unknown('unknown');
@@ -778,6 +779,86 @@ final class Settings {
       };
 }
 
+/// Which of the two.
+enum ReminderKind {
+  reminder('reminder'),
+  timer('timer'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ReminderKind(this.wire);
+
+  final String wire;
+
+  static ReminderKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A reminder or a timer that the PC shows at its time, also without a connection (10.3).
+final class UpcomingReminder {
+  const UpcomingReminder({required this.reminderId, required this.kind, required this.text, required this.dueAt, required this.inSeconds});
+
+  factory UpcomingReminder.fromJson(Map<String, Object?> json) => UpcomingReminder(
+        reminderId: json['reminder_id'] as String,
+        kind: ReminderKind.fromWire(json['kind'] as String),
+        text: json['text'] as String,
+        dueAt: json['due_at'] as String,
+        inSeconds: json['in_seconds'] as int,
+      );
+
+  final String reminderId;
+  final ReminderKind kind;
+  /// What it is about. Empty for a timer without a name.
+  final String text;
+  final String dueAt;
+  /// How long from now, so that a wrong clock on the PC does not matter. Less than nothing if it is overdue.
+  final int inSeconds;
+
+  Map<String, Object?> toJson() => {
+        'reminder_id': reminderId,
+        'kind': kind.wire,
+        'text': text,
+        'due_at': dueAt,
+        'in_seconds': inSeconds,
+      };
+}
+
+/// One line of the page "Activity": something that the assistant has done, or was asked to do (10.4).
+final class ActivityItem {
+  const ActivityItem({required this.activityId, required this.at, required this.source, required this.action, required this.summary, required this.code, required this.undoId});
+
+  factory ActivityItem.fromJson(Map<String, Object?> json) => ActivityItem(
+        activityId: json['activity_id'] as int,
+        at: json['at'] as String,
+        source: Source.fromWire(json['source'] as String),
+        action: json['action'] as String,
+        summary: json['summary'] as String,
+        code: ResultCode.fromWire(json['code'] as String),
+        undoId: json['undo_id'] == null ? null : json['undo_id'] as String,
+      );
+
+  /// Counts up. A higher one is newer.
+  final int activityId;
+  final String at;
+  final Source source;
+  final String action;
+  /// What happened, in one plain sentence.
+  final String summary;
+  final ResultCode code;
+  /// Set if it could be undone. The PC knows whether it still can.
+  final String? undoId;
+
+  Map<String, Object?> toJson() => {
+        'activity_id': activityId,
+        'at': at,
+        'source': source.wire,
+        'action': action,
+        'summary': summary,
+        'code': code.wire,
+        'undo_id': undoId,
+      };
+}
+
 /// The first message after connecting. From the PC and the phone.
 final class HelloMessage implements AppToServer {
   const HelloMessage({required this.id, required this.v, required this.ts, required this.deviceId, required this.appVersion, required this.platform, required this.codecs, required this.catalogueVersion, this.lastMessageId});
@@ -822,7 +903,7 @@ final class HelloMessage implements AppToServer {
       };
 }
 
-/// What started it. app_start means that the app has just been opened, and the assistant may greet.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
 enum SessionStartTrigger {
   hotkey('hotkey'),
   wakeWord('wake_word'),
@@ -830,6 +911,7 @@ enum SessionStartTrigger {
   typed('typed'),
   phone('phone'),
   appStart('app_start'),
+  announcement('announcement'),
 
   /// A value that this version does not know yet.
   unknown('unknown');
@@ -843,7 +925,7 @@ enum SessionStartTrigger {
 
 /// A conversation begins.
 final class SessionStartMessage implements AppToServer {
-  const SessionStartMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.trigger, required this.codec, required this.pushToTalk});
+  const SessionStartMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.trigger, required this.codec, required this.pushToTalk, this.about});
 
   factory SessionStartMessage.fromJson(Map<String, Object?> json) => SessionStartMessage(
         id: json['id'] as String,
@@ -853,17 +935,19 @@ final class SessionStartMessage implements AppToServer {
         trigger: SessionStartTrigger.fromWire(json['trigger'] as String),
         codec: Codec.fromWire(json['codec'] as String),
         pushToTalk: json['push_to_talk'] as bool,
+        about: json['about'] == null ? null : json['about'] as String,
       );
 
   final String id;
   final int v;
   final String ts;
   final String sessionId;
-  /// What started it. app_start means that the app has just been opened, and the assistant may greet.
+  /// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
   final SessionStartTrigger trigger;
   final Codec codec;
   /// True while the key is held to talk.
   final bool pushToTalk;
+  final String? about;
 
   @override
   Map<String, Object?> toJson() => {
@@ -875,6 +959,7 @@ final class SessionStartMessage implements AppToServer {
         'trigger': trigger.wire,
         'codec': codec.wire,
         'push_to_talk': pushToTalk,
+        if (about != null) 'about': about,
       };
 }
 
@@ -1043,7 +1128,7 @@ final class SessionEndMessage implements AppToServer {
 
 /// What an action did. From the PC.
 final class ActionResultMessage implements AppToServer {
-  const ActionResultMessage({required this.id, required this.v, required this.ts, required this.requestId, required this.result});
+  const ActionResultMessage({required this.id, required this.v, required this.ts, required this.requestId, required this.result, this.waitedMs});
 
   factory ActionResultMessage.fromJson(Map<String, Object?> json) => ActionResultMessage(
         id: json['id'] as String,
@@ -1051,6 +1136,7 @@ final class ActionResultMessage implements AppToServer {
         ts: json['ts'] as String,
         requestId: json['request_id'] as String,
         result: ActionResult.fromJson(json['result'] as Map<String, Object?>),
+        waitedMs: json['waited_ms'] == null ? null : json['waited_ms'] as int,
       );
 
   final String id;
@@ -1058,6 +1144,8 @@ final class ActionResultMessage implements AppToServer {
   final String ts;
   final String requestId;
   final ActionResult result;
+  /// How long the user had waited when it was done, from their last word on (8.8).
+  final int? waitedMs;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1067,6 +1155,7 @@ final class ActionResultMessage implements AppToServer {
         'ts': ts,
         'request_id': requestId,
         'result': result.toJson(),
+        if (waitedMs != null) 'waited_ms': waitedMs,
       };
 }
 
@@ -1276,6 +1365,117 @@ final class PingMessage implements AppToServer {
       };
 }
 
+/// The PC has shown a reminder or a timer, also if it had no connection then.
+final class ReminderShownMessage implements AppToServer {
+  const ReminderShownMessage({required this.id, required this.v, required this.ts, required this.reminderId, required this.dueAt});
+
+  factory ReminderShownMessage.fromJson(Map<String, Object?> json) => ReminderShownMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        reminderId: json['reminder_id'] as String,
+        dueAt: json['due_at'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String reminderId;
+  final String dueAt;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'reminder.shown',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'reminder_id': reminderId,
+        'due_at': dueAt,
+      };
+}
+
+/// Which one.
+enum ReminderAnswerAnswer {
+  done('done'),
+  snooze('snooze'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ReminderAnswerAnswer(this.wire);
+
+  final String wire;
+
+  static ReminderAnswerAnswer fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// The user has clicked a button of a reminder.
+final class ReminderAnswerMessage implements AppToServer {
+  const ReminderAnswerMessage({required this.id, required this.v, required this.ts, required this.reminderId, required this.answer, this.minutes});
+
+  factory ReminderAnswerMessage.fromJson(Map<String, Object?> json) => ReminderAnswerMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        reminderId: json['reminder_id'] as String,
+        answer: ReminderAnswerAnswer.fromWire(json['answer'] as String),
+        minutes: json['minutes'] == null ? null : json['minutes'] as int,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String reminderId;
+  /// Which one.
+  final ReminderAnswerAnswer answer;
+  /// For snooze: how much later it comes again.
+  final int? minutes;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'reminder.answer',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'reminder_id': reminderId,
+        'answer': answer.wire,
+        if (minutes != null) 'minutes': minutes,
+      };
+}
+
+/// Something that the user has done in the app itself, such as a click on "Undo". It becomes a line of the page "Activity".
+final class ActivityReportMessage implements AppToServer {
+  const ActivityReportMessage({required this.id, required this.v, required this.ts, required this.action, required this.summary, required this.code});
+
+  factory ActivityReportMessage.fromJson(Map<String, Object?> json) => ActivityReportMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        action: json['action'] as String,
+        summary: json['summary'] as String,
+        code: ResultCode.fromWire(json['code'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String action;
+  /// What happened, in one plain sentence.
+  final String summary;
+  final ResultCode code;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'activity.report',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'action': action,
+        'summary': summary,
+        'code': code.wire,
+      };
+}
+
 /// What the apps send to the server
 sealed class AppToServer {
   /// Throws a [FormatException] if the content does not fit the kind of message.
@@ -1294,6 +1494,9 @@ sealed class AppToServer {
         'approval.open' => ApprovalOpenMessage.fromJson(json),
         'approval.resolved' => ApprovalResolvedMessage.fromJson(json),
         'approval.answer' => ApprovalAnswerMessage.fromJson(json),
+        'reminder.shown' => ReminderShownMessage.fromJson(json),
+        'reminder.answer' => ReminderAnswerMessage.fromJson(json),
+        'activity.report' => ActivityReportMessage.fromJson(json),
         'task.control' => TaskControlMessage.fromJson(json),
         'quick.action' => QuickActionMessage.fromJson(json),
         'pc.status' => PcStatusMessage.fromJson(json),
@@ -1493,7 +1696,7 @@ final class StateMessage implements ServerToApp {
 
 /// Do this action. To the PC.
 final class ActionRequestMessage implements ServerToApp {
-  const ActionRequestMessage({required this.id, required this.v, required this.ts, required this.action, required this.parameters, required this.source, this.taskId, required this.untrustedContent});
+  const ActionRequestMessage({required this.id, required this.v, required this.ts, required this.action, required this.parameters, required this.source, this.taskId, required this.untrustedContent, this.conversationId, this.mustAsk});
 
   factory ActionRequestMessage.fromJson(Map<String, Object?> json) => ActionRequestMessage(
         id: json['id'] as String,
@@ -1504,6 +1707,8 @@ final class ActionRequestMessage implements ServerToApp {
         source: Source.fromWire(json['source'] as String),
         taskId: json['task_id'] == null ? null : json['task_id'] as String,
         untrustedContent: json['untrusted_content'] as bool,
+        conversationId: json['conversation_id'] == null ? null : json['conversation_id'] as String,
+        mustAsk: json['must_ask'] == null ? null : json['must_ask'] as String,
       );
 
   final String id;
@@ -1514,8 +1719,11 @@ final class ActionRequestMessage implements ServerToApp {
   final Map<String, Object?> parameters;
   final Source source;
   final String? taskId;
-  /// Whether text from a web page is in play (10.4).
+  /// Whether text from outside is in play in this conversation: from a web page, a file, the screen or the clipboard (10.4).
   final bool untrustedContent;
+  final String? conversationId;
+  /// Why the user has to be asked first, although the action would not need it (17.2). The server can only demand it, and never waive it.
+  final String? mustAsk;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1528,6 +1736,8 @@ final class ActionRequestMessage implements ServerToApp {
         'source': source.wire,
         if (taskId != null) 'task_id': taskId,
         'untrusted_content': untrustedContent,
+        if (conversationId != null) 'conversation_id': conversationId,
+        if (mustAsk != null) 'must_ask': mustAsk,
       };
 }
 
@@ -1735,22 +1945,7 @@ final class NoticeMessage implements ServerToApp {
       };
 }
 
-/// Which of the two.
-enum ReminderFireKind {
-  reminder('reminder'),
-  timer('timer'),
-
-  /// A value that this version does not know yet.
-  unknown('unknown');
-
-  const ReminderFireKind(this.wire);
-
-  final String wire;
-
-  static ReminderFireKind fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
-}
-
-/// A reminder or a timer is due.
+/// A reminder or a timer is due. To the phone. The PC knows by itself, from reminders.upcoming.
 final class ReminderFireMessage implements ServerToApp {
   const ReminderFireMessage({required this.id, required this.v, required this.ts, required this.reminderId, required this.kind, required this.text, required this.dueAt});
 
@@ -1759,7 +1954,7 @@ final class ReminderFireMessage implements ServerToApp {
         v: json['v'] as int,
         ts: json['ts'] as String,
         reminderId: json['reminder_id'] as String,
-        kind: ReminderFireKind.fromWire(json['kind'] as String),
+        kind: ReminderKind.fromWire(json['kind'] as String),
         text: json['text'] as String,
         dueAt: json['due_at'] as String,
       );
@@ -1768,8 +1963,7 @@ final class ReminderFireMessage implements ServerToApp {
   final int v;
   final String ts;
   final String reminderId;
-  /// Which of the two.
-  final ReminderFireKind kind;
+  final ReminderKind kind;
   /// What to say.
   final String text;
   final String dueAt;
@@ -1873,6 +2067,111 @@ final class PongMessage implements ServerToApp {
       };
 }
 
+/// The user does not want it any more, or nobody waits for it. What has not begun is not done: a question about an approval closes, and a countdown stops. To the PC.
+final class ActionCancelMessage implements ServerToApp {
+  const ActionCancelMessage({required this.id, required this.v, required this.ts, required this.requestId});
+
+  factory ActionCancelMessage.fromJson(Map<String, Object?> json) => ActionCancelMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        requestId: json['request_id'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String requestId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'action.cancel',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'request_id': requestId,
+      };
+}
+
+/// The assistant wants to say something by itself, such as how an action ended that the user has approved. The app begins a session for it when nobody is speaking, or never. To the PC.
+final class AnnounceMessage implements ServerToApp {
+  const AnnounceMessage({required this.id, required this.v, required this.ts, required this.announcementId});
+
+  factory AnnounceMessage.fromJson(Map<String, Object?> json) => AnnounceMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        announcementId: json['announcement_id'] as String,
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final String announcementId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'announce',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'announcement_id': announcementId,
+      };
+}
+
+/// All reminders and timers of the next days, and those that were due and that nobody has seen. It takes the place of the list before.
+final class RemindersUpcomingMessage implements ServerToApp {
+  const RemindersUpcomingMessage({required this.id, required this.v, required this.ts, required this.reminders});
+
+  factory RemindersUpcomingMessage.fromJson(Map<String, Object?> json) => RemindersUpcomingMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        reminders: [for (final e in json['reminders'] as List<Object?>) UpcomingReminder.fromJson(e as Map<String, Object?>)],
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  /// The next one first.
+  final List<UpcomingReminder> reminders;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'reminders.upcoming',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'reminders': [for (final e in reminders) e.toJson()],
+      };
+}
+
+/// A new line for the page "Activity".
+final class ActivityAddedMessage implements ServerToApp {
+  const ActivityAddedMessage({required this.id, required this.v, required this.ts, required this.item});
+
+  factory ActivityAddedMessage.fromJson(Map<String, Object?> json) => ActivityAddedMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        item: ActivityItem.fromJson(json['item'] as Map<String, Object?>),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  final ActivityItem item;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'activity.added',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'item': item.toJson(),
+      };
+}
+
 /// What the server sends to the apps
 sealed class ServerToApp {
   /// Throws a [FormatException] if the content does not fit the kind of message.
@@ -1884,14 +2183,18 @@ sealed class ServerToApp {
         'caption' => CaptionMessage.fromJson(json),
         'state' => StateMessage.fromJson(json),
         'action.request' => ActionRequestMessage.fromJson(json),
+        'action.cancel' => ActionCancelMessage.fromJson(json),
         'approval.request' => ApprovalRequestMessage.fromJson(json),
         'approval.resolved' => ApprovalResolvedMessage.fromJson(json),
         'approval.answer' => ApprovalAnswerMessage.fromJson(json),
         'task.update' => TaskUpdateMessage.fromJson(json),
         'answer.panel' => AnswerPanelMessage.fromJson(json),
+        'announce' => AnnounceMessage.fromJson(json),
         'usage' => UsageMessage.fromJson(json),
         'notice' => NoticeMessage.fromJson(json),
         'reminder.fire' => ReminderFireMessage.fromJson(json),
+        'reminders.upcoming' => RemindersUpcomingMessage.fromJson(json),
+        'activity.added' => ActivityAddedMessage.fromJson(json),
         'pc.status' => PcStatusMessage.fromJson(json),
         'transfer.ready' => TransferReadyMessage.fromJson(json),
         'error' => ErrorMessage.fromJson(json),
@@ -2349,6 +2652,26 @@ final class ErrorAnswer {
       };
 }
 
+/// GET /v1/activity?before=ID. The lines before this one, or the newest.
+final class ActivityPage {
+  const ActivityPage({required this.items, required this.more});
+
+  factory ActivityPage.fromJson(Map<String, Object?> json) => ActivityPage(
+        items: [for (final e in json['items'] as List<Object?>) ActivityItem.fromJson(e as Map<String, Object?>)],
+        more: json['more'] as bool,
+      );
+
+  /// The newest first.
+  final List<ActivityItem> items;
+  /// Whether there are older ones.
+  final bool more;
+
+  Map<String, Object?> toJson() => {
+        'items': [for (final e in items) e.toJson()],
+        'more': more,
+      };
+}
+
 /// The answer to a sign-in.
 sealed class SignInResult {
   /// Throws a [FormatException] if the content does not fit the kind of message.
@@ -2378,7 +2701,7 @@ final class UnknownSignInResult implements SignInResult {
 }
 
 /// Version of the action list, which the app names in its first message.
-const int catalogueVersion = 1;
+const int catalogueVersion = 2;
 
 /// The ids of all actions. The phone never carries one out itself, so it needs no more than this.
 const List<String> actionIds = [

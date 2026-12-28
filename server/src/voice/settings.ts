@@ -93,7 +93,7 @@ const parts = (properties: Record<string, object>, optional: string[] = []): obj
   ({ type: "object", properties, required: Object.keys(properties).filter((name) => !optional.includes(name)), additionalProperties: false });
 /** Only the form of address may stand in braces. */
 const PHRASE = { type: "string", minLength: 1, pattern: "^([^{}]|\\{address\\})+$" };
-const PHRASES = parts(Object.fromEntries(["request", "question", "personal", "talk", "go_on", "look_up", "thanks"].map((kind) => [kind, { type: "array", items: PHRASE }])));
+const PHRASES = parts(Object.fromEntries(["request", "question", "personal", "talk", "go_on", "look_up", "thanks", "approval"].map((kind) => [kind, { type: "array", items: PHRASE }])));
 const STEP = parts({ again_after_ms: MS, give_up_after_ms: MS });
 const VOICE = { type: "string", pattern: "^[\\w.-]+(~[\\w.()+-]+)?$" };
 
@@ -178,6 +178,7 @@ export const STANDARD_VOICE: VoiceSettings = {
         go_on: ["All right, {address}."],
         look_up: ["I'm checking now."],
         thanks: ["My pleasure, {address}.", "You're welcome, {address}."],
+        approval: ["That needs your approval first."],
       },
       hindi: {
         question: ["एक पल, {address}।", "बस एक पल, {address}।"],
@@ -187,6 +188,7 @@ export const STANDARD_VOICE: VoiceSettings = {
         go_on: ["ठीक है, {address}।"],
         look_up: ["अभी देखते हैं।"],
         thanks: ["कोई बात नहीं, {address}।", "आपका स्वागत है, {address}।"],
+        approval: ["इसके लिए पहले आपकी approval चाहिए।"],
       },
     },
     not_done: { english: "I'm afraid I haven't been able to do that, {address}.", hindi: "माफ़ कीजिए {address}, यह मुझसे नहीं हो पाया।" },

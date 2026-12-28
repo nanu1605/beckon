@@ -37,7 +37,7 @@ export const costInDollars = ({ input, output, audio_seconds, characters, report
 };
 
 /** Which kind of model does the work (9.1). */
-const LANE = { voice: 1, greeting: 1, service: 1, typed: 2, summary: 2 } as const;
+const LANE = { voice: 1, greeting: 1, service: 1, typed: 2, summary: 2, live: 2, look: 2, read: 2 } as const;
 export type Kind = keyof typeof LANE;
 
 export interface TurnRow {
@@ -55,6 +55,8 @@ export interface TurnRow {
   interrupted: boolean;
   failed: string | undefined;
   way: Way | undefined;
+  actedMs: number | undefined;
+  heardActedMs: number | undefined;
 }
 
 /** The day of a user, in their own time zone. It is what the allowance of a day is counted by (8.9). */
@@ -111,9 +113,9 @@ export class UsageBook {
   /** Writes down a turn that is over. Its voice counts against the allowance. */
   async writeTurn(turn: TurnRow, client: Client | Database = this.#database): Promise<void> {
     await client.query(
-      `INSERT INTO turns (id, user_id, how, provider, backup, voice_in_ms, voice_out_ms, words_ms, first_sound_ms, answer_ms, done_ms, interrupted, failed, way_ms, way_through)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-      [turn.id, turn.userId, turn.how, turn.provider, turn.backup, whole(turn.voiceInMs), whole(turn.voiceOutMs), whole(turn.wordsMs), whole(turn.firstSoundMs), whole(turn.answerMs), whole(turn.doneMs), turn.interrupted, turn.failed ?? null, whole(turn.way?.ms), turn.way?.through ?? null]);
+      `INSERT INTO turns (id, user_id, how, provider, backup, voice_in_ms, voice_out_ms, words_ms, first_sound_ms, answer_ms, done_ms, interrupted, failed, way_ms, way_through, acted_ms, heard_acted_ms)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+      [turn.id, turn.userId, turn.how, turn.provider, turn.backup, whole(turn.voiceInMs), whole(turn.voiceOutMs), whole(turn.wordsMs), whole(turn.firstSoundMs), whole(turn.answerMs), whole(turn.doneMs), turn.interrupted, turn.failed ?? null, whole(turn.way?.ms), turn.way?.through ?? null, whole(turn.actedMs), whole(turn.heardActedMs)]);
     const voice = whole(turn.voiceInMs + turn.voiceOutMs)!;
     if (voice > 0) await client.query(`INSERT INTO usage_daily (user_id, day, voice_ms) SELECT u.id, ${TODAY}, $2 FROM users u WHERE u.id = $1 ON CONFLICT (user_id, day) DO UPDATE SET voice_ms = usage_daily.voice_ms + excluded.voice_ms`, [turn.userId, voice]);
   }

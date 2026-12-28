@@ -31,6 +31,8 @@ export interface GatewayParts {
   onHello(caller: Caller, hello: HelloMessage): Promise<boolean>;
   onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
   onSound(caller: Caller, frame: SoundFrame): Promise<void> | void;
+  /** The app has its welcome, and can hear everything else now. */
+  onReady?(caller: Caller): void;
   /** The connection of a device has ended, and no other one has taken its place. */
   onGone(caller: Caller): void;
   silentMs?: number;
@@ -49,6 +51,8 @@ interface Connection {
   through: string | null;
   heardAt: number;
   greeted: boolean;
+  /** The version of the action list that the app knows, if it is on a PC. */
+  acts?: number;
 }
 
 /** The connections of all apps. Each device has one (12.4). */
@@ -78,6 +82,21 @@ export class Gateway {
     const full = this.#outbox(deviceId).add(message);
     const connection = this.#connections.get(deviceId);
     if (connection?.greeted) this.#write(connection, full);
+  }
+
+  /** For what is worth nothing later, such as an action. Without a connection, it is not sent. Returns the id of the message. */
+  sendNow(deviceId: string, message: Outgoing): string | undefined {
+    const connection = this.#connections.get(deviceId);
+    if (!connection?.greeted || connection.socket.readyState !== connection.socket.OPEN) return undefined;
+    const full = this.#outbox(deviceId).add(message);
+    this.#write(connection, full);
+    return full.id;
+  }
+
+  /** The PC of a user that is connected now, and knows at least this version of the action list. */
+  pcOf(userId: string, catalogue: number): string | undefined {
+    for (const { caller, greeted, acts } of this.#connections.values()) if (caller.userId === userId && greeted && acts !== undefined && acts >= catalogue) return caller.deviceId;
+    return undefined;
   }
 
   /** Everybody whose app is connected now. */
@@ -183,8 +202,10 @@ export class Gateway {
     const missed = hello.last_message_id ? this.#outbox(caller.deviceId).since(hello.last_message_id) : undefined;
     onDone();
     connection.greeted = true;
+    if (hello.platform === "windows") connection.acts = hello.catalogue_version;
     answer({ type: "welcome", ...welcome, resumed: missed?.complete ?? false });
     for (const message of missed?.messages ?? []) this.#write(connection, message);
+    this.#parts.onReady?.(caller);
   }
 
   #outbox(deviceId: string): Outbox {

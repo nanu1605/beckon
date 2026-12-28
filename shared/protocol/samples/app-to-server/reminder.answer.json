@@ -1,0 +1,9 @@
+{
+  "id": "msg-0032-sample",
+  "type": "reminder.answer",
+  "v": 1,
+  "ts": "2026-12-26T09:30:00.000Z",
+  "reminder_id": "rem-0001",
+  "answer": "snooze",
+  "minutes": 10
+}
