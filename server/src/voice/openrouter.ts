@@ -70,7 +70,7 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
 
   return {
     hear(recording, { signal, again }) {
-      const { model, hosts, language } = (again && models.hear.again) || models.hear;
+      const { model, hosts, language, phrases } = (again && models.hear.again) || models.hear;
       const seconds = recording.length / INPUT_BYTES_PER_MS / 1_000;
       const sound = { data: wavOf(recording).toString("base64"), format: "wav" };
       let asked = 0;
@@ -81,7 +81,7 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
           asked += 1;
           const spoken = asHindi ? "hi" : language;
           const { text, usage } = await readWords<{ usage?: { seconds?: number; cost?: number } }>(await send("/audio/transcriptions", signal, {
-            model, input_audio: sound, ...(spoken ? { language: spoken } : {}), provider: { ...PRIVATE, ...(hosts ? { only: hosts } : {}) },
+            model, input_audio: sound, ...(spoken ? { language: spoken } : {}), provider: { ...PRIVATE, ...(hosts ? { only: hosts } : {}), ...(phrases ? { options: { azure: { phraseList: { phrases } } } } : {}) },
           }), refusal);
           if (usage?.cost !== undefined) paid.push({ seconds: usage.seconds ?? Math.ceil(seconds), cost: usage.cost });
           return text;

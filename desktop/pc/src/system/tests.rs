@@ -136,9 +136,11 @@ fn a_player() {
         controls.ButtonPressed(&TypedEventHandler::new(does)).unwrap();
         show(&controls, 1).unwrap();
         controls.SetPlaybackStatus(MediaPlaybackStatus::Playing).unwrap();
-        SetTimer(None, 0, 60_000, None);
+        let end = SetTimer(None, 0, 60_000, None);
         let mut message = MSG::default();
-        while GetMessageW(&raw mut message, None, 0, 0).0 > 0 && message.message != WM_TIMER {
+        // Windows sets timers of its own in here.
+        let is_the_end = |message: &MSG| message.message == WM_TIMER && message.wParam.0 == end;
+        while GetMessageW(&raw mut message, None, 0, 0).0 > 0 && !is_the_end(&message) {
             DispatchMessageW(&raw const message);
         }
     }

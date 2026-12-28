@@ -343,7 +343,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             .collect();
         let named = files.len();
         self.show_found(&found);
-        let what = |number: usize| format!("{number} {}", called(kind, number));
+        let folders = if kind == Kind::Any { found.iter().filter(|item| item.folder).count() } else { 0 };
+        // Of very many, only the first ones are looked at.
+        let what = |number: usize| match number - folders.min(number) {
+            _ if folders == 0 || total > found.len() => format!("{number} {}", called(kind, number)),
+            0 => format!("{number} {}", called(Kind::Folder, number)),
+            files => {
+                format!("{files} {} and {folders} {}", called(kind, files), called(Kind::Folder, folders))
+            }
+        };
         let summary = if total == 1 {
             format!(
                 "Found 1 {}{time}: {}{}.",

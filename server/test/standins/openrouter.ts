@@ -54,7 +54,7 @@ const recording = rule("a 16 kHz mono 16-bit WAV file in base64, not a data addr
   try { return typeof v === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(v) && samplesOf(v).length > 0; } catch { return false; }
 });
 const hear = object(
-  { model: oneOf("microsoft/mai-transcribe-2.5", "mistralai/voxtral-small-24b-2507-stt", "openai/whisper-large-v3-turbo", "elevenlabs/scribe-v3"), input_audio: object({ data: recording, format: oneOf("wav") }), provider: object(PRIVATE, HOSTS) },
+  { model: oneOf("microsoft/mai-transcribe-2.5", "mistralai/voxtral-small-24b-2507-stt", "openai/whisper-large-v3-turbo", "elevenlabs/scribe-v3"), input_audio: object({ data: recording, format: oneOf("wav") }), provider: object(PRIVATE, { ...HOSTS, options: object({ azure: object({ phraseList: object({ phrases: list(text) }) }) }) }) },
   { language: like(/^[a-z]{2}$/), prompt: text, response_format: oneOf("json", "verbose_json") },
 );
 

@@ -9,6 +9,7 @@
  *   --times <n>        so often. Without it: once
  *   --together <n>     so many in one conversation, because some models get careless in a longer one. Without it: a new one for each
  *   --at-once <n>      so many conversations at the same time. Without it: 8
+ *   --away <ms>        every request to the models takes so much longer, such as 230 for a server in Mumbai
  *   --report <file>    writes everything that was said and called into this file, one line of JSON for each command
  *
  * All of them cost about 2 cents of a dollar typed, and 3 with recordings. It never prints a key.
@@ -37,7 +38,7 @@ import { FakePc } from "../test/helpers/pc.ts";
 import { call, connect, type Line, pc, signedIn, startServer, wait } from "../test/helpers/server.ts";
 
 const { values: options } = parseArgs({
-  options: { sound: { type: "string" }, only: { type: "string" }, set: { type: "string" }, times: { type: "string", default: "1" }, together: { type: "string", default: "1" }, "at-once": { type: "string", default: "8" }, report: { type: "string" } },
+  options: { sound: { type: "string" }, only: { type: "string" }, set: { type: "string" }, times: { type: "string", default: "1" }, together: { type: "string", default: "1" }, "at-once": { type: "string", default: "8" }, away: { type: "string", default: "0" }, report: { type: "string" } },
 });
 const key = process.env["OPENROUTER_API_KEY"];
 if (!key) throw new Error("OPENROUTER_API_KEY is missing.");
@@ -82,7 +83,10 @@ const pretend = (): void => {
 
 // -- The models ------------------------------------------------------------------------------------
 
-const connections = new EnvHttpProxyAgent({ keepAliveTimeout: 60_000 });
+const near = new EnvHttpProxyAgent({ keepAliveTimeout: 60_000 });
+/** Each request takes as much longer as the way from a server that is further away. */
+const away = Number(options.away);
+const connections = away ? near.compose((dispatch) => (given, handler) => { setTimeout(() => dispatch(given, handler), away); return true; }) : near;
 const quiet = createLog({ write: () => undefined });
 let dollars = 0;
 const models = STANDARD_VOICE.companies.openrouter;
@@ -294,5 +298,8 @@ console.log(`\nTop five actions: ${share(judged.filter(({ command }) => TOP_FIVE
 console.log(`All together: ${share(judged)}, wanted 90%`);
 console.log(`Chit-chat that called something: ${talk.filter(({ falseAction }) => falseAction).length} of ${talk.length}, wanted at most 2%`);
 console.log(`Half of the turns were over after ${Math.round(times[Math.floor(times.length / 2)] ?? 0)} ms. Cost: $${dollars.toFixed(4)}. ${Math.round((performance.now() - begun) / 1_000)} seconds.`);
+// From the end of the recording until the made-up PC has done it. On a real PC, the pause that ends a sentence and the way come on top.
+const { rows: [acted] } = await server.database.query<{ many: number; half: number; most: number }>("SELECT count(acted_ms)::int AS many, percentile_cont(0.5) WITHIN GROUP (ORDER BY acted_ms)::int AS half, percentile_cont(0.95) WITHIN GROUP (ORDER BY acted_ms)::int AS most FROM turns");
+console.log(`Half of the ${acted!.many} actions were done after ${acted!.half} ms, and 19 of 20 after ${acted!.most} ms.`);
 await server.stop();
 process.exit(0);

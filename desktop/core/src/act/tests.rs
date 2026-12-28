@@ -223,6 +223,9 @@ fn files_are_found_and_their_paths_stay_on_the_pc() {
     );
     let both = desk.does("files.find", json!({ "query": "invoice", "kind": "pdf" }));
     assert_eq!((both.summary.as_str(), &both.data["found"]), ("Found 2 PDFs.", &json!(2)));
+    let all = desk.does("files.find", json!({ "query": "invoice" }));
+    assert_eq!(all.summary, "Found 2 files and 1 folder.");
+    desk.does("files.find", json!({ "query": "invoice", "kind": "pdf" }));
     assert_eq!(
         desk.pc.world().found.iter().map(|one| one.name.as_str()).collect::<Vec<_>>(),
         ["Invoice 0412.pdf", "Invoice 0418.pdf"]

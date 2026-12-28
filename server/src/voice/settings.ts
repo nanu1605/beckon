@@ -27,7 +27,13 @@ export interface OpenRouterModels {
   /** `hindi_host` can blend two voices into one, which Hindi needs, and is quick. `host` is cheap, and speaks the English that nobody waits for. Each helps the other out. */
   speak: { model: string; host: string; hindi_host: string };
 }
-interface Ears { model: string; hosts?: string[]; language?: string }
+interface Ears {
+  model: string;
+  hosts?: string[];
+  language?: string;
+  /** Words and names that commands often hold. Without them, "What's on my screen?" was heard as "What's a nice green?". Only Azure takes them. */
+  phrases?: string[];
+}
 
 export interface TogetherModels {
   /** `language` is "auto" or two letters. Without it, everything is taken for English. `hint` is an example of how the words are to be written. */
@@ -98,7 +104,7 @@ const STEP = parts({ again_after_ms: MS, give_up_after_ms: MS });
 const VOICE = { type: "string", pattern: "^[\\w.-]+(~[\\w.()+-]+)?$" };
 
 const VOICES = parts({ sterling: VOICE, vesper: VOICE });
-const EARS = { model: TEXT, hosts: TEXTS, language: { type: "string", pattern: "^[a-z]{2}$" } };
+const EARS = { model: TEXT, hosts: TEXTS, language: { type: "string", pattern: "^[a-z]{2}$" }, phrases: { ...TEXTS, maxItems: 500 } };
 
 const check = new Ajv({ allErrors: true }).compile<VoiceSettings>(parts({
   main: NAME,
@@ -106,7 +112,7 @@ const check = new Ajv({ allErrors: true }).compile<VoiceSettings>(parts({
   companies: parts({
     openrouter: parts({
       voices: VOICES,
-      hear: parts({ ...EARS, again: parts(EARS, ["hosts", "language"]) }, ["hosts", "language", "again"]),
+      hear: parts({ ...EARS, again: parts(EARS, ["hosts", "language", "phrases"]) }, ["hosts", "language", "phrases", "again"]),
       think: parts({ model: TEXT, hosts: TEXTS, effort: TEXT }, ["hosts", "effort"]),
       speak: parts({ model: TEXT, host: TEXT, hindi_host: TEXT }),
     }),
@@ -148,6 +154,15 @@ export const readVoiceSettings = (value: unknown): VoiceSettings => {
  */
 const GEORGE_AND_ISABELLA = { sterling: "bm_george~hm_omega(1)+bm_george(9)", vesper: "bf_isabella~hf_alpha(1)+bf_isabella(9)" };
 
+/**
+ * Tried with all 118 recordings of Phase 0 and with 52 sentences that sound alike, such as "What's the weather in Delhi?". Names came out in
+ * their own letters, two sentences no longer in those of Gujarati and Punjabi, and nothing was bent.
+ */
+const OFTEN_SAID = [
+  "my screen", "screenshot", "Chrome", "Notepad", "Paint", "Excel", "Word", "PowerPoint", "Outlook", "Gmail", "WhatsApp", "YouTube", "Spotify", "VS Code", "Photoshop", "File Explorer", "Task Manager", "Windows",
+  "Downloads", "Documents", "Desktop", "Recycle Bin", "PDF", "PC", "RAM", "Wi-Fi", "Bluetooth", "volume", "brightness", "clipboard", "reminder", "timer", "alarm", "routine",
+];
+
 /** What was chosen and measured in Phase 0 and at the beginning of Phase 2 (docs/decisions/0002, 0004 and 0010). */
 export const STANDARD_VOICE: VoiceSettings = {
   main: "openrouter",
@@ -155,7 +170,7 @@ export const STANDARD_VOICE: VoiceSettings = {
   companies: {
     openrouter: {
       voices: GEORGE_AND_ISABELLA,
-      hear: { model: "microsoft/mai-transcribe-2.5", hosts: ["azure"], again: { model: "mistralai/voxtral-small-24b-2507-stt", hosts: ["deepinfra"] } },
+      hear: { model: "microsoft/mai-transcribe-2.5", hosts: ["azure"], phrases: OFTEN_SAID, again: { model: "mistralai/voxtral-small-24b-2507-stt", hosts: ["deepinfra"] } },
       think: { model: "deepseek/deepseek-v4.1-flash", hosts: ["inference-net", "deepinfra", "coreweave"], effort: "none" },
       speak: { model: "hexgrad/kokoro-82m", host: "deepinfra", hindi_host: "together" },
     },
