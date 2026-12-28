@@ -121,6 +121,10 @@ impl Outside for Near {
         self.app().inform_next(text, None);
     }
 
+    fn front(&self, app: Option<String>) {
+        self.app().tell_what_is_in_front(app);
+    }
+
     fn control(&self, wish: &BeckonControlParameters) -> ActionResult {
         self.app().control(wish)
     }

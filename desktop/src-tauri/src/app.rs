@@ -256,6 +256,8 @@ pub struct App {
     pub reminders: Mutex<Reminders>,
     /// The next reminder may be another one now.
     pub rings: Notify,
+    /// The name of the app in front, as the server knows it.
+    front: Mutex<Option<String>>,
     /// How large a picture of the screen may be, on an ordinary screen and on a very wide one.
     pub picture_sides: Mutex<(u32, u32)>,
     /// Hears the clicks on notifications as long as it is there.
@@ -356,6 +358,7 @@ impl App {
             doing: OnceLock::new(),
             reminders,
             rings: Notify::new(),
+            front: Mutex::default(),
             picture_sides: Mutex::new((1_568, 2_560)),
             clicks: Mutex::default(),
         })
@@ -632,9 +635,22 @@ impl App {
         locked(&self.link).as_ref().is_some_and(|link| link.try_send(command).is_ok())
     }
 
-    /// What the greeting can speak of (7.4).
+    /// The user begins to talk, and the assistant has to know what they mean with "this".
+    pub fn tell_what_is_in_front(&self, app: Option<String>) {
+        {
+            let mut front = locked(&self.front);
+            if *front == app {
+                return;
+            }
+            front.clone_from(&app);
+        }
+        self.send_status();
+    }
+
+    /// What the greeting can speak of (7.4), and which app is in front.
     fn send_status(&self) {
-        let status = win::status(self.locked.load(SeqCst));
+        let mut status = win::status(self.locked.load(SeqCst));
+        status.foreground_app.clone_from(&locked(&self.front));
         let percent = |known: Option<i64>| known.map_or("unknown".to_owned(), |percent| percent.to_string());
         let battery = percent(status.battery.as_ref().map(|battery| battery.percent));
         self.log.event_with("pc.status", &format!("disk {} battery {battery}", percent(status.disk_percent)));
@@ -652,6 +668,7 @@ impl App {
             return Err(OFFLINE.to_owned());
         }
         self.nothing_found();
+        self.order(Order::Front);
         self.order(Order::Asked(self.start.elapsed()));
         let (id, v, ts) = envelope();
         self.talk(Event::Sent(Box::new(TextInputMessage { id, v, ts, session_id: None, text: text.to_owned() })));

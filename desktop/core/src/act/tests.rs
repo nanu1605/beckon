@@ -177,6 +177,10 @@ fn closing_says_what_really_happened() {
     assert_eq!((asks.ok, asks.code), (false, ResultCode::WaitingForUser));
     desk.pc.world().closing.insert(1, Closed::Hidden);
     assert!(close(&mut desk, json!({ "name": "Word" })).summary.contains("may still run"));
+    // The assistant hears which app is in front, and never what its window says.
+    desk.pc.world().windows[0].title = "Letter to the bank.docx".to_owned();
+    desk.hands.follow(Order::Front);
+    assert_eq!(desk.pc.world().front.as_deref(), Some("Word"));
     assert_eq!(desk.does("app.switch", json!({ "direction": "next" })).summary, "Google Chrome is in front now.");
     assert_eq!(
         desk.does("app.minimise", json!({ "target": "all", "state": "minimise" })).summary,
@@ -647,7 +651,10 @@ fn copied_text_typing_and_notes() {
     let shot = desk.does("system.screenshot", json!({ "area": "screen" }));
     assert_eq!(
         (shot.summary.as_str(), &shot.data["name"]),
-        (format!(r"Saved a screenshot in Pictures\{SHORT_NAME}\Screenshots.").as_str(), &json!("Screenshot 2026-12-28 at 15.30.00.png"))
+        (
+            format!(r"Saved a screenshot in Pictures\{SHORT_NAME}\Screenshots.").as_str(),
+            &json!("Screenshot 2026-12-28 at 15.30.00.png")
+        )
     );
 }
 

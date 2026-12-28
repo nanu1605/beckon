@@ -85,6 +85,8 @@ pub trait Outside: Send + 'static {
     fn found(&self, items: Vec<Shown>);
     /// Something that the user should know although nobody waits for it any more.
     fn tell(&self, text: &str);
+    /// The name of the app that the user works in. Never the title of its window, which can name a document or a person.
+    fn front(&self, app: Option<String>);
     /// The app itself: its window, the character, the microphone (10.6).
     fn control(&self, wish: &BeckonControlParameters) -> ActionResult;
 }
@@ -113,6 +115,8 @@ pub enum Order {
     Asked(Duration),
     /// What the server allows.
     Limits(Limits),
+    /// A conversation begins or goes on. The assistant has to know which app is in front, or "close this" means nothing to it.
+    Front,
 }
 
 /// Gives orders from any thread.
@@ -322,6 +326,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             Order::Asked(last_word) => self.last_word = Some(last_word),
             Order::Limits(limits) => self.limits = limits,
+            Order::Front => {
+                let front = self.pc.in_use().map(|window| self.name_of_window(&window));
+                self.app.front(front);
+            }
         }
         self.show_card();
     }

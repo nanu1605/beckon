@@ -66,6 +66,7 @@ pub struct World {
     pub card: Option<Card>,
     pub found: Vec<Shown>,
     pub told: Vec<String>,
+    pub front: Option<String>,
     pub uploads: Vec<(String, Content, Vec<u8>)>,
     /// The glow is on.
     pub glows: bool,
@@ -437,6 +438,9 @@ impl Outside for MadeUp {
     }
     fn found(&self, items: Vec<Shown>) {
         self.world().found = items;
+    }
+    fn front(&self, app: Option<String>) {
+        self.world().front = app;
     }
     fn tell(&self, text: &str) {
         self.world().told.push(text.to_owned());

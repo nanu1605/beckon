@@ -177,7 +177,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         all
     }
 
-    fn name_of_window(&self, window: &Window) -> String {
+    pub(super) fn name_of_window(&self, window: &Window) -> String {
         let apps = self.pc.apps();
         short(&app_of(window, &apps).map_or_else(|| plain_name(window), |app| app.name.clone()))
     }

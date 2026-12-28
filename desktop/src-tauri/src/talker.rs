@@ -84,6 +84,8 @@ impl Body for Talker {
     }
 
     fn asked(&mut self, last_word: Duration) {
+        // They may have clicked on another window since they began to talk.
+        self.app().order(Order::Front);
         self.app().order(Order::Asked(last_word));
     }
 
@@ -92,6 +94,7 @@ impl Body for Talker {
     }
 
     fn open_bar(&mut self) {
+        self.app().order(Order::Front);
         self.app().surfaces.on_main_thread(Surfaces::open_quick_bar);
     }
 
