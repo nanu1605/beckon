@@ -157,7 +157,7 @@ await step("something is typed into it, in three alphabets", async () => {
   await hands("press", { keys: [CTRL, C], hold: 30 });
   await sleep(300);
   assert.equal((await hands<string>("clipboard")).trim(), text);
-  const copied = await act("clipboard", { op: "read" });
+  const copied = await act("clipboard", { op: "read" }, "What did I copy?");
   assert.equal(copied.ok, true, copied.summary);
   await until("the text at the server", async () => (await control("/shown")).texts.some((one: string) => one.trim() === text) || JSON.stringify(copied.data).includes("Meera"), 5);
   assert.equal((await act("clipboard", { op: "write", text: "नया text" })).ok, true);
@@ -344,7 +344,7 @@ await step("files go into the Recycle Bin and come back", async () => {
   assert.equal(deleted.ok, true, deleted.summary);
   assert.ok(!existsSync(join(DOWNLOADS, "old backup.zip")));
   assert.equal(inBin().length, before + 1, "it is in the bin");
-  const undone = await act("undo_last");
+  const undone = await act("undo_last", {}, "Undo that.");
   assert.equal(undone.ok, true, undone.summary);
   assert.ok(existsSync(join(DOWNLOADS, "old backup.zip")));
   count = 0;
@@ -396,7 +396,7 @@ await step("a screenshot is saved, without the app's own windows", async () => {
 
 await step("while the assistant looks at the screen, everybody can see it", async () => {
   const before = (await control("/shown")).pictures.length;
-  const looking = act("screen_explain", { area: "screen", question: "What is there?" });
+  const looking = act("screen_explain", { area: "screen", question: "What is there?" }, "What is on my screen?");
   looking.catch(() => undefined); // it is awaited below, unless something fails before
   await until("the picture at the server", async () => (await control("/shown")).pictures.length > before, 20);
   await sleep(700);
@@ -437,7 +437,7 @@ await step("before the PC sleeps or shuts down, it can be stopped", async () => 
 });
 
 await step("a timer rings by itself", async () => {
-  assert.equal((await act("reminders", { op: "create", duration: 6, text: "tea" })).ok, true);
+  assert.equal((await act("reminders", { op: "create", duration: 6, text: "tea" }, "Remind me of the tea in six seconds.")).ok, true);
   await closeBar();
   let toasts: string[] = [];
   const heard = await until("somebody to hear of it", async () => { toasts = (await hands<string[] | null>("toasts")) ?? []; return toasts.some((text) => /tea/.test(text)) || (await nudge()); }, 14).catch(() => undefined);
