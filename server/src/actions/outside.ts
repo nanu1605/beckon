@@ -77,9 +77,20 @@ const [BEGINS_YES, SAYS_NOTHING_ELSE] = [
   "that that's s is it this these those them all both do so go on ahead please thanks thank you save remember keep note add set up make of course perfect great good fine then now " +
     "yaad rakho rakh lo rakhna rakhiye lijiye sahi hai theek thik kar do dijiye dena karo kijiye haan ji याद रखो रख लो रखना रखिए लीजिए सही है ठीक कर दो दीजिए देना करो कीजिए",
 ].map((list) => new Set(list.split(" ").map((word) => word.normalize("NFD")))) as [Set<string>, Set<string>];
-export const isYes = (words: string): boolean => {
-  const whole = words.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{M}]+/gu, " ").trim();
+const lettersOf = (words: string): string => words.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{M}]+/gu, " ").trim();
+/** After "Shall I cancel all reminders?", "yes, cancel them" says nothing else either. */
+const [TAKES_AWAY, TAKING] = ["cancel delete remove clear forget erase everything hata bhool bhul jao jaao jaiye sab saare sabhi हटा भूल जाओ जाइए सब सारे सभी कैंसल कैंसिल डिलीट", "cancel forget delete रद्द भूल"]
+  .map((list) => new Set(list.split(" ").map((word) => word.normalize("NFD")))) as [Set<string>, Set<string>];
+/** "Yes, the timers" after a question about reminders and timers wants only half of it. */
+const KINDS = ["reminder", "timer"];
+/** `question` is what the user was asked. Its own words add nothing to a yes either. */
+export const isYes = (words: string, question = ""): boolean => {
+  const [whole, asked] = [lettersOf(words), new Set(lettersOf(question).split(" "))];
   const said = whole.replace(/(?<![\p{L}\p{M}])(?:please|sterling|vesper|sir|boss|ma am|yaar)(?![\p{L}\p{M}])/gu, " ").replace(/ +/g, " ").trim();
+  if (YES.has(whole) || YES.has(said)) return true;
   const all = said.split(" ");
-  return YES.has(whole) || YES.has(said) || (BEGINS_YES.has(all[0]!) && all.length <= 8 && all.every((word) => BEGINS_YES.has(word) || SAYS_NOTHING_ELSE.has(word)));
+  const takesAway = [...asked].some((word) => TAKING.has(word));
+  const saysNothingElse = (word: string): boolean => BEGINS_YES.has(word) || SAYS_NOTHING_ELSE.has(word) || asked.has(word) || (takesAway && TAKES_AWAY.has(word));
+  const named = KINDS.filter((kind) => said.includes(kind)).length;
+  return BEGINS_YES.has(all[0]!) && all.length <= 8 && all.every(saysNothingElse) && (named === 0 || named === KINDS.filter((kind) => question.toLowerCase().includes(kind)).length);
 };

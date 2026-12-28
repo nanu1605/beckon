@@ -26,8 +26,11 @@ test("a whole sentence can cancel what waits, and a countdown stops with less th
   for (const words of ["Wait, I'm not finished.", "Please don't.", "Abhi mat band karo PC.", "Hey, stop it now.", "Ruko ruko!", "अभी बंद मत करो।"]) assert.ok(cancels(words, true), words);
   for (const words of ["Don't cancel it.", "Cancel mat karo.", "Don't stop, go on.", "Ruko mat, chalte raho.", "Yes, go ahead.", "What time is it?", "Haan, kar do.", "Which files are these? I don't know them.",
     // They want something else, or say yes in a friendly way.
-    "Stop the music.", "Cancel my four o'clock alarm.", "No problem, I'll press it.", "Don't worry, I'll press it.", "Nahi yaar, volume kam karo.", "गाना रोक दो।", "Alarm cancel kar do.", "Cancel the timer.", "Nahi, main daba raha hoon.",
+    "Stop the music.", "Cancel my four o'clock alarm.", "No problem, I'll press it.", "Don't worry, I'll press it.", "Nahi yaar, volume kam karo.", "गाना रोक दो।", "Alarm cancel kar do.", "Cancel the timer.", "Nahi, main daba raha hoon.", "Never mind the noise, what time is it?", "No, that's fine, go ahead.", "नहीं नहीं, ठीक है।",
+    // They only read it, or ask about it.
+    "What does it cancel?", "Is it the old one?", "Kya delete hoga?", "क्या यह सब हटा देगा?", "Don't close it, I'm reading.", "Leave it open for a moment.", "Band mat karo, main padh raha hoon.",
   ]) assert.ok(!cancels(words, false), words);
+  for (const words of ["Can you cancel it?", "Could you call it off?", "Never mind, what time is it?", "No, don't go ahead.", "Do not do that, please, it is wrong.", "Leave it, I'll do it later.", "No, leave them where they are."]) assert.ok(cancels(words, false), words);
   for (const words of ["No, don't delete the video.", "Nahi, video delete mat karo.", "Cancel the move."]) assert.ok(cancels(words, false), words);
   for (const words of ["Yes, do it.", "How long does it take?", "Don't cancel it.", "Haan, band kar do.", "Notepad band karo."]) assert.ok(!cancels(words, true), words);
 });

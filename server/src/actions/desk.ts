@@ -206,7 +206,7 @@ export class Desk {
     const asked = this.#asked.get(conversationId);
     this.#asked.delete(conversationId);
     for (const [id, { at }] of this.#asked) if (performance.now() - at > ASKED_MS) this.#asked.delete(id);
-    if (asked?.what === what && performance.now() - asked.at < ASKED_MS && isYes(words) && hasSpoken(replied, asked.question)) return undefined;
+    if (asked?.what === what && performance.now() - asked.at < ASKED_MS && isYes(words, asked.question) && hasSpoken(replied, asked.question)) return undefined;
     // Whoever says yes has to have heard all of it.
     if (question.length > LONGEST_QUESTION) return { result: not("not_supported", "Nothing was saved. Text from outside is in play in this conversation, so the user has to hear all of it first, and it is too long for that. It can be done in a new conversation, or in smaller parts.") };
     this.#asked.set(conversationId, { what, question, at: performance.now() });

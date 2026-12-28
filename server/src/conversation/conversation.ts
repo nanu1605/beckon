@@ -65,6 +65,8 @@ const TEXTS = {
   /** After what was done. */
   no_voice: "My voice has failed for a moment, so you read it here.",
 } as const;
+/** For the model, about what the user's words have just stopped. */
+const STOPPED = not("cancelled", "The user has just cancelled it, so it was not done.");
 /** What the assistant says when the last voice minute of the day is gone (8.9). */
 const USED_UP_ORDER = "The user's voice minutes for today are used up with your last reply. Tell them so in one short friendly sentence, in the language you were just speaking: they come back at midnight, and until then the user can still type to you. Say nothing else.";
 
@@ -196,7 +198,7 @@ export class Conversation {
   #turn: Turn | undefined;
   /** The turns that the voice works on, the oldest first. */
   #working: Turn[] = [];
-  #typed: { text: string; deviceId: string }[] = [];
+  #typed: { text: string; deviceId: string; stopped: string[] }[] = [];
   /** The turns of this session by their number, for what the app says about them later. */
   readonly #recent = new Map<number, string>();
   #settingsHaveChanged = false;
@@ -352,7 +354,8 @@ export class Conversation {
   /** Something typed. It is answered in writing (8.9). */
   async typed(text: string, deviceId: string): Promise<void> {
     this.#rest();
-    const stopped = this.#stopsWith(text, true);
+    const calls: string[] = [];
+    const stopped = this.#stopsWith(text, calls);
     if (stopped) {
       this.#typed = this.#typed.filter((one) => one.deviceId !== deviceId);
       if (this.#turn?.how === "typed") this.#stop(0);
@@ -367,7 +370,7 @@ export class Conversation {
     else if (!(await usage.takeTyped(this.#userId, plan.limits.typed_messages_a_day))) this.#answer(deviceId, TEXTS.typed_used_up);
     else {
       this.#countTyped(-1);
-      this.#typed.push({ text, deviceId });
+      this.#typed.push({ text, deviceId, stopped: calls });
       this.#nextTyped();
     }
     this.#touch();
@@ -636,7 +639,10 @@ export class Conversation {
     if (!next) return;
     const turn = this.#begin("typed", -1, undefined, next.deviceId);
     turn.heard = next.text;
-    this.#commit(turn, (voice) => voice.sendText(next.text, false));
+    this.#commit(turn, (voice) => {
+      voice.sendText(next.text, false);
+      for (const callId of next.stopped) voice.stopped(callId, STOPPED);
+    });
   }
 
   // -- What the voice says ----------------------------------------------------------------------
@@ -730,9 +736,10 @@ export class Conversation {
 
   /**
    * "Stop" and "cancel", spoken or typed (7.7, 10.4). It returns something if that is all that was said, so that nobody has to be asked. A
-   * sentence such as "no, cancel the shutdown" stops what waits as well, and still gets its answer.
+   * sentence such as "no, cancel the shutdown" stops what waits as well, and still gets its answer. `typed` gets the calls that typed words
+   * have stopped, because the turn of these words begins only later.
    */
-  #stopsWith(words: string, typed = false): "left" | "quiet" | undefined {
+  #stopsWith(words: string, typed?: string[]): "left" | "quiet" | undefined {
     const { desk } = this.#parts;
     const waits = desk?.waits(this.#userId);
     const no = waits !== undefined && isNo(words);
@@ -741,20 +748,23 @@ export class Conversation {
       // "Wait a minute" is no answer to the question on the card, but it stops a countdown, and everything that is going on.
       const how = no || waits === "countdown" ? "left" : "quiet";
       // What is typed is answered at once. What is said is answered by the late result.
-      if (waits !== "approval" || no) this.#cancel(typed && how === "left", isStop(words) && isNo(words));
+      if (waits !== "approval" || no) this.#cancel(typed !== undefined && how === "left", typed, isStop(words) && isNo(words));
       return how;
     }
-    if (waits && cancels(words, waits === "countdown")) this.#cancel(true);
+    if (waits && cancels(words, waits === "countdown")) this.#cancel(true, typed);
     return undefined;
   }
 
   /** `told`: the assistant answers the words that have stopped it, so nothing more has to be said about it. `everything`: "Cancel" and nothing else, so it also means a question after a click. */
-  #cancel(told: boolean, everything = false): void {
+  #cancel(told: boolean, typed?: string[], everything = false): void {
     for (const [callId, one] of this.#stoppable) {
       // What the PC has begun, it brings to its end. The model must not hear that it was not done.
       if (!one.waits()) continue;
       one.told ||= told;
-      if (this.#voice?.session === one.session) one.session.sendToolResult(callId, not("cancelled", "The user has just cancelled it, so it was not done."));
+      if (typed) typed.push(callId);
+      else this.#voice?.session.stopped(callId, STOPPED);
+      // What was typed is not handed on if nothing but "stop" stood in it.
+      if (typed && this.#voice?.session === one.session) one.session.sendToolResult(callId, STOPPED);
     }
     this.#parts.desk?.cancel(this.#userId, everything);
   }

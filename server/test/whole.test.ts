@@ -48,6 +48,25 @@ test("whoever stops something hears that it is stopped, and not that it did not 
   other.me.close();
 });
 
+test("whoever has stopped one thing can't be told that another one is done", async () => {
+  for (const [no, answers] of [["Cancel.", 0], ["No, cancel that.", 1]] as const) {
+    const claims = answered(["Chrome is open now."]);
+    const { me, pc } = await whole.user({
+      hear: [heard("Delete the old zip."), heard(no), heard("Open Chrome.")],
+      think: [calls(call("a", "files_delete", { items: ["f_1"] })), ...(answers ? [answered(["All right, it is cancelled."])] : []), claims, claims, claims],
+    });
+    pc.answers["files.delete"] = (request) => { pc.asks(request, "Delete it?"); return undefined; };
+    await me.ready();
+    me.say(); await me.replied();
+    me.say(); await (answers ? me.replied() : wait(60));
+    // The card is closed, and the PC says so in this moment.
+    pc.result(pc.asked[0]!.id, CANCELLED);
+    me.say(); await me.replied();
+    assert.match(lastHeard(me) ?? "", /afraid/, no);
+    me.close();
+  }
+});
+
 test("the model learns that a shutdown was stopped, also after an approval", async () => {
   const { me, pc, company } = await whole.user({ hear: [heard("Shut down the PC."), heard("No, cancel the shutdown.")], think: [calls(call("a", "system_power", { mode: "shutdown" })), answered(["The PC shuts down in ten seconds."]), answered(["Cancelled. The PC stays on."])] });
   let answer: ReturnType<typeof pc.asks> | undefined;

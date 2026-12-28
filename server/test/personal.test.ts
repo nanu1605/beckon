@@ -272,6 +272,15 @@ test("cancelling everything for today leaves tomorrow's tablets alone, and all a
   assert.deepEqual([alarms.code, (alarms.data["options"] as unknown[]).length], ["needs_choice", 3]);
   const good = await reminders.act(me, INDIA, { op: "cancel", text: "all reminders" });
   assert.deepEqual([good.data["tell"], good.summary], [true, 'All 3 reminders are cancelled for good, also what came again and again: "Tablets", "Water the plants".']);
+  // The day can stand in the words alone.
+  for (const text of ["all my reminders for today", "all today's reminders", "all reminders today", "today's reminders", "aaj ke saare reminders", "आज के सारे रिमाइंडर"]) {
+    const you = await someone();
+    await reminders.act(you, INDIA, { op: "create", text: "Tablets", when: soon, repeat: "daily" });
+    await reminders.act(you, INDIA, { op: "create", text: "Call the bank", when: soon });
+    await reminders.act(you, INDIA, { op: "create", text: "Rent", when: localOf(new Date(Date.now() + 3 * 86_400_000), INDIA) });
+    assert.equal((await reminders.act(you, INDIA, { op: "cancel", text })).summary, '1 reminder is cancelled. Of those that come again and again, only this one time is left out: "Tablets".', text);
+    assert.equal((await reminders.upcoming(you)).filter(({ text }) => text === "Rent").length, 1, text);
+  }
   await reminders.act(me, INDIA, { op: "create", text: "Alarm", when: soon });
   await reminders.act(me, INDIA, { op: "create", text: "Wake up, second time", when: soon });
   assert.equal((await reminders.act(me, INDIA, { op: "cancel", text: "all alarms" })).summary, "All 2 reminders are cancelled.");
@@ -293,6 +302,9 @@ test("a daily one that comes after days without the PC is said aloud, and can be
     assert.deepEqual([now?.text, now?.for.getTime()], [text, at.getTime()]);
     const again = await reminders.act(me, INDIA, { op: "snooze", text });
     assert.match(again.summary, /^"\w+" comes again today|^"\w+" comes again tomorrow at 12:0/);
+    // A PC that comes back gets the one of today as well, though it was missed.
+    await server.database.query("UPDATE reminders SET due_at = $2 WHERE id = $1", [id, new Date(at.getTime() - 3 * day)]);
+    assert.equal((await reminders.upcoming(me)).filter((one) => one.reminder_id === id)[0]?.due_at, at.toISOString());
     // A time that is none of its own is not taken.
     await reminders.shown(me, id, new Date(at.getTime() + 7 * 60_000).toISOString());
     assert.equal((await reminders.justShown(me, id))?.for.getTime(), at.getTime());
@@ -464,6 +476,9 @@ test("small rules: Enter, a yes, a no, dictation, and which address the user has
   assert.deepEqual([wantsEnter("Type: I will send the file by evening.", "I will send the file by evening."), wantsEnter("Type hello", "hello"), wantsEnter("Please write that I will send it tomorrow, and that I am sorry for the delay", "I shall do it tomorrow. Sorry for the delay.")], [false, false, false]);
   for (const yes of ["Yes.", "Yes, please.", "haan ji", "हाँ, कर दो", "Sure, sir", "ठीक है", "Save it", "Yes, that's right.", "Yes, remember that.", "Yes, go ahead.", "Okay, yes.", "Haan, theek hai.", "Haan, yaad rakho.", "हाँ, सही है।", "जी हाँ, याद रख लीजिए।".replace("लीजिए", "लो")]) assert.equal(isYes(yes), true, yes);
   for (const no of ["Yes, but make it green tea", "Yesterday", "No", "haan lekin baad mein", "", "Yes, but not that.", "Yes, tell Rahul as well.", "Right, no.", "Haan, nahi", "That is a good one", "Ok so what does the letter say?"]) assert.equal(isYes(no), false, no);
+  const everything = "Shall I cancel all reminders and timers?";
+  for (const [question, yes] of [["Shall I cancel all reminders?", "Yes, cancel them."], ["Shall I cancel all reminders?", "Yes, cancel all reminders."], ["क्या मैं सारे reminders cancel कर दूँ?", "Haan, cancel kar do."], ["क्या मैं सारे reminders cancel कर दूँ?", "हाँ, हटा दो।"], ["Shall I forget everything that I remember about you?", "Yes, forget everything."], ["क्या मैं आपके बारे में सब कुछ भूल जाऊँ?", "हाँ, भूल जाओ।"], [everything, "Yes, all of them."]] as const) assert.equal(isYes(yes, question), true, yes);
+  for (const [question, no] of [["Shall I remember this for good? \"The user likes tea\"", "Yes, cancel it."], ["Shall I cancel all reminders?", "Yes, cancel the bank one."], [everything, "Yes, cancel the timers."], ["Shall I cancel all reminders?", "Cancel."]] as const) assert.equal(isYes(no, question), false, no);
   for (const no of ["No.", "No, thanks", "nahi, mat karo".replace(", mat karo", ""), "मत करो", "Don't do it"]) assert.equal(isNo(no), true, no);
   assert.equal(isNo("No, use the other folder"), false);
   for (const words of ["Type what I say.", "Type whatever I say from now on", "Start dictation", "Jo main bolun woh type karo", "जो मैं बोल रहा हूँ वो लिखो"]) assert.equal(beginsDictation(words), true, words);

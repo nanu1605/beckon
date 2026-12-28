@@ -43,10 +43,15 @@ const BEGINS_WITH_NO = new RegExp(`^${word(`${NOT}|${STOP}`)}`, "u");
 const ENDS_WITH_NO = /(?:mat|nahi|nahin|मत|नहीं) (?:karo|karna|kar|करो|करना|कर|करिए|कीजिए)$/u;
 
 /** What nobody is asked about on a card. "Stop the music" and "cancel my four o'clock alarm" are wishes of their own. */
-const OTHER = new RegExp(word("music|songs?|playlist|gaan[ae]|gan[ae]|videos?|films?|movies?|timers?|alarms?|reminders?|volume|sound|awaa?z|brightness|bluetooth|wi-?fi|typing|dictation|meetings?|appointments?|routines?|म्यूज़िक|म्यूजिक|संगीत|गान[ाे]|वीडियो|फ़िल्म|फिल्म|मूवी|टाइमर|अलार्म|रिमाइंडर|वॉल्यूम|आवाज़|आवाज|ब्राइटनेस|ब्लूटूथ|मीटिंग"), "u");
-const DO_NOT = new RegExp(word("don't|do not|never|mat|मत"), "u");
+const OTHER = new RegExp(word("noise|music|songs?|playlist|gaan[ae]|gan[ae]|videos?|films?|movies?|timers?|alarms?|reminders?|volume|sound|awaa?z|brightness|bluetooth|wi-?fi|typing|dictation|meetings?|appointments?|routines?|म्यूज़िक|म्यूजिक|संगीत|गान[ाे]|वीडियो|फ़िल्म|फिल्म|मूवी|टाइमर|अलार्म|रिमाइंडर|वॉल्यूम|आवाज़|आवाज|ब्राइटनेस|ब्लूटूथ|मीटिंग"), "u");
+const DO_NOT = new RegExp(word("don't|do not|never(?! ?mind)|mat|मत"), "u");
+/** "What does it cancel?" wants to know something. "Can you cancel it?" wants it cancelled. */
+const ASKS = /^(?:(?:and|but|so|wait|okay|aur) )?(?:what|which|why|how|when|where|who|does|do(?! not)|is|are|was|kya|kyon|kyun|kaun(?:sa|si|se)?|kitn[aei]|kab|kahaan?|क्या|क्यों|कौन(?: ?सा| ?सी| ?से)?|कितन[ाेी]|कब|कहाँ|कहां)(?![\p{L}\p{M}'])/u;
+/** "Leave it open for a moment." "Don't close it, I'm reading." "No, that's fine, go ahead." */
+const STAYS = new RegExp(`${word("don't|do not|mat|मत")}(?: [^ ]+)? ${word("close|hide|remove|go away|leave|band|hatao?|बंद|हटाओ?")}|${word("(?:leave|keep) (?:it|that|this|the (?:card|window|question)) (?:open|there|up|on|here|for|as)|band (?:mat|nahi|nahin)|khul[ai] re?hne d(?:o|e)|बंद मत|खुला रहने दो")}`, "u");
+const GOES_AHEAD = new RegExp(`(?<!${word("don't|do not|not|never")} (?:just )?)${word("go ahead|carry on|go on|proceed|(?:that's|that is|it's|it is|all|sab|sab kuch) (?:fine|good|okay|ok|right|theek|thik|sahi|ठीक)|theek hai|thik hai|ठीक है|आगे बढ़ो|aage badho")}`, "u");
 /** Begins with a no, and is none: "No problem, I'll press it." */
-const NO_AS_SUCH = new RegExp(word("no (?:problem|worries|issue|hurry|rush)|don't worry|(?:i'll|i will|let me|i'm) (?:press|hold|click|holding|pressing|do it|approve)\\S*|daba(?:ta|ti|unga|ungi|dunga|dungi)|daba (?:raha|rahi|dunga|dungi|deta|deti)|दबा(?:ता|ती|ऊँगा|ऊंगा|ऊँगी|ऊंगी)|दबा (?:रहा|रही|दूँगा|दूंगा|देता|देती)"), "u");
+const NO_AS_SUCH = new RegExp(word("no (?:problem|worries|issue|hurry|rush)|don't worry|(?:i'll|i will|let me|i'm) (?:press|hold|click|holding|pressing|do it(?! later| myself| another| tomorrow| some)|approve)\\S*|daba(?:ta|ti|unga|ungi|dunga|dungi)|daba (?:raha|rahi|dunga|dungi|deta|deti)|दबा(?:ता|ती|ऊँगा|ऊंगा|ऊँगी|ऊंगी)|दबा (?:रहा|रही|दूँगा|दूंगा|देता|देती)"), "u");
 
 /**
  * A sentence that wants what waits not to happen: "Cancel the shutdown", "nahi, cancel kar do", "no, don't delete them". It can hold more, so
@@ -56,7 +61,8 @@ const NO_AS_SUCH = new RegExp(word("no (?:problem|worries|issue|hurry|rush)|don'
 export const cancels = (words: string, countsDown: boolean): boolean => {
   const plain = plainly(words).normalize("NFC");
   if (KEEPS_ON.test(words.normalize("NFC").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}'\s]+/gu, " | ").replace(/\s+/g, " "))) return false;
-  if (!countsDown && (NO_AS_SUCH.test(plain) || (OTHER.test(plain) && !DO_NOT.test(plain)))) return false;
+  // A card that stays costs nothing, so in doubt it stays.
+  if (!countsDown && (NO_AS_SUCH.test(plain) || STAYS.test(plain) || GOES_AHEAD.test(plain) || ASKS.test(plain) || (OTHER.test(plain) && !DO_NOT.test(plain)))) return false;
   if (CANCELS.test(plain) || LEAVES.test(plain) || BEGINS_WITH_NO.test(plain) || ENDS_WITH_NO.test(plain)) return true;
   return countsDown && HOLDS.test(plain);
 };

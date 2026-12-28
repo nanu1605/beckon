@@ -41,8 +41,6 @@ const MOST_BEFORE_A_CALL = 2;
 /** After this many replies with actions, the model has to answer in words. */
 const MOST_ROUNDS = 8;
 const ANYTHING = "*";
-/** What was typed to stop something is answered right after it. */
-const JUST_STOPPED_MS = 2_000;
 /** So often it may call something although it was told that it can't, and so often begin something that is too long for one reply. */
 const MOST_UNASKED = 1;
 const MOST_CUT = 1;
@@ -328,8 +326,6 @@ class ChainSession extends Emitter implements VoiceSession {
   readonly #unheard = new Set<Try<unknown>>();
   /** The last turn, also when it is over: its sound can still be playing. */
   #turn: Turn | undefined;
-  /** The user has just stopped something that an earlier turn has begun. So "It's cancelled" is true. */
-  #stoppedAt = -Infinity;
   #closed = false;
 
   constructor(services: Services, settings: ChainSettings, { instructions, context, history, voice, address, tools, clock }: VoiceSessionOptions, ready: Ready, learn: (step: StepName, works: boolean) => void, log: Log | undefined) {
@@ -396,11 +392,8 @@ class ChainSession extends Emitter implements VoiceSession {
     const turn = this.#turn;
     const call = turn?.waiting.get(callId);
     if (!turn || !call) {
-      if (result.code !== "cancelled") return;
-      if (turn && !turn.over) {
-        turn.worked = true;
-        turn.did.add(ANYTHING);
-      } else this.#stoppedAt = performance.now();
+      // "Is it cancelled?" comes later, and then a yes is true.
+      if (result.code === "cancelled") this.#acted = true;
       return;
     }
     turn.waiting.delete(callId);
@@ -420,6 +413,14 @@ class ChainSession extends Emitter implements VoiceSession {
     if (result.ok) turn.untold = turn.untold.filter((one) => one.name !== name || one.round === turn.rounds || (looks && !searches));
     if (!approval && (tells || !(result.ok && (silent || searches)))) turn.untold.push({ name, round: turn.rounds });
     if (turn.waiting.size === 0) turn.goOn();
+  }
+
+  stopped(callId: string, result: ActionResult): void {
+    this.sendToolResult(callId, result);
+    // It says nothing about any other turn: "Open Chrome" right after it needs its action like always.
+    if (this.#turn?.over !== false) return;
+    this.#turn.worked = true;
+    this.#turn.did.add(ANYTHING);
   }
 
   cancelReply(heardMs: number): void {
@@ -478,9 +479,8 @@ class ChainSession extends Emitter implements VoiceSession {
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
       how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, ordered: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Map(), goOn: () => {}, given: undefined,
-      rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: performance.now() - this.#stoppedAt < JUST_STOPPED_MS, did: new Set(performance.now() - this.#stoppedAt < JUST_STOPPED_MS ? [ANYTHING] : []), looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
+      rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: false, did: new Set(), looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
-    this.#stoppedAt = -Infinity;
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
     this.#turn = turn;

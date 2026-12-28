@@ -164,6 +164,8 @@ export class MockSession extends Emitter implements VoiceSession {
   /** Every turn that was asked for. */
   readonly asked: Asked[] = [];
   readonly results: { callId: string; result: ActionResult; say?: string }[] = [];
+  /** The calls that the words of a turn have stopped. */
+  readonly stops: string[] = [];
   /** What `cancelReply` was told each time. */
   readonly cancelled: number[] = [];
   /** What `updateContext` has added. */
@@ -231,6 +233,12 @@ export class MockSession extends Emitter implements VoiceSession {
     if (!instruction.trim()) return this.#wrong("an instruction must hold words");
     this.#stopRunning();
     this.#start({ how: "prompt", text: instruction, spoken, ms: 0, quietMs: 0 });
+  }
+
+  stopped(callId: string, result: ActionResult): void {
+    this.stops.push(callId);
+    // A session that has begun after the call does not know it.
+    if (this.#open.has(callId)) this.sendToolResult(callId, result);
   }
 
   sendToolResult(callId: string, result: ActionResult, say?: string): void {

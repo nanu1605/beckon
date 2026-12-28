@@ -50,6 +50,11 @@ const TIMER = /(?<![\p{L}\p{M}])(?:timers?|taimar|tymer|टाइमर|टा�
 const REMINDER = /(?<![\p{L}\p{M}])(?:reminders?|alarms?|alerts?|रिमाइंडर|रिमाइंडरों|रिमाइन्डर|अलार्म)(?![\p{L}\p{M}])/giu;
 /** "The first one" and "the next one" name none. The user has to be asked, unless there is only one. */
 const PLACE = /(?<![\p{L}\p{M}])(?:first|second|third|next|last|latest|other|old|new|running|current|only|single|pehla|pehli|doosra|doosri|agla|agli|aakhri|today's|tomorrow's|today|tomorrow|tonight|tonight's|aaj|kal|पहला|पहली|दूसरा|दूसरी|अगला|अगली|आख़िरी|आखिरी|आज|कल)(?![\p{L}\p{M}])/giu;
+/** The day can stand in the words alone: "all reminders for today". Nobody cancels what was yesterday, so "kal" is tomorrow. */
+const DAYS: [RegExp, number][] = [[/(?<![\p{L}\p{M}])(?:today|today's|tonight|tonight's|aaj|आज)(?![\p{L}\p{M}])/iu, 0], [/(?<![\p{L}\p{M}])(?:tomorrow|tomorrow's|kal|कल)(?![\p{L}\p{M}])/iu, 1]];
+const OF = /(?<![\p{L}\p{M}])(?:for|on|of|ke|ka|ki|के|का|की)(?![\p{L}\p{M}])/giu;
+/** "Today's reminders" are all of that day, and "today's reminder" is one. */
+const SEVERAL = /(?<![\p{L}\p{M}])(?:timers|reminders|alarms|alerts|टाइमरों|रिमाइंडरों)(?![\p{L}\p{M}])/iu;
 const ALARM = /(?<![\p{L}\p{M}])(?:alarms?|अलार्म)(?![\p{L}\p{M}])/iu;
 /** What an alarm is for. Here it is a reminder like the others, but whoever cancels all alarms does not mean the rent. */
 const WAKES = /(?<![\p{L}\p{M}])(?:alarm|wak\p{L}*|get up|utha\p{L}*|uth ja\p{L}*|jaga\p{L}*|अलार्म|उठ[\p{L}\p{M}]*|जगा[\p{L}\p{M}]*)(?![\p{L}\p{M}])/iu;
@@ -160,7 +165,8 @@ export class Reminders {
     const kind = isTimer && isReminder ? undefined : isTimer ? "timer" as const : isReminder ? "reminder" as const : seconds !== undefined && when === undefined ? "timer" as const : undefined;
     const some = kind ? all.filter((one) => one.kind === kind) : all;
     const rest = withoutTimes(text).replace(TIMER, " ").replace(REMINDER, " ").replace(PLACE, " ");
-    const everything = meansAll(isTimer && isReminder ? rest.replace(AND, " ") : rest);
+    const plain = (isTimer && isReminder ? rest.replace(AND, " ") : rest).replace(OF, " ");
+    const everything = meansAll(plain) || (when !== undefined && SEVERAL.test(text) && tellingWords(plain).length === 0);
     let found: Found<Row> = everything || tellingWords(rest).length === 0 ? { sure: some, near: [] } : find(rest, some, (one) => one.text);
     // A timer that has no name cannot have another one. So with only one of them, it is meant.
     const nameless = some.filter((one) => one.kind === "timer" && !one.text);
@@ -187,16 +193,19 @@ export class Reminders {
     return not("not_found", all.length === 0 ? "There are no reminders and no timers." : "No reminder or timer like that is set.", all.length === 0 ? {} : { there_are: all.slice(0, MOST_NAMED).map((one) => named(one, timeZone, now)) });
   }
 
-  async #cancel(userId: string, timeZone: string, wish: RemindersParameters, now: Date): Promise<ActionResult> {
+  async #cancel(userId: string, timeZone: string, { text = "", when: said, ...rest }: RemindersParameters, now: Date): Promise<ActionResult> {
+    const inDays = said === undefined && !REFERENCE.test(text) ? DAYS.find(([word]) => word.test(text))?.[1] : undefined;
+    const when = inDays === undefined ? said : `${localOf(new Date(now.getTime() + inDays * 86_400_000), timeZone).slice(0, 10)}T00:00`;
+    const wish = { ...rest, text, ...(when === undefined ? {} : { when }) };
     const all = await this.#waiting(userId);
     if (all.length === 0) return this.#none(all, timeZone, now);
     const { sure, near, kind, everything } = this.#meant(wish, all, timeZone);
     if (sure.length === 0) return near.length > 0 ? this.#choose(near, timeZone, now, true) : this.#none(all, timeZone, now);
     if (sure.length > 1 && !everything) return this.#choose(sure, timeZone, now);
-    if (everything && ALARM.test(wish.text ?? "") && !sure.every(({ text }) => WAKES.test(text))) return this.#choose(sure, timeZone, now);
+    if (everything && ALARM.test(text) && !sure.every(({ text }) => WAKES.test(text))) return this.#choose(sure, timeZone, now);
     // "Cancel today's tablets reminder", and "cancel everything for today", do not mean those of tomorrow.
     const often = sure.filter((one): one is Row & { repeat: Repeat; begins: string } => one.repeat !== null && one.begins !== null);
-    const leftOut = wish.when === undefined ? [] : often.map((one) => ({ ...one, next: nextAfter(one.begins, one.repeat, timeZone, one.due_at)! }));
+    const leftOut = when === undefined ? [] : often.map((one) => ({ ...one, next: nextAfter(one.begins, one.repeat, timeZone, one.due_at)! }));
     const gone = sure.filter(({ id }) => !leftOut.some((one) => one.id === id));
     for (const { id, next } of leftOut) await this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, id, next]);
     if (gone.length > 0) await this.#database.query("UPDATE reminders SET state = 'cancelled' WHERE user_id = $1 AND id = ANY($2)", [userId, gone.map(({ id }) => id)]);
@@ -269,14 +278,14 @@ export class Reminders {
       .map(({ row: { id, kind, text, now }, due }) => ({ reminder_id: id, kind, text, due_at: due.toISOString(), in_seconds: Math.round((due.getTime() - now.getTime()) / 1000) }));
   }
 
-  /** What nobody has seen for a day is over. A repeated one goes on with its next time. */
+  /** What nobody has seen for a day is over. A repeated one goes on with the next time after that, which can have been missed as well. */
   async #catchUp(userId: string): Promise<void> {
     const { rows } = await this.#database.query<Row & { time_zone: string }>(`SELECT ${COLUMNS}, ${ZONE} FROM reminders WHERE user_id = $1 AND state = 'waiting' AND due_at < now() - make_interval(hours => $2)`, [userId, MISSED_HOURS]);
-    for (const row of rows) await this.#over(userId, row, row.time_zone);
+    for (const row of rows) await this.#over(userId, row, row.time_zone, new Date(Date.now() - MISSED_HOURS * 3_600_000));
   }
 
-  async #over(userId: string, { id, repeat, begins }: Row, timeZone: string): Promise<void> {
-    const next = repeat && begins ? nextAfter(begins, repeat, timeZone, new Date()) : undefined;
+  async #over(userId: string, { id, repeat, begins }: Row, timeZone: string, from = new Date()): Promise<void> {
+    const next = repeat && begins ? nextAfter(begins, repeat, timeZone, from) : undefined;
     await (next ? this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, id, next]) : this.#database.query("UPDATE reminders SET state = 'done' WHERE user_id = $1 AND id = $2", [userId, id]));
   }
 
