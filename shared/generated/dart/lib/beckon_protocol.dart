@@ -2112,19 +2112,20 @@ final class PongMessage implements ServerToApp {
 
 /// The user does not want it any more, or nobody waits for it. What has not begun is not done: a question about an approval closes, and a countdown stops. To the PC.
 final class ActionCancelMessage implements ServerToApp {
-  const ActionCancelMessage({required this.id, required this.v, required this.ts, required this.requestId});
+  const ActionCancelMessage({required this.id, required this.v, required this.ts, this.requestId});
 
   factory ActionCancelMessage.fromJson(Map<String, Object?> json) => ActionCancelMessage(
         id: json['id'] as String,
         v: json['v'] as int,
         ts: json['ts'] as String,
-        requestId: json['request_id'] as String,
+        requestId: json['request_id'] == null ? null : json['request_id'] as String,
       );
 
   final String id;
   final int v;
   final String ts;
-  final String requestId;
+  /// Left out for everything that waits for the user on this PC, also what the server does not know of, such as a question about a file that they have clicked on.
+  final String? requestId;
 
   @override
   Map<String, Object?> toJson() => {
@@ -2132,7 +2133,7 @@ final class ActionCancelMessage implements ServerToApp {
         'id': id,
         'v': v,
         'ts': ts,
-        'request_id': requestId,
+        if (requestId != null) 'request_id': requestId,
       };
 }
 

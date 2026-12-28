@@ -69,7 +69,7 @@ pub(crate) fn in_a_while(wait: Duration) -> String {
     written(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default() + wait)
 }
 
-fn written(since: Duration) -> String {
+pub(crate) fn written(since: Duration) -> String {
     let (days, seconds) = (since.as_secs() / 86_400, since.as_secs() % 86_400);
     // From days to a date, after Howard Hinnant's "chrono-compatible low-level date algorithms".
     let z = days + 719_468;

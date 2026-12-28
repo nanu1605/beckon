@@ -1,11 +1,13 @@
 //! Reminders and timers on this PC (action 30). The server knows them all, and tells what comes in the next days. From then on, the PC
 //! shows them by itself, also without a connection and after a restart.
 
+use std::time::Duration;
+
 use beckon_protocol::protocol::{ReminderKind, UpcomingReminder};
 use serde::{Deserialize, Serialize};
 
-use super::when::{FileTime, Local};
-use crate::settings::Settings;
+use super::when::{FileTime, Local, to_unix};
+use crate::{link::written, settings::Settings};
 
 pub(super) const KEY: &str = "reminders";
 const SECOND: FileTime = 10_000_000;
@@ -78,7 +80,8 @@ impl Reminders {
             known.at = at;
         } else if let Some(shown) = self.kept.last.iter().rev().find(|one| one.id == id) {
             // It is another time of the same reminder, or it would count as shown.
-            let again = Waiting { at, due_at: format!("snoozed {at}"), ..shown.clone() };
+            let since_1970 = Duration::from_secs(to_unix(at).try_into().unwrap_or_default());
+            let again = Waiting { at, due_at: written(since_1970), ..shown.clone() };
             self.kept.waiting.push(again);
         }
         self.save();

@@ -3,7 +3,7 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, atomic::AtomicBool},
+    sync::{Arc, Mutex, MutexGuard, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
 
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::{
     documents::{Limits, Text},
-    hands::{Card, Content, Hands, Order, Outside, Shown},
+    hands::{Card, Content, Given, Hands, Order, Orders, Outside, Shown},
     index::{Entry, Index},
     kinds::{self, Opens},
     paths::{holds, join, same, split},
@@ -75,6 +75,8 @@ pub struct World {
     pub glows: bool,
     /// What `move_all` fails with.
     pub breaks: Option<ActionResult>,
+    /// What happens while the PC looks what makes it slow, which takes a while.
+    pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
     /// Whatever begins like this lies on a disk that does not answer.
     pub silent: Option<String>,
     numbers: u128,
@@ -96,6 +98,8 @@ impl Drop for AtWork {
 pub struct Desk {
     pub pc: MadeUp,
     pub hands: Hands<MadeUp, MadeUp>,
+    pub orders: Orders,
+    given: Receiver<Given>,
     pub index: Arc<Index>,
     pub settings: Settings,
     requests: u32,
@@ -367,7 +371,11 @@ impl Pc for MadeUp {
             return Back::Another;
         }
         if world.at(&moved.from).is_some() {
-            return Back::Renamed;
+            let (folder, name) = split(&moved.from).unwrap();
+            let free = super::paths::free_name(name, thing.folder, |name| world.at(&join(folder, name)).is_some());
+            let path = join(folder, &free.unwrap());
+            world.move_to(&moved.now.path, &path);
+            return Back::Renamed(path);
         }
         world.move_to(&moved.now.path, &moved.from);
         if thing.changed == moved.now.changed { Back::Done } else { Back::Changed }
@@ -443,6 +451,11 @@ impl Pc for MadeUp {
         done("The PC is fine.")
     }
     fn slow(&self) -> ActionResult {
+        let meanwhile = self.world().meanwhile.take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
+        self.note("slow");
         done("Chrome uses the most.")
     }
 }
@@ -534,8 +547,8 @@ impl Desk {
         let pc = MadeUp(Arc::new(Mutex::new(world)));
         let index = Arc::new(Index::in_memory());
         let settings = Settings::in_memory();
-        let (hands, _, _) = Hands::new(pc.clone(), pc.clone(), Arc::clone(&index), settings.clone());
-        let desk = Self { pc, hands, index, settings, requests: 0 };
+        let (hands, orders, given) = Hands::new(pc.clone(), pc.clone(), Arc::clone(&index), settings.clone());
+        let desk = Self { pc, hands, orders, given, index, settings, requests: 0 };
         desk.list();
         desk
     }
@@ -543,7 +556,10 @@ impl Desk {
     /// The list of files learns what is on the disk.
     pub fn list(&self) {
         let world = self.pc.world();
-        for (path, _) in world.disk.iter().filter(|(path, thing)| thing.folder && holds(HOME, path)) {
+        let roots = Known::ALL.map(|which| format!(r"{HOME}\{}", which.name()));
+        // Only what lies in the allowed folders, as on a real PC: these themselves are in no folder that is looked through.
+        let is_in = |path: &str| roots.iter().any(|root| holds(root, path));
+        for (path, _) in world.disk.iter().filter(|(path, thing)| thing.folder && is_in(path)) {
             let inside = world.disk.iter().filter(|(other, _)| split(other).is_some_and(|(folder, _)| folder == path));
             let entries: Vec<Entry> = inside
                 .map(|(other, thing)| Entry {
@@ -568,6 +584,31 @@ impl Desk {
         }
     }
 
+    /// Everything that was given, one after the other, as the thread of the hands does it.
+    pub fn work_off(&mut self) {
+        while let Ok(given) = self.given.try_recv() {
+            self.hands.turn(Some(given));
+        }
+        self.hands.turn(None);
+    }
+
+    /// Gives a request that waits for its turn, and returns its id.
+    pub fn give(&mut self, action: &str, parameters: Value) -> String {
+        let request = self.request(action, parameters);
+        let id = request.id.clone();
+        self.orders.give(Order::Request(Box::new(request)));
+        id
+    }
+
+    fn request(&mut self, action: &str, parameters: Value) -> ActionRequestMessage {
+        self.requests += 1;
+        serde_json::from_value(json!({
+            "id": format!("r-{}", self.requests), "v": 1, "ts": "2026-12-28T10:00:00.000Z", "action": action, "parameters": parameters, "source": "voice", "untrusted_content": false,
+            "conversation_id": "0b6b7e2e-6c1e-4b0e-9a65-0f4f6f1f2a10",
+        }))
+        .unwrap()
+    }
+
     /// Sends a request as the server does, and returns its id.
     pub fn ask(&mut self, action: &str, parameters: Value) -> String {
         self.ask_with(action, parameters, |_| {})
@@ -579,13 +620,8 @@ impl Desk {
         parameters: Value,
         change: impl FnOnce(&mut ActionRequestMessage),
     ) -> String {
-        self.requests += 1;
-        let id = format!("r-{}", self.requests);
-        let mut request: ActionRequestMessage = serde_json::from_value(json!({
-            "id": id, "v": 1, "ts": "2026-12-28T10:00:00.000Z", "action": action, "parameters": parameters, "source": "voice", "untrusted_content": false,
-            "conversation_id": "0b6b7e2e-6c1e-4b0e-9a65-0f4f6f1f2a10",
-        }))
-        .unwrap();
+        let mut request = self.request(action, parameters);
+        let id = request.id.clone();
         change(&mut request);
         self.hands.follow(Order::Request(Box::new(request)));
         id

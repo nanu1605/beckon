@@ -110,7 +110,9 @@ pub fn volume(wish: VolumeWish, before: Volume, now: Volume) -> ActionResult {
             ),
         )
     } else if muted {
-        done(format!("The sound is off. Without that, the volume would be {percent} percent."))
+        let result = done(format!("The sound is off. Without that, the volume would be {percent} percent."));
+        // Whoever wants it louder has to know why nothing is heard.
+        if matches!(wish, VolumeWish::Mute(true)) { result } else { result.telling() }
     } else if matches!(wish, VolumeWish::Mute(_)) {
         done(format!("The sound is on, and the volume is {percent} percent."))
     } else {
@@ -154,6 +156,7 @@ pub fn brightness(screens: &[Screen], forbidden: bool) -> ActionResult {
         _ => format!(". {others} more screens can only be dimmed with their own buttons"),
     };
     let result = done(format!("{now}{rest}.")).with("level", first);
+    let result = if others == 0 { result } else { result.telling() };
     if levels.len() > 1 { result.with("levels", levels) } else { result }
 }
 

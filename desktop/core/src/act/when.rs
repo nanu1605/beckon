@@ -26,6 +26,9 @@ pub struct Date {
 }
 
 impl Date {
+    /// The clock of Windows begins here, so nothing is older.
+    const FIRST: Self = Self { year: 1601, month: 1, day: 1 };
+
     /// Days since 1970, after Howard Hinnant's "chrono-compatible low-level date algorithms".
     fn number(self) -> i64 {
         let year = self.year - i64::from(self.month <= 2);
@@ -132,11 +135,12 @@ impl Days {
     /// What the user can say, as the model passes it on. Nothing if it is no time that this can read.
     pub fn parse(said: &str, today: Date) -> Option<Self> {
         let said = said.trim().to_lowercase().replace('_', " ");
+        // "2026-12-01 to 2026-12-07" is written as often as the form that the action list asks for.
+        let said = [" to ", " till ", " until ", " - "].iter().fold(said, |said, word| said.replacen(word, "..", 1));
         if let Some((from, to)) = said.split_once("..") {
             let (from, to) = (from.trim(), to.trim());
             // An open end is as far as it goes.
-            let first =
-                if from.is_empty() { Date { year: 1601, month: 1, day: 1 } } else { Self::one(from, today)?.first };
+            let first = if from.is_empty() { Date::FIRST } else { Self::one(from, today)?.first };
             let last = if to.is_empty() { today } else { Self::one(to, today)?.last };
             return (first <= last).then_some(Self { first, last });
         }
@@ -235,6 +239,8 @@ impl Days {
         };
         if self.first == self.last {
             said(self.first)
+        } else if self.first == Date::FIRST {
+            format!("until {}", said(self.last))
         } else {
             format!("from {} to {}", said(self.first), said(self.last))
         }

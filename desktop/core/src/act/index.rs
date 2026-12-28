@@ -18,8 +18,14 @@ use super::{
     kinds,
     names::{Query, fold, letters, rank},
     paths,
+    search::Says,
     when::FileTime,
 };
+
+/// From here on, a name holds the words that were said.
+const CALLED_SO: f32 = 0.75;
+/// So much counts it that a file is also of the kind that was said.
+const COMES_FIRST: f32 = 0.1;
 
 /// Something in a folder, as the disk lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +44,11 @@ pub struct Entry {
 pub struct Wanted {
     /// Words from its name.
     pub name: Option<Query>,
-    /// One of these endings, in small letters.
+    /// These as well, with those that say what kind of file it is. Whatever has them in its name comes first.
+    pub whole: Option<Query>,
+    /// What the words say about the kind. Beside a name, these come first, and without one, nothing else is wanted.
+    pub says: Vec<Says>,
+    /// One of these at the end of the name, in small letters, or one of them behind a dot as all of it.
     pub endings: Vec<String>,
     pub kind: Option<Kind>,
     /// Saved or changed from the first moment on, and before the second one.
@@ -251,22 +261,32 @@ impl Index {
         let mut used = database.prepare_cached("SELECT at, times FROM used WHERE key = ?1")?;
         let mut rows = all.query(params![from, to])?;
         while let Some(row) = rows.next()? {
-            let mut fits = 1.0;
             let folded = row.get_ref(2)?.as_str()?;
-            if let Some(name) = &wanted.name {
-                let mask = row.get::<_, i64>(3)?.cast_unsigned();
-                if !name.can(mask) {
-                    continue;
-                }
-                fits = name.score(folded, mask, &mut spare);
-                if fits <= 0.0 {
-                    continue;
-                }
+            let mask = row.get::<_, i64>(3)?.cast_unsigned();
+            let mut score = |query: &Option<Query>| {
+                query
+                    .as_ref()
+                    .filter(|query| query.can(mask))
+                    .map_or(0.0, |query| query.score(folded, mask, &mut spare))
+            };
+            let whole = score(&wanted.whole);
+            let mut fits = if wanted.name.is_some() { score(&wanted.name).max(whole) } else { 1.0 };
+            if fits <= 0.0 {
+                continue;
             }
             let (folder, name) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
             let is_folder: bool = row.get(4)?;
+            let is_said = wanted.says.is_empty() || wanted.says.iter().any(|says| says.fits(name, is_folder));
+            let is_called_so = whole >= CALLED_SO;
+            if wanted.name.is_some() {
+                fits += if is_said && !wanted.says.is_empty() { COMES_FIRST } else { 0.0 };
+            } else if is_called_so {
+                fits += COMES_FIRST;
+            } else if !is_said {
+                continue;
+            }
             if !wanted.kind.is_none_or(|kind| kinds::is_a(name, is_folder, kind))
-                || !(wanted.endings.is_empty() || (!is_folder && wanted.endings.contains(&kinds::ending(name))))
+                || !(wanted.endings.is_empty() || (!is_folder && ends_with_one(name, &wanted.endings)))
                 || !(wanted.folders.is_empty() || wanted.folders.iter().any(|root| paths::holds(root, folder)))
             {
                 continue;
@@ -296,12 +316,18 @@ impl Index {
                 fold(&hit.entry.name, &mut folded);
                 folded
             }),
-            // Without a name, there is no best match.
-            None if wanted.name.is_some() => hits.sort_by(|a, b| b.0.total_cmp(&a.0)),
+            // Without any words, there is no best match.
+            None if wanted.name.is_some() || wanted.whole.is_some() => hits.sort_by(|a, b| b.0.total_cmp(&a.0)),
             Some(Sort::Newest) | None => hits.sort_by_key(|(_, hit)| std::cmp::Reverse(newest(hit))),
         }
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
+}
+
+/// ".env" is a whole name, and ".tar.gz" the end of one.
+fn ends_with_one(name: &str, endings: &[String]) -> bool {
+    let name = name.to_lowercase();
+    endings.iter().any(|ending| name.strip_suffix(ending.as_str()).is_some_and(|rest| rest.ends_with('.')))
 }
 
 /// How paths are compared: Windows does not tell small letters from capitals.

@@ -21,6 +21,7 @@ pub mod remind;
 pub mod results;
 pub mod rules;
 pub mod scope;
+mod search;
 #[cfg(test)]
 mod tests;
 pub mod undo;

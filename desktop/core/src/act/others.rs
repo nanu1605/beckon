@@ -153,7 +153,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 } else {
                     "It is open, but nothing plays yet: the browser may wait for a click on Play."
                 };
-                done(format!("Opened {site}. {said}")).with("playing", plays)
+                let result = done(format!("Opened {site}. {said}")).with("playing", plays);
+                if plays { result } else { result.telling() }
             }
             Ok(()) => done(format!("Opened {site}.")),
             Err(result) => result,
@@ -326,7 +327,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Ok(()) => ActionResult { summary: format!("{} It is open now.", result.summary), ..result },
             Err(why) => ActionResult {
                 summary: format!("{} It could not be opened: {}", result.summary, why.summary),
-                ..result
+                ..result.telling()
             },
         })
     }
@@ -422,7 +423,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if instead {
             said += " There is no program for email on this PC, so Gmail was used. The settings can change that.";
         }
-        Ok(done(said))
+        let is_all = unknown.is_empty() && !without.text && !without.attachments && !instead;
+        Ok(if is_all { done(said) } else { done(said).telling() })
     }
 
     /// Such as `Mon, 28 Dec 2026 12:00:00 +0530`.
@@ -449,11 +451,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     Err(result) => return result,
                 };
                 hands.mark_outside(&conversation);
-                let read = done(if more {
-                    "Read the first 20,000 letters of what is copied. There is more of it."
+                let read = if more {
+                    done("Read the first 20,000 letters of what is copied. There is more of it.").telling()
                 } else {
-                    "Read what is copied."
-                });
+                    done("Read what is copied.")
+                };
                 if text.len() <= SMALL {
                     return read.with("text", text);
                 }
@@ -500,7 +502,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             ends_of(&text, 160, 40)
         );
         let details = if text.chars().count() > 200 { pieces(&text, 300) } else { Vec::new() };
-        let act = Act::everyday(question, move |hands: &mut Self| hands.pc.type_text(&wish.text, enter, &hands.stop));
+        let act =
+            Act::everyday(question, move |hands: &mut Self| hands.pc.type_text(&wish.text, enter, &hands.lane.stop));
         Ok(Act { details, ..act })
     }
 }

@@ -11,7 +11,7 @@ import type { Activity } from "./activity.ts";
 import { type Action, actionOf, TOOLS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
-import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember } from "./asked.ts";
+import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isHarmlessOnce } from "./asked.ts";
 import { asAddress, fromOutside, hasSaid, isNamedBy, isSaidBy, isYes, plainAddress, siteOf, wantsEnter } from "./outside.ts";
 import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
@@ -133,8 +133,8 @@ export class Desk {
   /** What the user can still stop: a countdown, which ends by itself, or a question on the card. */
   waits(userId: string): "countdown" | "approval" | undefined { return this.#parts.requests.waits(userId); }
 
-  /** The user says stop: what waits for an approval or counts down is cancelled. */
-  cancel(userId: string): void { this.#parts.requests.cancel(userId); }
+  /** The user says stop: what waits for an approval or counts down is cancelled. `everything`: also what they have only clicked on. */
+  cancel(userId: string, everything = false): void { this.#parts.requests.cancel(userId, everything ? this.#parts.pcOf(userId) : undefined); }
 
   /** It never fails: whatever goes wrong is a result, from which the assistant speaks. */
   async run(wish: Wish): Promise<Outcome> {
@@ -166,7 +166,7 @@ export class Desk {
       case "reminders": {
         const reminder = parameters as unknown as RemindersParameters;
         const unasked = reminder.op !== "list" && !asksFor(reminder.op === "create" ? "reminding" : "cancelling", wish.words);
-        return (unasked ? this.#mustAsk(wish, reminder, askAboutReminder(reminder, hindi)) : undefined) ?? { result: await reminders.act(userId, timeZone, reminder) };
+        return (unasked ? this.#mustAsk(wish, reminder, askAboutReminder(reminder, hindi, timeZone)) : undefined) ?? { result: await reminders.act(userId, timeZone, reminder) };
       }
       case "memory": {
         const fact = parameters as unknown as MemoryParameters;
@@ -176,8 +176,8 @@ export class Desk {
       case "routines": {
         const routine = parameters as unknown as RoutinesParameters;
         if (routine.op === "run") return this.#runByName(wish, routine.name ?? "");
-        const unasked = routine.op === "create" || routine.op === "update" || (routine.op === "delete" && !asksFor("cancelling", wish.words));
-        return (unasked ? this.#mustAsk(wish, routine, askForRoutine(routine, hindi)) : undefined) ?? { result: await routines.act(userId, timeZone, routine) };
+        const unasked = (routine.op === "create" && !isHarmlessOnce(routine, wish.words)) || routine.op === "update" || (routine.op === "delete" && !asksFor("cancelling", wish.words));
+        return (unasked ? this.#mustAsk(wish, routine, askForRoutine(routine, hindi, timeZone)) : undefined) ?? { result: await routines.act(userId, timeZone, routine) };
       }
       case "web.live_answer": return this.#lookUp(wish, String(parameters["question"]));
       default: return { result: not("not_supported", "This does not work yet.") };

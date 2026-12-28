@@ -1523,7 +1523,9 @@ pub struct ActionCancelMessage {
     pub id: MessageId,
     pub v: Version,
     pub ts: Time,
-    pub request_id: MessageId,
+    /// Left out for everything that waits for the user on this PC, also what the server does not know of, such as a question about a file that they have clicked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<MessageId>,
 }
 
 impl std::fmt::Debug for ActionCancelMessage {

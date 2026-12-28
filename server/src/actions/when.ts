@@ -115,6 +115,35 @@ export const spoken = (moment: Date, timeZone: string, now: Date): string => {
   return `${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(there)}, ${time}`;
 };
 
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** "9:00 AM", or "सुबह 9:00 बजे". */
+const clockIn = (hour: number, minute: number, hindi: boolean): string => {
+  const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")}`;
+  if (!hindi) return `${time} ${hour < 12 ? "AM" : "PM"}`;
+  return `${hour < 4 ? "रात" : hour < 12 ? "सुबह" : hour < 16 ? "दोपहर" : hour < 20 ? "शाम" : "रात"} ${time} बजे`;
+};
+
+/** A time that the model has written, as it is said to the user. What is none stays as it stands there. */
+export const timeInWords = (local: string, timeZone: string, now: Date, hindi: boolean): string => {
+  const [there, today] = [read(local), shown(now, timeZone)];
+  if (!there) return local;
+  if (!hindi) return spoken(momentAt(there, timeZone), timeZone, now);
+  const ahead = Math.floor(there.getTime() / DAY) - Math.floor(today.getTime() / DAY);
+  const day = ahead === 0 ? "आज" : ahead === 1 ? "कल" : `${there.getUTCDate()} ${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long" }).format(there)} को`;
+  return `${day} ${clockIn(there.getUTCHours(), there.getUTCMinutes(), true)}`;
+};
+
+/** When a routine runs by itself, as it is said to the user. */
+export const scheduleInWords = (text: string, timeZone: string, now: Date, hindi: boolean): string => {
+  const plan = readSchedule(text);
+  if (!plan) return text;
+  if ("once" in plan) return `${hindi ? "एक बार, " : "once, "}${timeInWords(plan.once, timeZone, now, hindi)}`;
+  const { days, hour, minute } = plan;
+  const names = days.map((day) => DAYS[day]!);
+  const all = days.length === 7 ? (hindi ? "रोज़" : "every day") : days.join() === "1,2,3,4,5" ? (hindi ? "Monday से Friday" : "every weekday") : `${hindi ? "हर" : "every"} ${[names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(hindi ? " और " : " and ")}`;
+  return hindi ? `${all} ${clockIn(hour, minute, true)}` : `${all} at ${clockIn(hour, minute, false)}`;
+};
+
 // -- Times in what people say -----------------------------------------------------------------------
 
 const NUMBERS: Record<string, number> = Object.fromEntries(([

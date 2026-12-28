@@ -105,6 +105,27 @@ const IMAGES: &str =
 const VIDEOS: &str = "3gp avi flv m2ts m4v mkv mov mp4 mpeg mpg mts ogv ts webm wmv";
 const SOUNDS: &str = "aac aif aiff amr flac m4a m4b mid midi mp3 ogg opus wav wma";
 
+/// Others that people name, and that open nothing but themselves.
+const OTHERS: [&str; 34] = [
+    "7z", "apk", "bak", "bib", "c", "cfg", "conf", "cpp", "css", "dwg", "dxf", "eml", "gz", "htm", "html", "ics",
+    "ini", "iso", "json", "log", "obj", "otf", "rar", "sql", "srt", "stl", "tar", "toml", "ttf", "vcf", "xml", "yaml",
+    "yml", "zip",
+];
+const PROGRAMS: [&str; 4] = ["exe", "msi", "lnk", "bat"];
+
+/// The same ending, if it is one that people use. "2.0" and "Dr.Rao" have none.
+pub fn known_ending(ending: &str) -> Option<&'static &'static str> {
+    static ALL: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        let lists = [DOCUMENTS, SPREADSHEETS, SLIDES, IMAGES, VIDEOS, SOUNDS];
+        lists.iter().flat_map(|list| list.split(' ')).chain(OTHERS).chain(PROGRAMS).collect()
+    });
+    ALL.iter().find(|known| known.eq_ignore_ascii_case(ending))
+}
+
+pub fn is_ending(ending: &str) -> bool {
+    known_ending(ending).is_some()
+}
+
 /// The ending in small letters and without its dot. Empty if there is none.
 pub fn ending(name: &str) -> String {
     name.rsplit_once('.')

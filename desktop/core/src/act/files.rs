@@ -1,11 +1,12 @@
 //! Finding, opening, moving, deleting and reading files (actions 13 to 18), and taking it back (10.7).
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use beckon_protocol::{
     actions::{
         ActionTier, FilesDeleteParameters, FilesFindParameters, FilesFindParametersKind as Kind,
-        FilesMoveRenameParameters, FilesNewFolderParameters, FilesOpenParameters, FilesReadParameters,
+        FilesMoveRenameParameters, FilesMoveRenameParametersItemToIs as ToIs, FilesNewFolderParameters,
+        FilesOpenParameters, FilesReadParameters,
     },
     protocol::{ActionResult, ResultCode},
 };
@@ -16,30 +17,67 @@ use super::{
     hands::{Act, Content, Hands, Outside, Request, Shown},
     index::{Entry, Hit, Wanted},
     kinds::{self, Opens, called},
-    names::{Meant, Query, pick},
+    names::{Meant, Query, fold, pick},
     paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
     results::{Or, With, count, done, listed, not, plain, short},
     scope::{Known, Refused, label},
-    when::{Days, Local},
+    search::{Sought, sought},
+    when::{Days, FileTime, Local},
 };
 
-/// More than this is no answer to "find", and a message has room for no more long names.
-const MOST_FOUND: usize = 50;
+/// More than this is no answer to "find". So many can be moved or deleted in one go.
+const MOST_FOUND: usize = 200;
+/// Of so many, the assistant hears where they lie, when they were changed and how large they are.
+const MOST_WITH_ALL: usize = 20;
+/// The server takes messages of up to 64 KB. A name can have 255 letters, and one in Hindi has three bytes.
+const MOST_BYTES: usize = 40_000;
 /// Nobody reads more than this on the screen.
 const MOST_SHOWN: usize = 8;
 /// So many folders with the same name are searched.
 const MOST_FOLDERS: usize = 5;
 
-/// Words that say what kind of file is meant, and not how it is called.
-fn is_kind_word(word: &str) -> bool {
-    const WORDS: &str = "pdf pdfs photo photos picture pictures image images video videos movie song songs music audio excel sheet \
-        spreadsheet spreadsheets word powerpoint presentation document documents doc docs folder folders wali wala";
-    WORDS.split(' ').any(|known| known == word)
+/// "D:", "D drive", "drive D"
+fn drive_said(said: &str) -> Option<String> {
+    let plain = said.trim().trim_end_matches(['\\', '/']).to_lowercase();
+    let plain = plain.strip_prefix("the ").unwrap_or(&plain);
+    let letter = plain
+        .strip_suffix(" drive")
+        .or_else(|| plain.strip_prefix("drive "))
+        .or_else(|| plain.strip_suffix(':'))?
+        .trim_end_matches(':');
+    let mut letters = letter.chars();
+    let drive = letters.next().filter(char::is_ascii_alphabetic)?;
+    letters.next().is_none().then(|| format!(r"{}:\", drive.to_ascii_uppercase()))
+}
+
+/// The same name, apart from capitals, signs, "folder" and an "s" at its end: "invoice" for "Invoices".
+fn is_nearly(name: &str, said: &str) -> bool {
+    let plain = |text: &str| {
+        let mut folded = String::new();
+        fold(text, &mut folded);
+        let words: Vec<&str> =
+            folded.split(' ').filter(|word| !matches!(*word, "folder" | "the" | "my" | "wala" | "wali")).collect();
+        words.concat().trim_end_matches('s').to_owned()
+    };
+    let (name, said) = (plain(name), plain(said));
+    !said.is_empty() && name == said
 }
 
 impl<P: Pc, O: Outside> Hands<P, O> {
     // -- Which one is meant ---------------------------------------------------------------------
+
+    /// What a reference stands for. One that is not known is an error, and anything else is no reference.
+    fn referred(&self, said: &str) -> Or<Option<String>> {
+        if let Some(path) = self.refs.path(said) {
+            return Ok(Some(path.to_owned()));
+        }
+        if said.strip_prefix("f_").is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit())) {
+            let why = format!("There is no file with the reference {said}. Look for it again.");
+            return Err(not(ResultCode::NotFound, why));
+        }
+        Ok(None)
+    }
 
     /// The file or folder behind a reference, a path or the name of a folder.
     fn path_meant(&self, reference: Option<&str>, path: Option<&str>) -> Or<String> {
@@ -47,24 +85,33 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let Some(said) = said else {
             return Err(not(ResultCode::Failed, "It is not clear which file is meant. Look for it first."));
         };
-        if let Some(path) = self.refs.path(said) {
-            return Ok(path.to_owned());
-        }
-        if said.starts_with("f_") {
-            return Err(not(
-                ResultCode::NotFound,
-                format!("There is no file with the reference {said}. Look for it again."),
-            ));
-        }
         self.folder_meant(said)
+    }
+
+    /// What is to be moved or deleted: by its reference, its whole path or exactly its name. Something that is only called alike is not
+    /// what somebody means, and with "Always allow" nobody would be asked.
+    fn exactly(&self, said: &str) -> Or<String> {
+        let said = said.trim();
+        if let Some(path) = self.referred(said)? {
+            return Ok(path);
+        }
+        let missing =
+            || not(ResultCode::NotFound, format!("Nothing is called exactly {}. Look for it first.", short(said)));
+        if said.contains([':', '\\', '/']) {
+            return self.folder_meant(said);
+        }
+        self.one_of(said, self.called_exactly(said, Kind::Any))?.ok_or_else(missing)
     }
 
     /// The folder that somebody means: "downloads", `Documents\Invoices`, a reference, a whole path, or the name of any folder that
     /// is known.
     pub(super) fn folder_meant(&self, said: &str) -> Or<String> {
         let said = said.trim();
-        if let Some(path) = self.refs.path(said) {
-            return Ok(path.to_owned());
+        if let Some(path) = self.referred(said)? {
+            return Ok(path);
+        }
+        if let Some(drive) = drive_said(said) {
+            return Ok(drive);
         }
         if said.contains(':') || said.starts_with(r"\\") || said.starts_with("//") {
             return paths::clean(said).map_err(|refused| Refused::Path(refused).result(said));
@@ -79,50 +126,79 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
     }
 
+    /// The user's own names count before ours: a folder that is called Movies is meant by "movies", and not Videos.
     fn start_of(&self, first: &str) -> Or<String> {
-        if let Some(known) = Known::meant(first) {
+        if let Some((path, _)) = self.places().into_iter().find(|(_, name)| same(name, first)) {
+            return Ok(path);
+        }
+        let exact = self.called_exactly(first, Kind::Folder);
+        if let Some(known) = Known::meant(first).filter(|_| exact.len() != 1) {
             return self
                 .pc
                 .known(known)
                 .ok_or_else(|| not(ResultCode::NotFound, format!("Windows does not say where {} is.", known.name())));
         }
-        if let Some((path, _)) = self.places().into_iter().find(|(_, name)| same(name, first)) {
-            return Ok(path);
-        }
-        let folders = self.folders_called(first);
-        match folders.as_slice() {
-            [] => Err(not(
-                ResultCode::NotFound,
-                format!("There is no folder called {} in the allowed folders.", short(first)),
-            )),
-            [one] => Ok(one.clone()),
-            several => {
-                let places = self.places();
-                let options: Vec<Value> = several.iter().map(|path| Value::from(label(path, &places))).collect();
-                Err(not(
-                    ResultCode::NeedsChoice,
-                    format!("There are {} folders called {}.", several.len(), short(first)),
-                )
-                .with("options", options))
-            }
-        }
+        let folders = if exact.is_empty() { self.folders_called(first) } else { exact };
+        self.one_of(first, folders)?.ok_or_else(|| {
+            not(ResultCode::NotFound, format!("There is no folder called {} in the allowed folders.", short(first)))
+        })
     }
 
+    /// The only one, or none, or a question.
+    fn one_of(&self, said: &str, all: Vec<String>) -> Or<Option<String>> {
+        if all.len() < 2 {
+            return Ok(all.into_iter().next());
+        }
+        let places = self.places();
+        let options: Vec<Value> = all.iter().take(MOST_FOLDERS).map(|path| Value::from(label(path, &places))).collect();
+        let why = format!("There are {} called {}. Ask which one is meant.", all.len(), short(said));
+        Err(not(ResultCode::NeedsChoice, why).with("options", options))
+    }
+
+    /// Everything with exactly this name.
+    fn called_exactly(&self, name: &str, kind: Kind) -> Vec<String> {
+        let wanted = Wanted { name: Some(Query::of(name)), kind: Some(kind), ..Wanted::default() };
+        let hits = self.index.find(&wanted, self.pc.now()).unwrap_or_default();
+        hits.into_iter().filter(|hit| same(&hit.entry.name, name)).map(|hit| hit.path).collect()
+    }
+
+    /// Folders with nearly this name.
     fn folders_called(&self, name: &str) -> Vec<String> {
         let wanted = Wanted { name: Some(Query::of(name)), kind: Some(Kind::Folder), ..Wanted::default() };
         let hits = self.index.find(&wanted, self.pc.now()).unwrap_or_default();
-        let exact: Vec<String> =
-            hits.iter().filter(|hit| same(&hit.entry.name, name)).map(|hit| hit.path.clone()).collect();
-        if !exact.is_empty() {
-            return exact.into_iter().take(MOST_FOLDERS).collect();
-        }
         match pick(&Query::of(name), &hits, |hit| vec![&hit.entry.name]) {
             Meant::Nothing => Vec::new(),
             Meant::One(hit) => vec![hit.path.clone()],
             // One that only sounds alike is not what somebody means.
             Meant::Unsure(hits) if hits.len() == 1 => Vec::new(),
-            Meant::Unsure(hits) => hits.into_iter().take(MOST_FOLDERS).map(|hit| hit.path.clone()).collect(),
+            Meant::Unsure(hits) => hits.into_iter().map(|hit| hit.path.clone()).collect(),
         }
+    }
+
+    /// The folder into which something is to go. One with only a similar name could be the wrong one, so the user is asked.
+    fn folder_to_go_to(&self, said: &str) -> Or<String> {
+        let found = self.folder_meant(said)?;
+        if !self.item(&found)?.folder {
+            return Err(not(ResultCode::NotFound, format!("{} is no folder.", short(said))));
+        }
+        let said = said.trim().trim_matches(['\\', '/']);
+        let last = said.rsplit(['\\', '/']).next().unwrap_or(said);
+        let places = self.places();
+        let is_it = self.refs.path(said).is_some()
+            || said.contains(':')
+            || drive_said(said).is_some()
+            || Known::meant(last).is_some()
+            || is_nearly(name_of(&found), last)
+            || places.iter().any(|(path, name)| same(path, &found) && is_nearly(name, last));
+        if is_it {
+            return Ok(found);
+        }
+        let place = label(&found, &places);
+        let why = format!(
+            "There is no folder called {}, only {place}. Nothing was moved. Ask whether that one is meant, or make a new one first.",
+            short(last)
+        );
+        Err(not(ResultCode::NeedsChoice, why).with("options", vec![Value::from(place)]))
     }
 
     pub(super) fn item(&self, path: &str) -> Or<Item> {
@@ -140,22 +216,9 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let now = self.pc.now();
         let today = Local::at(now, self.pc.offset(now)).date;
         let kind = wish.kind.unwrap_or(Kind::Any);
-        let mut wanted = Wanted { kind: Some(kind), sort: wish.sort, ..Wanted::default() };
         let said = wish.query.as_deref().map(str::trim).unwrap_or_default();
-        let endings: Vec<String> = said
-            .split([' ', ','])
-            .filter_map(|word| word.strip_prefix('.').or(word.strip_prefix("*.")))
-            .map(str::to_lowercase)
-            .collect();
-        let words: Vec<&str> =
-            said.split([' ', ',']).filter(|word| !word.starts_with('.') && !word.starts_with("*.")).collect();
-        wanted.endings = endings.into_iter().filter(|ending| !ending.is_empty()).collect();
-        let query = Query::of(&words.join(" "));
-        // "The photos from yesterday": the word is no part of a name. "Photos of the wedding" keeps the wedding.
-        let only_kind = kind != Kind::Any && query.words().all(is_kind_word);
-        if !query.is_empty() && !only_kind {
-            wanted.name = Some(if kind == Kind::Any { query } else { query.without(is_kind_word) });
-        }
+        let Sought { name, whole, endings, says } = sought(said, kind);
+        let mut wanted = Wanted { kind: Some(kind), sort: wish.sort, name, whole, endings, says, ..Wanted::default() };
         let days = match wish.when.as_deref().map(str::trim).filter(|when| !when.is_empty()) {
             None => None,
             Some(when) => Some(Days::parse(when, today).ok_or_else(|| {
@@ -168,7 +231,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let folders = match self.folder_meant(said) {
                 Ok(folder) => vec![folder],
                 // It may be in any of them.
-                Err(result) if result.code == ResultCode::NeedsChoice => self.folders_called(said),
+                Err(result) if result.code == ResultCode::NeedsChoice => {
+                    let exact = self.called_exactly(said, Kind::Folder);
+                    if exact.is_empty() { self.folders_called(said) } else { exact }
+                }
                 Err(result) => return Err(result),
             };
             place = if folders.len() == 1 {
@@ -182,13 +248,28 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             .index
             .find(&wanted, now)
             .map_err(|_| not(ResultCode::Failed, "The list of files could not be read."))?;
+        // The allowed folders themselves lie in none that is looked through.
+        for (path, name) in self.places().into_iter().rev() {
+            let is_meant = is_nearly(&name, said) || Known::meant(said).is_some_and(|known| known.name() == name);
+            if matches!(kind, Kind::Folder | Kind::Any)
+                && wanted.folders.is_empty()
+                && wanted.when.is_none()
+                && is_meant
+            {
+                let entry = Entry { name, folder: true, cloud: false, size: 0, changed: 0, created: 0 };
+                // Behind those that are called exactly so.
+                let at = hits.iter().take_while(|hit| same(&hit.entry.name, said)).count();
+                hits.insert(at, Hit { path, entry, fits: 1.0 });
+            }
+        }
         // What only shares a word with the best one is not meant.
         let best = hits.iter().map(|hit| hit.fits).fold(0.0, f32::max);
         hits.retain(|hit| hit.fits >= best * 0.75);
         let time = days
             .map(|days| format!(" from {}", days.spoken(today)))
             .unwrap_or_default()
-            .replace(" from from ", " from ");
+            .replace(" from from ", " from ")
+            .replace(" from until ", " until ");
         let most = wish.limit.and_then(|limit| usize::try_from(limit).ok()).unwrap_or(5).clamp(1, MOST_FOUND);
         let (total, found, silent) = self.still_there(hits, most);
         if found.is_empty() && silent {
@@ -198,7 +279,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         if found.is_empty() {
             self.app.found(Vec::new());
-            let what = wanted.name.as_ref().map(|_| format!(" that fits \"{}\"", short(said))).unwrap_or_default();
+            let is_called = wanted.name.is_some() || !wanted.endings.is_empty();
+            let what = if is_called { format!(" that fits \"{}\"", short(said)) } else { String::new() };
             // Nobody ever looks through a folder that is not there, such as one on a disk that is not plugged in.
             let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
             let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).filter(is_there).collect();
@@ -226,7 +308,24 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             file
         };
-        let files: Vec<Value> = found.iter().map(|item| one(self, item)).collect();
+        let mut bytes = 0;
+        let files: Vec<Value> = found
+            .iter()
+            .enumerate()
+            // Whoever wants all of them moved needs no more of the later ones than what they are called.
+            .map(|(at, item)| {
+                if at < MOST_WITH_ALL {
+                    one(self, item)
+                } else {
+                    json!({ "ref": self.refs.of(&item.path), "name": name_of(&item.path) })
+                }
+            })
+            .take_while(|file| {
+                bytes += file.to_string().len();
+                bytes < MOST_BYTES
+            })
+            .collect();
+        let named = files.len();
         self.show_found(&found);
         let what = |number: usize| format!("{number} {}", called(kind, number));
         let summary = if total == 1 {
@@ -236,8 +335,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 short(name_of(&found[0].path)),
                 label(folder_of(&found[0].path), &places)
             )
-        } else if total > found.len() {
-            format!("Found {}{place}{time}. These are the first {}.", what(total), found.len())
+        } else if total > named {
+            let first =
+                if named == 1 { "This is the first one".to_owned() } else { format!("These are the first {named}") };
+            format!("Found {}{place}{time}. {first}.", what(total))
         } else {
             format!("Found {}{place}{time}.", what(total))
         };
@@ -415,12 +516,22 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         let (folders, places) = (self.folders(), self.places());
         let (mut moves, mut items): (Vec<Move>, Vec<Item>) = Default::default();
+        let (mut targets, mut numbered): (Vec<(&String, String)>, usize) = Default::default();
         for one in &wish.items {
-            let from = self.path_meant(Some(&one.from), None)?;
+            let from = self.exactly(&one.from)?;
             let item = self.pc.could_move(&folders, &from).map_err(|refused| refused.result(name_of(&from)))?;
             let (old_folder, old_name) =
                 split(&item.path).ok_or_else(|| not(ResultCode::OutOfScope, "A whole drive cannot be moved."))?;
-            let (folder, name) = self.destination(&item, &one.to)?;
+            let (folder, name) = match one.to_is {
+                // The same folder for many is looked for only once.
+                ToIs::Folder => {
+                    let known = targets.iter().find(|(said, _)| **said == one.to).map(|(_, folder)| folder.clone());
+                    let folder = known.map_or_else(|| self.folder_to_go_to(&one.to), Ok)?;
+                    targets.push((&one.to, folder.clone()));
+                    (folder, old_name.to_owned())
+                }
+                ToIs::Name => self.new_place(&item, &one.to)?,
+            };
             if item.folder && holds(&item.path, &folder) {
                 return Err(not(ResultCode::Failed, format!("The folder {} cannot go into itself.", short(old_name))));
             }
@@ -434,6 +545,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             };
             let free = paths::free_name(&name, item.folder, taken)
                 .ok_or_else(|| not(ResultCode::Failed, format!("There is no free name for {}.", short(&name))))?;
+            numbered += usize::from(free != name);
             moves.push(Move { from: item.path.clone(), folder, name: free });
             items.push(item);
         }
@@ -441,7 +553,14 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             return Err(not(ResultCode::Failed, "They are there already, with these names. So nothing was moved."));
         }
         let what = if let [one] = items.as_slice() { self.named(one) } else { self.counted(&items) };
-        let (question, said) = in_words(&moves, &what, &places);
+        let (question, mut said) = in_words(&moves, &what, &places);
+        // Of a single one, its new name is said anyway.
+        if numbered > 0 && moves.len() > 1 {
+            said += &format!(
+                " {numbered} of them {} a number behind the name, because the name was taken.",
+                if numbered == 1 { "has" } else { "have" }
+            );
+        }
         let details = moves.iter().map(|one| {
             let (old_folder, old_name) = split(&one.from).unwrap_or_default();
             let (old_name, one) = (plain(old_name), Move { name: plain(&one.name), ..one.clone() });
@@ -467,35 +586,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         })
     }
 
-    /// The folder and the name that something is to have. `to` is a folder that exists, or a new name.
-    fn destination(&self, item: &Item, to: &str) -> Or<(String, String)> {
-        let (to, name) = (to.trim(), name_of(&item.path));
-        // "invoice.pdf" is a new name, also if there is a folder "Invoices".
-        let ending = kinds::ending(to);
-        if !item.folder && (1..=5).contains(&ending.len()) && ending.is_ascii() && !to.contains(['\\', '/', ':']) {
-            return Ok((folder_of(&item.path).to_owned(), self.new_name(item, to)?));
-        }
-        let meant = self.folder_meant(to);
-        if let Ok(folder) = &meant
-            && self.item(folder).is_ok_and(|there| there.folder)
-        {
-            return Ok((folder.clone(), name.to_owned()));
-        }
-        // "Documents\Invoices\March.pdf": the last part is the new name.
-        let plain = to.replace('/', r"\");
-        if let Some((folder, new)) = plain.rsplit_once('\\') {
-            let folder = self.folder_meant(folder)?;
-            if !self.item(&folder)?.folder {
-                return Err(not(ResultCode::NotFound, format!("There is no folder {} yet. Make it first.", short(to))));
-            }
-            return Ok((folder, self.new_name(item, new)?));
-        }
-        if let Err(result) = meant
-            && result.code == ResultCode::NeedsChoice
-        {
-            return Err(result);
-        }
-        Ok((folder_of(&item.path).to_owned(), self.new_name(item, to)?))
+    /// The folder and the name that something is to have. In "Documents\\Invoices\\March.pdf", the last part is the new name.
+    fn new_place(&self, item: &Item, to: &str) -> Or<(String, String)> {
+        let plain = to.trim().replace('/', r"\");
+        let Some((folder, new)) = plain.trim_end_matches('\\').rsplit_once('\\') else {
+            return Ok((folder_of(&item.path).to_owned(), self.new_name(item, &plain)?));
+        };
+        Ok((self.folder_to_go_to(folder)?, self.new_name(item, new)?))
     }
 
     /// A new name keeps the ending of the file, unless the user names another harmless one.
@@ -508,7 +605,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let (_, ending) = paths::stem_and_ending(old, false);
         let harmless = |name: &str| kinds::opens(name) == Opens::Shows;
         let has_one = kinds::ending(said);
-        let is_ending = same(&format!(".{has_one}"), ending) || (is_known(&has_one) && harmless(said) && harmless(old));
+        let is_ending =
+            same(&format!(".{has_one}"), ending) || (kinds::is_ending(&has_one) && harmless(said) && harmless(old));
         let name = if !has_one.is_empty() && is_ending { said.to_owned() } else { format!("{said}{ending}") };
         paths::check_new_name(&name).map_err(refused)?;
         Ok(name)
@@ -516,6 +614,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// Writes down what was moved, so that it can be undone and is found again.
     fn moved(&mut self, moved: &[Moved], said: &str) -> ActionResult {
+        // Older changes of the same files can still be undone, wherever they are now.
+        for one in moved {
+            self.undo.follow(&one.from, &one.now.path);
+        }
         let undo = self.undo.add(moved, self.pc.now());
         for one in moved {
             self.refs.moved(&one.from, &one.now.path);
@@ -551,7 +653,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let folders = self.folders();
         let mut items: Vec<Item> = Vec::new();
         for reference in &wish.items {
-            let path = self.path_meant(Some(reference), None)?;
+            let path = self.exactly(reference)?;
             let item = self.pc.could_move(&folders, &path).map_err(|refused| refused.result(name_of(&path)))?;
             // What lies in a folder that goes too goes with it.
             if !items.iter().any(|other| holds(&other.path, &item.path)) {
@@ -613,7 +715,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Some(result) if moved.is_empty() => result,
             Some(result) => not(
                 result.code,
-                format!("{} of {} are in the Recycle Bin. {}", moved.len(), items.len(), result.summary),
+                format!(
+                    "{} of {} {} in the Recycle Bin. {}",
+                    moved.len(),
+                    items.len(),
+                    if moved.len() == 1 { "is" } else { "are" },
+                    result.summary
+                ),
             )
             .with_undo(undo),
         }
@@ -632,57 +740,135 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     // -- Undo -----------------------------------------------------------------------------------
 
+    /// "Undo that." What was done lately is what the user means. After an hour, they may have forgotten what it was, so they are asked.
+    pub(super) fn undo_last(&mut self) -> ActionResult {
+        const ASKS_AFTER: FileTime = 3_600 * 10_000_000;
+        const ASKED_FOR: Duration = Duration::from_secs(180);
+        let (now, clock) = (self.pc.now(), self.app.clock());
+        let Some((id, (at, moved))) = self.undo.last(now).and_then(|id| Some((id.clone(), self.undo.get(&id, now)?)))
+        else {
+            let why = "There is no move, rename or deletion of the last 30 days that could be undone.";
+            return not(ResultCode::NotFound, why);
+        };
+        let asked = self.asked_undo.take().is_some_and(|(before, when)| before == id && clock < when + ASKED_FOR);
+        if now - at < ASKS_AFTER || asked {
+            return self.undo(&id);
+        }
+        self.asked_undo = Some((id, clock));
+        let today = Local::at(now, self.pc.offset(now)).date;
+        let then = Local::at(at, self.pc.offset(at));
+        let day = Days { first: then.date, last: then.date }.spoken(today);
+        let what = self.what_was_done(&moved);
+        let why = format!(
+            "Nothing was done yet. The last change that can be undone is from {day} at {}: {what}. Ask whether to undo it, and call this again after a yes.",
+            then.clock()
+        );
+        not(ResultCode::NeedsChoice, why)
+    }
+
+    /// "2 files went from Downloads to the Recycle Bin"
+    fn what_was_done(&self, moved: &[Moved]) -> String {
+        let places = self.places();
+        let what = if let [one] = moved { short(name_of(&one.from)) } else { count(moved.len(), "file", "files") };
+        let from = self.origin_of(moved.iter().map(|one| one.from.as_str()));
+        let Some(one) = moved.first() else { return what };
+        if in_the_bin(one) {
+            format!("{what} went{from} to the Recycle Bin")
+        } else if same(folder_of(&one.from), folder_of(&one.now.path)) {
+            let to = if moved.len() == 1 { format!(" to {}", short(name_of(&one.now.path))) } else { String::new() };
+            format!("{what} changed the name{to}")
+        } else {
+            format!("{what} went{from} to {}", label(folder_of(&one.now.path), &places))
+        }
+    }
+
     pub(super) fn undo(&mut self, id: &str) -> ActionResult {
-        let Some(moved) = self.undo.get(id, self.pc.now()) else {
+        let Some((_, moved)) = self.undo.get(id, self.pc.now()) else {
             return not(ResultCode::NotFound, "This can't be undone any more.");
         };
         let folders = self.folders();
         // The last one first, as somebody would do it by hand.
         let back: Vec<(&Moved, Back)> = moved.iter().rev().map(|one| (one, self.pc.put_back(&folders, one))).collect();
-        for (one, _) in back.iter().filter(|(_, back)| is_back(*back)) {
-            self.refs.moved(&one.now.path, &one.from);
+        let there: Vec<(&Moved, String)> = back
+            .iter()
+            .filter_map(|(one, back)| match back {
+                Back::Done | Back::Changed => Some((*one, one.from.clone())),
+                Back::Renamed(path) => Some((*one, path.clone())),
+                Back::Another | Back::Gone | Back::Failed => None,
+            })
+            .collect();
+        // What could not go back can be tried again. If nothing could, all of it: something else may have to be undone first.
+        if !there.is_empty() {
+            let failed = back.iter().filter(|(_, back)| *back == Back::Failed);
+            self.undo.undone(id, &failed.map(|(one, _)| (*one).clone()).rev().collect::<Vec<_>>());
+        }
+        for (one, path) in &there {
+            self.refs.moved(&one.now.path, path);
+            self.undo.follow(&one.now.path, path);
             let _ = self.index.gone(&one.now.path);
-            if let Ok(item) = self.item(&one.from) {
+            if let Ok(item) = self.item(path) {
                 self.know(&item);
             }
         }
-        let left: Vec<Moved> =
-            back.iter().filter(|(_, back)| *back == Back::Failed).map(|(one, _)| (*one).clone()).rev().collect();
-        self.undo.undone(id, &left);
-        let named = |which: Back| {
-            back.iter().filter(|(_, back)| *back == which).map(|(one, _)| short(name_of(&one.from))).collect::<Vec<_>>()
-        };
-        let worked = back.iter().filter(|(_, back)| is_back(*back)).count();
-        let mut said = if let [one] = moved.as_slice()
-            && worked == 1
-        {
-            format!("{} is back in {}.", short(name_of(&one.from)), self.place(&one.from))
-        } else {
-            format!("{worked} of {} are back where they were.", count(moved.len(), "file", "files"))
-                .replace(&format!("{0} of {0} files", moved.len()), &format!("All {} files", moved.len()))
-        };
-        for (which, words) in [
-            (Back::Changed, "was changed meanwhile, and is back with these changes"),
-            (Back::Renamed, "has a number behind its name now, because the old name was taken"),
-            (Back::Another, "was left alone, because another file has its name now"),
-            (Back::Gone, "is not there any more"),
-            (Back::Failed, "could not be put back now. It may be open in a program"),
-        ] {
-            let names = named(which);
-            if !names.is_empty() {
-                let names = if names.len() > 3 { count(names.len(), "file", "files") } else { listed(&names) };
-                said = format!("{said} {names} {words}.");
-            }
-        }
-        if worked == moved.len() {
+        let mut said = self.how_it_went(&moved, &back);
+        if there.len() == moved.len() {
             return done(said);
         }
         // What the bin still holds, the user can take out there by hand (10.7).
-        let in_the_bin = |one: &Moved| one.now.path.to_lowercase().contains(r"\$recycle.bin\");
-        if left.iter().any(in_the_bin) && self.pc.show_bin().is_ok() {
+        let stays = back.iter().any(|(one, back)| *back == Back::Failed && in_the_bin(one));
+        if stays && self.pc.show_bin().is_ok() {
             said = format!("{said} The Recycle Bin is open now.");
         }
         not(ResultCode::Failed, said)
+    }
+
+    /// What has come of an undo, in sentences.
+    fn how_it_went(&self, moved: &[Moved], back: &[(&Moved, Back)]) -> String {
+        let worked =
+            back.iter().filter(|(_, back)| matches!(back, Back::Done | Back::Changed | Back::Renamed(_))).count();
+        let mut said = Vec::new();
+        if let ([one], 1) = (moved, worked) {
+            said.push(format!("{} is back in {}.", short(name_of(&one.from)), self.place(&one.from)));
+        } else if worked == moved.len() {
+            said.push(format!("All {worked} files are back where they were."));
+        } else if worked > 0 {
+            let are = if worked == 1 { "is back where it was" } else { "are back where they were" };
+            said.push(format!("{worked} of {} files {are}.", moved.len()));
+        }
+        for (one, back) in back.iter().take(MOST_SHOWN) {
+            if let Back::Renamed(path) = back {
+                let (old, new) = (short(name_of(&one.from)), short(name_of(path)));
+                said.push(format!("{old} is called {new} now, because the old name was taken."));
+            }
+        }
+        for (which, one, several) in [
+            (
+                Back::Changed,
+                "was changed meanwhile, and is back with these changes",
+                "were changed meanwhile, and are back with these changes",
+            ),
+            (
+                Back::Another,
+                "was left alone, because another file has its name now",
+                "were left alone, because other files have their names now",
+            ),
+            (Back::Gone, "is not there any more", "are not there any more"),
+            (
+                Back::Failed,
+                "could not be put back now. It may be open in a program",
+                "could not be put back now. They may be open in a program",
+            ),
+        ] {
+            let names: Vec<String> =
+                back.iter().filter(|(_, back)| *back == which).map(|(one, _)| short(name_of(&one.from))).collect();
+            match names.len() {
+                0 => {}
+                1 => said.push(format!("{} {one}.", names[0])),
+                2 | 3 => said.push(format!("{} {several}.", listed(&names))),
+                more => said.push(format!("{more} files {several}.")),
+            }
+        }
+        said.join(" ")
     }
 
     // -- Reading --------------------------------------------------------------------------------
@@ -721,23 +907,20 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             (true, _) => format!("Read the beginning of {name}. It is too long to be read as a whole."),
             (false, []) => format!("Read all of {name}."),
             (false, pages) => format!(
-                "Read {name}, except {}, which only hold pictures or can't be made out.",
-                count(pages.len(), "page", "pages")
+                "Read {name}, except {}, which only {} pictures or can't be made out.",
+                count(pages.len(), "page", "pages"),
+                if pages.len() == 1 { "holds" } else { "hold" }
             ),
         };
-        Ok(done(summary + left_out).with("name", name).with("length", pages))
+        let is_all = !text.cut && text.unreadable.is_empty() && !text.old_hindi;
+        let result = done(summary + left_out).with("name", name).with("length", pages);
+        Ok(if is_all { result } else { result.telling() })
     }
 }
 
-fn is_back(back: Back) -> bool {
-    matches!(back, Back::Done | Back::Changed | Back::Renamed)
-}
-
-/// Endings that people say on purpose: "rename it to notes.md". In "Report 2.0", the last part is none.
-fn is_known(ending: &str) -> bool {
-    [Kind::Document, Kind::Spreadsheet, Kind::Image, Kind::Video, Kind::Audio]
-        .iter()
-        .any(|kind| kinds::is_a(&format!("x.{ending}"), false, *kind))
+/// The bin of each drive, as `C:\$Recycle.Bin\S-1-5-…\$RABC123.pdf`.
+fn in_the_bin(one: &Moved) -> bool {
+    one.now.path.to_lowercase().contains(r"\$recycle.bin\")
 }
 
 /// With a large letter, for the beginning of a sentence. The name of a file stays as it is.

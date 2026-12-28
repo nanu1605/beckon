@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
@@ -101,7 +101,9 @@ pub enum Order {
     Request(Box<ActionRequestMessage>),
     /// The user has said stop: a question for an approval closes, and a countdown ends. This is the id of the request.
     Cancel(String),
-    /// The same for all of them, with the shortcut.
+    /// The same for everything that waits for the user, whoever has asked for it.
+    CancelWaiting,
+    /// The same with the shortcut. What waits for its turn is not done either.
     StopEverything,
     /// The user has pressed a button on the card.
     Answer {
@@ -121,22 +123,86 @@ pub enum Order {
     Limits(Limits),
     /// A conversation begins or goes on. The assistant has to know which app is in front, or "close this" means nothing to it.
     Front,
+    /// Something stands in the quick lane.
+    Look,
+}
+
+/// An order, and how often the user had stopped everything when it was given.
+#[derive(Debug)]
+pub struct Given {
+    order: Order,
+    stops: u64,
+}
+
+/// The quick lane. While a film goes to another disk, everything else waits for its turn. But a button on the card and a "stop" must not:
+/// a countdown would end in the meantime, and what the user has just stopped would be done.
+#[derive(Default)]
+pub(super) struct Lane {
+    quick: Mutex<Quick>,
+    /// Set while something is to stop in the middle, such as typing.
+    pub stop: AtomicBool,
+}
+
+#[derive(Default)]
+struct Quick {
+    orders: VecDeque<Order>,
+    /// The request that is being done now. Empty for a click.
+    now: Option<String>,
+    stops: u64,
+}
+
+impl Lane {
+    fn quick(&self) -> MutexGuard<'_, Quick> {
+        self.quick.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Something begins. If it has been stopped in this very moment, it knows so at once.
+    fn begin(&self, request: &str) {
+        let mut quick = self.quick();
+        quick.now = Some(request.to_owned());
+        self.stop.store(quick.orders.iter().any(|order| order.ends(request)), SeqCst);
+    }
+
+    fn end(&self) {
+        self.quick().now = None;
+        self.stop.store(false, SeqCst);
+    }
+}
+
+impl Order {
+    /// Whether what is done for this request ends in the middle.
+    fn ends(&self, request: &str) -> bool {
+        matches!(self, Self::StopEverything) || matches!(self, Self::Cancel(id) if id == request)
+    }
+
+    fn is_quick(&self) -> bool {
+        matches!(self, Self::Cancel(_) | Self::CancelWaiting | Self::StopEverything | Self::Answer { .. })
+    }
 }
 
 /// Gives orders from any thread.
 #[derive(Clone)]
 pub struct Orders {
-    sender: Sender<Order>,
-    stop: Arc<AtomicBool>,
+    sender: Sender<Given>,
+    lane: Arc<Lane>,
 }
 
 impl Orders {
     pub fn give(&self, order: Order) {
-        // What is being typed right now ends at once, and does not wait for its turn.
-        if matches!(order, Order::Cancel(_) | Order::StopEverything) {
-            self.stop.store(true, SeqCst);
-        }
-        let _ = self.sender.send(order);
+        let mut quick = self.lane.quick();
+        let given = if order.is_quick() {
+            if matches!(order, Order::StopEverything) {
+                quick.stops += 1;
+            }
+            if quick.now.as_ref().is_some_and(|now| order.ends(now)) {
+                self.lane.stop.store(true, SeqCst);
+            }
+            quick.orders.push_back(order);
+            Order::Look
+        } else {
+            order
+        };
+        let _ = self.sender.send(Given { order: given, stops: quick.stops });
     }
 }
 
@@ -203,8 +269,12 @@ struct Waiting<P, O> {
     act: Act<P, O>,
     wish: For,
     may_always: Option<Kind>,
-    until: Duration,
+    /// Nothing as long as another question is on the card: nobody can answer what they do not see.
+    until: Option<Duration>,
 }
+
+/// More than these wait for nobody.
+const MOST_CANCELLED: usize = 100;
 
 struct Counting<P, O> {
     id: String,
@@ -223,8 +293,9 @@ pub struct Hands<P, O> {
     pub(super) undo: UndoLog,
     pub(super) settings: Settings,
     pub(super) limits: Limits,
-    /// Set while something is to stop in the middle.
-    pub(super) stop: Arc<AtomicBool>,
+    pub(super) lane: Arc<Lane>,
+    /// Requests that were cancelled before their turn has come.
+    cancelled: VecDeque<String>,
     /// Conversations into which this PC has given text from a file, the screen or the clipboard, and until when that counts (10.4).
     outside: HashMap<String, Duration>,
     /// The first one is on the card.
@@ -232,6 +303,8 @@ pub struct Hands<P, O> {
     counting: Option<Counting<P, O>>,
     shown: Option<Card>,
     last_word: Option<Duration>,
+    /// The user was asked whether they mean this old change, and when.
+    pub(super) asked_undo: Option<(String, Duration)>,
 }
 
 /// Numbers that the owner can change on the server (10.3).
@@ -271,8 +344,8 @@ pub(super) struct Request<'a> {
 }
 
 impl<P: Pc, O: Outside> Hands<P, O> {
-    pub fn new(pc: P, app: O, index: Arc<Index>, settings: Settings) -> (Self, Orders, Receiver<Order>) {
-        let stop = Arc::new(AtomicBool::new(false));
+    pub fn new(pc: P, app: O, index: Arc<Index>, settings: Settings) -> (Self, Orders, Receiver<Given>) {
+        let lane = Arc::new(Lane::default());
         let (sender, orders) = channel();
         let hands = Self {
             pc,
@@ -282,18 +355,20 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             undo: UndoLog::new(settings.clone()),
             settings,
             limits: Limits::default(),
-            stop: Arc::clone(&stop),
+            lane: Arc::clone(&lane),
+            cancelled: VecDeque::new(),
             outside: HashMap::new(),
             waiting: VecDeque::new(),
             counting: None,
             shown: None,
             last_word: None,
+            asked_undo: None,
         };
-        (hands, Orders { sender, stop }, orders)
+        (hands, Orders { sender, lane }, orders)
     }
 
     /// Works until nobody can give an order any more. This is for a thread of its own.
-    pub fn run(mut self, orders: &Receiver<Order>) {
+    pub fn run(mut self, orders: &Receiver<Given>) {
         loop {
             let wait = self.next().map(|at| at.saturating_sub(self.app.clock()));
             let order = match wait {
@@ -301,34 +376,76 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 None => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match order {
-                Ok(order) => self.follow(order),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(given) => self.turn(Some(given)),
+                Err(RecvTimeoutError::Timeout) => self.turn(None),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            self.look_at_the_clock();
+        }
+    }
+
+    /// One order, and then whatever is due.
+    pub fn turn(&mut self, given: Option<Given>) {
+        self.hear_the_quick_ones();
+        if let Some(given) = given {
+            self.take(given);
+            self.hear_the_quick_ones();
+        }
+        self.look_at_the_clock();
+    }
+
+    /// An order whose turn has come, unless the user has stopped everything since it was given.
+    fn take(&mut self, Given { order, stops }: Given) {
+        if stops == self.lane.quick().stops {
+            return self.follow(order);
+        }
+        let stopped = || not(ResultCode::Cancelled, "The user has stopped it, so it was not done.");
+        match order {
+            Order::Request(request) => {
+                self.answer(&For::Server { request: request.id, action: request.action }, stopped());
+            }
+            Order::Undo { tell, .. } => {
+                let _ = tell.send(stopped());
+            }
+            Order::Open(_) => {}
+            other => self.follow(other),
+        }
+    }
+
+    /// Buttons on the card, and everything that the user has stopped.
+    fn hear_the_quick_ones(&mut self) {
+        loop {
+            // In a line of its own, so that the lane is open again while the order is followed.
+            let order = self.lane.quick().orders.pop_front();
+            let Some(order) = order else { return };
+            self.follow(order);
         }
     }
 
     /// When something is due next.
     fn next(&self) -> Option<Duration> {
-        self.waiting.iter().map(|one| one.until).chain(self.counting.as_ref().map(|one| one.until)).min()
+        self.waiting.iter().filter_map(|one| one.until).chain(self.counting.as_ref().map(|one| one.until)).min()
     }
 
     pub fn follow(&mut self, order: Order) {
         match order {
             Order::Request(request) => self.request(*request),
             Order::Cancel(id) => {
-                self.take_back(|wish| wish.is(&id));
-                self.stop.store(false, SeqCst);
+                if !self.take_back(|wish| wish.is(&id)) {
+                    // It has not come yet, or it is over.
+                    self.cancelled.push_back(id);
+                    if self.cancelled.len() > MOST_CANCELLED {
+                        self.cancelled.pop_front();
+                    }
+                }
             }
-            Order::StopEverything => {
+            Order::CancelWaiting | Order::StopEverything => {
                 self.take_back(|_| true);
-                self.stop.store(false, SeqCst);
             }
+            Order::Look => {}
             Order::Answer { id, answer } => self.answered(&id, answer),
             Order::Open(reference) => {
                 let act = self.open_found(&reference);
-                self.go_on(For::App { action: "files.open" }, act, false, None, false);
+                self.go_on(For::App { action: "files.open" }, act, false, None, false, None);
             }
             Order::Undo { id, tell } => {
                 let still = self.app.working(None);
@@ -350,7 +467,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     /// Ends what has waited for too long, and does what was counted down.
     pub fn look_at_the_clock(&mut self) {
         let now = self.app.clock();
-        while let Some(at) = self.waiting.iter().position(|one| now >= one.until) {
+        while let Some(at) = self.waiting.iter().position(|one| one.until.is_some_and(|until| now >= until)) {
             let Some(one) = self.waiting.remove(at) else { break };
             self.resolved(&one.question.id, ApprovalOutcome::TimedOut);
             self.answer(
@@ -386,6 +503,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             ..
         } = message;
         let wish = For::Server { request: id.clone(), action: action.clone() };
+        if let Some(at) = self.cancelled.iter().position(|one| *one == id) {
+            self.cancelled.remove(at);
+            return self.answer(
+                &wish,
+                not(ResultCode::Cancelled, "It was cancelled before it had begun, so nothing was done."),
+            );
+        }
+        // To look at some large folders can take longer than the server waits for an answer.
+        let still = self.app.working(Some(&id));
         let call =
             serde_json::from_value::<ActionCall>(json!({ "action": action, "parameters": Value::Object(parameters) }));
         let conversation = conversation_id.unwrap_or_default();
@@ -398,11 +524,24 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         let now = self.app.clock();
         let outside = untrusted_content || self.outside.get(&conversation).is_some_and(|until| now < *until);
-        self.go_on(wish, act, outside, must_ask, unattended.unwrap_or(false));
+        // Only a wish of the user is what they wait for. A routine runs by itself, perhaps hours after their last word.
+        if matches!(source, Source::Routine | Source::Task) {
+            self.last_word = None;
+        }
+        self.go_on(wish, act, outside, must_ask, unattended.unwrap_or(false), Some(still));
     }
 
-    /// What was checked is done now, or waits for the user. `alone`: nobody may be there, because a routine runs at its time.
-    fn go_on(&mut self, wish: For, act: Or<Act<P, O>>, outside: bool, must_ask: Option<String>, alone: bool) {
+    /// What was checked is done now, or waits for the user. `alone`: nobody may be there, because a routine runs at its time. `still` tells
+    /// the server that this PC is at it.
+    fn go_on(
+        &mut self,
+        wish: For,
+        act: Or<Act<P, O>>,
+        outside: bool,
+        must_ask: Option<String>,
+        alone: bool,
+        still: Option<Box<dyn Send>>,
+    ) {
         let act = match act {
             Ok(act) => act,
             Err(result) => return self.answer(&wish, result),
@@ -410,7 +549,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let allowed = self.always_allowed();
         let Needs::Approval { may_always } = approval::needs(act.tier, act.kind, &allowed, outside, must_ask.is_some())
         else {
-            return self.begin(wish, act);
+            return self.begin(wish, act, still);
         };
         if alone {
             let why = "This needs the user's approval, and a routine that runs by itself never asks for one. So it was not done.";
@@ -429,8 +568,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if let For::Server { request, action } = &wish {
             self.ask_the_server_to_wait(request, action, act.tier, &question);
         }
-        let until = self.app.clock() + WAITS;
-        self.waiting.push_back(Waiting { question, act, wish, may_always, until });
+        self.waiting.push_back(Waiting { question, act, wish, may_always, until: None });
     }
 
     fn ask_the_server_to_wait(&self, request: &str, action: &str, tier: ActionTier, question: &Question) {
@@ -452,7 +590,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 details: question.details.iter().take(500).map(|one| ends_of(one, 440, 50)).collect(),
                 may_always_allow: question.always.is_some(),
                 always_allow_covers: question.always.map(str::to_owned),
-                expires_at: crate::link::in_a_while(WAITS),
+                // Those before it have their own time.
+                expires_at: crate::link::in_a_while(WAITS * u32::try_from(self.waiting.len() + 1).unwrap_or(1)),
             },
         }));
     }
@@ -480,13 +619,16 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if let Some(kind) = always {
             self.always_allow(kind, true);
         }
-        self.begin(one.wish, one.act);
+        self.begin(one.wish, one.act, None);
     }
 
-    fn begin(&mut self, wish: For, act: Act<P, O>) {
+    fn begin(&mut self, wish: For, act: Act<P, O>, still: Option<Box<dyn Send>>) {
         let Some(Countdown { text, lasts, result }) = act.countdown else {
-            let still = self.app.working(if let For::Server { request, .. } = &wish { Some(request) } else { None });
+            let request = if let For::Server { request, .. } = &wish { Some(request.as_str()) } else { None };
+            let still = still.unwrap_or_else(|| self.app.working(request));
+            self.lane.begin(request.unwrap_or_default());
             let result = (act.work)(self);
+            self.lane.end();
             self.answer(&wish, result);
             return drop(still);
         };
@@ -503,16 +645,20 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         });
     }
 
-    /// The user does not want it any more.
-    fn take_back(&mut self, which: impl Fn(&For) -> bool) {
+    /// The user does not want it any more. False if nothing like it waits.
+    fn take_back(&mut self, which: impl Fn(&For) -> bool) -> bool {
+        let mut some = false;
         while let Some(at) = self.waiting.iter().position(|one| which(&one.wish)) {
             let Some(one) = self.waiting.remove(at) else { break };
             self.resolved(&one.question.id, ApprovalOutcome::Cancelled);
             self.answer(&one.wish, not(ResultCode::Cancelled, "The user has cancelled it, so nothing was done."));
+            some = true;
         }
         if self.counting.as_ref().is_some_and(|one| which(&one.wish)) {
             self.stop_counting();
+            some = true;
         }
+        some
     }
 
     fn stop_counting(&mut self) {
@@ -540,7 +686,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     ts,
                     request_id: request.clone(),
                     result,
-                    waited_ms: waited.and_then(|waited| i64::try_from(waited.as_millis()).ok()),
+                    // Nobody waits for longer than an hour, and the server does not take it.
+                    waited_ms: waited
+                        .and_then(|waited| i64::try_from(waited.as_millis()).ok())
+                        .filter(|ms| *ms <= 3_600_000),
                 }));
             }
             For::App { action } => {
@@ -560,7 +709,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             v,
             ts,
             action: action.to_owned(),
-            summary: result.summary.clone(),
+            summary: ends_of(&result.summary, 440, 50),
             code: result.code,
         }));
     }
@@ -583,6 +732,12 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     }
 
     fn show_card(&mut self) {
+        if self.counting.is_none()
+            && let Some(first) = self.waiting.front_mut()
+        {
+            // The two minutes begin when the user can read it.
+            first.until.get_or_insert(self.app.clock() + WAITS);
+        }
         let counting = self.counting.as_ref();
         let card =
             counting.map(|one| Card::Countdown { id: one.id.clone(), text: one.text.to_owned(), seconds: one.seconds });
@@ -670,15 +825,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             ActionCall::PcSlow(_) => {
                 Ok(Act::everyday("Look at what slows the PC?", |hands: &mut Self| hands.pc.slow()))
             }
-            ActionCall::UndoLast(_) => {
-                Ok(Act::everyday("Undo the last change?", |hands: &mut Self| match hands.undo.last(hands.pc.now()) {
-                    Some(id) => hands.undo(&id),
-                    None => not(
-                        ResultCode::NotFound,
-                        "There is no move, rename or deletion of the last 30 days that could be undone.",
-                    ),
-                }))
-            }
+            ActionCall::UndoLast(_) => Ok(Act::everyday("Undo the last change?", |hands: &mut Self| hands.undo_last())),
             ActionCall::BeckonControl(wish) => {
                 Ok(Act::everyday("Change something in the app?", move |hands: &mut Self| hands.app.control(&wish)))
             }

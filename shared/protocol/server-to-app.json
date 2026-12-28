@@ -716,15 +716,15 @@
           "$ref": "common.json#/definitions/time"
         },
         "request_id": {
-          "$ref": "common.json#/definitions/message_id"
+          "$ref": "common.json#/definitions/message_id",
+          "description": "Left out for everything that waits for the user on this PC, also what the server does not know of, such as a question about a file that they have clicked on."
         }
       },
       "required": [
         "id",
         "type",
         "v",
-        "ts",
-        "request_id"
+        "ts"
       ],
       "additionalProperties": false
     },

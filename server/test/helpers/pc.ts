@@ -8,6 +8,8 @@ export class FakePc {
   readonly line: Line;
   readonly asked: ActionRequestMessage[] = [];
   readonly cancelled: string[] = [];
+  /** So often everything that waits for the user had to close. */
+  closed = 0;
   /** By the id of the action. An answer that is undefined is never given. */
   readonly answers: Record<string, (request: ActionRequestMessage) => Answer | Promise<Answer>> = {};
 
@@ -16,7 +18,7 @@ export class FakePc {
     line.socket.on("message", (data, isBinary) => {
       if (isBinary) return;
       const message = JSON.parse((data as Buffer).toString("utf8")) as ServerToApp;
-      if (message.type === "action.cancel") this.cancelled.push(message.request_id);
+      if (message.type === "action.cancel") { if (message.request_id) this.cancelled.push(message.request_id); else this.closed += 1; }
       if (message.type === "action.request") void this.#do(message);
     });
   }

@@ -752,7 +752,8 @@ export interface ActionCancelMessage {
   type: "action.cancel";
   v: Version;
   ts: Time;
-  request_id: MessageId;
+  /** Left out for everything that waits for the user on this PC, also what the server does not know of, such as a question about a file that they have clicked on. */
+  request_id?: MessageId;
 }
 
 /** The assistant wants to say something by itself, such as how an action ended that the user has approved. The app begins a session for it when nobody is speaking, or never. To the PC. */

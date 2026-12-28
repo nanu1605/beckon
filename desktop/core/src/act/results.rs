@@ -23,6 +23,10 @@ pub trait With: Sized {
     fn with(self, name: &str, value: impl Into<Value>) -> Self;
     #[must_use]
     fn with_undo(self, id: Option<String>) -> Self;
+    /// It has worked, and there is something about it that the user has to hear: one window is still open, the file is not attached. The
+    /// sentence that the assistant had ready does not say so (7.6).
+    #[must_use]
+    fn telling(self) -> Self;
 }
 
 impl With for ActionResult {
@@ -34,6 +38,10 @@ impl With for ActionResult {
     fn with_undo(mut self, id: Option<String>) -> Self {
         self.undo_id = id;
         self
+    }
+
+    fn telling(self) -> Self {
+        self.with("tell", true)
     }
 }
 

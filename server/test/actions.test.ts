@@ -81,7 +81,7 @@ test("a slip of the model does nothing, and it is told what was wrong", async ()
 });
 
 test("an action that takes long is waited for as long as the PC says that it is still at it, also after an approval", async () => {
-  const [me, pc] = await user({ turns: [[{ heard: "Read the big file." }, { call: "files_find", args: { query: "big" } }, { say: "Found." }], [{ heard: "Move the film." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "D:" }] } }, { say: "That needs your approval." }]] });
+  const [me, pc] = await user({ turns: [[{ heard: "Read the big file." }, { call: "files_find", args: { query: "big" } }, { say: "Found." }], [{ heard: "Move the film." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "D:", to_is: "folder" }] } }, { say: "That needs your approval." }]] });
   /** A PC may be silent for 400 ms in this test, and after so long the conversation goes on without it. */
   const slowly = async (id: string, times: number): Promise<void> => {
     for (let i = 0; i < times; i += 1) { await wait(200); me.line.send({ type: "action.progress", request_id: id, done: 0, total: 1 }); }
@@ -130,7 +130,7 @@ test("a PC that says nothing is not waited for, and an answer of somebody else d
 
 test("what needs an approval says so at once, and tells afterwards how it has ended", async () => {
   const [me, pc] = await user({ turns: [
-    [{ heard: "Move them to Invoices." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "Invoices" }] } }, { say: "That needs your approval first." }],
+    [{ heard: "Move them to Invoices." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "Invoices", to_is: "folder" }] } }, { say: "That needs your approval first." }],
     [{ say: "Two files moved." }], [{ heard: "Thanks." }, { say: "My pleasure." }],
   ] });
   let answer!: (outcome: "once") => void;

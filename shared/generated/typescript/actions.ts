@@ -142,11 +142,16 @@ export interface FilesNewFolderParameters {
   name: string;
 }
 
+/** 'folder' to move it there, 'name' to rename it. */
+export type FilesMoveRenameParametersItemToIs = "folder" | "name";
+
 export interface FilesMoveRenameParametersItem {
   /** A file reference from files_find. */
   from: string;
   /** Destination folder or new name. */
   to: string;
+  /** 'folder' to move it there, 'name' to rename it. */
+  to_is: FilesMoveRenameParametersItemToIs;
 }
 
 /** Moves or renames files and folders. */

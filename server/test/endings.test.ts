@@ -52,6 +52,18 @@ test("whoever wants to stop what waits needs no single right word, spoken or typ
   }
 });
 
+test("a plain cancel also closes a question that came from a click, and a mere no does not", async () => {
+  for (const [words, closed] of [["Cancel.", 1], ["Never mind.", 1], ["No.", 0], ["Wait a minute.", 0]] as const) {
+    const [me, pc] = await acting.user({ turns: [[{ heard: words }, { say: "All right." }]] });
+    await me.ready();
+    me.say();
+    await me.replied();
+    await wait(30);
+    assert.deepEqual([pc.closed, pc.cancelled], [closed, []], words);
+    me.close();
+  }
+});
+
 test("after a whole sentence that has cancelled it, nobody says so a second time", async () => {
   for (const [words, said] of [["No, cancel that.", true], ["Cancel.", false]] as const) {
     const [me, pc] = await acting.user({ turns: [[{ heard: "Delete the old zip." }, DELETE, NEEDS], [{ heard: words }, { say: "All right." }], [{ say: "Leaving it." }]] });
@@ -132,7 +144,7 @@ test("the answer to a typed question comes first, and then what the assistant wa
 });
 
 test("what a PC reports after everybody has given up still corrects the page Activity, and is told", async () => {
-  const [me, pc] = await acting.user({ turns: [[{ heard: "Move the photos." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "Pictures" }] } }, { say: "The PC does not answer." }], [{ say: "They are there." }]] });
+  const [me, pc] = await acting.user({ turns: [[{ heard: "Move the photos." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "Pictures", to_is: "folder" }] } }, { say: "The PC does not answer." }], [{ say: "They are there." }]] });
   pc.answers["files.move_rename"] = () => undefined;
   await me.ready();
   me.say();
@@ -157,7 +169,7 @@ test("what a PC reports after everybody has given up still corrects the page Act
 
 test("an action that takes long does not hold up the conversation, and its end is told", async () => {
   for (const how of ["spoken", "typed"] as const) {
-    const move: Step = { call: "files_move_rename", args: { items: [{ from: "f_1", to: "D:" }] } };
+    const move: Step = { call: "files_move_rename", args: { items: [{ from: "f_1", to: "D:", to_is: "folder" }] } };
     const [me, pc] = await acting.user({ turns: [how === "spoken" ? [{ heard: "Move the film." }, move, { say: "It is still going on." }] : [move, { say: "It is still going on." }], [{ heard: "Thanks." }, { say: "With pleasure." }], [{ say: "The film is there." }]] });
     pc.answers["files.move_rename"] = () => undefined;
     if (how === "spoken") { await me.ready(); me.say(); } else me.type("Move the film");

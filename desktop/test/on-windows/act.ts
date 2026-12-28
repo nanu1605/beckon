@@ -293,7 +293,7 @@ await step("files are moved after an approval, and come back with Undo", async (
   const [a] = (await act("files_find", { query: "Invoice 0412" })).data["files"];
   const [b] = (await act("files_find", { query: "Invoice 0418" })).data["files"];
   const count = ((await control("/results")) as Result[]).length + 1;
-  const first = await act("files_move_rename", { items: [{ from: a.ref, to: "Documents\\Invoices" }, { from: b.ref, to: "Documents\\Invoices" }] });
+  const first = await act("files_move_rename", { items: [{ from: a.ref, to: "Documents\\Invoices", to_is: "folder" }, { from: b.ref, to: "Documents\\Invoices", to_is: "folder" }] });
   assert.equal(first.code, "waiting_for_user");
   await until("the card", card, 10);
   await sleep(300);
@@ -319,7 +319,7 @@ await step("files are moved after an approval, and come back with Undo", async (
 await step("a rename that is always allowed asks no more, except after text from outside", async () => {
   const [photo] = (await act("files_find", { query: "holiday photo" })).data["files"];
   let count = ((await control("/results")) as Result[]).length + 1;
-  await act("files_move_rename", { items: [{ from: photo.ref, to: "Goa beach" }] });
+  await act("files_move_rename", { items: [{ from: photo.ref, to: "Goa beach", to_is: "name" }] });
   await until("the card", card, 10);
   // A document was read before, so there is no "always" now.
   assert.equal(await (await page("card")).getByRole("button", { name: "Always allow" }).count(), 0);

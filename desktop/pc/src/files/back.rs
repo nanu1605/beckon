@@ -60,7 +60,7 @@ fn home(grounds: &Grounds, moved: &Moved) -> Back {
         tidy_the_bin(&moved.now.path, &target, now.folder);
     }
     // What the user has to know first is that it has another name now.
-    if same(&target, &join(&folder.item.path, name)) { state } else { Back::Renamed }
+    if same(&target, &join(&folder.item.path, name)) { state } else { Back::Renamed(target) }
 }
 
 /// Moves it into the folder under its old name, or under the next free one. Returns where it is.

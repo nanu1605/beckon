@@ -6,7 +6,7 @@ import { not } from "./results.ts";
 
 /** So long a PC may take for a result. A long action says in between how far it is. */
 const RESULT_MS = 15_000;
-/** The PC gives the user two minutes for an answer, and says so by itself. This is for the case that it says nothing. */
+/** The PC gives the user two minutes for an answer, from when the question is on the card, and says so by itself. This is for the case that it says nothing. */
 const APPROVAL_MS = 130_000;
 /** After this, the conversation does not wait any longer for a PC that is still at it. How it ends is told later. */
 const GOES_ON_MS = 14_000;
@@ -156,7 +156,9 @@ export class Requests {
     const open = this.#of(deviceId, approval.request_id);
     if (!open || open.approval) return;
     open.approval = approval;
-    this.#wait(approval.request_id, open, APPROVAL_MS);
+    // The questions before it have their own two minutes.
+    const before = [...this.#open.values()].filter((one) => one !== open && one.deviceId === deviceId && one.approval && !one.answered).length;
+    this.#wait(approval.request_id, open, APPROVAL_MS * (before + 1));
     this.#tellLater(open);
   }
 
@@ -191,9 +193,13 @@ export class Requests {
     return [...this.#open.values()].some((one) => one.userId === userId && one.approval && !one.answered) ? "approval" : undefined;
   }
 
-  /** The user does not want it any more: a question for an approval closes, and a countdown stops. What has begun goes on. */
-  cancel(userId: string): void {
+  /**
+   * The user does not want it any more: a question for an approval closes, and a countdown stops. What has begun goes on. With `pc`, everything
+   * closes that waits for them there, also a question after a click, of which this server knows nothing.
+   */
+  cancel(userId: string, pc?: string): void {
     for (const [id, open] of [...this.#open, ...this.#counting]) if (open.userId === userId) this.#send(open.deviceId, { type: "action.cancel", request_id: id });
+    if (pc) this.#send(pc, { type: "action.cancel" });
     for (const [id, one] of this.#counting) if (one.userId === userId) this.#counting.delete(id);
   }
 

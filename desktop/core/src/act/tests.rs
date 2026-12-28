@@ -1,6 +1,6 @@
 //! What happens on a made-up PC when the server asks for something. These are the promises of section 10 of the specification.
 
-use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, atomic::Ordering::SeqCst, mpsc::channel};
 
 use beckon_protocol::{
     identity::SHORT_NAME,
@@ -183,8 +183,8 @@ fn closing_says_what_really_happened() {
         "Closed all 2 windows of Google Chrome."
     );
     assert_eq!(desk.done(), ["close 1", "close 2", "close 2", "close 3"]);
-    // A window is also known by its title. Its app may have others.
-    assert_eq!(close(&mut desk, json!({ "name": "YouTube" })).summary, one_of_two);
+    // A window is also known by its title.
+    assert_eq!(close(&mut desk, json!({ "name": "the letter" })).summary, "Closed Word.");
     desk.pc.world().windows = all[1..].to_vec();
     assert_eq!(desk.does("app.close", json!({ "name": "this" })).summary, one_of_two);
     assert_eq!(close(&mut desk, json!({ "name": "Excel" })).code, ResultCode::NotFound);
@@ -228,7 +228,7 @@ fn files_are_found_and_their_paths_stay_on_the_pc() {
     );
     let one = desk.does("files.find", json!({ "limit": 1, "sort": "largest" }));
     assert!(
-        one.summary.ends_with("These are the first 1.") && one.data["files"][0]["name"] == "holiday.mp4",
+        one.summary.ends_with("This is the first one.") && one.data["files"][0]["name"] == "holiday.mp4",
         "{}",
         one.summary
     );
@@ -325,7 +325,7 @@ fn no_way_leads_out_of_the_allowed_folders() {
             ("files.open", json!({ "path": path })),
             ("files.read", json!({ "path": path })),
             ("files.new_folder", json!({ "parent": path, "name": "x" })),
-            ("files.move_rename", json!({ "items": [{ "from": path, "to": "desktop" }] })),
+            ("files.move_rename", json!({ "items": [{ "from": path, "to": "desktop", "to_is": "folder" }] })),
             ("files.delete", json!({ "items": [path] })),
         ] {
             let result = desk.does(action, parameters);
@@ -349,7 +349,10 @@ fn moving_asks_once_for_all_and_can_be_undone() {
     let (one, two) = (desk.find("invoice 0412"), desk.find("invoice 0418"));
     let id = desk.ask(
         "files.move_rename",
-        json!({ "items": [{ "from": one, "to": "Invoices" }, { "from": two, "to": "Documents/Invoices" }] }),
+        json!({ "items": [
+            { "from": one, "to": "Invoices", "to_is": "folder" },
+            { "from": two, "to": "Documents/Invoices", "to_is": "folder" },
+        ] }),
     );
     {
         let world = desk.pc.world();
@@ -375,7 +378,7 @@ fn moving_asks_once_for_all_and_can_be_undone() {
         let world = desk.pc.world();
         (world.worked, world.at_work.len())
     };
-    assert_eq!((worked, at_work), (3, 0));
+    assert_eq!((worked, at_work), (4, 0), "the look before the card counts as well, because it can take long");
     // The same reference means the same file, and the list knows it at once.
     assert_eq!(desk.does("files.open", json!({ "ref": one })).summary, "Opened Invoice 0412.pdf.");
     assert_eq!(
@@ -400,7 +403,7 @@ fn moving_asks_once_for_all_and_can_be_undone() {
 fn always_allow_counts_for_one_kind_and_not_after_text_from_outside() {
     let mut desk = Desk::new();
     let budget = desk.find("budget");
-    let rename = |to: &str| json!({ "items": [{ "from": budget, "to": to }] });
+    let rename = |to: &str| json!({ "items": [{ "from": budget, "to": to, "to_is": "name" }] });
     desk.ask("files.move_rename", rename("Budget final"));
     assert_eq!(desk.asks(), "Rename Budget 2026.xlsx to Budget final.xlsx?", "the ending stays");
     desk.answer(Answer::Always);
@@ -450,7 +453,8 @@ fn nothing_is_overwritten_and_strange_names_are_refused() {
         desk.does("files.find", json!({ "kind": "folder", "query": "invoices" })).data["files"][0]["ref"].clone(),
         desk.find("setup printer"),
     );
-    let moved = desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "invoices" }] }));
+    let moved =
+        desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "invoices", "to_is": "folder" }] }));
     assert_eq!(moved.summary, r"Invoice 0412.pdf is in Documents\Invoices now, as Invoice 0412 (2).pdf.");
     assert!(desk.has(r"Documents\Invoices\Invoice 0412.pdf") && desk.has(r"Documents\Invoices\Invoice 0412 (2).pdf"));
     for (from, to, code) in [
@@ -460,21 +464,352 @@ fn nothing_is_overwritten_and_strange_names_are_refused() {
         (&json!(invoice), r"Documents\Nowhere\x", ResultCode::NotFound),
         (&json!("f_99"), "desktop", ResultCode::NotFound),
     ] {
-        assert_eq!(desk.does("files.move_rename", json!({ "items": [{ "from": from, "to": to }] })).code, code, "{to}");
+        assert_eq!(
+            desk.does("files.move_rename", json!({ "items": [{ "from": from, "to": to, "to_is": "name" }] })).code,
+            code,
+            "{to}"
+        );
     }
     // A harmless file never becomes a program, and a program stays one.
     assert_eq!(
-        desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "invoice.exe" }] })).summary,
+        desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "invoice.exe", "to_is": "name" }] }))
+            .summary,
         "Invoice 0412 (2).pdf is called invoice.exe.pdf now."
     );
     assert_eq!(
-        desk.does("files.move_rename", json!({ "items": [{ "from": setup, "to": "photo.jpg" }] })).summary,
+        desk.does("files.move_rename", json!({ "items": [{ "from": setup, "to": "photo.jpg", "to_is": "name" }] }))
+            .summary,
         "setup-printer.exe is called photo.jpg.exe now."
     );
     // If one of them can't be moved, all stay.
     desk.pc.world().breaks = Some(not(ResultCode::Failed, "Budget.xlsx is open in Excel, so nothing was moved."));
-    let result = desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "desktop" }] }));
+    let result =
+        desk.does("files.move_rename", json!({ "items": [{ "from": invoice, "to": "desktop", "to_is": "folder" }] }));
     assert_eq!((result.ok, result.undo_id), (false, None));
+}
+
+/// Puts files on the disk, and lets the list learn of them.
+fn with(desk: &Desk, folders: &[&str], files: &[&str]) {
+    {
+        let mut world = desk.pc.world();
+        for path in folders {
+            world.put(&format!(r"{HOME}\{path}"), true, 0, 9);
+        }
+        for path in files {
+            world.put(&format!(r"{HOME}\{path}"), false, 7, 9);
+        }
+    }
+    desk.list();
+}
+
+fn names(result: &ActionResult) -> Vec<String> {
+    let files = result.data.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+    files.iter().map(|file| file["name"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+#[test]
+fn to_move_is_not_to_rename() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    with(
+        &desk,
+        &[r"Documents\Dr. Rao", r"Documents\Project 2.0", r"Documents\Rent 2026", r"Pictures\Goa trip"],
+        &[r"Downloads\scan001.pdf", r"Downloads\scan002.pdf", r"Pictures\a.jpg", r"Pictures\b.jpg"],
+    );
+    let scan = desk.find("scan001");
+    let mut does = |from: &str, to: &str, to_is: &str| {
+        let result = desk.does("files.move_rename", json!({ "items": [{ "from": from, "to": to, "to_is": to_is }] }));
+        (result.code, result.summary)
+    };
+    // There is a folder Invoices, and this is a new name all the same.
+    assert_eq!(does(&scan, "invoice", "name").1, "scan001.pdf is called invoice.pdf now.");
+    assert_eq!(does(&scan, "Dr. Rao", "name").1, "invoice.pdf is called Dr. Rao.pdf now.");
+    // And a folder with a dot in its name is a folder.
+    for (folder, there) in [("Dr. Rao", "Dr. Rao"), ("project 2.0", "Project 2.0"), ("the Invoices folder", "Invoices")]
+    {
+        assert_eq!(does(&scan, folder, "folder").1, format!(r"Dr. Rao.pdf is in Documents\{there} now."), "{folder}");
+    }
+    // One that is not there is not made up, and one that is only called alike is a question.
+    let (code, said) = does(&scan, "Tax", "folder");
+    assert_eq!((code, said.contains("There is no folder called Tax")), (ResultCode::NotFound, true), "{said}");
+    let (code, said) = does(&scan, "Rent", "folder");
+    assert_eq!((code, said.contains(r"only Documents\Rent 2026")), (ResultCode::NeedsChoice, true), "{said}");
+
+    let photos = [desk.find("a.jpg"), desk.find("b.jpg")];
+    let to_goa: Vec<Value> = photos.iter().map(|one| json!({ "from": one, "to": "Goa", "to_is": "folder" })).collect();
+    let result = desk.does("files.move_rename", json!({ "items": to_goa }));
+    assert_ne!(result.code, ResultCode::Done, "{}", result.summary);
+    assert!(desk.has(r"Pictures\a.jpg") && desk.has(r"Pictures\b.jpg"));
+    // A harmless other ending is taken, and what is none stays a part of the name.
+    let file = desk.find("notes");
+    for (to, name) in [("config.json", "config.json"), ("page.html", "page.html"), ("Report 2.0", "Report 2.0.html")] {
+        let said =
+            desk.does("files.move_rename", json!({ "items": [{ "from": file, "to": to, "to_is": "name" }] })).summary;
+        assert!(said.ends_with(&format!("is called {name} now.")), "{said}");
+    }
+}
+
+#[test]
+fn a_drive_is_said_in_many_ways() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    set_folders(&desk.settings, &Folders { added: vec![r"D:\".to_owned()], removed: Vec::new() });
+    desk.pc.world().put(r"D:\", true, 0, 900);
+    let film = desk.find("holiday");
+    for (to, back) in [("D:", "Downloads"), ("D drive", "Downloads"), ("drive d", "Downloads"), (r"D:\", "Videos")] {
+        let there = desk.does("files.move_rename", json!({ "items": [{ "from": film, "to": to, "to_is": "folder" }] }));
+        assert_eq!(there.summary, r"holiday.mp4 is in D:\ now.", "{to}");
+        let again = json!({ "items": [{ "from": film, "to": back, "to_is": "folder" }] });
+        assert!(desk.does("files.move_rename", again).ok);
+    }
+}
+
+#[test]
+fn only_exactly_what_was_named_is_moved_or_deleted() {
+    let mut desk = Desk::new();
+    with(&desk, &[r"Documents\Invoice 0412", r"Documents\Budget old", r"Pictures\Photos of Goa"], &[]);
+    for name in ["budget", "photo", "Invoice", "Nothing like it"] {
+        let result = desk.does("files.delete", json!({ "items": [name] }));
+        assert_eq!(
+            (result.code, result.summary.ends_with("Look for it first.")),
+            (ResultCode::NotFound, true),
+            "{name}"
+        );
+    }
+    desk.ask("files.delete", json!({ "items": ["invoice 0412.PDF"] }));
+    assert_eq!(desk.asks(), "Send Invoice 0412.pdf from Downloads to the Recycle Bin?", "the file, and not the folder");
+    desk.answer(Answer::Cancel);
+    desk.ask("files.delete", json!({ "items": ["Budget old"] }));
+    assert_eq!(desk.asks(), "Send the folder Budget old from Documents to the Recycle Bin?");
+}
+
+#[test]
+fn a_folder_of_the_user_counts_before_our_other_words_for_one() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    let film = desk.find("holiday");
+    let open = |desk: &mut Desk, name: &str| desk.does("files.open", json!({ "path": name })).summary;
+    assert_eq!(open(&mut desk, "movies"), "Opened Videos.");
+    set_folders(&desk.settings, &Folders { added: vec![r"D:\Movies".to_owned()], removed: Vec::new() });
+    desk.pc.world().put(r"D:\Movies", true, 0, 9);
+    assert_eq!(open(&mut desk, "movies"), "Opened Movies.");
+    let result =
+        desk.does("files.move_rename", json!({ "items": [{ "from": film, "to": "Movies", "to_is": "folder" }] }));
+    assert_eq!(result.summary, "holiday.mp4 is in Movies now.");
+    with(&desk, &[r"Desktop\Photos"], &[]);
+    assert_eq!(open(&mut desk, "photos"), "Opened Photos.");
+}
+
+#[test]
+fn the_allowed_folders_themselves_are_found() {
+    let mut desk = Desk::new();
+    set_folders(&desk.settings, &Folders { added: vec![r"D:\Work".to_owned()], removed: Vec::new() });
+    desk.pc.world().put(r"D:\Work", true, 0, 9);
+    for (query, name) in [
+        ("downloads", "Downloads"),
+        ("Downloads folder", "Downloads"),
+        ("documents", "Documents"),
+        ("photos", "Pictures"),
+        ("work", "Work"),
+    ] {
+        let result = desk.does("files.find", json!({ "query": query, "kind": "folder" }));
+        assert_eq!(names(&result).first().map(String::as_str), Some(name), "{query}: {}", result.summary);
+        let reference = result.data["files"][0]["ref"].clone();
+        assert_eq!(desk.does("files.open", json!({ "ref": reference })).summary, format!("Opened {name}."));
+    }
+}
+
+#[test]
+fn a_search_finds_what_was_said_and_not_everything() {
+    let mut desk = Desk::new();
+    with(
+        &desk,
+        &[r"Pictures\Goa 2025", r"Pictures\Shaadi photos", r"Documents\Songs"],
+        &[
+            r"Documents\Pitch.pptx",
+            r"Documents\Thesis.docx",
+            r"Documents\Excel.pdf",
+            r"Documents\CV Rahul Sharma.docx",
+            r"Pictures\Goa beach.jpg",
+            r"Documents\.env",
+            r"Documents\prod.env",
+            r"Documents\.NET notes.docx",
+            r"Downloads\backup.tar.gz",
+        ],
+    );
+    for (query, kind, found) in [
+        ("powerpoint presentation", "document", vec!["Pitch.pptx"]),
+        ("excel", "pdf", vec!["Excel.pdf"]),
+        ("goa photos", "any", vec!["Goa beach.jpg", "Goa 2025"]),
+        ("shaadi photos", "any", vec!["Shaadi photos"]),
+        ("photos", "folder", vec!["Pictures", "Shaadi photos"]),
+        ("songs", "folder", vec!["Songs", "Music"]),
+        ("cv.pdf", "any", vec!["CV Rahul Sharma.docx"]),
+        ("tax.pdf", "any", vec![]),
+        ("agenda.docx", "any", vec![]),
+        (".env", "any", vec![".env", "prod.env"]),
+        (".NET notes", "any", vec![".NET notes.docx"]),
+        (".tar.gz", "any", vec!["backup.tar.gz"]),
+    ] {
+        let mut all = names(&desk.does("files.find", json!({ "query": query, "kind": kind })));
+        let mut found: Vec<String> = found.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            all.first().filter(|_| !query.starts_with('.')),
+            found.first().filter(|_| !query.starts_with('.')),
+            "{query}: {all:?}"
+        );
+        all.sort();
+        found.sort();
+        assert_eq!(all, found, "{query}");
+    }
+    let word = names(&desk.does("files.find", json!({ "query": "word", "kind": "document" })));
+    assert!(word.len() == 3 && word.iter().all(|name| name.ends_with(".docx")), "{word:?}");
+    let range = desk.does("files.find", json!({ "kind": "pdf", "when": "2026-12-01 to 2026-12-27" }));
+    assert!(range.summary.starts_with("Found 3 PDFs from 1 December to yesterday."), "{}", range.summary);
+    assert!(
+        desk.does("files.find", json!({ "kind": "pdf", "when": "..2026-12-26" }))
+            .summary
+            .contains(" until 26 December")
+    );
+}
+
+#[test]
+fn many_files_are_found_and_moved_in_one_go() {
+    let mut desk = Desk::new();
+    let long = "एक बहुत लंबा नाम ".repeat(8);
+    let files: Vec<String> = (0..180).map(|number| format!(r"Downloads\Screenshot {number:03} {long}.png")).collect();
+    with(&desk, &[], &files.iter().map(String::as_str).collect::<Vec<_>>());
+    let result = desk.does("files.find", json!({ "query": "screenshot", "limit": 200 }));
+    let found = result.data["files"].as_array().unwrap();
+    assert!(found.len() >= 90 && serde_json::to_string(&result).unwrap().len() < 50_000, "{}", found.len());
+    assert!(found[0].get("folder").is_some() && found[150 % found.len()].get("folder").is_none());
+    let short: Vec<String> = (0..180).map(|number| format!(r"Pictures\Shot {number:03}.png")).collect();
+    with(&desk, &[], &short.iter().map(String::as_str).collect::<Vec<_>>());
+    let result = desk.does("files.find", json!({ "query": "shot", "limit": 200, "where": "pictures" }));
+    let items: Vec<Value> = result.data["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| json!({ "from": file["ref"], "to": "documents", "to_is": "folder" }))
+        .collect();
+    assert_eq!(items.len(), 180);
+    desk.ask("files.move_rename", json!({ "items": items }));
+    assert_eq!(desk.asks(), "Move 180 files from Pictures into Documents?");
+}
+
+#[test]
+fn who_has_got_a_number_behind_the_name_hears_of_it() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    with(&desk, &[], &[r"Pictures\front.jpg", r"Pictures\back.jpg", r"Documents\Invoices\Invoice 0412.pdf"]);
+    let (front, back) = (desk.find("front"), desk.find("back"));
+    let result = desk.does("files.move_rename", json!({ "items": [{ "from": front, "to": "back", "to_is": "name" }, { "from": back, "to": "front", "to_is": "name" }] }));
+    assert_eq!(
+        result.summary,
+        "Renamed 2 files in Pictures. 2 of them have a number behind the name, because the name was taken."
+    );
+    let downloads = json!({ "items": [{ "from": r"Downloads\Invoice 0412.pdf", "to": "Invoices", "to_is": "folder" }, { "from": r"Downloads\Invoice 0418.pdf", "to": "Invoices", "to_is": "folder" }] });
+    let said = desk.does("files.move_rename", downloads).summary;
+    assert_eq!(
+        said,
+        r"2 files are in Documents\Invoices now. 1 of them has a number behind the name, because the name was taken."
+    );
+}
+
+#[test]
+fn an_app_that_is_not_open_is_not_looked_for_in_the_titles() {
+    let mut desk = Desk::new();
+    let titles = |titles: &[&str]| {
+        let window = |(at, title): (usize, &&str)| super::pc::Window {
+            handle: isize::try_from(at).unwrap() + 10,
+            title: (*title).to_owned(),
+            program: r"C:\chrome.exe".to_owned(),
+            ..super::pc::Window::default()
+        };
+        titles.iter().enumerate().map(window).collect::<Vec<_>>()
+    };
+    for (said, title) in [
+        ("Excel", "Excel tutorial for beginners - YouTube - Google Chrome"),
+        ("notepad", "notepad.ts - Google Chrome"),
+        ("Word", "Word of the day - Google Chrome"),
+    ] {
+        desk.pc.world().windows = titles(&[title]);
+        for action in ["app.close", "app.switch"] {
+            let result = desk.does(action, json!({ "name": said }));
+            assert_eq!(
+                (result.code, result.summary.ends_with("is not open.")),
+                (ResultCode::NotFound, true),
+                "{said}: {}",
+                result.summary
+            );
+        }
+    }
+    // A page is not closed with everything else in the window, unless the user says so.
+    desk.pc.world().windows = titles(&["YouTube - Google Chrome"]);
+    let result = desk.does("app.close", json!({ "name": "YouTube" }));
+    assert_eq!((result.code, result.data["options"].clone()), (ResultCode::NeedsChoice, json!(["Google Chrome"])));
+    assert!(desk.done().is_empty());
+    assert!(desk.does("app.switch", json!({ "name": "YouTube" })).ok);
+    assert!(desk.does("app.close", json!({ "name": "Google Chrome" })).ok);
+}
+
+#[test]
+fn undo_finds_what_was_moved_again() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    let into = |desk: &mut Desk, from: &str, to: &str, to_is: &str| {
+        let result = desk.does("files.move_rename", json!({ "items": [{ "from": from, "to": to, "to_is": to_is }] }));
+        result.undo_id.unwrap_or_else(|| panic!("{}", result.summary))
+    };
+    let (invoice, folder) = (desk.find("invoice 0412"), desk.find("invoices"));
+    let first = into(&mut desk, &invoice, "Invoices", "folder");
+    let second = into(&mut desk, &folder, "Bills 2026", "name");
+    assert_eq!(desk.hands.undo(&first).summary, "Invoice 0412.pdf is back in Downloads.");
+    assert_eq!(desk.hands.undo(&second).summary, "Invoices is back in Documents.");
+
+    // What is not there now can be there again later, so nothing is forgotten.
+    let first = into(&mut desk, &invoice, "Invoices", "folder");
+    let away = desk.pc.world().disk.remove(&format!(r"{HOME}\Documents\Invoices\Invoice 0412.pdf")).unwrap();
+    assert_eq!(desk.hands.undo(&first).summary, "Invoice 0412.pdf is not there any more.");
+    desk.pc.world().disk.insert(format!(r"{HOME}\Documents\Invoices\Invoice 0412.pdf"), away);
+    assert!(desk.hands.undo(&first).ok);
+
+    // Another file has the old name by now. The reference stays with the first one.
+    let first = into(&mut desk, &invoice, "Invoices", "folder");
+    desk.pc.world().put(&format!(r"{HOME}\Downloads\Invoice 0412.pdf"), false, 777, 0);
+    let said = desk.hands.undo(&first).summary;
+    assert_eq!(
+        said,
+        "Invoice 0412.pdf is back in Downloads. Invoice 0412.pdf is called Invoice 0412 (2).pdf now, because the old name was taken."
+    );
+    desk.ask("files.delete", json!({ "items": [invoice] }));
+    assert_eq!(desk.asks(), "Send Invoice 0412 (2).pdf from Downloads to the Recycle Bin?");
+}
+
+#[test]
+fn undo_asks_when_the_last_change_is_long_ago() {
+    let mut desk = Desk::new();
+    let invoice = desk.find("invoice 0412");
+    always_allow(&desk.settings, Kind::Recycle, true);
+    let undo = |desk: &mut Desk| desk.does("undo_last", json!({}));
+    assert_eq!(undo(&mut desk).code, ResultCode::NotFound);
+    desk.does("files.delete", json!({ "items": [invoice] }));
+    desk.settings.database().execute("UPDATE undo SET at = at - 864000000000 * 21", []).unwrap();
+    let asked = undo(&mut desk);
+    assert_eq!(asked.code, ResultCode::NeedsChoice);
+    assert!(
+        asked.summary.contains("from 7 December at 3:30 PM: Invoice 0412.pdf went from Downloads to the Recycle Bin."),
+        "{}",
+        asked.summary
+    );
+    assert!(!desk.has(r"Downloads\Invoice 0412.pdf"));
+    // Only a yes that comes soon is one to this question.
+    desk.pass(200);
+    assert_eq!(undo(&mut desk).code, ResultCode::NeedsChoice);
+    assert_eq!(undo(&mut desk).summary, "Invoice 0412.pdf is back in Downloads.");
+    // What was done just now needs no question.
+    desk.does("files.delete", json!({ "items": [invoice] }));
+    assert!(undo(&mut desk).ok);
 }
 
 #[test]
@@ -552,7 +887,11 @@ fn a_yes_counts_only_for_what_was_asked_about() {
     for (action, parameters, name) in [
         ("files.open", json!({ "ref": setup }), "setup-printer.exe"),
         ("files.delete", json!({ "items": [invoice] }), "Invoice 0412.pdf"),
-        ("files.move_rename", json!({ "items": [{ "from": invoice, "to": "Documents" }] }), "Invoice 0412.pdf"),
+        (
+            "files.move_rename",
+            json!({ "items": [{ "from": invoice, "to": "Documents", "to_is": "folder" }] }),
+            "Invoice 0412.pdf",
+        ),
     ] {
         let id = desk.ask(action, parameters);
         swap(&desk, name);
@@ -658,7 +997,7 @@ fn undo_leaves_alone_what_is_somebody_elses() {
     let result = desk.hands.undo(&id);
     assert!(
         !result.ok
-            && result.summary.starts_with("1 of 3 files are back")
+            && result.summary.starts_with("1 of 3 files is back where it was.")
             && result.summary.contains("not there any more")
             && result.summary.contains("could not be put back now"),
         "{}",
@@ -697,6 +1036,150 @@ fn no_answer_is_a_no_and_so_is_stop() {
     assert_eq!(desk.result(&third).unwrap().code, ResultCode::Cancelled);
     assert_eq!(desk.outcomes(), [ApprovalOutcome::TimedOut, ApprovalOutcome::Cancelled, ApprovalOutcome::Cancelled]);
     assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Downloads\Invoice 0418.pdf"));
+}
+
+/// The user does something while the PC is busy with something long.
+fn meanwhile(desk: &Desk, does: impl FnOnce(&super::hands::Orders) + Send + 'static) {
+    let (orders, world) = (desk.orders.clone(), desk.pc.clone());
+    desk.pc.world().meanwhile = Some(Box::new(move || {
+        does(&orders);
+        world.world().clock += std::time::Duration::from_secs(30);
+    }));
+}
+
+#[test]
+fn what_was_cancelled_before_its_turn_is_not_done() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Recycle, true);
+    let folder = desk.find("invoices");
+    let slow = desk.give("pc.slow", json!({}));
+    let one = desk.give("files.delete", json!({ "items": [folder] }));
+    let two = desk.give("app.open", json!({ "name": "Notepad" }));
+    let three = desk.give("system.lock", json!({}));
+    let (a, b) = (one.clone(), two.clone());
+    meanwhile(&desk, move |orders| {
+        orders.give(Order::Cancel(a));
+        orders.give(Order::Cancel(b));
+    });
+    desk.work_off();
+    assert_eq!(desk.done(), ["slow", "lock"]);
+    for id in [&one, &two] {
+        assert_eq!(desk.result(id).unwrap().code, ResultCode::Cancelled);
+    }
+    assert!(desk.result(&slow).unwrap().ok && desk.result(&three).unwrap().ok);
+
+    // With the shortcut, all of them.
+    let slow = desk.give("pc.slow", json!({}));
+    let waits: Vec<String> =
+        vec![desk.give("files.delete", json!({ "items": [folder] })), desk.give("system.lock", json!({}))];
+    desk.orders.give(Order::Open(folder));
+    meanwhile(&desk, |orders| orders.give(Order::StopEverything));
+    desk.work_off();
+    assert_eq!(desk.done(), ["slow"]);
+    assert!(
+        waits.iter().all(|id| desk.result(id).unwrap().code == ResultCode::Cancelled)
+            && desk.has(r"Documents\Invoices")
+    );
+    assert!(desk.result(&slow).unwrap().ok);
+    // And what comes after it is done again.
+    let after = desk.give("system.lock", json!({}));
+    desk.work_off();
+    assert!(desk.result(&after).unwrap().ok);
+}
+
+#[test]
+fn a_button_on_the_card_counts_from_when_it_was_pressed() {
+    // The countdown goes on while something else is being done, and the user stops it in time.
+    let mut desk = Desk::new();
+    let sleep = desk.give("system.sleep", json!({}));
+    desk.work_off();
+    let Some(Card::Countdown { id, .. }) = desk.pc.world().card.clone() else { panic!("no countdown") };
+    desk.give("pc.slow", json!({}));
+    meanwhile(&desk, move |orders| orders.give(Order::Answer { id, answer: Answer::Cancel }));
+    desk.work_off();
+    assert_eq!(desk.done(), ["slow"], "the PC stays awake");
+    assert!(desk.result(&sleep).unwrap().ok);
+    // The same by voice.
+    let sleep = desk.give("system.sleep", json!({}));
+    desk.work_off();
+    desk.give("pc.slow", json!({}));
+    meanwhile(&desk, move |orders| orders.give(Order::Cancel(sleep)));
+    desk.work_off();
+    assert_eq!(desk.done(), ["slow"]);
+
+    // A yes just before the end of the two minutes is a yes.
+    let invoice = desk.find("invoice 0412");
+    let id = desk.give("files.delete", json!({ "items": [invoice] }));
+    desk.work_off();
+    let card = question(desk.pc.world().card.as_ref()).id.clone();
+    desk.pc.world().clock += std::time::Duration::from_secs(100);
+    desk.give("pc.slow", json!({}));
+    meanwhile(&desk, move |orders| orders.give(Order::Answer { id: card, answer: Answer::Once }));
+    desk.work_off();
+    assert!(desk.result(&id).unwrap().ok, "{:?}", desk.outcomes());
+}
+
+#[test]
+fn only_what_is_meant_stops_in_the_middle() {
+    let mut desk = Desk::new();
+    let slow = desk.give("pc.slow", json!({}));
+    let (lane, hands) = (Arc::clone(&desk.hands.lane), desk.orders.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let notes = Arc::clone(&seen);
+    desk.pc.world().meanwhile = Some(Box::new(move || {
+        let look = |order: Order| {
+            hands.give(order);
+            notes.lock().unwrap().push(lane.stop.load(SeqCst));
+        };
+        look(Order::Cancel("another one".to_owned()));
+        look(Order::CancelWaiting);
+        look(Order::Cancel(slow));
+    }));
+    desk.work_off();
+    assert_eq!(*seen.lock().unwrap(), [false, false, true]);
+    assert!(!desk.hands.lane.stop.load(SeqCst), "the next one is not stopped by it");
+}
+
+#[test]
+fn a_question_has_its_two_minutes_from_when_it_can_be_read() {
+    let mut desk = Desk::new();
+    let (one, two) = (desk.find("invoice 0412"), desk.find("invoice 0418"));
+    desk.ask("files.delete", json!({ "items": [one] }));
+    let second = desk.ask("files.delete", json!({ "items": [two] }));
+    desk.pass(115);
+    desk.answer(Answer::Once);
+    desk.pass(115);
+    assert_eq!(desk.asks(), "Send Invoice 0418.pdf from Downloads to the Recycle Bin?", "it is still there");
+    desk.pass(5);
+    assert_eq!(desk.result(&second).unwrap().code, ResultCode::Timeout);
+}
+
+#[test]
+fn cancel_also_closes_what_came_from_a_click() {
+    let mut desk = Desk::new();
+    let setup = desk.find("setup printer");
+    desk.hands.follow(Order::Open(setup));
+    assert!(question(desk.pc.world().card.as_ref()).dangerous);
+    desk.hands.follow(Order::Cancel("something else".to_owned()));
+    assert!(desk.pc.world().card.is_some());
+    desk.hands.follow(Order::CancelWaiting);
+    assert_eq!((desk.done(), desk.pc.world().card.clone()), (vec![], None));
+}
+
+#[test]
+fn a_routine_in_the_morning_does_not_count_the_night_as_waiting() {
+    let mut desk = Desk::new();
+    let waited = |desk: &Desk| match desk.pc.world().sent.last() {
+        Some(AppToServer::ActionResult(message)) => message.waited_ms,
+        other => panic!("{other:?}"),
+    };
+    desk.hands.follow(Order::Asked(std::time::Duration::ZERO));
+    desk.pc.world().clock = std::time::Duration::from_secs(9 * 3_600);
+    assert!(desk.alone("system.volume", json!({ "level": 30 })).ok);
+    assert_eq!(waited(&desk), None);
+    desk.hands.follow(Order::Asked(std::time::Duration::ZERO));
+    desk.does("system.volume", json!({ "level": 30 }));
+    assert_eq!(waited(&desk), None, "the server takes no more than an hour");
 }
 
 #[test]

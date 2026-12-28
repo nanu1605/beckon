@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{pc::Moved, rules::WHOSE, when::FileTime};
+use super::{paths::holds, pc::Moved, rules::WHOSE, when::FileTime};
 use crate::settings::Settings;
 
 const KEPT: FileTime = 30 * 24 * 3_600 * 10_000_000;
@@ -49,19 +49,49 @@ impl UndoLog {
         Some(self.name_of(database.last_insert_rowid()))
     }
 
-    pub fn get(&self, id: &str, now: FileTime) -> Option<Vec<Moved>> {
+    /// What was moved, and when.
+    pub fn get(&self, id: &str, now: FileTime) -> Option<(FileTime, Vec<Moved>)> {
         let whose = whose(&self.settings);
-        let found: Option<String> = self
+        let found: Option<(FileTime, String)> = self
             .settings
             .database()
             .query_row(
-                "SELECT items FROM undo WHERE number = ?1 AND at >= ?2 AND whose = ?3",
+                "SELECT at, items FROM undo WHERE number = ?1 AND at >= ?2 AND whose = ?3",
                 params![self.number_of(id)?, now - KEPT, whose],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .ok()?;
-        serde_json::from_str(&found?).ok()
+        let (at, items) = found?;
+        Some((at, serde_json::from_str(&items).ok()?))
+    }
+
+    /// Something lies elsewhere now, with everything in it. What was done with it before can still be undone, from where it is.
+    pub fn follow(&self, old: &str, new: &str) {
+        let whose = whose(&self.settings);
+        let database = self.settings.database();
+        let all: Vec<(i64, String)> = {
+            let Ok(mut all) = database.prepare("SELECT number, items FROM undo WHERE whose = ?1") else { return };
+            let rows = all.query_map(params![whose], |row| Ok((row.get(0)?, row.get(1)?)));
+            rows.map(|rows| rows.flatten().collect()).unwrap_or_default()
+        };
+        let start = old.trim_end_matches('\\').len();
+        let moved = |path: &mut String| {
+            let is_in = holds(old, path);
+            if is_in {
+                *path = format!("{}{}", new.trim_end_matches('\\'), path.get(start..).unwrap_or_default());
+            }
+            is_in
+        };
+        for (number, items) in all {
+            let Ok(mut items) = serde_json::from_str::<Vec<Moved>>(&items) else { continue };
+            // Both ends, because the folder that something came from can have another name by now.
+            let is_other =
+                items.iter_mut().fold(false, |other, one| moved(&mut one.now.path) | moved(&mut one.from) | other);
+            if let Some(items) = is_other.then(|| serde_json::to_string(&items).ok()).flatten() {
+                let _ = database.execute("UPDATE undo SET items = ?2 WHERE number = ?1", params![number, items]);
+            }
+        }
     }
 
     /// The last thing that can still be undone.
@@ -118,7 +148,7 @@ mod tests {
         assert_eq!((log.last(now + DAY).as_ref(), log.open(now + DAY).len()), (Some(&second), 2));
         // One of the two is in use, so it can be tried again.
         log.undone(&second, &[moved(r"C:\e", r"C:\f")]);
-        assert_eq!(log.get(&second, now + DAY).unwrap().len(), 1);
+        assert_eq!(log.get(&second, now + DAY).unwrap().1.len(), 1);
         log.undone(&second, &[]);
         assert_eq!((log.get(&second, now + DAY), log.last(now + DAY)), (None, Some(first.clone())));
         assert!(log.get(&first, now + 30 * DAY).is_some());

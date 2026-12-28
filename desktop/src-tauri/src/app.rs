@@ -666,7 +666,9 @@ impl App {
                     }
                 }
                 ServerToApp::ActionRequest(request) => self.order(Order::Request(Box::new(request))),
-                ServerToApp::ActionCancel(cancel) => self.order(Order::Cancel(cancel.request_id)),
+                ServerToApp::ActionCancel(cancel) => {
+                    self.order(cancel.request_id.map_or(Order::CancelWaiting, Order::Cancel));
+                }
                 ServerToApp::Announce(announce) => self.talk(Event::Announce(announce.announcement_id)),
                 ServerToApp::RemindersUpcoming(upcoming) => self.take_reminders(&upcoming.reminders),
                 ServerToApp::ActivityAdded(added) => self.activity_added(added.item),

@@ -134,13 +134,13 @@ pub enum NoBin {
 }
 
 /// How something was found that has to go back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Back {
     Done,
     /// It is back, and somebody had worked on it meanwhile. Nothing of that is lost.
     Changed,
-    /// The old name is taken by now, so it has a number behind its name.
-    Renamed,
+    /// The old name is taken by now, so it has a number behind its name. This is where it lies.
+    Renamed(String),
     /// Another file has its place now, so nothing was touched.
     Another,
     Gone,

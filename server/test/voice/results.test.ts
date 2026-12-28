@@ -140,8 +140,8 @@ test("what does not fit into one reply is no fault of the company, and is done i
   const page = "The monsoon comes from the south-west. ".repeat(20);
   await t.test("the model does it in smaller parts", async (t) => {
     const { server, voice, events } = await start(t, { hear: [heard("Move all my screenshots.")], think: [
-      answered([toolCalls(call("a", "files_new_folder", { parent: "pictures", name: "Screenshots" }), call("b", "files_move_rename", { items: [{ from: "f_1", to: "Screenshots" }] }))], { reason: "length" }),
-      answered([toolCalls(call("c", "files_move_rename", { items: [{ from: "f_1", to: "Screenshots" }] }))]),
+      answered([toolCalls(call("a", "files_new_folder", { parent: "pictures", name: "Screenshots" }), call("b", "files_move_rename", { items: [{ from: "f_1", to: "Screenshots", to_is: "folder" }] }))], { reason: "length" }),
+      answered([toolCalls(call("c", "files_move_rename", { items: [{ from: "f_1", to: "Screenshots", to_is: "folder" }] }))]),
     ] });
     const called = answering(voice, { files_new_folder: [DONE], files_move_rename: [WAITS] });
     sayAndCommit(voice);

@@ -285,7 +285,9 @@ fn undo_says_what_has_changed_meanwhile() {
     assert_eq!(put_back(&place.allowed, &moved), Back::Changed);
     let moved = move_all(&place.allowed, &[place.to("a.txt", "New", "a.txt")]).unwrap().remove(0);
     place.write("a.txt", "Another");
-    assert_eq!(put_back(&place.allowed, &moved), Back::Renamed);
+    let Back::Renamed(there) = put_back(&place.allowed, &moved) else { panic!("its name was taken") };
+    println!("it is back as {there}");
+    assert!(Path::new(&there).exists() && there != moved.from);
     let all = [("a (2).txt".to_owned(), "A and more".to_owned()), ("a.txt".to_owned(), "Another".to_owned())];
     assert_eq!(place.all(), all);
 }

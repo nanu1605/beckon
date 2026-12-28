@@ -7,7 +7,7 @@ import { domainOf, isNamedBy, isSaidBy, isYes, siteOf, wantsEnter } from "../src
 import { lasting, Reminders } from "../src/actions/reminders.ts";
 import { Routines } from "../src/actions/routines.ts";
 import { addressOf, isKnownSite } from "../src/actions/sites.ts";
-import { localOf, momentOf, nextAfter, nextRun, readSchedule, secondsIn, spoken, withoutTimes } from "../src/actions/when.ts";
+import { localOf, momentOf, nextAfter, nextRun, readSchedule, scheduleInWords, secondsIn, spoken, timeInWords, withoutTimes } from "../src/actions/when.ts";
 import { beginsDictation, endsDictation } from "../src/conversation/dictation.ts";
 import { isNo } from "../src/conversation/stop-words.ts";
 import { cleanUp } from "../src/jobs/jobs.ts";
@@ -81,6 +81,16 @@ test("lengths and times of day are found in what people say", () => {
     [600, 600, 600, 5_400, 1_800, 3_600, 45, 600, undefined, undefined]);
   assert.deepEqual(["my four o'clock reminder", "9 pm tablets", "chaar baje wala bank", "10:30 call", "बैंक वाला चार बजे", "2 dozen eggs"].map((text) => withoutTimes(text).replace(/\s+/g, " ").trim()),
     ["my reminder", "tablets", "wala bank", "call", "बैंक वाला", "2 dozen eggs"]);
+});
+
+test("times are said to the user as people say them", () => {
+  assert.deepEqual(["2026-12-25T16:00", "2026-12-26T09:05", "2027-01-01T20:30", "soon"].map((local) => [timeInWords(local, INDIA, NOW, false), timeInWords(local, INDIA, NOW, true)]), [
+    ["today at 4:00 PM", "आज शाम 4:00 बजे"], ["tomorrow at 9:05 AM", "कल सुबह 9:05 बजे"], ["Friday, 1 January 2027, 8:30 PM", "1 January को रात 8:30 बजे"], ["soon", "soon"],
+  ]);
+  assert.deepEqual(["daily 09:00", "weekdays 9:05", "mon,thu 18:30", "Saturday 13:00", "2026-12-25T10:34", "at nine"].map((plan) => [scheduleInWords(plan, INDIA, NOW, false), scheduleInWords(plan, INDIA, NOW, true)]), [
+    ["every day at 9:00 AM", "रोज़ सुबह 9:00 बजे"], ["every weekday at 9:05 AM", "Monday से Friday सुबह 9:05 बजे"], ["every Monday and Thursday at 6:30 PM", "हर Monday और Thursday शाम 6:30 बजे"], ["every Saturday at 1:00 PM", "हर Saturday दोपहर 1:00 बजे"],
+    ["once, today at 10:34 AM", "एक बार, आज सुबह 10:34 बजे"], ["at nine", "at nine"],
+  ]);
 });
 
 test("a reminder is set, listed, put off and cancelled, and its results say what is true", async () => {

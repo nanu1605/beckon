@@ -49,6 +49,13 @@ fn names_of(app: &App) -> Vec<&str> {
 }
 
 /// An open app, with its windows. The one used last comes first.
+/// Whether a program shows web pages, several of them in one window.
+fn is_browser(program: &str) -> bool {
+    const ALL: [&str; 9] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "iexplore", "arc", "chromium"];
+    let name = program.rsplit(['\\', '/']).next().unwrap_or(program).to_lowercase();
+    ALL.contains(&name.trim_end_matches(".exe"))
+}
+
 struct Running {
     name: String,
     also: Vec<String>,
@@ -195,6 +202,12 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Meant::Unsure(several) => several.into_iter().map(|one| one.name.clone()).collect::<Vec<_>>(),
             Meant::Nothing => Vec::new(),
         };
+        // "Excel" is an app that is not open now, and not the page about Excel in the browser.
+        if let Meant::One(app) = pick(&query, &self.pc.apps(), names_of)
+            && found.is_empty()
+        {
+            return Err(not(ResultCode::NotFound, format!("{} is not open.", short(&app.name))));
+        }
         let windows: Vec<(String, Window)> = running
             .iter()
             .flat_map(|one| one.windows.iter().map(|window| (one.name.clone(), window.clone())))
@@ -220,6 +233,22 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     pub(super) fn close_app(&mut self, wish: &AppCloseParameters) -> Or<Act<P, O>> {
         let (name, windows) = self.windows_meant(&wish.name)?;
         let all = wish.all_windows.unwrap_or(false);
+        // "Close YouTube" means a page. With it, everything else in the window of the browser would go.
+        let said = Query::of_an_app(&wish.name);
+        let is_page = !is_this(&wish.name)
+            && windows.iter().any(|window| is_browser(&window.program))
+            && self
+                .running()
+                .iter()
+                .filter(|one| short(&one.name) == name)
+                .all(|one| !matches!(pick(&said, std::slice::from_ref(one), Running::names), Meant::One(_)));
+        if is_page {
+            let what = short(wish.name.trim());
+            let why = format!(
+                "{what} is a page in {name}, and only the whole window can be closed, with all its pages. Nothing was closed. Ask whether to close {name}."
+            );
+            return Err(not(ResultCode::NeedsChoice, why).with("options", vec![Value::from(name)]));
+        }
         Ok(Act::everyday(format!("Close {name}?"), move |hands: &mut Self| hands.close(&name, &windows, all)))
     }
 
@@ -263,7 +292,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 count(left, "window", "windows"),
                 if left == 1 { "is" } else { "are" }
             ))
-            .with("still_open", left);
+            .with("still_open", left)
+            .telling();
         }
         done(if closed > 1 { format!("Closed all {closed} windows of {name}.") } else { format!("Closed {name}.") })
     }

@@ -733,20 +733,20 @@ export class Conversation {
     if (isStop(words) || no) {
       this.#dictatesUntil = 0;
       // "Wait a minute" is no answer to the question on the card, but it stops a countdown, and everything that is going on.
-      if (waits !== "approval" || no) this.#cancel(false);
+      if (waits !== "approval" || no) this.#cancel(false, isStop(words) && isNo(words));
       return no || waits === "countdown" ? "left" : "quiet";
     }
     if (waits && cancels(words, waits === "countdown")) this.#cancel(true);
     return undefined;
   }
 
-  /** `told`: the assistant answers the words that have stopped it, so nothing more has to be said about it. */
-  #cancel(told: boolean): void {
+  /** `told`: the assistant answers the words that have stopped it, so nothing more has to be said about it. `everything`: "Cancel" and nothing else, so it also means a question after a click. */
+  #cancel(told: boolean, everything = false): void {
     for (const [callId, one] of this.#stoppable) {
       one.told ||= told;
       if (this.#voice?.session === one.session) one.session.sendToolResult(callId, not("cancelled", "The user has just cancelled it, so it was not done."));
     }
-    this.#parts.desk?.cancel(this.#userId);
+    this.#parts.desk?.cancel(this.#userId, everything);
   }
 
   /** Whether there is a PC that can do something, and whether the voice was told of the actions. */

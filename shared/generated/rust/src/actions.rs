@@ -355,6 +355,15 @@ impl std::fmt::Debug for FilesNewFolderParameters {
     }
 }
 
+/// 'folder' to move it there, 'name' to rename it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FilesMoveRenameParametersItemToIs {
+    #[serde(rename = "folder")]
+    Folder,
+    #[serde(rename = "name")]
+    Name,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilesMoveRenameParametersItem {
@@ -362,6 +371,8 @@ pub struct FilesMoveRenameParametersItem {
     pub from: String,
     /// Destination folder or new name.
     pub to: String,
+    /// 'folder' to move it there, 'name' to rename it.
+    pub to_is: FilesMoveRenameParametersItemToIs,
 }
 
 impl std::fmt::Debug for FilesMoveRenameParametersItem {
