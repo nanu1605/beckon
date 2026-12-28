@@ -261,8 +261,15 @@ function Measure-App([string]$name) {
   if ($ids.Count -eq 0) { throw "$name is not running" }
   do { $count = $ids.Count; $ids = @($all | Where-Object { $ids -contains $_.ProcessId -or $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId) } while ($ids.Count -gt $count)
   $processes = @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
-  $private = (Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum
-  @{ processes = $processes.Count; private_mb = [math]::Round($private / 1MB, 1); cpu_seconds = ($processes | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum; cores = [Environment]::ProcessorCount }
+  $each = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess })
+  $private = ($each | Measure-Object WorkingSetPrivate -Sum).Sum
+  # What a browser process is for stands in its command line.
+  $parts = @($each | ForEach-Object {
+    $id = $_.IDProcess; $of = $all | Where-Object ProcessId -eq $id
+    $kind = if ("$($of.CommandLine)" -match '--type=([\w-]+)(?:.*--utility-sub-type=(\S+))?') { "$($Matches[1]) $($Matches[2])".Trim() } else { "$($of.Name)" }
+    "$kind $([math]::Round($_.WorkingSetPrivate / 1MB, 1))"
+  })
+  @{ processes = $processes.Count; parts = $parts; private_mb = [math]::Round($private / 1MB, 1); cpu_seconds = ($processes | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum; cores = [Environment]::ProcessorCount }
 }
 
 # Whatever window this runs in, Hindi letters stay as they are.

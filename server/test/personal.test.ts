@@ -3,7 +3,8 @@ import { after, before, test } from "node:test";
 import type { ActionResult } from "../../shared/generated/typescript/protocol.ts";
 import { Facts, isSecret } from "../src/actions/facts.ts";
 import { bestOf, find as findIn, meansAll } from "../src/actions/match.ts";
-import { domainOf, isNamedBy, isSaidBy, isYes, siteOf, wantsEnter } from "../src/actions/outside.ts";
+import { domainOf, siteOf } from "../src/actions/address.ts";
+import { isNamedBy, isSaidBy, isYes, wantsEnter } from "../src/actions/outside.ts";
 import { lasting, Reminders } from "../src/actions/reminders.ts";
 import { Routines } from "../src/actions/routines.ts";
 import { addressOf, isKnownSite } from "../src/actions/sites.ts";
@@ -209,7 +210,7 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
     `INSERT INTO reminders (user_id, kind, text, due_at, repeat, begins) VALUES ($1, 'reminder', 'Once', now() - interval '20 minutes', NULL, NULL), ($1, 'reminder', 'Every day', now() - interval '1 minute', 'daily', (now() AT TIME ZONE 'Asia/Kolkata') - interval '1 minute'),
        ($1, 'timer', '', now() + interval '90 seconds', NULL, NULL), ($1, 'reminder', 'Next month', now() + interval '30 days', NULL, NULL), ($1, 'reminder', 'Long ago', now() - interval '3 days', NULL, NULL)`, [me]);
   const due = await reminders.upcoming(me);
-  assert.deepEqual(due.map(({ text, kind }) => [text, kind]), [["Once", "reminder"], ["Every day", "reminder"], ["", "timer"]]);
+  assert.deepEqual(due.slice(0, 3).map(({ text, kind }) => [text, kind]), [["Once", "reminder"], ["Every day", "reminder"], ["", "timer"]]);
   assert.ok(Math.abs(due[0]!.in_seconds + 1_200) < 5 && Math.abs(due[2]!.in_seconds - 90) < 5);
   const [once, daily] = due as [typeof due[0], typeof due[0]];
   assert.equal(await reminders.justShown(me, once!.reminder_id), undefined, "nobody has seen it yet, so it can't be read out");
@@ -219,7 +220,7 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
   await reminders.shown(me, "not-an-id", daily!.due_at);
   assert.deepEqual([(await reminders.justShown(me, once!.reminder_id))?.late, (await reminders.justShown(me, daily!.reminder_id))?.late], [true, false]);
   const left = await reminders.upcoming(me);
-  assert.deepEqual(left.map(({ text }) => text), ["", "Every day"]);
+  assert.deepEqual(left.map(({ text }) => text), ["", ...Array.from({ length: 7 }, () => "Every day")]);
   assert.ok(Math.abs(left[1]!.in_seconds - (24 * 3600 - 60)) < 90, "tomorrow at the same time");
   // The one that has just come is the one that is put off, also if it has moved on.
   const snoozed = await reminders.act(me, INDIA, { op: "snooze" });
@@ -234,6 +235,22 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
   await cleanUp(server.database);
   const { rows } = await server.database.query<{ text: string }>("SELECT text FROM reminders WHERE user_id = $1 ORDER BY text", [me]);
   assert.deepEqual(rows.map(({ text }) => text), ["", "Every day", "Next month", "Once"]);
+});
+
+test("the PC knows every time of the next days, so that one for every day also comes without a connection", async () => {
+  const reminders = new Reminders(server.database, () => undefined);
+  const me = await someone();
+  const soon = localOf(new Date(Date.now() + 60 * 60_000), INDIA);
+  await reminders.act(me, INDIA, { op: "create", text: "Tablets", when: soon, repeat: "daily" });
+  await reminders.act(me, INDIA, { op: "create", text: "Rent", when: soon, repeat: "monthly" });
+  await reminders.act(me, INDIA, { op: "create", text: "Once", when: soon });
+  const due = await reminders.upcoming(me);
+  assert.deepEqual([due.length, due.filter(({ text }) => text === "Tablets").length, due.filter(({ text }) => text === "Rent").length], [9, 7, 1]);
+  const [first, second, ...rest] = due.filter(({ text }) => text === "Tablets");
+  assert.deepEqual([second!.in_seconds - first!.in_seconds, new Set([first, second, ...rest].map((one) => one!.due_at)).size, second!.reminder_id], [86_400, 7, first!.reminder_id]);
+  // After three days without a connection, it goes on with the next day.
+  for (const one of [first!, second!, rest[0]!]) await reminders.shown(me, one.reminder_id, one.due_at);
+  assert.equal((await reminders.upcoming(me)).filter(({ text }) => text === "Tablets").length, 7);
 });
 
 test("one that was put off without a connection comes only once, also if the clock of the PC is wrong", async () => {
@@ -270,10 +287,12 @@ test("facts are kept, found and forgotten, and secrets never get in", async () =
   assert.equal((await act("remember", " ")).ok, false);
   for (const secret of ["My PIN is 4821", "my password is tiger", "wifi ka password hai tiger", "my card 4111 1111 1111 1111", "My PAN is ABCDE1234F", "aadhaar number 1234 5678 9012", "ATM pin 9911", "मेरा पिन 4421 है", "passport number M1234567",
     // People say it in every order.
-    "The user's wifi password: hunter2", "Mera wifi ka password tiger hai", "tiger is my Gmail password", "मेरा पासवर्ड शेर है", "The user's ATM PIN is four eight two one", "ATM PIN 48 21", "My PAN is ABCDE 1234 F"]) {
+    "The user's wifi password: hunter2", "Mera wifi ka password tiger hai", "tiger is my Gmail password", "मेरा पासवर्ड शेर है", "The user's ATM PIN is four eight two one", "ATM PIN 48 21", "My PAN is ABCDE 1234 F",
+    // And they have other words for it.
+    "The user's MPIN is 482193", "Mpin 4821", "ATM code is 4821", "wifi ka pass sunshine hai", "Wi-Fi key is sunshine2020", "locker code 4821", "मेरा एमपिन 482193 है", "Door ka code 4821 hai"]) {
     assert.deepEqual([isSecret(secret), (await act("remember", secret)).code], [true, "not_supported"], secret);
   }
-  for (const fine of ["I always forget my PIN", "mera pin code 452001 hai", "My phone number is 9876543210", "Papa ka phone +91 98765 43210", "I park in slot 4812", "I use a password manager", "passport expires in 2031", "Car number is MP09 AB 1234", "I was born in 1990", "I change my password every three months", "I keep my passwords in a notebook", "House number 4812 B"]) assert.equal(isSecret(fine), false, fine);
+  for (const fine of ["I always forget my PIN", "mera pin code 452001 hai", "My phone number is 9876543210", "Papa ka phone +91 98765 43210", "I park in slot 4812", "I use a password manager", "passport expires in 2031", "Car number is MP09 AB 1234", "I was born in 1990", "I change my password every three months", "I keep my passwords in a notebook", "House number 4812 B", "I like the code of this project", "My house key is with Meera", "I have a bus pass"]) assert.equal(isSecret(fine), false, fine);
   assert.deepEqual((await act("recall", "birthday")).data["facts"], ["Meera's birthday is on 2 January"]);
   assert.equal((await act("recall", "dentist")).code, "not_found");
   assert.equal((await act("forget", "Meera")).code, "needs_choice");

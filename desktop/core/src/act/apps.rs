@@ -130,7 +130,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             format!("Open {file} with {name}?")
         };
         let act = Act::everyday(question, move |hands: &mut Self| {
-            match hands.item(&item.path).and_then(|item| hands.pc.start(&app, Some(&item.path))) {
+            match hands.is_the_same(&item, runs).and_then(|()| hands.pc.start(&app, Some(&item.path))) {
                 Ok(()) => {
                     let _ = hands.index.used(&item.path, hands.pc.now());
                     done(format!("Opened {file} with {name}."))

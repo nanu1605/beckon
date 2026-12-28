@@ -12,7 +12,8 @@ import { type Action, actionOf, TOOLS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
 import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isHarmlessOnce } from "./asked.ts";
-import { asAddress, fromOutside, hasSaid, isNamedBy, isSaidBy, isYes, plainAddress, siteOf, wantsEnter } from "./outside.ts";
+import { asAddress, plainAddress, siteOf } from "./address.ts";
+import { fromOutside, hasSaid, hasSpoken, isNamedBy, isSaidBy, isYes, wantsEnter } from "./outside.ts";
 import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
 import type { Answer, Content, Requests } from "./requests.ts";
@@ -88,12 +89,16 @@ export interface DeskParts {
  * The model writes Hindi in its own letters, because the voices need that. Whatever the user reads in a chat, a note or an email is in the
  * letters that they have chosen. A document in Hindi stays as it is, and so does anything that they want "in Hindi".
  */
-const READ_BY_THE_USER: Record<string, string[]> = { type_text: ["text"], clipboard: ["text"], "create.note": ["title", "text", "append_to"], "create.email_draft": ["subject", "body"] };
+const READ_BY_THE_USER: Record<string, string[]> = { type_text: ["text"], clipboard: ["text"], "create.note": ["title", "text", "append_to"], "files.new_folder": ["name"], "create.email_draft": ["subject", "body"] };
 const IN_HINDI = /hindi|devanagari|हिंदी|हिन्दी|देवनागरी/iu;
 /** Most files have names in Roman letters, also those of a "बिजली का बिल". */
-const LOOKED_FOR: Record<string, string[]> = { "files.find": ["query"], "app.open": ["name"], "app.close": ["name"], "app.switch": ["name"] };
+const LOOKED_FOR: Record<string, string[]> = {
+  "files.find": ["query", "where"], "files.open": ["path"], "files.new_folder": ["parent"], "create.document": ["save_to"], "create.spreadsheet": ["save_to"], "app.open": ["name"], "app.close": ["name"], "app.switch": ["name"], "app.minimise": ["target"],
+};
 const inRoman = (parameters: Record<string, unknown>, names: string[] = []): Record<string, unknown> =>
   Object.fromEntries(Object.entries(parameters).map(([name, value]) => [name, names.includes(name) && typeof value === "string" ? romanise(value) : value]));
+/** The folder that things go into is looked for as well. A new name is read by the user. */
+const movesInRoman = (items: { from: string; to: string; to_is: string }[], reads: boolean): object[] => items.map((one) => (one.to_is === "folder" || reads ? { ...one, to: romanise(one.to) } : one));
 
 const finished = (words: string, say: string): { say?: string } => (wantsMore(words) ? {} : { say });
 
@@ -102,6 +107,8 @@ const TELLS = new Set(["web.live_answer", "reminders", "memory", "pc.status", "p
 
 /** More than this in a minute is no wish of a user (17.4). */
 const MOST_IN_A_MINUTE = 60;
+/** Nobody listens to a longer question, and half a question is none. */
+const LONGEST_QUESTION = 700;
 /** What the user has been asked, before something is remembered while text from outside is in play, counts for this long. */
 const ASKED_MS = 3 * 60_000;
 /** If the user wants something done with a document or a copied text, it goes into the conversation as it is, up to this many letters. */
@@ -195,7 +202,9 @@ export class Desk {
     const asked = this.#asked.get(conversationId);
     this.#asked.delete(conversationId);
     for (const [id, { at }] of this.#asked) if (performance.now() - at > ASKED_MS) this.#asked.delete(id);
-    if (asked?.what === what && performance.now() - asked.at < ASKED_MS && isYes(words) && hasSaid(replied, asked.question)) return undefined;
+    if (asked?.what === what && performance.now() - asked.at < ASKED_MS && isYes(words) && hasSpoken(replied, asked.question)) return undefined;
+    // Whoever says yes has to have heard all of it.
+    if (question.length > LONGEST_QUESTION) return { result: not("not_supported", "Nothing was saved. Text from outside is in play in this conversation, so the user has to hear all of it first, and it is too long for that. It can be done in a new conversation, or in smaller parts.") };
     this.#asked.set(conversationId, { what, question, at: performance.now() });
     return { result: not("needs_choice", `Nothing has happened yet, because text from outside is in play. Ask the user exactly this: ${question} After a yes, call this again with the same parameters.`), say: question };
   }
@@ -240,7 +249,7 @@ export class Desk {
     const outcomes: { action: string; outcome: Outcome }[] = [];
     let outside = false;
     for (const { action, parameters } of steps) {
-      const outcome = await this.run({ ...wish, source: "routine", tool: action.replaceAll(".", "_"), parameters, outside: wish.outside || outside });
+      const outcome = await this.run({ ...wish, source: "routine", tool: action.replaceAll(".", "_"), parameters });
       outside ||= outcome.outside ?? false;
       outcomes.push({ action, outcome });
     }
@@ -266,14 +275,18 @@ export class Desk {
   async #there(action: Action, asked: Wish): Promise<Outcome> {
     const pc = this.#parts.pcOf(asked.userId);
     if (!pc) return { result: not("offline", "The PC is not connected, so it was not done.") };
-    const roman = [...(LOOKED_FOR[action.id] ?? []), ...(asked.roman && !IN_HINDI.test(asked.words) ? (READ_BY_THE_USER[action.id] ?? []) : [])];
+    const reads = asked.roman && !IN_HINDI.test(asked.words);
+    const roman = [...(LOOKED_FOR[action.id] ?? []), ...(reads ? (READ_BY_THE_USER[action.id] ?? []) : [])];
     const wish = roman.length ? { ...asked, parameters: inRoman(asked.parameters, roman) } : asked;
     switch (action.id) {
+      case "files.move_rename": return this.#ask(pc, action.id, wish, { items: movesInRoman(wish.parameters["items"] as Parameters<typeof movesInRoman>[0], reads) });
       case "web.open": return this.#open(pc, wish);
       case "web.search_play": return this.#play(pc, wish);
       case "app.open": {
         const address = asAddress(String(wish.parameters["target"] ?? ""));
-        return address ? this.#ask(pc, action.id, wish, { ...wish.parameters, target: address }, { mustAsk: this.#mustAskFor(address, wish) }) : this.#ask(pc, action.id, wish, wish.parameters);
+        // Whatever has given the model an address that nobody has said, such as the title of a video: the user sees it first.
+        const mustAsk = address && (this.#mustAskFor(address, wish) ?? (this.#isSure(address, wish) ? undefined : "You have not named this address yourself."));
+        return address ? this.#ask(pc, action.id, wish, { ...wish.parameters, target: address }, { mustAsk }) : this.#ask(pc, action.id, wish, wish.parameters);
       }
       case "type_text": return this.#type(pc, wish, String(asked.parameters["text"]));
       case "system.media": {
@@ -309,14 +322,22 @@ export class Desk {
   }
 
   /** Looking at the screen and reading what was copied happen only when the user asks for it (10.3). In a routine, they have asked for it before. */
-  #unasked(kind: Asked, { words, source }: Wish): string | undefined {
-    return source === "routine" || asksFor(kind, words) ? undefined : "You have not asked for this in your last sentence.";
+  #unasked(kind: Asked, { words, source, outside }: Wish): string | undefined {
+    // "Read this and tell me what it says" is about the document that a hidden order stands in, and not about the screen.
+    const asks = kind === "screen" && outside ? "screen_itself" : kind;
+    return source === "routine" || asksFor(asks, words) ? undefined : "You have not asked for this in your last sentence.";
   }
 
   /** An address can carry away what was read before. So the user has to have named it, or a search has brought it, or they are asked (17.2). */
-  #mustAskFor(address: string, { outside, words, before, links }: Wish): string | undefined {
-    if (!outside || links.has(plainAddress(address)) || isNamedBy(address, `${words}\n${before}`)) return undefined;
+  #mustAskFor(address: string, { outside, source, words, before, links }: Wish): string | undefined {
+    // What a routine opens stands in it, and the user has said yes to it. Nothing that was read since can change it.
+    if (!outside || source === "routine" || links.has(plainAddress(address)) || isNamedBy(address, `${words}\n${before}`)) return undefined;
     return "You have not named this address yourself, and text from outside was read in this conversation.";
+  }
+
+  /** The user has said it, a search has brought it, or everybody knows whose it is. */
+  #isSure(address: string, { source, words, before, links }: Wish): boolean {
+    return source === "routine" || links.has(plainAddress(address)) || isKnownSite(address) || isSaidBy(address, `${words}\n${before}`);
   }
 
   /**
@@ -328,10 +349,8 @@ export class Desk {
     const { url, site } = wish.parameters as { url?: string; site?: string };
     const [given, bySite] = [url, site && addressOf(site)].map((one) => (one ? (asAddress(one) ?? one) : undefined));
     if (given !== undefined && !siteOf(given)) return { result: not("not_supported", "Only websites that begin with https or http can be opened.") };
-    const words = `${wish.words}\n${wish.before}`;
-    const isSure = (one: string): boolean => wish.source === "routine" || wish.links.has(plainAddress(one)) || isKnownSite(one) || isSaidBy(one, words);
     const all = [given, bySite].filter((one) => one !== undefined && siteOf(one) !== undefined) as string[];
-    const address = all.find(isSure) ?? (wish.outside ? all.find((one) => !isNamedBy(one, words)) : undefined);
+    const address = all.find((one) => this.#isSure(one, wish)) ?? (wish.outside ? all[0] : undefined);
     if (address) return this.#ask(pc, "web.open", wish, { url: address }, { mustAsk: this.#mustAskFor(address, wish) });
     const name = cut(site ?? "", 60) || (given && new URL(given).hostname.replace(/^www\./, ""));
     if (!name) return { result: not("needs_choice", "It is not clear which website is meant. Ask the user.") };

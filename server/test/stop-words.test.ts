@@ -21,9 +21,9 @@ test("whoever waits for a moment has not said no, and a no is one in both langua
 test("a whole sentence can cancel what waits, and a countdown stops with less than a card", () => {
   for (const words of [
     "Cancel the shutdown.", "Cancel it, please don't shut down.", "No, cancel that.", "Nahi, cancel karo.", "Cancel karo.", "Cancel kar do.", "कैंसल कर दो।", "Shutdown cancel kar do.", "No, don't delete them.", "Don't shut it down.", "Nahi, mat karo.",
-    "Delete mat karo.", "डिलीट मत करो।", "Stop the shutdown.", "Leave it, I need them.", "Ye rehne do.", "नहीं, रहने दो।",
+    "Delete mat karo.", "डिलीट मत करो।", "Stop the shutdown.", "Leave it, I need them.", "Ye rehne do.", "नहीं, रहने दो।", "रहने दे यार", "Jaane do.", "जाने दो।", "ruko mat karo", "रुको मत करो",
   ]) assert.ok(cancels(words, false) && cancels(words, true), words);
   for (const words of ["Wait, I'm not finished.", "Please don't.", "Abhi mat band karo PC.", "Hey, stop it now.", "Ruko ruko!", "अभी बंद मत करो।"]) assert.ok(cancels(words, true), words);
-  for (const words of ["Don't cancel it.", "Cancel mat karo.", "Don't stop, go on.", "Yes, go ahead.", "What time is it?", "Haan, kar do.", "Which files are these? I don't know them."]) assert.ok(!cancels(words, false), words);
+  for (const words of ["Don't cancel it.", "Cancel mat karo.", "Don't stop, go on.", "Ruko mat, chalte raho.", "Yes, go ahead.", "What time is it?", "Haan, kar do.", "Which files are these? I don't know them."]) assert.ok(!cancels(words, false), words);
   for (const words of ["Yes, do it.", "How long does it take?", "Don't cancel it.", "Haan, band kar do.", "Notepad band karo."]) assert.ok(!cancels(words, true), words);
 });

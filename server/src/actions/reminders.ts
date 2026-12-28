@@ -240,12 +240,22 @@ export class Reminders {
     return all.slice(0, 3).map(({ text, due_at }) => `A reminder that the user has set, ${spoken(due_at, timeZone, now)}: "${cut(text, 100).replaceAll('"', "'")}".`);
   }
 
-  /** What the PC has to know: everything that is due in the next days, and what was missed since yesterday. */
+  /** What the PC has to know: everything that is due in the next days, with each time of a repeated one, and what was missed since yesterday. */
   async upcoming(userId: string): Promise<UpcomingReminder[]> {
     await this.#catchUp(userId);
-    const { rows } = await this.#database.query<Row & { in_seconds: number }>(
-      `SELECT ${COLUMNS}, round(extract(epoch FROM due_at - now()))::int AS in_seconds FROM reminders WHERE user_id = $1 AND state = 'waiting' AND due_at < now() + make_interval(hours => $2) ORDER BY due_at LIMIT $3`, [userId, AHEAD_HOURS, MOST]);
-    return rows.map(({ id, kind, text, due_at, in_seconds }) => ({ reminder_id: id, kind, text, due_at: due_at.toISOString(), in_seconds }));
+    const { rows } = await this.#database.query<Row & { time_zone: string; now: Date }>(
+      `SELECT ${COLUMNS}, ${ZONE}, now() AS now FROM reminders WHERE user_id = $1 AND state = 'waiting' AND due_at < now() + make_interval(hours => $2) ORDER BY due_at LIMIT $3`, [userId, AHEAD_HOURS, MOST]);
+    // Without a connection, one that comes every day has to come on each of them.
+    const all = rows.flatMap((row) => {
+      const [until, times] = [row.now.getTime() + AHEAD_HOURS * 3_600_000, [row.due_at]];
+      for (let next: Date | undefined = row.due_at; row.repeat && row.begins; times.push(next)) {
+        next = nextAfter(row.begins, row.repeat, row.time_zone, next);
+        if (!next || next.getTime() > until) break;
+      }
+      return times.map((due) => ({ row, due }));
+    });
+    return all.sort((a, b) => a.due.getTime() - b.due.getTime()).slice(0, MOST)
+      .map(({ row: { id, kind, text, now }, due }) => ({ reminder_id: id, kind, text, due_at: due.toISOString(), in_seconds: Math.round((due.getTime() - now.getTime()) / 1000) }));
   }
 
   /** What nobody has seen for a day is over. A repeated one goes on with its next time. */

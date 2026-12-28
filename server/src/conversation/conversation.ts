@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
 import { packSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import type { Desk, Outcome, Told, Wish } from "../actions/desk.ts";
-import { plainAddress } from "../actions/outside.ts";
+import { plainAddress } from "../actions/address.ts";
 import { onlyLooks } from "../actions/catalogue.ts";
 import { cut, forTheUser, isActivity, not } from "../actions/results.ts";
 import { localOf } from "../actions/when.ts";

@@ -35,10 +35,10 @@ const CANCEL = "cancel(?:led)?|abort|call it off|never ?mind|कैंसल|क
 const STOP = "stop|ruko?|ruk ja(?:o|iye)|rukiye|roko|rok do|रुको?|रोको|रोक दो|स्टॉप";
 const NOT = "no|nope|don't|do not|nahi|nahin|na|mat|नहीं|ना|मत|नो";
 const WAIT = "wait|hold on|one minute|ek minute|not|वेट|एक मिनट";
-const LEAVE = "leave it|rehne do|rahne do|chhod do|रहने दो|छोड़ दो";
+const LEAVE = "leave it|let it be|re?hne d(?:o|e)|rahne d(?:o|e)|jaa?ne d(?:o|e)|chhod do|रहने द(?:ो|े)|जाने द(?:ो|े)|छोड़ दो";
 const [CANCELS, HOLDS, LEAVES] = [CANCEL, `${STOP}|${NOT}|${WAIT}`, LEAVE].map((list) => new RegExp(word(list), "u")) as [RegExp, RegExp, RegExp];
 /** "Don't cancel it", "cancel mat karo". But "No, cancel that" is none: a sign stands between the two. */
-const KEEPS_ON = new RegExp(`${word("don't|do not|never|mat|मत")}(?: [^| ]+){0,2} ${word(`${CANCEL}|${STOP}`)}|${word(`${CANCEL}|${STOP}`)} (?:mat|nahi|nahin|मत|नहीं)`, "u");
+const KEEPS_ON = new RegExp(`${word("don't|do not|never|mat|मत")}(?: [^| ]+){0,2} ${word(`${CANCEL}|${STOP}`)}|${word(CANCEL)} (?:mat|nahi|nahin|मत|नहीं)|${word(STOP)} (?:mat|मत)(?! (?:kar|कर))`, "u");
 const BEGINS_WITH_NO = new RegExp(`^${word(`${NOT}|${STOP}`)}`, "u");
 const ENDS_WITH_NO = /(?:mat|nahi|nahin|मत|नहीं) (?:karo|karna|kar|करो|करना|कर|करिए|कीजिए)$/u;
 

@@ -29,6 +29,7 @@ webview2-com = "0.39"
 [dependencies.windows]
 version = "0.62"
 features = [
+    "Globalization",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

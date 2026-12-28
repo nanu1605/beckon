@@ -1,4 +1,4 @@
-import { domainOf } from "./outside.ts";
+import { domainOf } from "./address.ts";
 
 /**
  * Websites that people call by their name. Nobody guesses an address: "name.com" can belong to somebody who lives from such guesses. So

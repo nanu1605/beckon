@@ -1053,7 +1053,9 @@ test("what was done stands in the page Activity, and what can be undone has a bu
   // Something is done while one looks.
   await fake.tell({ kind: "activity", line: line(10, "Opened Notepad.", { source: "app" }) as never });
   await list.getByRole("listitem").nth(0).getByText("Opened Notepad.").waitFor();
-  await fake.tell({ kind: "activity", line: line(10, "Opened Notepad.") as never });
+  // The same line once more: the PC could say only later how it has ended. It stays one line, in its place.
+  await fake.tell({ kind: "activity", line: line(10, "Opened Notepad after all.") as never });
+  await list.getByRole("listitem").nth(0).getByText("Opened Notepad after all.").waitFor();
   await list.getByRole("button", { name: "Show older ones" }).click();
   await list.getByText("Locked the PC.").waitFor();
   assert.equal(await list.getByRole("listitem").count(), 6);

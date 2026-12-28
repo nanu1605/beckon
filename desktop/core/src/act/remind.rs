@@ -41,11 +41,16 @@ pub struct Due {
 #[derive(Default, Serialize, Deserialize)]
 struct Kept {
     waiting: Vec<Waiting>,
-    /// The id and the time of those that were shown.
-    shown: Vec<(String, String)>,
+    /// Those that were shown: the id, the time as the server has written it, and by the clock of this PC.
+    shown: Vec<(String, String, FileTime)>,
     /// The last ones of these, because the user may put one off.
     #[serde(default)]
     last: Vec<Waiting>,
+}
+
+/// Whether this one was shown. If it was put off without a connection, the server and this PC write down the same time by two clocks.
+fn is_it(one: &Waiting, id: &str, due_at: &str, at: FileTime) -> bool {
+    one.id == id && (one.due_at == due_at || (one.at - at).abs() < 10 * SECOND)
 }
 
 pub struct Reminders {
@@ -69,20 +74,31 @@ impl Reminders {
             at: now + one.in_seconds.saturating_mul(SECOND),
         });
         self.kept.waiting =
-            waiting.filter(|one| !self.kept.shown.contains(&(one.id.clone(), one.due_at.clone()))).collect();
+            waiting.filter(|one| !self.kept.shown.iter().any(|(id, due_at, at)| is_it(one, id, due_at, *at))).collect();
         self.save();
     }
 
     /// The user wants to hear of it again later. The server is told as well, and what it says next counts.
     pub fn snooze(&mut self, id: &str, minutes: i64, now: FileTime) {
         let at = now + minutes * 60 * SECOND;
-        if let Some(known) = self.kept.waiting.iter_mut().find(|one| one.id == id) {
-            known.at = at;
-        } else if let Some(shown) = self.kept.last.iter().rev().find(|one| one.id == id) {
+        // The one that has just come, and not the next time of one that comes every day.
+        let shown = self.kept.last.iter().rev().find(|one| one.id == id);
+        if let Some(shown) = shown.or_else(|| self.kept.waiting.iter().find(|one| one.id == id)) {
             // It is another time of the same reminder, or it would count as shown.
             let since_1970 = Duration::from_secs(to_unix(at).try_into().unwrap_or_default());
             let again = Waiting { at, due_at: written(since_1970), ..shown.clone() };
             self.kept.waiting.push(again);
+        }
+        self.save();
+    }
+
+    /// The clock of the PC was set to another time, for example because it was wrong. What comes in ten minutes still comes in ten minutes.
+    pub fn moved(&mut self, by: FileTime) {
+        for one in self.kept.waiting.iter_mut().chain(&mut self.kept.last) {
+            one.at += by;
+        }
+        for (_, _, at) in &mut self.kept.shown {
+            *at += by;
         }
         self.save();
     }
@@ -106,7 +122,7 @@ impl Reminders {
         if due.is_empty() {
             return Vec::new();
         }
-        self.kept.shown.extend(due.iter().map(|one| (one.id.clone(), one.due_at.clone())));
+        self.kept.shown.extend(due.iter().map(|one| (one.id.clone(), one.due_at.clone(), one.at)));
         let too_many = self.kept.shown.len().saturating_sub(MOST_SHOWN);
         self.kept.shown.drain(..too_many);
         self.kept.last.retain(|one| !due.iter().any(|new| new.id == one.id));
@@ -239,6 +255,58 @@ mod tests {
             at(702),
         );
         assert_eq!((after.next(), after.due(at(1_400), INDIA).len(), after.next()), (Some(at(1_302)), 1, None));
+    }
+
+    #[test]
+    fn one_for_every_day_comes_every_day_and_is_put_off_alone() {
+        let mut all = Reminders::new(Settings::in_memory());
+        let day = |number: i64| UpcomingReminder {
+            due_at: format!("day {number}"),
+            ..one("tablets", ReminderKind::Reminder, "Tablets", number * 86_400 + 60)
+        };
+        all.hear(&[day(0), day(1), day(2)], at(0));
+        assert_eq!(all.due(at(60), INDIA).len(), 1);
+        all.snooze("tablets", 10, at(70));
+        let comes: Vec<usize> =
+            [669, 670, 86_460, 2 * 86_400 + 60].map(|second| all.due(at(second), INDIA).len()).to_vec();
+        assert_eq!(comes, [0, 1, 1, 1], "today again, and tomorrow at its time");
+        assert_eq!(all.next(), None);
+    }
+
+    #[test]
+    fn one_that_was_put_off_and_shown_without_a_connection_is_not_shown_once_more() {
+        let mut all = Reminders::new(Settings::in_memory());
+        all.hear(&[one("bank", ReminderKind::Reminder, "Call the bank", 5)], at(0));
+        all.due(at(5), INDIA);
+        all.snooze("bank", 10, at(20));
+        assert_eq!(all.due(at(620), INDIA).len(), 1);
+        // The connection is back, and the server has read only that it was put off. It writes the time in its own way.
+        let late = UpcomingReminder {
+            due_at: "2026-12-28T10:10:20.123Z".to_owned(),
+            ..one("bank", ReminderKind::Reminder, "Call the bank", -1_140)
+        };
+        all.hear(std::slice::from_ref(&late), at(1_761));
+        assert_eq!(all.next(), None);
+        // Another time of it is another one.
+        all.hear(&[UpcomingReminder { in_seconds: 600, ..late }], at(1_761));
+        assert_eq!(all.next(), Some(at(2_361)));
+    }
+
+    #[test]
+    fn a_clock_that_is_set_changes_nothing_about_when_it_comes() {
+        let mut all = Reminders::new(Settings::in_memory());
+        all.hear(
+            &[one("timer", ReminderKind::Timer, "", 600), one("later", ReminderKind::Reminder, "x", 7_200)],
+            at(0),
+        );
+        // Windows sets the clock five and a half hours forward, after a minute.
+        let jump = 19_800 * SECOND;
+        all.moved(jump);
+        assert!(all.due(at(60) + jump, INDIA).is_empty());
+        assert_eq!(all.due(at(600) + jump, INDIA)[0].title, "Time's up");
+        // And back.
+        all.moved(-jump);
+        assert_eq!(all.next(), Some(at(7_200)));
     }
 
     #[test]

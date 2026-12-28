@@ -56,9 +56,11 @@ export const Activity = ({ added }: { added: Line | undefined }) => {
   };
   useEffect(() => void load(), []);
   useEffect(() => {
-    if (!added || added.activity_id <= newest.current) return;
-    newest.current = added.activity_id;
-    setLines((now) => now && { ...now, items: [added, ...now.items] });
+    if (!added) return;
+    // One that is there already ends differently from what was known: the PC could say only later what has come of it.
+    const isNew = added.activity_id > newest.current;
+    if (isNew) newest.current = added.activity_id;
+    setLines((now) => now && { ...now, items: isNew ? [added, ...now.items] : now.items.map((one) => (one.activity_id === added.activity_id ? added : one)) });
   }, [added]);
   /** Only the program knows what can still be undone. */
   const look = async (): Promise<void> => {

@@ -234,7 +234,7 @@ impl Doing {
     /// Begins to know the apps and files of this PC, and to do what it is told.
     pub fn new(handle: &AppHandle, start: Instant) -> Self {
         let app = handle.state::<App>();
-        file_rules::clear_drafts(&app.folder.join(DRAFTS), file_rules::A_DRAFT_STAYS);
+        app.clear_old_drafts();
         let index = Arc::new(Index::open(&app.folder));
         let keeper = Keeper::new(Arc::clone(&index), &hands::folders(&app.settings));
         let pc = Windows::new(Here(handle.clone()), &app.folder);
@@ -438,6 +438,9 @@ impl App {
 
     /// Shows every reminder and every timer at its time, also without a connection (action 30).
     pub async fn watch_the_clock(&self) {
+        /// More than this in one go is no correction of a clock that runs a little fast.
+        const A_JUMP: Duration = Duration::from_secs(5);
+        let (mut said, mut at) = (system::now(), Instant::now());
         loop {
             let next = locked(&self.reminders).next();
             let wait = async {
@@ -454,6 +457,14 @@ impl App {
                 () = self.rings.notified() => {}
             }
             let now = system::now();
+            // This one also counts while the PC sleeps, and nobody can set it.
+            let passed = i64::try_from(at.elapsed().as_nanos() / 100).unwrap_or(i64::MAX);
+            let jump = now.saturating_sub(said).saturating_sub(passed);
+            if u128::from(jump.unsigned_abs()) * 100 > A_JUMP.as_nanos() {
+                self.log.event("clock.moved");
+                locked(&self.reminders).moved(jump);
+            }
+            (said, at) = (now, Instant::now());
             let due = locked(&self.reminders).due(now, system::offset(now));
             for one in due {
                 self.remind(one).await;
@@ -521,6 +532,12 @@ impl App {
     pub fn take_reminders(&self, all: &[UpcomingReminder]) {
         locked(&self.reminders).hear(all, system::now());
         self.rings.notify_one();
+    }
+
+    /// Emails that were made ready more than a day ago are not needed any more.
+    pub fn clear_old_drafts(&self) {
+        let drafts = self.folder.join(DRAFTS);
+        spawn_blocking(move || file_rules::clear_drafts(&drafts, file_rules::A_DRAFT_STAYS));
     }
 
     /// Nobody is signed in any more. What the last user wanted to be reminded of, and their emails, are nobody else's business.

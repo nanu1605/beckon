@@ -114,8 +114,43 @@ pub struct Link {
     events: mpsc::UnboundedSender<LinkEvent>,
     commands: mpsc::Receiver<LinkCommand>,
     last_message_id: Option<String>,
-    /// What the server has to hear as soon as the connection is back.
-    kept: VecDeque<Box<AppToServer>>,
+    kept: Kept,
+}
+
+/// What the server has to hear for sure. A connection can be dead for most of a minute before anybody notices it, and everything that is
+/// sent meanwhile is lost. The server works on one message after the other. So as soon as it answers a ping, it also has what was sent
+/// before that ping. Everything else is sent once more with the next connection, and the server knows what it has already.
+#[derive(Default)]
+struct Kept {
+    messages: VecDeque<(u64, Box<AppToServer>)>,
+    /// How many there have been. Each has its number.
+    count: u64,
+    /// The pings of this connection, and how many messages were sent before each.
+    pings: VecDeque<(String, u64)>,
+}
+
+impl Kept {
+    fn add(&mut self, message: Box<AppToServer>) {
+        self.count += 1;
+        self.messages.push_back((self.count, message));
+        if self.messages.len() > MOST_KEPT {
+            self.messages.pop_front();
+        }
+    }
+
+    fn asked(&mut self, ping: String) {
+        self.pings.push_back((ping, self.count));
+        if self.pings.len() > 10 {
+            self.pings.pop_front();
+        }
+    }
+
+    fn answered(&mut self, ping: &str) {
+        let Some(at) = self.pings.iter().position(|(id, _)| id == ping) else { return };
+        let there = self.pings[at].1;
+        self.pings.drain(..=at);
+        self.messages.retain(|(number, _)| *number > there);
+    }
 }
 
 impl Link {
@@ -131,17 +166,14 @@ impl Link {
             events,
             commands,
             last_message_id: None,
-            kept: VecDeque::new(),
+            kept: Kept::default(),
         };
         (link, tell, heard)
     }
 
     fn keep(&mut self, message: Box<AppToServer>) {
         if stays_true(&message) {
-            self.kept.push_back(message);
-            if self.kept.len() > MOST_KEPT {
-                self.kept.pop_front();
-            }
+            self.kept.add(message);
         }
     }
 
@@ -249,15 +281,19 @@ impl Link {
                         let event = match message {
                             ServerToApp::Welcome(welcome) => {
                                 welcomed = true;
-                                while let Some(message) = self.kept.pop_front() {
-                                    if send(&mut socket, &message).await.is_err() {
-                                        self.kept.push_front(message);
+                                self.kept.pings.clear();
+                                for (_, message) in &self.kept.messages {
+                                    if send(&mut socket, message).await.is_err() {
                                         break;
                                     }
                                 }
                                 LinkEvent::Online(Box::new(welcome))
                             }
-                            ServerToApp::Pong(_) | ServerToApp::Unknown => continue,
+                            ServerToApp::Pong(pong) => {
+                                self.kept.answered(&pong.about);
+                                continue;
+                            }
+                            ServerToApp::Unknown => continue,
                             other => LinkEvent::Message(Box::new(other)),
                         };
                         if self.events.send(event).is_err() { break Ended::Dropped; }
@@ -281,10 +317,11 @@ impl Link {
                 command = self.commands.recv() => match command {
                     // Before the welcome, the server takes nothing.
                     Some(LinkCommand::Send(message)) if !welcomed => self.keep(message),
-                    Some(LinkCommand::Send(message)) => if send(&mut socket, &message).await.is_err() {
+                    Some(LinkCommand::Send(message)) => {
+                        let sent = send(&mut socket, &message).await;
                         self.keep(message);
-                        break ended;
-                    },
+                        if sent.is_err() { break ended }
+                    }
                     Some(LinkCommand::Sound(frame)) => {
                         let Some(bytes) = frame.pack() else { continue };
                         if hand_over(&mut socket, Message::binary(bytes)).await.is_err() { break ended }
@@ -295,8 +332,11 @@ impl Link {
                 },
                 _ = heartbeat.tick() => {
                     if heard.elapsed() > SILENCE { break ended; }
-                    let (id, v, ts) = envelope();
-                    if welcomed && send(&mut socket, &AppToServer::Ping(PingMessage { id, v, ts })).await.is_err() { break ended; }
+                    if welcomed {
+                        let (id, v, ts) = envelope();
+                        self.kept.asked(id.clone());
+                        if send(&mut socket, &AppToServer::Ping(PingMessage { id, v, ts })).await.is_err() { break ended }
+                    }
                 },
             }
         };
@@ -326,7 +366,37 @@ fn wait_before(tries: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
+    use beckon_protocol::protocol::ReminderShownMessage;
+
     use super::*;
+
+    #[test]
+    fn what_was_done_is_kept_until_the_server_has_it() {
+        let report = || {
+            let (id, v, ts) = envelope();
+            let message = ReminderShownMessage { id: id.clone(), v, ts, reminder_id: "r".to_owned(), due_at: now() };
+            (id, Box::new(AppToServer::ReminderShown(message)))
+        };
+        let mut kept = Kept::default();
+        let left =
+            |kept: &Kept| kept.messages.iter().filter_map(|(_, one)| one.id().map(str::to_owned)).collect::<Vec<_>>();
+        let ((one, first), (two, second), (three, third)) = (report(), report(), report());
+        kept.add(first);
+        kept.asked("a".to_owned());
+        kept.add(second);
+        kept.asked("b".to_owned());
+        kept.add(third);
+        kept.answered("unknown");
+        assert_eq!(left(&kept).len(), 3);
+        // An answer to the second ping also means everything before the first one.
+        kept.answered("b");
+        assert_eq!(left(&kept), [three]);
+        kept.answered("a");
+        assert_eq!((kept.messages.len(), kept.pings.len()), (1, 0));
+        assert_ne!(one, two);
+        (0..200).for_each(|_| kept.add(report().1));
+        assert_eq!(kept.messages.len(), MOST_KEPT);
+    }
 
     #[test]
     fn the_waits_grow_up_to_half_a_minute() {

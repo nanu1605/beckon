@@ -5,6 +5,7 @@ use std::{ffi::c_void, mem::size_of, sync::LazyLock};
 use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
 use beckon_protocol::protocol::{Battery, PcStatus};
 use windows::{
+    Globalization::Calendar,
     UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
@@ -310,6 +311,11 @@ pub fn open_page(address: &str) -> bool {
 /// Opens the page in the settings of Windows that says which apps may use the microphone (13.5, 13.13).
 pub fn open_microphone_settings() -> bool {
     open("ms-settings:privacy-microphone")
+}
+
+/// The time zone of this PC as the rest of the world calls it, such as Asia/Calcutta. Windows itself says "India Standard Time".
+pub fn time_zone() -> Option<String> {
+    Some(Calendar::new().ok()?.GetTimeZone().ok()?.to_string())
 }
 
 /// Why nothing should speak by itself now, if so: a game or another full-screen app is in front, somebody gives a presentation,

@@ -40,6 +40,8 @@ pub enum Change {
     Greeting(GreetingMode),
     HindiScript(HindiScript),
     City(String),
+    /// As the PC has it, such as Asia/Kolkata. Nobody chooses it here.
+    TimeZone(String),
     FollowUp(bool),
     Sounds(bool),
     Microphone(Option<Pick>),
@@ -52,6 +54,7 @@ const FOLLOW_UP: &str = "follow_up";
 const SOUNDS: &str = "sounds";
 const MICROPHONE: &str = "microphone";
 const SPEAKER: &str = "speaker";
+const TIME_ZONE: &str = "time_zone";
 
 const OFF: &str = "off";
 
@@ -98,6 +101,15 @@ impl Preferences {
     /// Nobody is signed in any more, so nothing of the user stays on this PC.
     pub fn forget(settings: &Settings) {
         settings.remove(ACCOUNT);
+        settings.remove(TIME_ZONE);
+    }
+
+    /// "At four" means the clock of this PC. If the server knows another time zone, this is what it has to hear. Windows and the server do
+    /// not always use the same name for one, so each is told only once.
+    pub fn other_time_zone(settings: &Settings, at_the_server: &str, here: Option<String>) -> Option<Change> {
+        let here = here.filter(|zone| zone.contains('/'))?;
+        let is_known = here == at_the_server || settings.get(TIME_ZONE).as_ref() == Some(&here);
+        (!is_known).then_some(Change::TimeZone(here))
     }
 
     /// Changes what belongs to this PC. What belongs to the user goes to the server first, and this says what to send there.
@@ -120,6 +132,10 @@ impl Preferences {
             Change::Greeting(greeting) => return Some(ChangeSettings { greeting: Some(greeting), ..nothing }),
             Change::HindiScript(script) => return Some(ChangeSettings { hindi_script: Some(script), ..nothing }),
             Change::City(city) => return Some(ChangeSettings { city: Some(city), ..nothing }),
+            Change::TimeZone(zone) => {
+                settings.set(TIME_ZONE, &zone);
+                return Some(ChangeSettings { time_zone: Some(zone), ..nothing });
+            }
             Change::FollowUp(on) => {
                 self.follow_up = on;
                 (FOLLOW_UP, on_or_off(on).to_owned())
@@ -164,6 +180,35 @@ mod tests {
 
     fn account(text: &str) -> protocol::Settings {
         serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn the_server_hears_once_which_time_zone_the_pc_has() {
+        let settings = Settings::in_memory();
+        let zone = |settings: &Settings, server: &str, here: Option<&str>| match Preferences::other_time_zone(
+            settings,
+            server,
+            here.map(str::to_owned),
+        ) {
+            Some(Change::TimeZone(zone)) => zone,
+            _ => String::new(),
+        };
+        assert_eq!(zone(&settings, "Asia/Kolkata", Some("Asia/Kolkata")), "");
+        assert_eq!(zone(&settings, "Asia/Kolkata", None), "");
+        assert_eq!(zone(&settings, "Asia/Kolkata", Some("+05:30")), "");
+        // Windows still calls it so.
+        assert_eq!(zone(&settings, "Asia/Kolkata", Some("Asia/Calcutta")), "Asia/Calcutta");
+        let mut mine = Preferences::open(&settings);
+        let change = mine.change(&settings, Change::TimeZone("Asia/Calcutta".to_owned())).unwrap();
+        assert_eq!((change.time_zone.as_deref(), change.city), (Some("Asia/Calcutta"), None));
+        assert_eq!(zone(&settings, "Asia/Kolkata", Some("Asia/Calcutta")), "");
+        assert_eq!(zone(&settings, "Asia/Kolkata", Some("Europe/London")), "Europe/London");
+        Preferences::forget(&settings);
+        assert_eq!(
+            zone(&settings, "Asia/Kolkata", Some("Asia/Calcutta")),
+            "Asia/Calcutta",
+            "somebody else may sign in"
+        );
     }
 
     #[test]

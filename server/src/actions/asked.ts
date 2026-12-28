@@ -1,6 +1,5 @@
 import type { MemoryParameters, RemindersParameters, RoutinesParameters } from "../../../shared/generated/typescript/actions.ts";
 import { meansAll } from "./match.ts";
-import { cut } from "./results.ts";
 import { readSchedule, scheduleInWords, timeInWords } from "./when.ts";
 
 /**
@@ -11,7 +10,7 @@ import { readSchedule, scheduleInWords, timeInWords } from "./when.ts";
  */
 const words = (list: string): RegExp => new RegExp(`(?<![\\p{L}\\p{M}])(?:${list})(?![\\p{L}\\p{M}])`, "iu");
 
-export type Kind = "screen" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "later";
+export type Kind = "screen" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "later" | "screen_itself";
 const WORDS: Record<Kind, RegExp> = {
   screen: words(
     "screens?|screenshot|windows?|desktop|display|monitor|page|error|message|warning|dialogue?|pop-?up|picture|image|photo|chart|graph|diagram|table|form|button|icon|menu|slide|video|" +
@@ -19,6 +18,10 @@ const WORDS: Record<Kind, RegExp> = {
     // "is" alone would also be the English word.
     "yeh|ye|is(?:ko|ka|ki|ke|me|mein|se)|us(?:ko|ka|ki|ke|me|mein)|yahan?|wahan?|upar|neeche|niche|dekh\\w*|dikh\\w*|" +
     "स्क्रीन\\p{L}*|स्क्रीनशॉट|विंडो|डेस्कटॉप|पेज|एरर|मैसेज|मेसेज|फ़?ोटो|इमेज|चार्ट|बटन|मेन्यू|मेनू|यह|ये|इस|इसे|इसको|इसका|इसकी|इसके|इसमें|उस|उसे|उसको|उसमें|यहाँ|यहां|वहाँ|वहां|ऊपर|नीचे|देख[\\p{L}\\p{M}]*|दिख[\\p{L}\\p{M}]*|दिखा[\\p{L}\\p{M}]*"),
+  /** Without the words that can mean anything: "this", "it", "here". */
+  screen_itself: words(
+    "screens?|screenshot|windows?|desktop|display|monitor|error|warning|dialogue?|pop-?up|button|icon|menu|on (?:the |my )?(?:page|tab)|look at|do you see|can you see|" +
+    "screen par|dekh(?:o|na|kar|ke|iye)|स्क्रीन\\p{L}*|स्क्रीनशॉट|विंडो|डेस्कटॉप|एरर|बटन|मेन्यू|मेनू|देख(?:ो|ना|कर|के|िए)?"),
   copied: words("cop(?:y|ied|ies|ying)|clip ?board|past(?:e|ed|ing)|cut|kopi|क्लिप ?बोर्ड|कॉपी|कापी|पेस्ट|चिपका[\\p{L}\\p{M}]*"),
   typing: words(
     "typ(?:e|ed|es|ing)|writ(?:e|es|ing|ten)|enter(?:ed)?|fill(?:ed)?|past(?:e|ed|ing)|put|insert|dictat\\w*|repl(?:y|ies)|answer|send|message|msg|say|tell (?:him|her|them)|" +
@@ -69,29 +72,31 @@ const inWords = ({ action, parameters }: { action: string; parameters?: string }
   return `${action.replace(/[._]/g, " ")}${all.length ? ` (${all.join(", ")})` : ""}`;
 };
 
+/** Never cut: a yes to half of it would be one to the rest as well. What is too long is not asked at all. */
+const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 const OFTEN: Record<NonNullable<RemindersParameters["repeat"]>, [string, string]> = { daily: ["every day", "रोज़"], weekdays: ["every weekday", "Monday से Friday"], weekly: ["every week", "हर हफ़्ते"], monthly: ["every month", "हर महीने"], yearly: ["every year", "हर साल"] };
 
 export const askToRemember = ({ text = "" }: MemoryParameters, hindi: boolean): string =>
-  (hindi ? `क्या मैं यह हमेशा के लिए याद रखूँ? "${cut(text, 300)}"` : `Shall I remember this for good? "${cut(text, 300)}"`);
+  (hindi ? `क्या मैं यह हमेशा के लिए याद रखूँ? "${plain(text)}"` : `Shall I remember this for good? "${plain(text)}"`);
 
 export const askToForget = ({ text = "" }: MemoryParameters, hindi: boolean): string => {
   if (meansAll(text)) return hindi ? "क्या मैं आपके बारे में सब कुछ भूल जाऊँ?" : "Shall I forget everything that I remember about you?";
-  return hindi ? `क्या मैं यह भूल जाऊँ? "${cut(text, 200)}"` : `Shall I forget this? "${cut(text, 200)}"`;
+  return hindi ? `क्या मैं यह भूल जाऊँ? "${plain(text)}"` : `Shall I forget this? "${plain(text)}"`;
 };
 
 /** `timeZone` and `now` are for the times, which are said as people say them. */
 export const askForRoutine = ({ op, name = "", phrases = [], schedule: plan, steps }: RoutinesParameters, hindi: boolean, timeZone: string, now = new Date()): string => {
   const schedule = plan?.trim() ? scheduleInWords(plan, timeZone, now, hindi) : "";
   const what = steps?.map(inWords).join("; ");
-  const says = phrases.map((phrase) => `"${cut(phrase, 60)}"`).join(", ");
+  const says = phrases.map((phrase) => `"${plain(phrase)}"`).join(", ");
   if (op === "delete") return hindi ? `क्या मैं routine ${name} हटा दूँ?` : `Shall I delete the routine ${name}?`;
-  return cut(hindi
+  return hindi
     ? `क्या मैं routine ${name} save कर दूँ?${schedule ? ` यह ${schedule} चलेगा।` : ""}${says ? ` इन शब्दों से भी चलेगा: ${says}.` : ""}${what ? ` यह करेगा: ${what}.` : ""}`
-    : `Shall I save the routine ${name}?${schedule ? ` It runs ${schedule}.` : ""}${says ? ` It also runs when you say ${says}.` : ""}${what ? ` It does this: ${what}.` : ""}`, 900);
+    : `Shall I save the routine ${name}?${schedule ? ` It runs ${schedule}.` : ""}${says ? ` It also runs when you say ${says}.` : ""}${what ? ` It does this: ${what}.` : ""}`;
 };
 
 export const askAboutReminder = ({ op, text = "", when, repeat, duration }: RemindersParameters, hindi: boolean, timeZone: string, now = new Date()): string => {
-  const [what, time] = [cut(text, 200), when ? timeInWords(when, timeZone, now, hindi) : duration ? (hindi ? `${Math.max(1, Math.round(duration / 60))} मिनट में` : `in ${Math.max(1, Math.round(duration / 60))} minutes`) : ""];
+  const [what, time] = [plain(text), when ? timeInWords(when, timeZone, now, hindi) : duration ? (hindi ? `${Math.max(1, Math.round(duration / 60))} मिनट में` : `in ${Math.max(1, Math.round(duration / 60))} minutes`) : ""];
   const again = repeat ? (hindi ? `, और फिर ${OFTEN[repeat][1]}` : `, and then ${OFTEN[repeat][0]}`) : "";
   if (op === "create") return hindi ? `क्या मैं यह याद दिलाऊँ? "${what}", ${time}${again}` : `Shall I remind you of this? "${what}", ${time}${again}`;
   if (meansAll(text)) return hindi ? "क्या मैं सारे reminders cancel कर दूँ?" : "Shall I cancel all reminders?";

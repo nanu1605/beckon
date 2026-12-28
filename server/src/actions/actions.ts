@@ -19,6 +19,8 @@ import { type Content, Requests } from "./requests.ts";
 import { Routines } from "./routines.ts";
 import { spoken } from "./when.ts";
 
+/** So long after the last change, the PC hears of its reminders. */
+const SETTLES_MS = 150;
 /** So long after a wish, the user still wants to hear what has come of it. Later, it only stands in the page "Activity". */
 const STILL_NEWS_MS = 15 * 60_000;
 
@@ -69,7 +71,12 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
   };
   const soon = (work: Promise<unknown>): void => void work.catch((err: unknown) => log.error({ err }, "actions.failed"));
 
-  const all = new Reminders(database, (userId) => soon(tellReminders(userId)));
+  /** After a break, an app tells of several things in one go. The PC hears the end of it, and nothing from in between. */
+  const changed = new Map<string, NodeJS.Timeout>();
+  const all = new Reminders(database, (userId) => {
+    clearTimeout(changed.get(userId));
+    changed.set(userId, setTimeout(() => { changed.delete(userId); soon(tellReminders(userId)); }, SETTLES_MS));
+  });
   const activity = new Activity(database, (userId, item) => { const device = pc(userId); if (device) sendNow(device, { type: "activity.added", item }); });
   /** The PC has done something for which nobody waits any more. Its line in the page "Activity" is corrected, and the user hears of it if they have only just asked for it. */
   const late = async (deviceId: string, requestId: string, result: ActionResult): Promise<void> => {
@@ -122,7 +129,7 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
         case "activity.report": {
           // A click is one line. More than this in a minute comes from no person, and would fill the disk.
           if (!reports.allows(userId)) return log.warn({ code: "activity.report" }, "actions.too_many");
-          return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null });
+          return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null }, message.id);
         }
       }
     },
@@ -140,6 +147,7 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
     look: () => clock.look(),
     stop() {
       clearInterval(twiceADay);
+      for (const timer of changed.values()) clearTimeout(timer);
       clock.stop();
       requests.stop();
     },

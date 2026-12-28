@@ -906,6 +906,13 @@ fn a_yes_counts_only_for_what_was_asked_about() {
     }
     assert!(desk.done().iter().all(|done| !done.starts_with("open")), "{:?}", desk.done());
 
+    // The same when it is opened with another app.
+    let id = desk.ask("app.open", json!({ "name": "Notepad", "target": setup }));
+    swap(&desk, "setup-printer.exe");
+    desk.answer(Answer::Once);
+    assert!(desk.result(&id).unwrap().summary.contains("is not the same any more"));
+    assert!(desk.done().iter().all(|done| !done.starts_with("start")));
+
     // A document that was only written to is still the same one.
     let id = desk.ask("files.delete", json!({ "items": [invoice] }));
     desk.pc.world().disk.get_mut(&format!(r"{HOME}\Downloads\Invoice 0412.pdf")).unwrap().changed += 1;

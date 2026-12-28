@@ -638,6 +638,15 @@ impl App {
                 if let Some(acting) = acting {
                     self.take_limits(&acting);
                 }
+                if let Some(change) =
+                    Preferences::other_time_zone(&self.settings, &settings.time_zone, win::time_zone())
+                {
+                    let handle = self.handle.clone();
+                    spawn(async move {
+                        // Without an answer, it is told again with the next connection of a new start.
+                        let _ = handle.state::<Self>().set_preference(change).await;
+                    });
+                }
                 // The server has to know it before it greets the user, and forgets it with every connection.
                 self.send_status();
                 self.talk(Event::Online { listening, can_talk });
@@ -734,6 +743,8 @@ impl App {
         self.send(LinkCommand::TryNow);
         // The clock has gone on while the PC slept.
         self.rings.notify_one();
+        // On a PC that only ever sleeps, the app does not begin anew for weeks.
+        self.clear_old_drafts();
     }
 
     /// Windows is locked, or open again.

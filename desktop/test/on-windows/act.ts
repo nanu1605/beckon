@@ -117,11 +117,13 @@ await step("the apps of this PC are known", async () => {
   assert.ok(apps.some(({ name, also }) => [name, ...also].some((one) => /^notepad$/i.test(one))), "Notepad is one of them");
 });
 
-interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
+interface Use { processes: number; parts: string[]; private_mb: number; cpu_seconds: number; cores: number }
 await step("what the app needs before it has done anything", async () => {
   await letGo();
   await sleep(6_000);
-  measures["private_mb_at_first"] = (await hands<Use>("measure", { process: "beckon" })).private_mb;
+  const use = await hands<Use>("measure", { process: "beckon" });
+  measures["private_mb_at_first"] = use.private_mb;
+  say(`        ${use.parts.join(", ")} MB`);
 });
 
 await step("what changes on the disk is found at once", async () => {
@@ -468,6 +470,7 @@ await step("what the app needs after all that", async () => {
   await sleep(15_000);
   const second = await hands<Use>("measure", { process: "beckon" });
   measures["private_mb"] = second.private_mb;
+  say(`        ${second.parts.join(", ")} MB`);
   measures["cpu_percent_of_pc"] = +((second.cpu_seconds - first.cpu_seconds) / 15 / second.cores * 100).toFixed(2);
 });
 

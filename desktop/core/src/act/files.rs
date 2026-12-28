@@ -395,7 +395,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// While the user was reading the question, something else can have taken the place of what it was about. Then nothing is done. A
     /// program has to be the same to the last letter. A document may have been changed.
-    fn is_the_same(&self, asked: &Item, exactly: bool) -> Or<()> {
+    pub(super) fn is_the_same(&self, asked: &Item, exactly: bool) -> Or<()> {
         let now = self.item(&asked.path)?;
         let is_it = now.folder == asked.folder
             && now.identity == asked.identity

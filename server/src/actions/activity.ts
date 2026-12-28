@@ -18,10 +18,15 @@ export class Activity {
     this.#onNew = onNew;
   }
 
-  /** With `requestId`, the line can still be corrected when the PC reports later how it really ended. */
+  /**
+   * With `requestId`, the line can still be corrected when the PC reports later how it really ended. There is only one line for each: an app
+   * sends once more what it is not sure of, and gives the id of its message.
+   */
   async write(userId: string, source: Source, action: string, { summary, code, undo_id }: Pick<ActionResult, "summary" | "code" | "undo_id">, requestId?: string): Promise<void> {
-    const { rows } = await this.#database.query<Row>(`INSERT INTO activity (user_id, source, action, summary, code, undo_id, request_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`, [userId, source, action, cut(forTheUser(summary), 500), code, undo_id, requestId ?? null]);
-    this.#onNew(userId, item(rows[0]!));
+    const { rows } = await this.#database.query<Row>(
+      `INSERT INTO activity (user_id, source, action, summary, code, undo_id, request_id) SELECT $1, $2, $3, $4, $5, $6, $7 WHERE NOT EXISTS (SELECT 1 FROM activity WHERE user_id = $1 AND request_id = $7) RETURNING ${COLUMNS}`,
+      [userId, source, action, cut(forTheUser(summary), 500), code, undo_id, requestId ?? null]);
+    if (rows[0]) this.#onNew(userId, item(rows[0]));
   }
 
   /**
