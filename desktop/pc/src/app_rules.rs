@@ -208,7 +208,7 @@ impl Busy {
         // Some windows come and lose their place again by themselves, such as that of Edge. But if somebody has pressed something since then,
         // they have left it. A mouse that has moved can only have been on its way to something else if there was time for it.
         let was_left = came.is_some_and(|came| {
-            is_later(now.input, if is_still { came } else { came.wrapping_add(NOBODY_IS_SO_QUICK) })
+            !is_later(if is_still { came } else { came.wrapping_add(NOBODY_IS_SO_QUICK) }, now.input)
         });
         if is_there {
             Next::Wait
@@ -509,6 +509,7 @@ mod tests {
         let types = Doing { input: 160, front: None, ..still };
         assert_eq!(next(Some(150), &[(still, true), (types, false)]), [Wait, Leave]);
         assert_eq!(next(Some(150), &[(types, false)]), [Leave]);
+        assert_eq!(next(Some(160), &[(types, false)]), [Leave], "the clock is not that exact");
         assert_eq!(
             next(Some(u32::MAX - 5), &[(Doing { input: 3, ..types }, false)]),
             [Leave],

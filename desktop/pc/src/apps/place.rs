@@ -25,7 +25,9 @@ use windows::Win32::{
 use super::{
     does_not_answer,
     front::bring_to_front,
-    open_windows::{all, class, exists, hangs, in_front, is_in_alt_tab, is_minimised, is_out_of_reach},
+    open_windows::{
+        all, class, exists, fills_most_of_the_screen, hangs, in_front, is_in_alt_tab, is_minimised, is_out_of_reach,
+    },
 };
 use crate::{
     app_rules::is_part_of_windows,
@@ -89,12 +91,13 @@ fn left() -> Vec<isize> {
     all(&[], None).iter().filter(|window| is_left(window)).map(|window| window.handle).collect()
 }
 
-/// Whether the user looks at the desktop: all windows that can be put away are away, and no other one is in front. Who has the keyboard
-/// says little. That can be the taskbar, or the quick bar into which the wish was written.
+/// Whether the user looks at the desktop: all windows that can be put away are away, and no other one covers it, such as a game. A small
+/// question that is still open may lie on it. Who has the keyboard says little. That can be the taskbar, or the quick bar into which the
+/// wish was written.
 fn desktop_is_shown() -> bool {
     let front = in_front();
-    let covers_it = !is_minimised(front) && is_in_alt_tab(front, None) && !is_part_of_windows(&class(front), "");
-    !covers_it && left().is_empty()
+    let is_window = !is_minimised(front) && is_in_alt_tab(front, None) && !is_part_of_windows(&class(front), "");
+    !(is_window && fills_most_of_the_screen(front)) && left().is_empty()
 }
 
 /// How long all windows together may take to go away or to come back.
@@ -109,13 +112,17 @@ fn away() -> MutexGuard<'static, Vec<isize>> {
 
 /// Shows the desktop, or brings the windows back, as the Windows key and D do.
 pub fn show_desktop(on: bool) -> Or<()> {
-    if desktop_is_shown() == on {
+    let (is_shown, now) = (desktop_is_shown(), left());
+    let some_are_away = || away().iter().map(|window| handle(*window)).any(|one| exists(one) && is_minimised(one));
+    let is_so_already = if on { is_shown } else { !is_shown && !some_are_away() };
+    if is_so_already {
         return Ok(());
     }
-    if on {
-        *away() = left();
+    if on && !now.is_empty() {
+        *away() = now;
     }
-    if with_the_switch(on) || one_by_one(on) {
+    // Whoever has opened something on the desktop wants the others beside it. The switch would only put that away too.
+    if (on || is_shown) && with_the_switch(on) || one_by_one(on) {
         if !on {
             away().clear();
         }
@@ -143,7 +150,7 @@ fn with_the_switch(on: bool) -> bool {
 }
 
 /// Explorer forgets what it has put away as soon as another window comes to the front, and then its switch goes the wrong way. This app
-/// remembers it too. A question without a button for it stays where it is, and may even be in front then.
+/// remembers it too.
 pub fn one_by_one(on: bool) -> bool {
     let mut away = away();
     if on {
@@ -159,7 +166,8 @@ pub fn one_by_one(on: bool) -> bool {
         // SAFETY: Windows checks the handle itself. This does not wait for the program.
         let _ = unsafe { ShowWindowAsync(*window, if on { SW_MINIMIZE } else { SW_RESTORE }) };
     }
-    if !wait(ALL_OF_THEM, || open.iter().all(|window| is_minimised(*window) == on || !exists(*window))) {
+    let all_are_so = || open.iter().all(|window| is_minimised(*window) == on || !exists(*window));
+    if !wait(ALL_OF_THEM, || all_are_so() && (!on || desktop_is_shown())) {
         return false;
     }
     if let Some(foremost) = open.first().filter(|_| !on) {

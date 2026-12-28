@@ -7,7 +7,10 @@ use windows::{
     Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS},
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM, RECT, TRUE, UNICODE_STRING},
-        Graphics::Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Graphics::{
+            Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        },
         Security::{
             GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
             TokenIntegrityLevel,
@@ -124,6 +127,19 @@ pub fn main_window_of(window: HWND) -> HWND {
 }
 
 /// The window that has the keyboard, or nothing.
+/// Whether a window takes more than half of its screen.
+pub fn fills_most_of_the_screen(window: HWND) -> bool {
+    let (mut place, mut screen) =
+        (RECT::default(), MONITORINFO { cbSize: size::<MONITORINFO>(), ..Default::default() });
+    // SAFETY: Windows checks the handle itself, and writes only into these two.
+    let is_known = unsafe {
+        let its = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        GetWindowRect(window, &raw mut place).is_ok() && GetMonitorInfoW(its, &raw mut screen).as_bool()
+    };
+    let area = |place: RECT| i64::from(place.right - place.left) * i64::from(place.bottom - place.top);
+    is_known && 2 * area(place) > area(screen.rcMonitor)
+}
+
 pub fn in_front() -> HWND {
     // SAFETY: the call takes nothing and returns a handle or nothing.
     unsafe { GetForegroundWindow() }

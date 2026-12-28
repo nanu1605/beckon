@@ -331,7 +331,8 @@ fn come_forward(app: &App, apps: &[App], before: &[Window], since: u32, patience
         let window = handle(window.handle);
         for looks in 0..STAYS {
             let front = in_front();
-            let is_there = is_in_front(window) || !front.is_invalid() && is_new_one(front);
+            // While one window hands over to the next, there is none for a moment, and nobody should come in between.
+            let is_there = front.is_invalid() || is_in_front(window) || is_new_one(front);
             let came = came_at(number(window)).filter(|came| is_later(*came, since));
             match busy.next(doing(app, apps, before), is_there, came, looks) {
                 Next::Leave => return,

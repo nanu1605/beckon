@@ -415,6 +415,15 @@ fn the_desktop_comes_into_view_and_goes_again() {
     // They come one after the other, and the last one takes the keyboard from whoever clicks too early.
     wait_until_it_is_quiet();
 
+    // Something new is opened on the desktop. The others come back beside it.
+    assert!(tried("the desktop", || super::show_desktop(true)).is_ok() && are_away());
+    let new = Other::new(Manner::Goes);
+    assert!(new.is_clicked() && are_away());
+    assert!(tried("the windows again", || super::show_desktop(false)).is_ok());
+    assert!(wait(SOON, || others.iter().chain([&new]).all(|other| !is_minimised(other.handle()))));
+    drop(new);
+    wait_until_it_is_quiet();
+
     // Explorer does it with one switch. If it doesn't, every window is told by itself, and the foremost one is in front again.
     assert!(others[0].is_clicked() && others[1].is_clicked());
     let tried_by_itself = |on: bool| {
@@ -545,7 +554,8 @@ fn real_apps_come_to_the_front_and_go() {
     for target in [None, letter.to_str()] {
         assert!(other.is_clicked());
         let window = opens(&apps, &list, &notepad, target).expect("it comes to the front");
-        // Whoever goes on elsewhere as soon as it is there is not called back.
+        // Whoever goes on elsewhere as soon as it is there is not called back. Nobody is quicker than this.
+        thread::sleep(Duration::from_millis(250));
         assert!(other.is_clicked());
         assert!(!wait(Duration::from_millis(900), || in_front() != other.handle()), "it stays behind now");
         if target.is_some() {
