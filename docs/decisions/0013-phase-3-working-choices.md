@@ -50,6 +50,7 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | While the PC counts down to sleep or to shutting down, the assistant can still speak, and "cancel" works by voice and on the card. A routine that locks the PC counts down too | Otherwise it could come in the middle of a sentence |
 | Shutting down never forces an app to close. If one asks whether to save, the PC stays on, and the assistant says why | 10.3 |
 | "Next window" and "previous window" both begin with the window that was used just before, as Alt + Tab does. Said again, they go further, and the other word leads back | Whoever says "previous window" means the one from which they have come |
+| An app that you have opened comes to the front. If you have pressed a key or clicked elsewhere since then, it stays behind | Nobody should lose the keyboard in the middle of a word |
 | Brightness changes all screens | Nobody can know which one is meant |
 | If the PC doesn't let apps switch Bluetooth, the right page of the Windows settings opens. For everything else that the PC can't do, the assistant says what is missing | 10.3 asks for the page for Bluetooth |
 | Without a program for mail, the draft opens in Gmail in the browser, and the assistant says so. The setting "Write emails in" changes it | Many people have no mail app. A link to nothing would only show an error |
