@@ -2,8 +2,8 @@ import type { RoutinesParameters } from "../../../shared/generated/typescript/ac
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Database } from "../db/database.ts";
 import { type Action, actionOf, wrongWith } from "./catalogue.ts";
-import { bestOf } from "./match.ts";
-import { count, cut, done, not } from "./results.ts";
+import { find } from "./match.ts";
+import { again, count, cut, done, not } from "./results.ts";
 import { localOf, nextRun, readSchedule, type Schedule, spoken } from "./when.ts";
 
 /** Named sets of actions, which run when the user asks for them or at a set time (10.3, action 32). */
@@ -20,8 +20,13 @@ export interface Routine {
 }
 const COLUMNS = "id, user_id, name, phrases, steps, schedule, next_run";
 
+/** "Start the game" does not mean "Start my work day". */
+const TO_RUN = ["start", "run", "begin", "launch", "do", "play", "shuru", "chalu", "chala", "chalao", "karo", "kar"];
+
 const MOST = 50;
 const MOST_STEPS = 20;
+/** So many are run in one go, of all users. The next go follows at once. */
+const AT_ONCE = 200;
 const LONGEST_NAME = 80;
 
 /**
@@ -73,10 +78,12 @@ export class Routines {
     const all = await this.all(userId);
     const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
     const same = all.filter(({ name, phrases }) => [name, ...phrases].some((text) => plain(text) === plain(asked)));
-    const meant = same.length > 0 ? same : bestOf(asked, all, ({ name, phrases }) => [name, ...phrases].join(" "));
-    if (meant.length === 1) return meant[0]!;
-    if (meant.length === 0) return not("not_found", all.length === 0 ? "There are no routines yet." : "There is no routine like that.", all.length === 0 ? {} : { routines: all.map(({ name }) => name) });
-    return not("needs_choice", `${meant.length} routines fit. Ask which one is meant.`, { options: meant.map(({ name }) => name) });
+    const { sure, near } = same.length > 0 ? { sure: same, near: [] } : find(asked, all, ({ name, phrases }) => [name, ...phrases].join(" "), TO_RUN);
+    const options = { options: [...sure, ...near].map(({ name }) => name) };
+    if (sure.length === 1) return sure[0]!;
+    if (sure.length > 1) return not("needs_choice", `${sure.length} routines fit. Ask which one is meant.`, options);
+    if (near.length > 0) return not("needs_choice", `There is no routine like that, and ${near.length === 1 ? "only this one comes" : "these come"} near. Nothing was done. Ask whether ${near.length === 1 ? "it" : "one of them"} is meant.`, options);
+    return not("not_found", all.length === 0 ? "There are no routines yet." : "There is no routine like that.", all.length === 0 ? {} : { routines: all.map(({ name }) => name) });
   }
 
   async #write(userId: string, timeZone: string, { op, name = "", phrases, schedule, steps }: RoutinesParameters, now: Date): Promise<ActionResult> {
@@ -88,16 +95,16 @@ export class Routines {
     }
     const read = steps?.map(readStep) ?? old?.steps ?? [];
     const wrong = read.filter((step) => typeof step === "string");
-    if (wrong.length > 0) return not("failed", `Nothing was saved. ${wrong.slice(0, 3).join("; ")}.`);
+    if (wrong.length > 0) return again(`Nothing was saved. ${wrong.slice(0, 3).join("; ")}.`);
     const good = read as Step[];
-    if (good.length === 0) return not("failed", "Nothing was saved, because a routine needs at least one action. Ask the user what it is to do.");
+    if (good.length === 0) return not("needs_choice", "Nothing was saved yet, because a routine needs at least one action. Ask the user what it is to do.");
     if (good.length > MOST_STEPS) return not("failed", `Nothing was saved, because a routine has at most ${MOST_STEPS} actions.`);
 
     const when = schedule === undefined ? (old?.schedule ?? null) : schedule.trim() === "" ? null : schedule.trim();
     const plan: Schedule | undefined = when === null ? undefined : readSchedule(when);
-    if (when !== null && !plan) return not("failed", `Nothing was saved, because "${cut(when, 40)}" is no time that a routine can have. Write "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once like 2026-12-25T16:00.`);
+    if (when !== null && !plan) return again(`Nothing was saved, because "${cut(when, 40)}" is no time that a routine can have. Write "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once like 2026-12-25T16:00.`);
     const next = plan && nextRun(plan, timeZone, now);
-    if (plan && !next) return not("failed", `Nothing was saved, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
+    if (plan && !next) return again(`Nothing was saved, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
     if (plan && !good.every(mayRunByItself)) return not("not_supported", "Nothing was saved. At a set time, only everyday actions can run: none that needs an approval, looks at the screen, reads a file or the clipboard, or types.");
 
     const called = cut(op === "update" ? old!.name : name, LONGEST_NAME) || `${good[0]!.action} ${when ?? ""}`.trim();
@@ -137,21 +144,35 @@ export class Routines {
 
   /**
    * Takes the ones that are due, and sets the next time of each. Whoever takes one runs it, so that two servers never do it twice. One
-   * that was to run only once is gone. After `lateMs`, for example after the server was off, it is late. The database counts finer than
-   * milliseconds, and nothing else does.
+   * that was to run only once is gone. If its PC is not here, it waits until `lateMs` are over: a PC comes back within seconds after a new
+   * start of the server, or it is connected to another one. Then it is late, and only a surprise. `waits`: there are such ones. The
+   * database counts finer than milliseconds, and nothing else does.
    */
-  async take(now: Date, lateMs: number): Promise<{ routine: Routine; late: boolean }[]> {
+  async take(now: Date, lateMs: number, isHere: (userId: string) => boolean): Promise<{ taken: { routine: Routine; late: boolean }[]; waits: boolean }> {
+    const isLate = (at: Date): boolean => now.getTime() - at.getTime() > lateMs;
+    const { rows: due } = await this.#database.query<{ id: string; user_id: string; next_run: Date }>("SELECT id, user_id, next_run FROM routines WHERE next_run <= $1 ORDER BY next_run LIMIT 10000", [now]);
+    const ready = due.filter(({ user_id, next_run }) => isLate(next_run) || isHere(user_id));
     const { rows } = await this.#database.query<Routine & { time_zone: string }>(
-      `SELECT ${COLUMNS.split(", ").map((name) => `r.${name}`).join(", ")}, u.time_zone FROM routines r JOIN users u ON u.id = r.user_id WHERE r.next_run <= $1 ORDER BY r.next_run LIMIT 100`, [now]);
-    const mine: { routine: Routine; late: boolean }[] = [];
+      `SELECT ${COLUMNS.split(", ").map((name) => `r.${name}`).join(", ")}, u.time_zone FROM routines r JOIN users u ON u.id = r.user_id WHERE r.id = ANY($1) AND r.next_run <= $2 ORDER BY r.next_run`, [ready.slice(0, AT_ONCE).map(({ id }) => id), now]);
+    const taken: { routine: Routine; late: boolean }[] = [];
     for (const { time_zone, ...routine } of rows) {
       const plan = routine.schedule ? readSchedule(routine.schedule) : undefined;
       const next = plan && !("once" in plan) ? nextRun(plan, time_zone, now) : undefined;
-      const taken = next
+      const { rowCount } = next
         ? await this.#database.query("UPDATE routines SET next_run = $3 WHERE id = $1 AND date_trunc('milliseconds', next_run) = $2", [routine.id, routine.next_run, next])
         : await this.#database.query("DELETE FROM routines WHERE id = $1 AND date_trunc('milliseconds', next_run) = $2", [routine.id, routine.next_run]);
-      if (taken.rowCount === 1) mine.push({ routine, late: now.getTime() - routine.next_run!.getTime() > lateMs });
+      if (rowCount === 1) taken.push({ routine, late: isLate(routine.next_run!) });
     }
-    return mine;
+    return { taken, waits: due.length > rows.length };
+  }
+
+  /** The user's clock shows another time now, so "daily 09:00" is another moment. */
+  async moved(userId: string, timeZone: string, now = new Date()): Promise<void> {
+    for (const { id, schedule } of (await this.all(userId)).filter(({ next_run }) => next_run !== null)) {
+      const plan = schedule ? readSchedule(schedule) : undefined;
+      const next = plan && nextRun(plan, timeZone, now);
+      if (next) await this.#database.query("UPDATE routines SET next_run = $3 WHERE user_id = $1 AND id = $2", [userId, id, next]);
+    }
+    this.#onChange();
   }
 }

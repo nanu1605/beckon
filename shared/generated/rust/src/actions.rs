@@ -605,10 +605,10 @@ impl std::fmt::Debug for CreateEmailDraftParameters {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebOpenParameters {
-    /// Full web address, starting with https:// or http://.
+    /// Full web address, only as the user has said it or as it stands in a result. Never one that you remember.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// Site name, only if there is no url.
+    /// Name of the site, in all other cases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
 }
@@ -807,10 +807,10 @@ pub enum RemindersParametersRepeat {
 pub struct RemindersParameters {
     /// What to do.
     pub op: RemindersParametersOp,
-    /// What to remind about, or which reminder or timer to cancel or snooze.
+    /// What to remind about. To cancel or snooze: the ref from a result, or the user's words for it, such as 'all timers' or 'the ten-minute timer'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Local date and time it is due, like 2026-12-25T16:00. If it repeats, the first time.
+    /// Local date and time it is due, like 2026-12-25T16:00. If it repeats, the first time. To cancel: only if the user names the time; of one that repeats, only that one is left out. To snooze: the new time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// Leave out if it happens once.

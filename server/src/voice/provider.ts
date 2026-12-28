@@ -18,6 +18,10 @@ export interface ToolDefinition {
   name: string;
   description: string;
   parameters: object;
+  /** It only finds something out: with all of its uses, or with these. After it nothing is "done", and doing it twice harms nobody (7.6). */
+  looks?: true | string[];
+  /** It only finds something in a list. So its result says nothing about how things are on the PC. */
+  searches?: true;
 }
 
 export interface ToolCall {
@@ -88,6 +92,8 @@ export interface VoiceSessionOptions {
   /** How the assistant addresses the user. Empty for not at all. */
   address: string;
   tools: ToolDefinition[];
+  /** What the user's clock shows now, such as 2026-12-28T16:15. "In ten minutes" counts from there, however long the conversation has gone on. */
+  clock?: () => string;
 }
 
 export interface VoiceSessionEvents {

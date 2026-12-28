@@ -1,4 +1,4 @@
-import type { ActivityPage, AppToServer } from "../../../shared/generated/typescript/protocol.ts";
+import type { ActionResult, ActivityPage, AppToServer } from "../../../shared/generated/typescript/protocol.ts";
 import type { Caller } from "../auth/sessions.ts";
 import { Announcements } from "../conversation/announcements.ts";
 import type { Database } from "../db/database.ts";
@@ -18,6 +18,9 @@ import { PerMinute } from "../lib/per-minute.ts";
 import { type Content, Requests } from "./requests.ts";
 import { Routines } from "./routines.ts";
 import { spoken } from "./when.ts";
+
+/** So long after a wish, the user still wants to hear what has come of it. Later, it only stands in the page "Activity". */
+const STILL_NEWS_MS = 15 * 60_000;
 
 /** The messages of an app that are about actions. */
 export type ActionTalk = Extract<AppToServer, { type: "action.result" | "action.progress" | "approval.open" | "approval.resolved" | "reminder.shown" | "reminder.answer" | "activity.report" }>;
@@ -39,7 +42,8 @@ export interface ActionParts {
 export interface Actions {
   desk: Desk;
   announcements: Announcements;
-  hear(caller: Caller, message: ActionTalk): Promise<void>;
+  /** `sentAt`: when the app has written it, by the clock of this server. */
+  hear(caller: Caller, message: ActionTalk, sentAt?: Date): Promise<void>;
   /** Takes a text or a picture that belongs to a request. False if nobody has asked this device for it. */
   content(caller: Caller, requestId: string, content: Content): Promise<boolean>;
   activity(userId: string, before?: number): Promise<ActivityPage>;
@@ -47,6 +51,8 @@ export interface Actions {
   ready(caller: Caller): Promise<void>;
   /** The device was signed out. */
   gone(deviceId: string): void;
+  /** The clock of the user shows another time now, because they have another time zone. */
+  moved(userId: string, timeZone: string): Promise<void>;
   /** Runs the routines that are due. The clock does it by itself, and the tests do. */
   look(): Promise<void>;
   stop(): void;
@@ -65,7 +71,14 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
 
   const all = new Reminders(database, (userId) => soon(tellReminders(userId)));
   const activity = new Activity(database, (userId, item) => { const device = pc(userId); if (device) sendNow(device, { type: "activity.added", item }); });
-  const requests = new Requests(sendNow, resultMs);
+  /** The PC has done something for which nobody waits any more. Its line in the page "Activity" is corrected, and the user hears of it if they have only just asked for it. */
+  const late = async (deviceId: string, requestId: string, result: ActionResult): Promise<void> => {
+    const { rows } = await database.query<{ user_id: string }>("SELECT user_id FROM devices WHERE id = $1", [deviceId]);
+    const userId = rows[0]?.user_id;
+    const line = userId ? await activity.correct(userId, requestId, result) : undefined;
+    if (userId && line && line.ageMs < STILL_NEWS_MS) announcements.offer(userId, deviceId, { kind: "finished", result: result.summary });
+  };
+  const requests = new Requests({ send: sendNow, onLate: (...told) => soon(late(...told)), resultMs, goesOnMs: resultMs });
   const routines = new Routines(database, () => void clock.look());
   const desk = new Desk({ log, requests, pcOf: pc, activity, reminders: all, facts: new Facts(database), routines, helpers });
   const announcements = new Announcements({
@@ -73,11 +86,17 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
     async reminder(userId, id) {
       const [due, { settings }] = await Promise.all([all.justShown(userId, id), readUser(database, userId)]);
       if (!due) return undefined;
+      const when = spoken(due.for, settings.time_zone, new Date());
+      if (due.kind === "timer" && due.late) return { kind: "timer_missed", when, text: due.text || "nothing in particular" };
       if (due.kind === "timer") return due.text ? { kind: "timer_for", text: due.text } : { kind: "timer" };
-      return { kind: due.late ? "missed" : "reminder", text: due.text, when: spoken(due.for, settings.time_zone, new Date()) };
+      return { kind: due.late ? "missed" : "reminder", text: due.text, when };
     },
   });
-  const clock: Clock = new Clock(routines, async (routine, late) => {
+  const clock: Clock = new Clock(routines, (userId) => pc(userId) !== undefined, async (routine, late) => {
+    // Without a plan, the assistant does nothing, also not by itself (12.7). The same holds when the money of the day is used up.
+    const { plan } = await usage.left(routine.user_id);
+    if (plan.id === "none") return desk.didNotRun(routine, "the plan has ended");
+    if (await usage.capReached(routine.user_id)) return desk.didNotRun(routine, "the limit for today is reached");
     const { settings: { time_zone: timeZone, city, hindi_script } } = await readUser(database, routine.user_id);
     const result = await desk.atItsTime(routine, late, { timeZone, city, roman: hindi_script === "roman", spent: (kind, provider, used) => soon(usage.writeCost(routine.user_id, undefined, kind, provider, used)) });
     const device = pc(routine.user_id);
@@ -92,14 +111,14 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
 
   return {
     desk, announcements,
-    async hear({ userId, deviceId }, message) {
+    async hear({ userId, deviceId }, message, sentAt = new Date()) {
       switch (message.type) {
         case "action.result": return requests.result(deviceId, message);
         case "action.progress": return requests.progress(deviceId, message);
         case "approval.open": return requests.approval(deviceId, message);
         case "approval.resolved": return requests.resolved(deviceId, message.approval_id);
-        case "reminder.shown": return all.shown(userId, message.reminder_id, message.due_at);
-        case "reminder.answer": return all.answer(userId, message.reminder_id, message.answer, message.minutes);
+        case "reminder.shown": return all.shown(userId, message.reminder_id, message.due_at, sentAt.getTime() - Date.parse(message.ts));
+        case "reminder.answer": return all.answer(userId, message.reminder_id, message.answer, message.minutes, sentAt);
         case "activity.report": {
           // A click is one line. More than this in a minute comes from no person, and would fill the disk.
           if (!reports.allows(userId)) return log.warn({ code: "activity.report" }, "actions.too_many");
@@ -112,9 +131,12 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
     async ready({ userId, deviceId }) {
       if (pc(userId) !== deviceId) return;
       connected.add(userId);
+      // A routine that was due while the PC was away for a moment runs now.
+      void clock.look();
       await tellReminders(userId);
     },
     gone: (deviceId) => requests.gone(deviceId),
+    async moved(userId, timeZone) { await Promise.all([all.moved(userId, timeZone), routines.moved(userId, timeZone)]); },
     look: () => clock.look(),
     stop() {
       clearInterval(twiceADay);

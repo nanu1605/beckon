@@ -39,8 +39,8 @@ export type Part =
   | { type: "text-end"; calls: boolean }
   /** This call is complete, because the model has begun the next one. */
   | { type: "call"; call: Call }
-  /** The model has finished properly. Only now is the last call safe to run. `calls` are all of them. */
-  | { type: "end"; calls: Call[]; thinking: unknown }
+  /** The model has finished properly. Only now is the last call safe to run. `calls` are all of them. With `cut`, there was more than fits, and the last one is missing. */
+  | { type: "end"; calls: Call[]; thinking: unknown; cut?: true }
   /** Something came that is not complete yet. */
   | { type: "alive" };
 

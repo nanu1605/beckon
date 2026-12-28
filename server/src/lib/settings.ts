@@ -46,6 +46,8 @@ const STANDARD: Pick<Settings, "conversation" | "money" | "acting"> = {
   // No row of the table holds these until the owner changes one.
   acting: { delete_at_most: 200, read_megabytes: 20, read_pages: 50, read_words: 30_000, picture_side: 1_568, large_picture_side: 2_560 },
 };
+/** Without a last good value, for example right after a new start. */
+const SINGLE = { min_app_version: "0.0.0", device_moves_in_30_days: 3 };
 /** What the apps take (shared/protocol). Everything else only has to be a whole number. */
 const LIMITS: Record<string, [least: number, most: number]> = {
   silence_ms: [100, 5_000], follow_up_ms: [0, 60_000],
@@ -89,6 +91,18 @@ export const createSettings = (database: Database, keepMs = 10_000, onWrong: (wh
       });
       Object.assign(settings, { [row]: Object.fromEntries(checked) as unknown });
     }
+    for (const [key, fits] of [["min_app_version", (value: unknown) => typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value)], ["device_moves_in_30_days", (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0]] as const) {
+      if (fits(settings[key])) continue;
+      wrong.push(key);
+      Object.assign(settings, { [key]: known?.settings[key] ?? SINGLE[key] });
+    }
+    // Every app reads these as yes or no. Anything else would keep all of them offline.
+    const switches: unknown = settings.features ?? {};
+    const isRow = typeof switches === "object" && switches !== null && !Array.isArray(switches);
+    if (!isRow) wrong.push("features");
+    const all = Object.entries(isRow ? switches : {});
+    wrong.push(...all.filter(([, on]) => typeof on !== "boolean").map(([key]) => `features.${key}`));
+    settings.features = Object.fromEntries(all.filter(([, on]) => typeof on === "boolean")) as Settings["features"];
     if (wrong.join() !== told) {
       told = wrong.join();
       if (told) onWrong(wrong.join(", "));

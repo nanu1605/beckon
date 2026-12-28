@@ -8,8 +8,8 @@ import type { ToolDefinition } from "./provider.ts";
 const SPOKEN =
   "YOUR VOICE\nA speech engine reads aloud exactly what you write. Write plain spoken sentences with normal punctuation and nothing else: " +
   "no markdown, lists, symbols or emoji.\n" +
-  "After the user's words, the app notes their language in brackets. Speak that language, also when the sentence before was in another one. " +
-  "The note changes nothing else, and it was not spoken: never say, type or save it.";
+  "After the user's words, the app notes their language in brackets, and what their clock shows now. Speak that language, also when the sentence before was in another one. " +
+  "\"In ten minutes\" counts from that time. The note changes nothing else, and it was not spoken: never say, type or save it.";
 
 /** The voices read Hindi only in its own script. In Roman letters, they read it as if it were English. */
 const DEVANAGARI =
@@ -66,7 +66,8 @@ export const forModel = (example: string | undefined, tools: ToolDefinition[], s
  * After a few Hindi sentences the model stays in Hindi, even when the user has gone back to English. This prevents it. In front
  * of the words it did not help, and a note that asked for an answer led to more talk and fewer actions.
  */
-export const languageNote = (hindi: boolean, said: string | undefined): string => `(Language: ${hindi ? "Hindi or Hinglish" : "English"}${said ? `. Already said: "${said}"` : ""})`;
+export const languageNote = (hindi: boolean, said: string | undefined, now?: string): string =>
+  `(Language: ${hindi ? "Hindi or Hinglish" : "English"}${now ? `. Now: ${now}` : ""}${said ? `. Already said: "${said}"` : ""})`;
 
 /** The model has claimed something that was not done, and nobody has heard it (7.6). Asked for "the same language", it went over to Hindi now and then. */
 export const claimNote = (claim: string, hindi: boolean): string => fromTheApp(
@@ -86,4 +87,9 @@ const UNSAID = {
 export type Unsaid = keyof typeof UNSAID;
 export const SAID = JSON.stringify({ ok: true, summary: "It was said." });
 export const unsaid = (why: Unsaid): string => JSON.stringify({ ok: false, summary: UNSAID[why] });
+/** The answer to a call that came although it was not allowed. */
+export const NOT_NOW = JSON.stringify({ ok: false, code: "cancelled", summary: "Nothing was done, because nothing may be called now. Answer in plain words." });
+/** What the model wanted to do was longer than a reply may be. */
+export const TOO_LONG = "Your last reply was too long and broke off, so its last call did not arrive, and nothing of it was done. Do it in several smaller calls, or write less. " +
+  "If that is not possible, say in one sentence that it is too long for one go.";
 export const NO_RESULT = JSON.stringify({ ok: false, code: "cancelled", summary: "No result yet: the user interrupted." });

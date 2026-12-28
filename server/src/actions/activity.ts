@@ -1,11 +1,12 @@
 import type { ActionResult, ActivityItem, ActivityPage, Source } from "../../../shared/generated/typescript/protocol.ts";
 import type { Database } from "../db/database.ts";
-import { cut } from "./results.ts";
+import { cut, forTheUser } from "./results.ts";
 
 /** Everything that the assistant has done or was asked to do, for the page "Activity" (10.4, rule 6). It is deleted after 30 days. */
 
 interface Row { id: string; at: Date; source: Source; action: string; summary: string; code: ActionResult["code"]; undo_id: string | null }
 const PAGE = 50;
+const COLUMNS = "id, at, source, action, summary, code, undo_id";
 const item = ({ id, at, ...rest }: Row): ActivityItem => ({ activity_id: Number(id), at: at.toISOString(), ...rest });
 
 export class Activity {
@@ -17,13 +18,26 @@ export class Activity {
     this.#onNew = onNew;
   }
 
-  async write(userId: string, source: Source, action: string, { summary, code, undo_id }: Pick<ActionResult, "summary" | "code" | "undo_id">): Promise<void> {
-    const { rows } = await this.#database.query<Row>("INSERT INTO activity (user_id, source, action, summary, code, undo_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, at, source, action, summary, code, undo_id", [userId, source, action, cut(summary, 500), code, undo_id]);
+  /** With `requestId`, the line can still be corrected when the PC reports later how it really ended. */
+  async write(userId: string, source: Source, action: string, { summary, code, undo_id }: Pick<ActionResult, "summary" | "code" | "undo_id">, requestId?: string): Promise<void> {
+    const { rows } = await this.#database.query<Row>(`INSERT INTO activity (user_id, source, action, summary, code, undo_id, request_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`, [userId, source, action, cut(forTheUser(summary), 500), code, undo_id, requestId ?? null]);
     this.#onNew(userId, item(rows[0]!));
   }
 
+  /**
+   * The PC has reported something for which this server has given up waiting, or which another one had asked for. Its line says only that
+   * nobody knows, so it is corrected (10.4, rule 6). Returns whether there was such a line, and how old it is.
+   */
+  async correct(userId: string, requestId: string, { summary, code, undo_id }: ActionResult): Promise<{ ageMs: number } | undefined> {
+    const { rows } = await this.#database.query<Row>(
+      `UPDATE activity SET summary = $3, code = $4, undo_id = $5 WHERE user_id = $1 AND request_id = $2 AND code IN ('timeout', 'offline', 'cancelled') AND code <> $4 RETURNING ${COLUMNS}`, [userId, requestId, cut(forTheUser(summary), 500), code, undo_id]);
+    if (!rows[0]) return undefined;
+    this.#onNew(userId, item(rows[0]));
+    return { ageMs: Date.now() - rows[0].at.getTime() };
+  }
+
   async page(userId: string, before?: number): Promise<ActivityPage> {
-    const { rows } = await this.#database.query<Row>("SELECT id, at, source, action, summary, code, undo_id FROM activity WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3", [userId, before ?? null, PAGE + 1]);
+    const { rows } = await this.#database.query<Row>(`SELECT ${COLUMNS} FROM activity WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`, [userId, before ?? null, PAGE + 1]);
     return { items: rows.slice(0, PAGE).map(item), more: rows.length > PAGE };
   }
 }

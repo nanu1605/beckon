@@ -29,7 +29,8 @@ export interface GatewayParts {
   welcome(caller: Caller): Promise<Omit<Extract<Outgoing, { type: "welcome" }>, "type" | "resumed">>;
   /** What kind of device it is, or nothing if it is not signed in any more. */
   onHello(caller: Caller, hello: HelloMessage): Promise<DeviceKind | undefined>;
-  onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void): Promise<void> | void;
+  /** `sentAt` is when the app has written it, by the clock of this server: what was done without a connection arrives much later. */
+  onMessage(caller: Caller, message: Exclude<AppToServer, { type: "hello" | "ping" }>, send: (message: Outgoing) => void, sentAt: Date): Promise<void> | void;
   onSound(caller: Caller, frame: SoundFrame): Promise<void> | void;
   /** The app has its welcome, and can hear everything else now. */
   onReady?(caller: Caller): void;
@@ -53,6 +54,8 @@ interface Connection {
   greeted: boolean;
   /** The version of the action list that the app knows, if it is on a PC. */
   acts?: number;
+  /** How far the clock of the device is behind this one, with the way of its first message. Many PCs show a wrong time. */
+  behindMs: number;
 }
 
 /** The connections of all apps. Each device has one (12.4). */
@@ -138,7 +141,7 @@ export class Gateway {
   accept(socket: WebSocket, caller: Caller, through: string | null = null): void {
     const { log } = this.#parts;
     const { deviceId } = caller;
-    const connection: Connection = { caller, socket, through, heardAt: Date.now(), greeted: false };
+    const connection: Connection = { caller, socket, through, heardAt: Date.now(), greeted: false, behindMs: 0 };
     this.#connections.get(deviceId)?.socket.close(CLOSE.replaced, "replaced");
     this.#connections.set(deviceId, connection);
     log.info({ device: deviceId }, "gateway.opened");
@@ -158,7 +161,8 @@ export class Gateway {
       if (message.type === "ping") return answer({ type: "pong", about: message.id });
       if (message.type === "hello") return this.#greet(connection, message, answer, () => clearTimeout(noHello));
       if (!connection.greeted) return refuse("hello_first", "The app has to say hello first.", message.id);
-      await this.#parts.onMessage(caller, message, (reply) => this.send(deviceId, reply));
+      const sentAt = new Date(Math.min(Date.now(), Date.parse(message.ts) + connection.behindMs));
+      await this.#parts.onMessage(caller, message, (reply) => this.send(deviceId, reply), sentAt);
     };
 
     // Messages are worked on one after another, so that an answer never overtakes the one before.
@@ -203,6 +207,7 @@ export class Gateway {
     const missed = hello.last_message_id ? this.#outbox(caller.deviceId).since(hello.last_message_id) : undefined;
     onDone();
     connection.greeted = true;
+    connection.behindMs = Date.now() - Date.parse(hello.ts);
     // What a device says about itself is not enough: a phone in the wrong hands would get everything that the PC is asked to do.
     if (kind === "pc") connection.acts = hello.catalogue_version;
     answer({ type: "welcome", ...welcome, resumed: missed?.complete ?? false });

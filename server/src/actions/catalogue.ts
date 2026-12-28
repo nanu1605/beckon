@@ -35,8 +35,20 @@ const known = new Map(actions.filter(({ id }) => !LATER.has(id)).map((action) =>
 /** The action that a tool of the model stands for. */
 export const actionOf = (name: string): Action | undefined => known.get(name);
 
+/** Those that only find something out, or those of their uses that do. */
+const LOOKS: Record<string, true | string[]> = {
+  "files.find": true, "files.read": true, "web.live_answer": true, "screen.explain": true, clipboard: ["read"], "pc.status": true, "pc.slow": true,
+  reminders: ["list"], memory: ["recall", "list"], routines: ["list"],
+};
+
 /** All that the model may call. A hint at a tool that is not there yet would only mislead it. */
-export const TOOLS: ToolDefinition[] = [...known].map(([name, { description, parameters }]) => ({ name, description: description.replace(/ \(use (?:start_task|phone_\w+)\)/g, ""), parameters }));
+export const TOOLS: ToolDefinition[] = [...known].map(([name, { id, description, parameters }]) => ({
+  name, description: description.replace(/ \(use (?:start_task|phone_\w+)\)/g, ""), parameters,
+  ...(LOOKS[id] ? { looks: LOOKS[id] } : {}), ...(id === "files.find" ? { searches: true as const } : {}),
+}));
+
+/** Whether a call only finds something out. */
+export const onlyLooks = ({ looks }: Pick<ToolDefinition, "looks">, parameters: Record<string, unknown>): boolean => looks === true || (looks?.includes(String(parameters["op"])) ?? false);
 
 /** The same schema, but nothing may be there that it does not describe (17.5). */
 const closed = (schema: Schema): Schema => ({

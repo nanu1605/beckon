@@ -197,14 +197,22 @@ async function* untilComplete(lines: AsyncGenerator<string>, said: () => boolean
 
 /** Not cut off. The calls decide the rest: some models say "stop" although they have called something. */
 const PROPER: ReadonlySet<string> = new Set(["stop", "eos", "tool_calls", "function_call"]);
+const TOO_LONG: ReadonlySet<string> = new Set(["length", "max_tokens"]);
+
+/**
+ * The most tokens of a reply. A spoken one needs about 60. With actions, it can hold a document of about four pages, or a list of files that
+ * are to be moved. OpenRouter holds back credit for the whole allowance of every request, so it is no higher.
+ */
+export const mostTokens = (withTools: boolean): number => (withTools ? 6_000 : 1_500);
 
 const end = (reason: string, calls: Growing[], thinking: Thinking[] | undefined, refusal: Reading["refusal"]): Part => {
   if (reason === "error") throw refusal(502, null);
   if (reason === "content_filter") throw new VoiceFailure("refused", reason);
-  // Its last call is cut off as well.
-  if (calls.length > 0 && !PROPER.has(reason)) throw new VoiceFailure("other", /^\w{1,40}$/.test(reason) ? reason : "cut_off");
+  // It was longer than a reply may be, which is no fault of the host. Its last call is cut off as well.
+  const cut = calls.length > 0 && TOO_LONG.has(reason);
+  if (calls.length > 0 && !cut && !PROPER.has(reason)) throw new VoiceFailure("other", /^\w{1,40}$/.test(reason) ? reason : "cut_off");
   return {
-    type: "end", calls: calls.map(plain),
+    type: "end", calls: (cut ? calls.slice(0, -1) : calls).map(plain), ...(cut ? { cut } : {}),
     // Google and Anthropic refuse a thought in plain text that has lost its signature.
     thinking: thinking?.filter((t) => t.type !== "reasoning.text" || t.signature || !/gemini|claude/.test(t.format ?? "")),
   };

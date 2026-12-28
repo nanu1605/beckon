@@ -1,3 +1,5 @@
+import { domainOf } from "./outside.ts";
+
 /**
  * Websites that people call by their name. Nobody guesses an address: "name.com" can belong to somebody who lives from such guesses. So
  * banks are not in here either, because their addresses are changing. What is missing here is searched for.
@@ -12,6 +14,10 @@ const SITES: Record<string, string> = {
 };
 /** Those whose address is their name with ".com". */
 for (const name of "google youtube facebook instagram linkedin github gitlab netflix spotify reddit quora medium pinterest flipkart myntra meesho ajio nykaa zomato swiggy makemytrip goibibo paytm phonepe canva figma microsoft office apple bing yahoo booking airbnb coursera udemy leetcode cricbuzz espncricinfo moneycontrol naukri indeed olx quikr justdial bookmyshow truecaller zoom slack trello dropbox adobe imdb duolingo".split(" ")) SITES[name] ??= `https://www.${name}.com/`;
+
+const OURS = new Set(Object.values(SITES).map(domainOf));
+/** Whether an address belongs to one of these websites, whichever page of it. */
+export const isKnownSite = (address: string): boolean => { const domain = domainOf(address); return domain !== undefined && OURS.has(domain); };
 
 /** The address of a website by its name, or as it stands there: "example.in" is one already. */
 export const addressOf = (site: string): string | undefined => {

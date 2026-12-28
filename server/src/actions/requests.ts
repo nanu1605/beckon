@@ -8,6 +8,8 @@ import { not } from "./results.ts";
 const RESULT_MS = 15_000;
 /** The PC gives the user two minutes for an answer, and says so by itself. This is for the case that it says nothing. */
 const APPROVAL_MS = 130_000;
+/** After this, the conversation does not wait any longer for a PC that is still at it. How it ends is told later. */
+const GOES_ON_MS = 14_000;
 /** Whoever holds a request for longer than this is not working on it any more. Moving a film to a slow disk can take minutes. */
 const LONGEST_MS = 15 * 60_000;
 
@@ -36,9 +38,15 @@ export interface Request {
   onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined>;
 }
 
-export interface Answer { result: ActionResult; content?: Content; waitedMs?: number }
-/** What comes first: the result, or that the user has to approve it. Then `later` brings the result. */
-export type First = Answer | { approval: ApprovalQuestion; later: Promise<Answer> };
+export interface Answer {
+  result: ActionResult;
+  /** With it, what the PC reports much later still finds its line in the page "Activity". */
+  requestId?: string;
+  content?: Content;
+  waitedMs?: number;
+}
+/** What comes first: the result, or that the user has to approve it, or that it takes long. Then `later` brings the result. */
+export type First = Answer | { approval?: ApprovalQuestion; later: Promise<Answer> };
 
 interface Open extends Request {
   deviceId: string;
@@ -50,22 +58,35 @@ interface Open extends Request {
   /** The user has answered it. */
   answered?: true;
   tell: (first: First) => void;
-  /** The result, when the user has to approve it first. */
+  /** Whoever has asked was told that the result comes later. */
+  told?: true;
   later: PromiseWithResolvers<Answer>;
 }
 
+export interface RequestParts {
+  /** Returns the id of the message, or nothing if the device is not there. */
+  send(deviceId: string, message: Outgoing): string | undefined;
+  /** A result for something that nobody waits for any more: the connection was away for too long, or this server is a new one. */
+  onLate(deviceId: string, requestId: string, result: ActionResult): void;
+  resultMs?: number | undefined;
+  goesOnMs?: number | undefined;
+}
+
 export class Requests {
-  readonly #send: (deviceId: string, message: Outgoing) => string | undefined;
+  readonly #parts: RequestParts;
   readonly #open = new Map<string, Open>();
   /** The PC has answered these, and does them only in a few seconds. Until then, the user can stop them. */
   readonly #counting = new Map<string, { userId: string; deviceId: string }>();
   readonly #resultMs: number;
+  readonly #goesOnMs: number;
 
-  /** `send` returns the id of the message, or nothing if the device is not there. */
-  constructor(send: (deviceId: string, message: Outgoing) => string | undefined, resultMs = RESULT_MS) {
-    this.#send = send;
-    this.#resultMs = resultMs;
+  constructor(parts: RequestParts) {
+    this.#parts = parts;
+    this.#resultMs = parts.resultMs ?? RESULT_MS;
+    this.#goesOnMs = parts.goesOnMs ?? GOES_ON_MS;
   }
+
+  #send(deviceId: string, message: Outgoing): string | undefined { return this.#parts.send(deviceId, message); }
 
   get size(): number { return this.#open.size; }
 
@@ -93,22 +114,28 @@ export class Requests {
     const open = this.#open.get(id);
     if (!open) return;
     this.#send(open.deviceId, { type: "action.cancel", request_id: id });
-    this.#finish(id, open, not("timeout", open.approval ? "The user has not answered." : "The PC has not answered in time, so it is not known whether it was done."));
+    this.#finish(id, open, not("timeout", open.approval && !open.answered ? "The user has not answered, so nothing was done." : "The PC has not answered in time, so it is not known whether it was done."));
   }
 
   #finish(id: string, open: Open, result: ActionResult, waitedMs?: number): void {
     if (!this.#open.delete(id)) return;
     clearTimeout(open.timer);
     open.stop.abort();
-    const answer = { result, ...(open.content ? { content: open.content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) };
-    if (open.approval) open.later.resolve(answer);
+    const answer = { result, requestId: id, ...(open.content ? { content: open.content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) };
+    if (open.told) open.later.resolve(answer);
     else open.tell(answer);
+  }
+
+  #tellLater(open: Open): void {
+    if (open.told) return;
+    open.told = true;
+    open.tell({ ...(open.approval ? { approval: open.approval } : {}), later: open.later.promise });
   }
 
   result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {
     const open = this.#of(deviceId, id);
     // Only "done" is done (10.1).
-    if (!open) return;
+    if (!open) return this.#parts.onLate(deviceId, id, { ...result, ok: result.code === "done" });
     const seconds = result.data["countdown_seconds"];
     if (typeof seconds === "number" && seconds > 0 && seconds < 60) {
       this.#counting.set(id, { userId: open.userId, deviceId });
@@ -119,7 +146,10 @@ export class Requests {
 
   progress(deviceId: string, { request_id: id }: ActionProgressMessage): void {
     const open = this.#of(deviceId, id);
-    if (open && (!open.approval || open.answered) && performance.now() - open.since < LONGEST_MS) this.#wait(id, open, this.#resultMs);
+    if (!open || (open.approval && !open.answered)) return;
+    const ms = performance.now() - open.since;
+    if (ms < LONGEST_MS) this.#wait(id, open, this.#resultMs);
+    if (ms > this.#goesOnMs) this.#tellLater(open);
   }
 
   approval(deviceId: string, { approval }: ApprovalOpenMessage): void {
@@ -127,7 +157,7 @@ export class Requests {
     if (!open || open.approval) return;
     open.approval = approval;
     this.#wait(approval.request_id, open, APPROVAL_MS);
-    open.tell({ approval, later: open.later.promise });
+    this.#tellLater(open);
   }
 
   /** The user has answered, so from now on the PC works on it. Its result says what the answer was. */
@@ -155,9 +185,16 @@ export class Requests {
     return true;
   }
 
+  /** What a user can still stop: a countdown, which ends by itself, or a question on the card, which does not. */
+  waits(userId: string): "countdown" | "approval" | undefined {
+    if ([...this.#counting.values()].some((one) => one.userId === userId)) return "countdown";
+    return [...this.#open.values()].some((one) => one.userId === userId && one.approval && !one.answered) ? "approval" : undefined;
+  }
+
   /** The user does not want it any more: a question for an approval closes, and a countdown stops. What has begun goes on. */
   cancel(userId: string): void {
     for (const [id, open] of [...this.#open, ...this.#counting]) if (open.userId === userId) this.#send(open.deviceId, { type: "action.cancel", request_id: id });
+    for (const [id, one] of this.#counting) if (one.userId === userId) this.#counting.delete(id);
   }
 
   /** The device is gone for good, or signed out. */
@@ -165,5 +202,6 @@ export class Requests {
     for (const [id, open] of this.#open) if (open.deviceId === deviceId) this.#finish(id, open, not("offline", "The PC has lost its connection, so it is not known whether it was done."));
   }
 
-  stop(): void { for (const [id, open] of this.#open) this.#finish(id, open, not("cancelled", "The server was stopped.")); }
+  stop(): void {
+    for (const [id, open] of this.#open) this.#finish(id, open, not("cancelled", "The server was stopped, so it is not known what has come of it.")); }
 }

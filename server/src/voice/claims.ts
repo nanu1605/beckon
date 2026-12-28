@@ -74,6 +74,8 @@ const KINDS = {
     "फाइल फाइलें फाइलों फोल्डर डॉक्यूमेंट दस्तावेज शीट फोटो तस्वीर तस्वीरें स्क्रीनशॉट वीडियो गाना गाने म्यूजिक संगीत प्लेलिस्ट वॉल्यूम आवाज साउंड माइक ब्राइटनेस स्क्रीन ब्लूटूथ वाईफाई पीसी कंप्यूटर कम्प्यूटर लैपटॉप डेस्कटॉप ब्राउजर टैब वेबसाइट " +
     "पेज लिंक ऐप ऐप्स एप विंडो ईमेल मेल मैसेज संदेश ड्राफ्ट नोट नोट्स रिमाइंडर टाइमर अलार्म कैलेंडर मीटिंग टास्क रिपोर्ट बिल इनवॉइस क्लिपबोर्ड डाउनलोड डाउनलोड्स अपडेट सेटिंग सेटिंग्स कैलकुलेटर क्रोम एक्सेल वर्ड आउटलुक यूट्यूब स्पॉटिफाई व्हाट्सएप " +
     "व्हाट्सऐप नोटपैड पेंट लिस्ट फोन याद विंडोज स्लीप राउटीन रूटीन",
+  /** The same after an order for the PC. Otherwise it is mostly one of paper. */
+  paper: "contract agreement letter certificate statement receipt form article paper papers resume cv budget minutes slides zip zips archive attachment attachments essay notice",
   /** Can be made of nothing but words, in the answer itself. */
   text: "draft drafts message messages email emails e-mail mail letter reply caption invitation translation summary list lists ड्राफ्ट मैसेज संदेश ईमेल मेल चिट्ठी जवाब अनुवाद",
   words: "write written writing wrote make made making prepare prepared preparing change changed changing update updated shorten shortened revise revised edit edited ready लिख बना तैयार बदल छोटा छोटी",
@@ -104,7 +106,7 @@ const KINDS = {
   soon: "now just already also both all safely quickly currently simply again then finally gone ahead even back still first directly right",
   way: "off on up down out away over back together in",
   to: "to in on at for into from under with as of onto",
-  and: "and or &",
+  and: "and or & और",
   number:
     "percent zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred half full maximum minimum " +
     "एक दो तीन चार पांच छह सात आठ नौ दस पंद्रह बीस पच्चीस तीस पैंतीस चालीस पैंतालीस पचास साठ सत्तर अस्सी नब्बे सौ आधा प्रतिशत परसेंट फीसदी",
@@ -281,6 +283,8 @@ const ENGLISH: Shape[] = [
   // "I've opened Chrome." "I just set it to five."
   { claim: "did", own: true, sure: true, test: shape(`^ and? i have? soon* ${does("done")}`) },
   { claim: "state", own: true, test: shape(`^ and? i have? soon* done.seek ${SOMETHING}`) },
+  // "I've found the invoice and opened it."
+  { claim: "did", test: shape(`^ and? i have? (?:!break.!not.!if.!was){1,10} and soon* ${does("past")}`) },
   // "I'm sending it now." "Opening Chrome." "Four photos found, moving them now."
   { claim: "will", own: true, test: shape(`^ and? i be soon* (?:${does("doing")} | doing.seek ${SOMETHING})`) },
   { claim: "will", first: true, alone: true, test: shape(`^ soon* (?:${does("doing")} | doing.seek ${SOMETHING})`) },
@@ -341,7 +345,7 @@ const HAPPENED = shape("^ small* (?:(?:do|slept) went hai? | do gave hai? | runs
 /** "देखता हूँ कि क्या भारी है" promises to look. */
 const WILL_LOOK = shape("^ small* (?:look | see always) am (?:$ | plain? what)");
 /** What a short sentence is about does not have to be said: "भेज दिया।" */
-const SHORT = shape("^ (?:small|soon|stem.!begin|do|gave|went|hai|am|going|promise|always|does|look|happened|time|after|tell|number|see)* $");
+const SHORT = shape("^ and? (?:small|soon|stem.!begin|do|gave|went|hai|am|going|promise|always|does|look|happened|time|after|tell|number|see)* $");
 const EVIDENCE = shape("(?:thing|app|name|latin)");
 /** Whole answers in words that can mean anything else in a longer sentence. */
 const SAYS_DONE = /^(?:(?:you are |it 's |that 's )?all (?:set|done|sorted)|(?:it 's |it is |that 's |job |both )?done(?: and dusted| now| already)?|consider it done|next (?:track|song|one)(?: it 's?| is on)?)$/i;
@@ -375,7 +379,7 @@ const partsOf = (tokens: Token[]): Token[][] => {
  */
 export const claimIn = (sentence: string, onlyTalks = false, asked: About = "pc"): Claim | undefined => {
   const about = asked === "how" ? "else" : asked;
-  const tokens = tokensOf(sentence);
+  const tokens = tokensOf(sentence).map((token) => (about === "pc" && token.kinds.has("paper") ? { ...token, kinds: new Set([...token.kinds, "thing"]) } : token));
   const shapes = tokens.some(({ word }) => DEVANAGARI.test(word)) ? HINDI : ENGLISH;
   const isQuestion = /[?？]\s*$/.test(sentence);
   const inWords = onlyTalks || /:\s*$/.test(sentence);
@@ -418,6 +422,25 @@ export const claimIn = (sentence: string, onlyTalks = false, asked: About = "pc"
     }
   }
   return found;
+};
+
+/** To look, to find and to read, and in Hindi. */
+const LOOKED: [RegExp, string][] = [
+  [/\b(?:looked (?:for|at|up|through|into)|gone through|went through|had a look(?: at)?|taken a look(?: at)?|found|checked|searched(?: for)?|read|seen|scanned|reviewed)\b/gi, "noticed"],
+  [/(?<![\p{L}\p{M}])(?:मिल (?:गया|गई|गए|गयी|गये|गईं)|मिला|मिली|मिले|मिलीं|(?:देख|पढ़|पढ\u093c|ढूँढ|ढूंढ|खोज|(?:चेक|सर्च|check|search|read) कर) (?:लिया|ली|लिए|लीं|लिये|दिया|दी))(?![\p{L}\p{M}])/giu, "दिखा"],
+];
+/** Where a file lies is seen in a list. That something was done with it is not. */
+const LIES = /^(?:up|on|off|in|saved|ready|with)$/i;
+
+/**
+ * What a sentence claims beyond this, when the assistant has only looked something up: that it has looked, and what it has found. With
+ * `inAList`, it has only searched for files, so it does not know either how things are on the PC.
+ */
+export const claimAfterLooking = (sentence: string, inAList: boolean, onlyTalks = false, asked: About = "pc"): Claim | undefined => {
+  const rest = LOOKED.reduce((text, [words, instead]) => text.replace(words, instead), sentence.normalize("NFC"));
+  const claim = claimIn(rest, onlyTalks, asked);
+  if (claim !== "state") return claim;
+  return inAList && tokensOf(rest).some(({ word, kinds }) => ["state", "open", "done", "now", "plays", "level", "runs", "going"].some((kind) => kinds.has(kind)) && !LIES.test(word)) ? "state" : undefined;
 };
 
 // -- What the user has said ---------------------------------------------------------------------------

@@ -16,9 +16,40 @@ export const isStop = (words: string): boolean => {
   return STOPS.has(plain) || STOPS.has(plain.replace(BESIDE, " ").replace(/ +/g, " ").trim());
 };
 
-/** While a question for an approval is on the screen, these mean "Cancel". Alone, "no" is an answer like any other. */
-const NOES = new Set(["no", "no no", "no thanks", "no thank you", "don't", "do not", "don't do it", "don't do that", "nahi", "nahin", "nahi nahi", "mat karo", "nahi karna", "rehne do", "नहीं", "नहीं नहीं", "ना", "मत करो", "नहीं करना", "नहीं करना है", "मत करना", "नो"].map((words) => words.normalize("NFD")));
+/** While something waits for an approval or counts down, these mean "Cancel". Alone, "no" is an answer like any other. */
+const NOES = new Set([
+  "no", "no no", "no thanks", "no thank you", "don't", "do not", "don't do it", "don't do that", "nahi", "nahin", "nahi nahi", "mat karo", "nahi karna", "rehne do", "नहीं", "नहीं नहीं", "ना", "मत करो", "नहीं करना", "नहीं करना है", "मत करना", "नो",
+].map((words) => words.normalize("NFD")));
+/** Of the words that end the talking, these only want a moment, or silence. Whoever reads the card and says "wait a minute" has not said no to it. */
+const ONLY_QUIET = /^(?:stop talking|(?:wait|ruko?|rukiye|bas|enough|that's enough|quiet|be quiet|shut up|hold on|chup|वेट|रुको?|रुकिए|रुकिये|बस|चुप)(?![\p{L}\p{M}']).*|(?:one|ek|एक) (?:minute|मिनट).*)$/u;
+const plainly = (words: string): string => words.normalize("NFD").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}']+/gu, " ").replace(BESIDE, " ").replace(/ +/g, " ").trim();
+
+/** Nothing but a no to what waits. */
 export const isNo = (words: string): boolean => {
-  const plain = words.normalize("NFD").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}']+/gu, " ").replace(BESIDE, " ").replace(/ +/g, " ").trim();
-  return NOES.has(plain);
+  const plain = plainly(words);
+  return NOES.has(plain) || (STOPS.has(plain) && !ONLY_QUIET.test(plain.normalize("NFC")));
+};
+
+const word = (list: string): string => `(?<![\\p{L}\\p{M}'])(?:${list})(?![\\p{L}\\p{M}'])`;
+const CANCEL = "cancel(?:led)?|abort|call it off|never ?mind|कैंसल|कैंसिल";
+const STOP = "stop|ruko?|ruk ja(?:o|iye)|rukiye|roko|rok do|रुको?|रोको|रोक दो|स्टॉप";
+const NOT = "no|nope|don't|do not|nahi|nahin|na|mat|नहीं|ना|मत|नो";
+const WAIT = "wait|hold on|one minute|ek minute|not|वेट|एक मिनट";
+const LEAVE = "leave it|rehne do|rahne do|chhod do|रहने दो|छोड़ दो";
+const [CANCELS, HOLDS, LEAVES] = [CANCEL, `${STOP}|${NOT}|${WAIT}`, LEAVE].map((list) => new RegExp(word(list), "u")) as [RegExp, RegExp, RegExp];
+/** "Don't cancel it", "cancel mat karo". But "No, cancel that" is none: a sign stands between the two. */
+const KEEPS_ON = new RegExp(`${word("don't|do not|never|mat|मत")}(?: [^| ]+){0,2} ${word(`${CANCEL}|${STOP}`)}|${word(`${CANCEL}|${STOP}`)} (?:mat|nahi|nahin|मत|नहीं)`, "u");
+const BEGINS_WITH_NO = new RegExp(`^${word(`${NOT}|${STOP}`)}`, "u");
+const ENDS_WITH_NO = /(?:mat|nahi|nahin|मत|नहीं) (?:karo|karna|kar|करो|करना|कर|करिए|कीजिए)$/u;
+
+/**
+ * A sentence that wants what waits not to happen: "Cancel the shutdown", "nahi, cancel kar do", "no, don't delete them". It can hold more, so
+ * the assistant still answers it. A countdown ends by itself, so there any no and any stop counts. A card does nothing without the user's
+ * finger, so there it has to be a clear one.
+ */
+export const cancels = (words: string, countsDown: boolean): boolean => {
+  const plain = plainly(words).normalize("NFC");
+  if (KEEPS_ON.test(words.normalize("NFC").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}'\s]+/gu, " | ").replace(/\s+/g, " "))) return false;
+  if (CANCELS.test(plain) || LEAVES.test(plain) || BEGINS_WITH_NO.test(plain) || ENDS_WITH_NO.test(plain)) return true;
+  return countsDown && HOLDS.test(plain);
 };

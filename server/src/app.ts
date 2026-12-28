@@ -111,7 +111,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
       const { rows: [device] } = await database.query<{ kind: DeviceKind }>("UPDATE devices d SET last_seen_at = now(), app_version = $3 FROM sessions s WHERE d.id = $1 AND s.id = $2 AND s.device_id = d.id AND s.ended_at IS NULL AND d.removed_at IS NULL RETURNING d.kind", [deviceId, sessionId, app_version]);
       return device?.kind;
     },
-    async onMessage(caller, message, send) {
+    async onMessage(caller, message, send, sentAt) {
       const features = await featuresNow();
       switch (message.type) {
         case "text.input":
@@ -122,7 +122,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
           send({ type: "notice", kind: "voice_down", text: "I can't talk yet: the voice is not set up on this server." });
           return send({ type: "state", session_id: message.session_id, state: "idle" });
         case "speech.end": case "interrupt": case "session.end": case "turn.heard": case "pc.status": return conversations?.hear(caller, message);
-        case "action.result": case "action.progress": case "approval.open": case "approval.resolved": case "reminder.shown": case "reminder.answer": case "activity.report": return actions?.hear(caller, message);
+        case "action.result": case "action.progress": case "approval.open": case "approval.resolved": case "reminder.shown": case "reminder.answer": case "activity.report": return actions?.hear(caller, message, sentAt);
         // Tasks and the phone come with later versions.
         default: send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
       }
@@ -288,6 +288,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
 
   http.patch<{ Body: ChangeSettings }>("/v1/me", { schema: { body: body("change_settings"), response: { 200: body("me") } } }, async ({ caller, body: b }): Promise<Me> => {
     await changeSettings(database, caller!.userId, b);
+    if (b.time_zone !== undefined) await actions?.moved(caller!.userId, (await readUser(database, caller!.userId)).settings.time_zone);
     conversations?.settingsHaveChanged(caller!.userId);
     const [{ user, settings: mine }, plan] = await Promise.all([readUser(database, caller!.userId), planOf(database, caller!.userId)]);
     return { user, plan, settings: mine };

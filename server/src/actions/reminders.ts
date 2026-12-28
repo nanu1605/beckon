@@ -1,9 +1,9 @@
 import type { ActionResult, UpcomingReminder } from "../../../shared/generated/typescript/protocol.ts";
 import type { RemindersParameters } from "../../../shared/generated/typescript/actions.ts";
 import type { Database } from "../db/database.ts";
-import { bestOf, meansAll } from "./match.ts";
-import { count, cut, done, not } from "./results.ts";
-import { localOf, momentOf, nextAfter, type Repeat, spoken } from "./when.ts";
+import { find, type Found, meansAll, tellingWords } from "./match.ts";
+import { again, count, cut, done, not, telling } from "./results.ts";
+import { localOf, momentOf, nextAfter, type Repeat, secondsIn, spoken, withoutTimes } from "./when.ts";
 
 /**
  * Reminders and timers (10.3, action 30). They are kept here, and the PC shows them at their time: it gets the list of the next
@@ -20,8 +20,9 @@ interface Row {
   state: "waiting" | "done" | "cancelled";
   shown_at: Date | null;
   shown_for: Date | null;
+  created_at: Date;
 }
-const COLUMNS = "id, kind, text, due_at, repeat, to_char(begins, 'YYYY-MM-DD\"T\"HH24:MI') AS begins, state, shown_at, shown_for";
+const COLUMNS = "id, kind, text, due_at, repeat, to_char(begins, 'YYYY-MM-DD\"T\"HH24:MI') AS begins, state, shown_at, shown_for, created_at";
 const ZONE = "(SELECT time_zone FROM users WHERE id = $1) AS time_zone";
 
 /** So many can wait at the same time. */
@@ -36,8 +37,40 @@ const MISSED_HOURS = 24;
 /** The user may be in the middle of a conversation when it comes. Then the assistant says it a little later. */
 const JUST_SHOWN_MS = 10 * 60_000;
 const LATE_MS = 5 * 60_000;
+/** So exactly the server knows when something was put off on a PC, whose clock can show another time. */
+const PUT_OFF_MS = 5_000;
+/** "Put it off" means the one that has come this lately. */
+const LATELY_MS = 60 * 60_000;
 /** The PC knows what is due for this long. */
 const AHEAD_HOURS = 7 * 24;
+/** So many are named when the user has to choose. */
+const MOST_NAMED = 10;
+
+const TIMER = /(?<![\p{L}\p{M}])(?:timers?|taimar|tymer|टाइमर|टाइमरों|टायमर)(?![\p{L}\p{M}])/giu;
+const REMINDER = /(?<![\p{L}\p{M}])(?:reminders?|alarms?|alerts?|रिमाइंडर|रिमाइंडरों|रिमाइन्डर|अलार्म)(?![\p{L}\p{M}])/giu;
+/** "The first one" and "the next one" name none. The user has to be asked, unless there is only one. */
+const PLACE = /(?<![\p{L}\p{M}])(?:first|second|third|next|last|latest|other|old|new|running|current|only|single|pehla|pehli|doosra|doosri|agla|agli|aakhri|today's|tomorrow's|today|tomorrow|tonight|tonight's|aaj|kal|पहला|पहली|दूसरा|दूसरी|अगला|अगली|आख़िरी|आखिरी|आज|कल)(?![\p{L}\p{M}])/giu;
+/** Short enough for a model, and one of four thousand million. */
+const REFERENCE = /\br_([0-9a-f]{8})\b/;
+const referenceOf = ({ id }: Pick<Row, "id">): string => `r_${id.slice(0, 8)}`;
+/** What it was set for. A timer that was put off since has another end. */
+const secondsOf = ({ due_at, created_at }: Row): number => Math.round((due_at.getTime() - created_at.getTime()) / 1000);
+const isAbout = (seconds: number, wanted: number): boolean => Math.abs(seconds - wanted) <= Math.max(2, wanted * 0.02);
+
+const EVERY: Record<Repeat, string> = { daily: "daily", weekdays: "every weekday", weekly: "weekly", monthly: "monthly", yearly: "yearly" };
+/** Keeps those that also fit in this. If none does, they only come near, and before them those that fit nearly. */
+const narrow = ({ sure, near }: Found<Row>, fits: (one: Row) => boolean, nearly: (one: Row) => boolean = () => false): Found<Row> => {
+  const all = [...sure, ...near];
+  if (sure.some(fits)) return { sure: sure.filter(fits), near: [] };
+  const close = all.filter((one) => fits(one) || nearly(one));
+  return { sure: [], near: close.length > 0 ? close : all };
+};
+/** One of them for the model. */
+const named = (one: Row, timeZone: string, now: Date): Record<string, unknown> => ({
+  ref: referenceOf(one), kind: one.kind, ...(one.text ? { text: one.text } : {}), when: localOf(one.due_at, timeZone), ...(one.repeat ? { repeat: one.repeat } : {}),
+  ...(one.kind === "timer" ? { set_for: lasting(secondsOf(one)), seconds_left: Math.max(0, Math.round((one.due_at.getTime() - now.getTime()) / 1000)) } : {}),
+});
+const called = (one: Row, timeZone: string, now: Date): string => (one.kind === "timer" ? `the timer${one.text ? ` "${cut(one.text, 80)}"` : ""} that was set for ${lasting(secondsOf(one))}` : `the reminder "${cut(one.text, 80)}" ${spoken(one.due_at, timeZone, now)}`);
 
 /** "10 minutes", "1 hour 30 minutes", "45 seconds". */
 export const lasting = (seconds: number): string => {
@@ -70,24 +103,27 @@ export class Reminders {
     if ((waiting ?? 0) >= MOST) return not("failed", `There are already ${MOST} reminders. Some of them have to be cancelled first.`);
 
     if (when === undefined) {
-      if (duration === undefined) return not("failed", "Nothing was set, because the time is missing. Ask the user when.");
+      if (duration === undefined) return not("needs_choice", "Nothing was set yet, because the time is missing. Ask the user when.");
       if (duration > LONGEST_TIMER_S) return not("failed", "A timer can run for a week at most. Set a reminder with a date instead.");
-      await this.#insert(userId, "timer", about, new Date(now.getTime() + duration * 1000), null, null);
-      return done(`The timer runs for ${lasting(duration)}.`, { seconds: duration, ...(about ? { text: about } : {}) });
+      const ref = await this.#insert(userId, "timer", about, new Date(now.getTime() + duration * 1000), null, null);
+      return done(`The timer runs for ${lasting(duration)}.`, { ref, seconds: duration, ...(about ? { text: about } : {}) });
     }
-    if (!about) return not("failed", "Nothing was set, because it is not clear what to remind the user of. Ask them.");
+    if (!about) return not("needs_choice", "Nothing was set yet, because it is not clear what to remind the user of. Ask them.");
     let due = momentOf(when, timeZone);
-    if (!due) return not("failed", `"${cut(when, 40)}" is no date with a time. Write it like 2026-12-25T16:00.`);
+    if (!due) return again(`"${cut(when, 40)}" is no date with a time. Write it like 2026-12-25T16:00.`);
     if (due.getTime() - now.getTime() > FURTHEST_MS) return not("failed", "That is more than five years ahead.");
-    if (repeat && due < now) due = nextAfter(when, repeat, timeZone, now)!;
-    else if (due.getTime() < now.getTime() - JUST_NOW_MS) return not("failed", `Nothing was set, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
-    await this.#insert(userId, "reminder", about, due, repeat ?? null, repeat ? when : null);
-    return done(`The reminder is set for ${spoken(due, timeZone, now)}${repeat ? `, and then ${repeat === "weekdays" ? "every weekday" : repeat}` : ""}.`, { text: about, when: localOf(due, timeZone), ...(repeat ? { repeat } : {}) });
+    // "Every weekday", said on a Friday evening, begins on Monday.
+    if (repeat) due = nextAfter(when, repeat, timeZone, new Date(Math.max(now.getTime(), due.getTime() - 1)))!;
+    else if (due.getTime() < now.getTime() - JUST_NOW_MS) return again(`Nothing was set, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
+    const ref = await this.#insert(userId, "reminder", about, due, repeat ?? null, repeat ? when : null);
+    return done(`The reminder is set for ${spoken(due, timeZone, now)}${repeat ? `, and then ${EVERY[repeat]}` : ""}.`, { ref, text: about, when: localOf(due, timeZone), ...(repeat ? { repeat } : {}) });
   }
 
-  async #insert(userId: string, kind: Row["kind"], text: string, due: Date, repeat: Repeat | null, begins: string | null): Promise<void> {
-    await this.#database.query("INSERT INTO reminders (user_id, kind, text, due_at, repeat, begins) VALUES ($1, $2, $3, $4, $5, $6)", [userId, kind, text, due, repeat, begins]);
+  /** Returns its reference. */
+  async #insert(userId: string, kind: Row["kind"], text: string, due: Date, repeat: Repeat | null, begins: string | null): Promise<string> {
+    const { rows } = await this.#database.query<{ id: string }>("INSERT INTO reminders (user_id, kind, text, due_at, repeat, begins) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id", [userId, kind, text, due, repeat, begins]);
     this.#onChange(userId);
+    return referenceOf(rows[0]!);
   }
 
   async #list(userId: string, timeZone: string, now: Date): Promise<ActionResult> {
@@ -97,8 +133,8 @@ export class Reminders {
     const today = localOf(now, timeZone).slice(0, 10);
     const dueToday = reminders.filter(({ due_at }) => localOf(due_at, timeZone).startsWith(today)).length;
     return done(`There ${all.length === 1 ? "is" : "are"} ${[reminders.length ? count(reminders.length, "reminder") : "", timers.length ? count(timers.length, "timer") : ""].filter(Boolean).join(" and ")}, ${dueToday === 0 ? "none of the reminders" : dueToday} for today.`, {
-      reminders: reminders.slice(0, 30).map(({ text, due_at, repeat }) => ({ text, when: localOf(due_at, timeZone), ...(repeat ? { repeat } : {}) })),
-      timers: timers.map(({ text, due_at }) => ({ ...(text ? { text } : {}), seconds_left: Math.max(0, Math.round((due_at.getTime() - now.getTime()) / 1000)) })),
+      reminders: reminders.slice(0, 30).map((one) => named(one, timeZone, now)),
+      timers: timers.map((one) => named(one, timeZone, now)),
     });
   }
 
@@ -107,43 +143,94 @@ export class Reminders {
     return rows;
   }
 
-  /** The ones that the user means. Without any words that tell them apart, all of them. */
-  #meant(asked: string, all: Row[]): Row[] {
-    const kind = /\btimers?\b|टाइमर/i.test(asked) ? "timer" : /\breminders?\b|रिमाइंडर/i.test(asked) ? "reminder" : undefined;
+  /**
+   * The ones that the user means, by a reference from a result or in their own words: "the bank reminder", "the ten-minute timer", "das minute
+   * wala timer". Without any words that tell them apart, all of that kind. `when` and `duration` are those of the one that is looked for.
+   */
+  #meant({ text = "", when, duration }: Pick<RemindersParameters, "text" | "when" | "duration">, all: Row[], timeZone: string): Found<Row> & { kind: Row["kind"] | undefined; everything: boolean } {
+    const reference = REFERENCE.exec(text)?.[1];
+    if (reference) return { sure: all.filter(({ id }) => id.startsWith(reference)), near: [], kind: undefined, everything: false };
+    const seconds = secondsIn(text) ?? duration;
+    const kind = text.search(TIMER) >= 0 ? "timer" as const : text.search(REMINDER) >= 0 ? "reminder" as const : seconds !== undefined && when === undefined ? "timer" as const : undefined;
     const some = kind ? all.filter((one) => one.kind === kind) : all;
-    const rest = asked.replace(/\b(?:the|my|timers?|reminders?|wala|wali)\b|टाइमर|रिमाइंडर/gi, " ").trim();
-    return rest === "" ? some : bestOf(rest, some, ({ text }) => text);
+    const rest = withoutTimes(text).replace(TIMER, " ").replace(REMINDER, " ").replace(PLACE, " ");
+    const everything = meansAll(rest);
+    let found: Found<Row> = everything || tellingWords(rest).length === 0 ? { sure: some, near: [] } : find(rest, some, (one) => one.text);
+    // A timer that has no name cannot have another one. So with only one of them, it is meant.
+    const nameless = some.filter((one) => one.kind === "timer" && !one.text);
+    if (found.sure.length === 0 && found.near.length === 0 && kind === "timer") found = nameless.length === 1 && some.length === 1 ? { sure: nameless, near: [] } : { sure: [], near: some };
+    if (seconds !== undefined) found = narrow(found, (one) => one.kind === "timer" && isAbout(secondsOf(one), seconds));
+    const at = when === undefined ? undefined : momentOf(when, timeZone);
+    if (at) {
+      const [day, time] = localOf(at, timeZone).split("T") as [string, string];
+      const localParts = (one: Row): [string, string] => localOf(one.due_at, timeZone).split("T") as [string, string];
+      // At midnight, only the day is meant.
+      found = narrow(found, (one) => { const [d, t] = localParts(one); return d === day && (t === time || time === "00:00"); }, (one) => localParts(one)[1] === time);
+    }
+    return { ...found, kind, everything };
   }
 
-  #choose(options: Row[], timeZone: string): ActionResult {
-    return not("needs_choice", `${options.length} fit. Ask which one is meant.`, { options: options.slice(0, 10).map(({ kind, text, due_at }) => ({ ...(text ? { text } : { timer: true }), when: localOf(due_at, timeZone), kind })) });
+  /** Which one is meant is not clear, or only something else comes near. */
+  #choose(options: Row[], timeZone: string, now: Date, near = false): ActionResult {
+    const [one] = options;
+    const what = options.length === 1 ? `Only this one comes near: ${called(one!, timeZone, now)}. Nothing was changed. Ask whether it is meant.` : `${options.length} ${near ? "come near" : "fit"}. Nothing was changed. Ask which one is meant.`;
+    return not("needs_choice", what, { options: options.slice(0, MOST_NAMED).map((one) => named(one, timeZone, now)) });
   }
 
-  async #cancel(userId: string, timeZone: string, { text = "" }: RemindersParameters, now: Date): Promise<ActionResult> {
+  #none(all: Row[], timeZone: string, now: Date): ActionResult {
+    return not("not_found", all.length === 0 ? "There are no reminders and no timers." : "No reminder or timer like that is set.", all.length === 0 ? {} : { there_are: all.slice(0, MOST_NAMED).map((one) => named(one, timeZone, now)) });
+  }
+
+  async #cancel(userId: string, timeZone: string, wish: RemindersParameters, now: Date): Promise<ActionResult> {
     const all = await this.#waiting(userId);
-    if (all.length === 0) return not("not_found", "There are no reminders and no timers to cancel.");
-    const everything = meansAll(text);
-    const meant = everything ? all : this.#meant(text, all);
-    if (meant.length === 0) return not("not_found", "No reminder or timer like that is set.");
-    if (meant.length > 1 && !everything) return this.#choose(meant, timeZone);
-    await this.#database.query("UPDATE reminders SET state = 'cancelled' WHERE user_id = $1 AND id = ANY($2)", [userId, meant.map(({ id }) => id)]);
+    if (all.length === 0) return this.#none(all, timeZone, now);
+    const { sure, near, kind, everything } = this.#meant(wish, all, timeZone);
+    if (sure.length === 0) return near.length > 0 ? this.#choose(near, timeZone, now, true) : this.#none(all, timeZone, now);
+    if (sure.length > 1 && !everything) return this.#choose(sure, timeZone, now);
+    const [one] = sure as [Row];
+    if (sure.length === 1 && one.repeat && one.begins && wish.when !== undefined && !everything) {
+      // "Cancel today's tablets reminder" does not mean those of tomorrow.
+      const next = nextAfter(one.begins, one.repeat, timeZone, one.due_at)!;
+      await this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, one.id, next]);
+      this.#onChange(userId);
+      return telling(done(`Only the one for ${spoken(one.due_at, timeZone, now)} is left out. "${cut(one.text, 80)}" comes again ${spoken(next, timeZone, now)}, and then ${EVERY[one.repeat]}.`, { ref: referenceOf(one) }));
+    }
+    await this.#database.query("UPDATE reminders SET state = 'cancelled' WHERE user_id = $1 AND id = ANY($2)", [userId, sure.map(({ id }) => id)]);
     this.#onChange(userId);
-    const [one] = meant as [Row];
-    return done(meant.length > 1 ? `All ${meant.length} reminders and timers are cancelled.` : one.kind === "timer" ? "The timer is cancelled." : `The reminder "${cut(one.text, 80)}" for ${spoken(one.due_at, timeZone, now)} is cancelled.`);
+    if (sure.length > 1) return done(`All ${sure.length} ${kind === "timer" ? "timers" : kind === "reminder" ? "reminders" : "reminders and timers"} are cancelled.`);
+    if (one.kind === "timer") return done(`The timer${one.text ? ` "${cut(one.text, 80)}"` : ""} is cancelled.`);
+    if (one.repeat) return telling(done(`The reminder "${cut(one.text, 80)}" is cancelled for good. It came ${EVERY[one.repeat]}.`));
+    return done(`The reminder "${cut(one.text, 80)}" for ${spoken(one.due_at, timeZone, now)} is cancelled.`);
   }
 
-  async #snooze(userId: string, timeZone: string, { text = "", duration = SNOOZE_S }: RemindersParameters, now: Date): Promise<ActionResult> {
-    // Mostly it is the one that has just come, and otherwise the next one.
+  /** Mostly it is the one that has just come. One that is still to come is put off from its own time on, and with `when` to this time. */
+  async #snooze(userId: string, timeZone: string, { text = "", duration = SNOOZE_S, when }: RemindersParameters, now: Date): Promise<ActionResult> {
     const { rows: recent } = await this.#database.query<Row>(
-      `SELECT ${COLUMNS} FROM reminders WHERE user_id = $1 AND (state = 'waiting' OR (state = 'done' AND shown_at > now() - interval '1 day')) ORDER BY (shown_at > now() - interval '1 hour') DESC NULLS LAST, shown_at DESC NULLS LAST, due_at LIMIT 50`, [userId]);
-    const meant = text ? this.#meant(text, recent) : recent.slice(0, 1);
-    if (meant.length === 0) return not("not_found", "There is no reminder like that to put off.");
-    if (text && meant.length > 1) return this.#choose(meant, timeZone);
+      `SELECT ${COLUMNS} FROM reminders WHERE user_id = $1 AND (state = 'waiting' OR (state = 'done' AND shown_at > now() - interval '1 day')) ORDER BY shown_at DESC NULLS LAST, due_at LIMIT 50`, [userId]);
+    const lately = (one: Row): boolean => one.shown_at !== null && now.getTime() - one.shown_at.getTime() < LATELY_MS;
+    const { sure, near } = text ? this.#meant({ text }, recent, timeZone) : { sure: recent.filter(lately).slice(0, 1), near: recent.filter(({ state }) => state === "waiting").slice(0, 1) };
+    // Of several that fit, the one that has just come is meant.
+    const justCome = sure.filter(lately);
+    const meant = sure.length > 1 && justCome.length === 1 ? justCome : sure;
+    if (meant.length === 0) return near.length > 0 ? this.#choose(near, timeZone, now, true) : not("not_found", "There is no reminder like that to put off.");
+    if (meant.length > 1) return this.#choose(meant, timeZone, now);
     const [one] = meant as [Row];
-    const due = new Date(now.getTime() + Math.min(duration, LONGEST_TIMER_S) * 1000);
+    const at = when === undefined ? undefined : momentOf(when, timeZone);
+    if (when !== undefined && (!at || at < now)) return again(at ? `Nothing was changed, because that time has already passed. It is ${localOf(now, timeZone)} now.` : `"${cut(when, 40)}" is no date with a time. Write it like 2026-12-25T16:00.`);
+    const isAhead = one.state === "waiting" && one.due_at > now && !lately(one);
+    const due = at ?? new Date((isAhead ? one.due_at : now).getTime() + Math.min(duration, LONGEST_TIMER_S) * 1000);
     await this.#database.query("UPDATE reminders SET state = 'waiting', due_at = $3 WHERE user_id = $1 AND id = $2", [userId, one.id, due]);
     this.#onChange(userId);
-    return done(`It comes again ${spoken(due, timeZone, now)}.`, { ...(one.text ? { text: one.text } : {}), when: localOf(due, timeZone) });
+    const said = done(`${one.text ? `"${cut(one.text, 80)}"` : "It"} comes ${isAhead ? "" : "again "}${spoken(due, timeZone, now)}${isAhead ? ` now, and no longer ${spoken(one.due_at, timeZone, now)}` : ""}.`, { ref: referenceOf(one), when: localOf(due, timeZone) });
+    return isAhead ? telling(said) : said;
+  }
+
+  /** The user's clock shows another time now, so "every day at nine" is another moment. What comes once keeps the moment that it was set for. */
+  async moved(userId: string, timeZone: string, now = new Date()): Promise<void> {
+    for (const { id, repeat, begins, due_at } of await this.#waiting(userId)) {
+      if (repeat && begins && due_at > now) await this.#database.query("UPDATE reminders SET due_at = $3 WHERE user_id = $1 AND id = $2", [userId, id, nextAfter(begins, repeat, timeZone, now)]);
+    }
+    this.#onChange(userId);
   }
 
   /** What is still to come today, for the first greeting of the day (7.4). */
@@ -178,20 +265,24 @@ export class Reminders {
     return rows[0];
   }
 
-  /** The PC has shown it. `dueAt` says which time, because a repeated one can have moved on already. */
-  async shown(userId: string, id: string, dueAt: string): Promise<void> {
+  /**
+   * The PC has shown it. `dueAt` says which time, because a repeated one can have moved on already. If it was put off there, this time comes
+   * from the clock of the PC, which is `behindMs` behind.
+   */
+  async shown(userId: string, id: string, dueAt: string, behindMs = 0): Promise<void> {
     const row = await this.#one(userId, id);
-    if (row?.state !== "waiting" || Math.abs(row.due_at.getTime() - Date.parse(dueAt)) > 1_000) return;
+    const [due, said] = [row?.due_at.getTime() ?? NaN, Date.parse(dueAt)];
+    if (row?.state !== "waiting" || !(Math.abs(due - said) <= 1_000 || (row.shown_at !== null && Math.abs(due - said - behindMs) <= PUT_OFF_MS))) return;
     await this.#database.query("UPDATE reminders SET shown_at = now(), shown_for = due_at WHERE user_id = $1 AND id = $2", [userId, id]);
     await this.#over(userId, row, row.time_zone);
     if (row.repeat) this.#onChange(userId);
   }
 
-  /** A click on a button of the notification. */
-  async answer(userId: string, id: string, answer: "done" | "snooze", minutes = SNOOZE_S / 60): Promise<void> {
+  /** A click on a button of the notification, `at` this moment. Without a connection, the server hears of it much later, and it may have come again by then. */
+  async answer(userId: string, id: string, answer: "done" | "snooze", minutes = SNOOZE_S / 60, at = new Date()): Promise<void> {
     const row = await this.#one(userId, id);
     if (!row || row.state === "cancelled" || answer === "done") return;
-    await this.#database.query("UPDATE reminders SET state = 'waiting', due_at = now() + make_interval(mins => $3) WHERE user_id = $1 AND id = $2", [userId, id, minutes]);
+    await this.#database.query("UPDATE reminders SET state = 'waiting', due_at = $3 WHERE user_id = $1 AND id = $2", [userId, id, new Date(at.getTime() + minutes * 60_000)]);
     this.#onChange(userId);
   }
 

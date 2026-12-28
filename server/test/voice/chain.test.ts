@@ -744,7 +744,7 @@ test("no action is run from an answer that was cut off", async (t) => {
   const call = toolCalls({ id: "call_1", name: "system_power", args: { mode: "shutdown" } });
   const cases: [string, Answer, string, string][] = [
     ["the connection breaks", answered([call, (exchange) => exchange.drop()]), "network", "UND_ERR_SOCKET"], ["the stream just ends", answered([call], { reason: null, usage: null, done: false }), "network", "cut_off"],
-    ["the length limit", answered([call], { reason: "length" }), "other", "length"], ["a filter", answered([call], { reason: "content_filter" }), "refused", "content_filter"], ["an error", answered([call], { reason: "error" }), "outage", "502"],
+    ["a filter", answered([call], { reason: "content_filter" }), "refused", "content_filter"], ["an error", answered([call], { reason: "error" }), "outage", "502"],
   ];
   for (const [what, answer, kind, code] of cases) await t.test(what, async (t) => {
     const { voice, events } = await open(t, { think: [answer] });

@@ -377,7 +377,7 @@
       "runs_on": "pc",
       "tier": "everyday",
       "summary": "Makes a Word or PDF document.",
-      "description": "Make a Word or PDF document. Use for 'letter likho'. Not for content that must first be gathered from files or the web (use start_task).",
+      "description": "Make a Word or PDF document of up to four pages. Use for 'letter likho'. Not for content that must first be gathered from files or the web (use start_task).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -455,8 +455,8 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "url": { "type": "string", "description": "Full web address, starting with https:// or http://." },
-          "site": { "type": "string", "description": "Site name, only if there is no url." }
+          "url": { "type": "string", "description": "Full web address, only as the user has said it or as it stands in a result. Never one that you remember." },
+          "site": { "type": "string", "description": "Name of the site, in all other cases." }
         }
       }
     },
@@ -582,8 +582,8 @@
         "type": "object",
         "properties": {
           "op": { "type": "string", "enum": ["create", "list", "cancel", "snooze"], "description": "What to do." },
-          "text": { "type": "string", "description": "What to remind about, or which reminder or timer to cancel or snooze." },
-          "when": { "type": "string", "description": "Local date and time it is due, like 2026-12-25T16:00. If it repeats, the first time." },
+          "text": { "type": "string", "description": "What to remind about. To cancel or snooze: the ref from a result, or the user's words for it, such as 'all timers' or 'the ten-minute timer'." },
+          "when": { "type": "string", "description": "Local date and time it is due, like 2026-12-25T16:00. If it repeats, the first time. To cancel: only if the user names the time; of one that repeats, only that one is left out. To snooze: the new time." },
           "repeat": { "type": "string", "enum": ["daily", "weekdays", "weekly", "monthly", "yearly"], "description": "Leave out if it happens once." },
           "duration": { "type": "integer", "minimum": 1, "description": "Seconds for a timer or snooze, e.g. 600 for ten minutes." }
         },

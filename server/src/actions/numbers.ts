@@ -18,9 +18,12 @@ const numbersIn = (text: string): number[][] => {
 const isRounded = (said: number, there: number): boolean =>
   [0.01, 0.1, 1, 10, 100, 1_000, 10_000, 100_000].some((step) => step <= Math.max(1, there / 50) && Math.abs(Math.round(there / step) * step - said) < 1e-6 * Math.max(1, said));
 
+/** Gold and silver have a price for one gram, and people ask for that of ten. Everywhere else, ten times as much is wrong. */
+const GRAMS = /(?<![\p{L}\p{M}])(?:grams?|gms?|g|tolas?|ग्राम|तोला)(?![\p{L}\p{M}])/iu;
+
 /** The numbers of what is said that none of the texts holds. */
 export const unknownNumbers = (said: string, texts: string[]): number[] => {
-  const there = [...new Set(numbersIn(texts.join(" ")).flat())];
-  // The price of ten grams is ten times that of one.
-  return numbersIn(said).filter((meanings) => !meanings.some((number) => there.some((known) => known === number || isRounded(number, known) || known * 10 === number))).map(([number]) => number!);
+  const all = texts.join(" ");
+  const [there, times] = [[...new Set(numbersIn(all).flat())], GRAMS.test(all) ? [1, 10] : [1]];
+  return numbersIn(said).filter((meanings) => !meanings.some((number) => there.some((known) => isRounded(number, known) || times.some((time) => known * time === number)))).map(([number]) => number!);
 };

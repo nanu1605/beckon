@@ -1,7 +1,7 @@
 import type { MemoryParameters } from "../../../shared/generated/typescript/actions.ts";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Database } from "../db/database.ts";
-import { bestOf, meansAll } from "./match.ts";
+import { bestOf, find, meansAll } from "./match.ts";
 import { count, cut, done, not } from "./results.ts";
 
 /** What the assistant remembers about the user for good (10.3, action 31). Only what they have asked for, or said yes to. */
@@ -10,6 +10,8 @@ interface Row { id: string; text: string }
 
 const MOST = 200;
 const LONGEST = 300;
+/** What stands in many facts, and tells none from another. */
+const IN_ALL = ["user", "i", "we", "remember", "remembered", "fact", "facts", "memory", "you", "know", "what", "yaad", "baat"];
 /** So many go into every conversation. The others are there when the user asks for them. */
 const IN_CONTEXT = 40;
 
@@ -62,7 +64,7 @@ export class Facts {
 
   async act(userId: string, { op, text = "" }: MemoryParameters, asked: boolean): Promise<ActionResult> {
     const fact = cut(text, LONGEST);
-    if ((op === "remember" || op === "forget") && !fact) return not("failed", `It is not clear what to ${op}. Ask the user.`);
+    if ((op === "remember" || op === "forget") && !fact) return not("needs_choice", `It is not clear what to ${op}. Ask the user.`);
     switch (op) {
       case "remember": return this.#remember(userId, fact, asked);
       case "recall": return this.#recall(userId, fact);
@@ -91,9 +93,12 @@ export class Facts {
   async #forget(userId: string, about: string): Promise<ActionResult> {
     const all = await this.all(userId);
     const everything = meansAll(about);
-    const meant = everything ? all : bestOf(about, all, ({ text }) => text);
+    const { sure, near } = everything ? { sure: all, near: [] } : find(about, all, ({ text }) => text, IN_ALL);
+    const meant = sure.length > 0 ? sure : near;
     if (meant.length === 0) return not("not_found", "Nothing is remembered about that.");
-    if (meant.length > 1 && !everything) return not("needs_choice", `${meant.length} things fit. Ask which one is meant.`, { options: meant.slice(0, 10).map(({ text }) => text) });
+    // What only comes near is not what was meant, and what is forgotten does not come back.
+    if (sure.length === 0) return not("needs_choice", `Nothing was forgotten. ${meant.length === 1 ? "Only this comes near. Ask whether it is meant." : "These come near. Ask which one is meant."}`, { options: meant.slice(0, 10).map(({ text }) => text) });
+    if (meant.length > 1 && !everything) return not("needs_choice", `${meant.length} things fit. Nothing was forgotten. Ask which one is meant.`, { options: meant.slice(0, 10).map(({ text }) => text) });
     await this.#database.query("DELETE FROM memories WHERE user_id = $1 AND id = ANY($2)", [userId, meant.map(({ id }) => id)]);
     // The page "Activity" keeps this sentence for 30 days, so what was forgotten does not stand in it.
     return done(everything ? (meant.length === 1 ? "The one thing that was remembered is forgotten." : `All ${meant.length} things are forgotten.`) : "It is forgotten.", everything ? {} : { forgotten: cut(meant[0]!.text, 120) });

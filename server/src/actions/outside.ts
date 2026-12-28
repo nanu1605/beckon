@@ -24,6 +24,13 @@ export const siteOf = (address: string): string | undefined => {
   } catch { return undefined; }
 };
 
+/** What belongs to one owner: "google.com" for "https://mail.google.com/x", and "irctc.co.in". */
+export const domainOf = (address: string): string | undefined => {
+  if (siteOf(address) === undefined) return undefined;
+  const parts = new URL(address).hostname.split(".");
+  return parts.slice(parts.length > 2 && SECOND_LEVEL.has(parts.at(-2)!) ? -3 : -2).join(".");
+};
+
 /**
  * A website as the PC will open it, or nothing if this is none. Blanks around it, a missing "https://" in front of "www." or a line break in
  * the middle must not hide it from the checks. So what comes back here is checked, and the same is sent to the PC.
@@ -56,6 +63,17 @@ const saysIt = (said: string[], name: string): boolean => said.some((_, from) =>
   return all === name;
 });
 
+const spelled = (words: string): string[] => saidWords(words.replace(/\s+(?:dot|point|डॉट|डाट|पॉइंट)\s+/giu, "."));
+
+/** Whether the user has said all of this address, with its ending: "example dot in kholo". Its name alone says nothing about whose page it is. */
+export const isSaidBy = (address: string, words: string): boolean => {
+  if (siteOf(address) === undefined) return false;
+  const { hostname, pathname, search, hash } = new URL(address);
+  const host = hostname.replace(/^www\./, "");
+  if (pathname.length > 1 || search || hash) return words.toLowerCase().includes(`${host}${pathname}${search}${hash}`.toLowerCase());
+  return saysIt(spelled(words), host.split(".").map(plain).join(""));
+};
+
 /**
  * Whether the user has named this address themselves. "GitHub kholo" names github.com, but no page of it and nothing in front of it: an
  * address can carry away what was read before in each of its parts. So a longer one has to stand in the user's words as it is.
@@ -63,12 +81,11 @@ const saysIt = (said: string[], name: string): boolean => said.some((_, from) =>
 export const isNamedBy = (address: string, words: string): boolean => {
   const site = siteOf(address);
   if (!site) return false;
+  if (isSaidBy(address, words)) return true; // all of it, such as "read.me"
   const { hostname, pathname, search, hash } = new URL(address);
+  if (pathname.length > 1 || search || hash) return false;
   const host = hostname.replace(/^www\./, "");
-  if (pathname.length > 1 || search || hash) return words.toLowerCase().includes(`${host}${pathname}${search}${hash}`.toLowerCase());
-  const said = saidWords(words.replace(/\s+(?:dot|point|डॉट|डाट|पॉइंट)\s+/giu, "."));
-  const parts = host.split(".");
-  if (saysIt(said, parts.map(plain).join(""))) return true; // all of it, such as "read.me"
+  const [said, parts] = [spelled(words), host.split(".")];
   const front = parts.slice(0, parts.indexOf(site));
   const name = plain(site);
   return USUAL.test(host) && !ORDINARY.has(name) && saysIt(said, name) && front.every((part) => said.includes(part));
@@ -95,7 +112,14 @@ export const wantsEnter = (words: string, typed: string, outside = false): boole
 /** A yes, and nothing else that matters. For what the assistant has asked just before. */
 const YES = new Set(["yes", "yes please", "yeah", "yep", "sure", "sure please", "ok", "okay", "go ahead", "please do", "do it", "do that", "correct", "right", "exactly", "of course", "save it", "yes save it", "yes do it", "remember it", "yes remember it", "haan", "ha", "haan ji", "ji haan", "ji", "haan kar do", "kar do", "theek hai", "thik hai", "bilkul", "zaroor", "sahi hai",
   "हाँ", "हां", "हाँ जी", "जी हाँ", "जी हां", "जी", "हाँ कर दो", "हां कर दो", "कर दो", "ठीक है", "बिल्कुल", "ज़रूर", "जरूर", "सही है", "ओके", "यस"].map((words) => words.normalize("NFD")));
+/** "Yes, that's right." "Haan, yaad rakho." Any other word, such as a "but", makes it something else. */
+const [BEGINS_YES, SAYS_NOTHING_ELSE] = [
+  "yes yeah yep yup sure ok okay correct right exactly absolutely definitely haan ha han haanji ji bilkul zaroor zarur हाँ हां जी बिल्कुल बिलकुल ज़रूर जरूर ओके यस",
+  "that that's s is it this these those them all both do so go on ahead please thanks thank you save remember keep note add set up make of course perfect great good fine then now " +
+    "yaad rakho rakh lo rakhna rakhiye lijiye sahi hai theek thik kar do dijiye dena karo kijiye haan ji याद रखो रख लो रखना रखिए लीजिए सही है ठीक कर दो दीजिए देना करो कीजिए",
+].map((list) => new Set(list.split(" ").map((word) => word.normalize("NFD")))) as [Set<string>, Set<string>];
 export const isYes = (words: string): boolean => {
   const said = words.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{M}]+/gu, " ").replace(/(?<![\p{L}\p{M}])(?:please|sterling|vesper|sir|boss|ma am|yaar)(?![\p{L}\p{M}])/gu, " ").replace(/ +/g, " ").trim();
-  return YES.has(said);
+  const all = said.split(" ");
+  return YES.has(said) || (BEGINS_YES.has(all[0]!) && all.length <= 8 && all.every((word) => BEGINS_YES.has(word) || SAYS_NOTHING_ELSE.has(word)));
 };

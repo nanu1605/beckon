@@ -481,6 +481,23 @@ test("a misspelt setting, a text where a row should be and a dollar that costs n
   await server.database.query("UPDATE settings SET value = $1 WHERE key = 'money'", [JSON.stringify(usual!.value)]);
 });
 
+test("a slip in the switches, which every app reads, keeps nobody offline, and is noticed", async () => {
+  const rows = (await server.database.query<{ key: string; value: unknown }>("SELECT key, value FROM settings WHERE key IN ('features', 'min_app_version', 'device_moves_in_30_days')")).rows;
+  const heard: string[] = [];
+  const settings = createSettings(server.database, 0, (which) => heard.push(which));
+  const usual = await settings();
+  const set = (key: string, value: unknown): Promise<unknown> => server.database.query("UPDATE settings SET value = $2::jsonb WHERE key = $1", [key, JSON.stringify(value)]);
+  for (const value of [null, [], "on"]) { await set("features", value); assert.deepEqual((await settings()).features, {}); }
+  await set("features", { voice: "yes", actions: true });
+  assert.deepEqual((await settings()).features, { actions: true });
+  await set("min_app_version", 2);
+  await set("device_moves_in_30_days", "many");
+  const now = await settings();
+  assert.deepEqual([now.min_app_version, now.device_moves_in_30_days], [usual.min_app_version, usual.device_moves_in_30_days], "the last good value counts");
+  assert.deepEqual(heard, ["features", "features.voice", "min_app_version, device_moves_in_30_days, features.voice"]);
+  for (const { key, value } of rows) await set(key, value);
+});
+
 test("when the voice has changed over for everybody, a conversation that goes on changes with the next question", async () => {
   const me = await talker({ turns: [[{ heard: "One." }, { say: "Yes." }]] }, { turns: [[{ heard: "Two." }, { say: "Yes." }]] });
   await me.ready();

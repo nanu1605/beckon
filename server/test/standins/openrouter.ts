@@ -81,7 +81,7 @@ const think: Rule = (value, at) => {
   const shape = object(
     {
       model: oneOf(...Object.keys(EFFORTS)), messages: list(message), stream: oneOf(true),
-      max_completion_tokens: rule("a low whole number", (v) => Number.isInteger(v) && Number(v) >= 16 && Number(v) <= 2000),
+      max_completion_tokens: rule("a low whole number", (v) => Number.isInteger(v) && Number(v) >= 16 && Number(v) <= 6000),
       provider: object(PRIVATE, { ...HOSTS, sort: oneOf("price", "throughput", "latency") }),
     },
     {

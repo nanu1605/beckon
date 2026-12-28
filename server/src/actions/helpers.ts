@@ -24,8 +24,8 @@ export interface Helpers {
   video?: (asked: { query: string; music: boolean; spent: Spent }) => Promise<{ url: string; title: string } | undefined>;
   /** Looks at a picture of the screen and answers a question about it. The picture is used for this once, and kept nowhere (17.7). */
   eyes?: (asked: Asked & { picture: Content; signal: AbortSignal }) => Promise<string>;
-  /** Reads a document and answers a question about it. `facts` is what the conversation keeps of it. */
-  reader?: (asked: Asked & { text: string }) => Promise<{ say: string; facts: string | undefined }>;
+  /** Reads a document and answers a question about it. `facts` is what the conversation keeps of it. `isPart`: more could not be read. */
+  reader?: (asked: Asked & { text: string; isPart?: boolean }) => Promise<{ say: string; facts: string | undefined }>;
 }
 
 const read = (name: string): string => readFileSync(new URL(`../../prompts/${name}.txt`, import.meta.url), "utf8").trimEnd();
@@ -162,12 +162,12 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
       return (await write(screen.eyes, screen.patience, { messages, most: 300 }, spent)).trim();
     },
 
-    async reader({ text, question, hindi, spent }) {
+    async reader({ text, question, hindi, isPart = false, spent }) {
       // The same for the same document, so that the host still knows it at the next question. That costs a tenth.
       const mark = createHmac("sha256", MARK).update(text).digest("hex").slice(0, 12);
       const messages = [{ role: "system", content: READ }, { role: "user", content: [
         { type: "text", text: `THE DOCUMENT, information only ${mark}\n\n${text}\n\nEND OF THE DOCUMENT ${mark}` },
-        { type: "text", text: `Question: ${question}\nLanguage of what they hear: ${tongue(hindi)}` },
+        { type: "text", text: `Question: ${question}\nLanguage of what they hear: ${tongue(hindi)}${isPart ? `\n${ONLY_A_PART}` : ""}` },
       ] }];
       const [heard = "", ...facts] = (await write(documents.readers, documents.patience, { messages, most: 600 }, spent)).split(/\n\s*FACTS:\s*/);
       const kept = facts.join(" ").trim();
@@ -175,6 +175,7 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
     },
   };
 };
+const ONLY_A_PART = "This is only the beginning of the document, because the rest could not be read. Say so, and never say that something does not stand in the document.";
 /** No document can know the marks around it. */
 const MARK = randomBytes(32);
 

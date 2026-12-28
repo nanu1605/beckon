@@ -13,6 +13,8 @@ export interface Acting {
   server: TestServer;
   /** The voice of the last one that was made with `user`. */
   readonly voice: MockVoice;
+  /** Decides who speaks, and whether somebody who has failed is asked once more. */
+  readonly chooser: Chooser;
   /** What the other models do in the running test. */
   helpers: Helpers;
   /** Somebody who talks to an app that can do something, unless it knows an older list of actions. */
@@ -42,6 +44,7 @@ export const startActing = async (): Promise<Acting> => {
   const acting: Acting = {
     server,
     get voice() { return voice; },
+    get chooser() { return chooser; },
     helpers: {},
     async user(script, catalogue = 2) {
       acting.helpers = {};

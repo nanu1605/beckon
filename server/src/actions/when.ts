@@ -114,3 +114,24 @@ export const spoken = (moment: Date, timeZone: string, now: Date): string => {
   if (ahead === -1) return `yesterday at ${time}`;
   return `${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(there)}, ${time}`;
 };
+
+// -- Times in what people say -----------------------------------------------------------------------
+
+const NUMBERS: Record<string, number> = Object.fromEntries(([
+  ["a an one ek एक", 1], ["two do दो", 2], ["three teen तीन", 3], ["four char chaar चार", 4], ["five paanch panch पांच पाँच", 5], ["six chhe che chhah छह छः", 6], ["seven saat sat सात", 7], ["eight aath आठ", 8], ["nine nau नौ", 9], ["ten das दस", 10],
+  ["eleven gyarah ग्यारह", 11], ["twelve barah baarah बारह", 12], ["fifteen pandrah पंद्रह पन्द्रह", 15], ["twenty bees बीस", 20], ["twenty-five pachees pachchees पच्चीस", 25], ["thirty tees तीस", 30], ["forty chaalis chalis चालीस", 40],
+  ["forty-five paintaalis पैंतालीस", 45], ["fifty pachaas pachas पचास", 50], ["sixty saath साठ", 60], ["ninety nabbe नब्बे", 90], ["half aadha aadhe आधा आधे", 0.5],
+] as [string, number][]).flatMap(([names, number]) => names.split(" ").map((name) => [name.normalize("NFC"), number])));
+const UNITS: [string, number][] = [["seconds?|secs?|sekand|सेकंड|सेकेंड|सेकण्ड", 1], ["minutes?|mins?|minat|मिनट|मिनिट", 60], ["hours?|hrs?|ghante|ghanta|ghanton|घंटे|घंटा|घण्टे", 3_600], ["days?|din|दिन", 86_400]];
+const amount = `\\d+(?:\\.\\d+)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join("|")}`;
+const LENGTHS = new RegExp(`(?<![\\p{L}\\p{M}\\d])(${amount})(?: an?)?[ -]?(${UNITS.map(([names]) => names).join("|")})(?![\\p{L}\\p{M}])`, "giu");
+const CLOCK = /(?<![\p{L}\p{M}\d])(?:(?:at |@ ?)?\d{1,2}(?:[:.]\d\d)? ?(?:a\.?m\.?|p\.?m\.?|o'?clock|baje|बजे)|(?:at )?\d{1,2}:\d\d|(?:at )?(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|do|teen|chaar|char|paanch|chhe|saat|aath|nau|das|gyarah|barah|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|ग्यारह|बारह) (?:o'?clock|baje|बजे|a\.?m\.?|p\.?m\.?))(?![\p{L}\p{M}])/giu;
+
+/** How long, in seconds: "the ten-minute timer", "1 hour 30 minutes", "das minute wala". Undefined if nothing like it is said. */
+export const secondsIn = (text: string): number | undefined => {
+  const all = [...text.normalize("NFC").matchAll(LENGTHS)];
+  if (all.length === 0) return undefined;
+  return all.reduce((sum, [, number, unit]) => sum + (NUMBERS[number!.toLowerCase()] ?? Number(number)) * UNITS.find(([names]) => new RegExp(`^(?:${names})$`, "iu").test(unit!))![1], 0);
+};
+/** The same words without any length or time of day. */
+export const withoutTimes = (text: string): string => text.normalize("NFC").replace(LENGTHS, " ").replace(CLOCK, " ");

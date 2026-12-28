@@ -99,10 +99,11 @@ export const greetingFor = ({ first, settings, now, facts, recent, chance = Math
 
 /** What the assistant is to say by itself. */
 export type Announcement =
-  | { kind: "approved"; result: string }
+  | { kind: "approved" | "finished" | "not_typed"; result: string }
   | { kind: "denied" }
   | { kind: "reminder" | "missed"; text: string; when: string }
   | { kind: "timer" }
+  | { kind: "timer_missed"; when: string; text: string }
   | { kind: "timer_for"; text: string }
   | { kind: "routine"; name: string; result: string };
 

@@ -1,6 +1,6 @@
 import { FormData } from "undici";
 import { type Access, Connection, readJson, readWords } from "./connection.ts";
-import { createAsker, question } from "./dialect.ts";
+import { createAsker, mostTokens, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
 import { noUsage, VoiceFailure } from "./provider.ts";
 import { job, type Services, voiceFor } from "./services.ts";
@@ -14,7 +14,6 @@ import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
  */
 
 const ADDRESS = "https://api.together.ai";
-const MOST_TOKENS = 1_500;
 
 /**
  * What Whisper writes when nobody has spoken. It learned to write from films. These are only the usual ones. The real protection
@@ -68,7 +67,7 @@ export const createTogether = (access: Access, models: TogetherModels): Services
       });
     },
 
-    think({ messages, tools, wordsOnly, most = MOST_TOKENS }, { signal }) {
+    think({ messages, tools, wordsOnly, most = mostTokens(tools.length > 0 && !wordsOnly) }, { signal }) {
       const { model } = models.think;
       return askForReply(model, { model, ...question(messages, tools, wordsOnly), max_tokens: most, reasoning: { enabled: false } }, signal);
     },

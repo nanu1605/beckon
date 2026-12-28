@@ -15,7 +15,7 @@ const number = (from: number, to: number): Rule => rule(`a whole number from ${f
 const think: Rule = (value, at) => {
   const { messages, tools } = value as { messages: never; tools?: unknown };
   const shape = object(
-    { model: oneOf("deepseek-ai/DeepSeek-V4.1-Flash"), messages: list(rule("a message", (v) => typeof v === "object" && v !== null)), stream: oneOf(true), max_tokens: number(1, 2_000), reasoning: object({ enabled: oneOf(false) }) },
+    { model: oneOf("deepseek-ai/DeepSeek-V4.1-Flash"), messages: list(rule("a message", (v) => typeof v === "object" && v !== null)), stream: oneOf(true), max_tokens: number(1, 6_000), reasoning: object({ enabled: oneOf(false) }) },
     { tools: list(tool), tool_choice: tools ? oneOf("auto", "none", "required") : () => ["tool_choice is only allowed with tools"] },
   )(value, at);
   return shape.length > 0 ? shape : checkOrder(messages);

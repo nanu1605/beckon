@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
-import { type About, aboutOf, asksForWords, beginsText, type Claim, claimIn } from "./claims.ts";
+import { type About, aboutOf, asksForWords, beginsText, type Claim, claimAfterLooking, claimIn } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
 import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, isWholeAnswer, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
@@ -10,7 +10,7 @@ import { Book, patiently, Try } from "./patience.ts";
 import { type ProviderUsage, SPEAKS_ON_MS, type ToolDefinition, VoiceFailure, type VoiceProvider, type VoiceSession, type VoiceSessionEvents, type VoiceSessionOptions } from "./provider.ts";
 import { isHindi } from "./language.ts";
 import { type Ready, ReadyWords } from "./ready.ts";
-import { claimNote, DONE, forModel, fromTheApp, languageNote, NO_RESULT, SAID, type Unsaid, unsaid } from "./rules.ts";
+import { claimNote, DONE, forModel, fromTheApp, languageNote, NO_RESULT, NOT_NOW, SAID, TOO_LONG, type Unsaid, unsaid } from "./rules.ts";
 import { cutSentences, forSpeech, hasWords, inHindi } from "./sentences.ts";
 import { type Ask, type Call, failureOf, type Job, type Message, type Question, type Services } from "./services.ts";
 import type { ChainSettings } from "./settings.ts";
@@ -39,9 +39,12 @@ const MORE_AGAIN = 1.5;
 const MOST_BEFORE_A_CALL = 2;
 /** After this many replies with actions, the model has to answer in words. */
 const MOST_ROUNDS = 8;
-/** So often it may call something although it was told that it can't. */
+/** So often it may call something although it was told that it can't, and so often begin something that is too long for one reply. */
 const MOST_UNASKED = 1;
+const MOST_CUT = 1;
 const MOST_IN_A_SUMMARY = 600;
+/** Nobody listens to more than this. With actions, a reply may be longer, because a document stands in it. */
+const MOST_LETTERS = 6_000;
 /** The voices need about this long for a letter. A sentence has time if the user hears the ones before it for longer than the slowest host takes, with a second try. */
 const MS_A_LETTER = 55;
 const COVERED_MS = 1_600;
@@ -100,22 +103,29 @@ interface Turn {
   /** Messages that the model needs only in this turn. */
   passing: Set<Message>;
   /** Actions whose results are still to come. `goOn` is called when the last one is in. */
-  waiting: Set<string>;
+  waiting: Map<string, Waiting>;
   goOn: () => void;
   rounds: number;
-  /** Replies with a call that was not allowed. */
+  /** Replies with a call that was not allowed, and those that were cut off because they were too long. */
   unasked: number;
+  cut: number;
   /** What the earlier replies have called. The model has seen their results. */
   called: "nothing" | "look-ups" | "actions";
-  /** An action of the last reply that called any has not worked. */
+  /** An action of the last reply that called any has not worked. And one says more than that it has worked. */
   failed: boolean;
-  /** An action has worked, so something may be called done. And one has at least given a result to speak of. */
+  tells: boolean;
+  /** An action has worked, so something may be called done. A search does not count. */
   worked: boolean;
+  /** Something was looked up: only in the list of files, or how things really are. */
+  looked: "list" | "really" | undefined;
+  /** An action has at least given a result that says how things are. */
   answered: boolean;
   /** An action waits for the user's approval. */
   asks: boolean;
   /** An action has brought the answer in finished words. */
   given: string | undefined;
+  /** What the user still has to hear of: the results of these since the model has last said anything, and in which reply they were called. */
+  untold: { name: string; round: number }[];
   /** How often the model wanted to say that something is done, although no action has worked: with the call for it, and in plain words. */
   empty: number;
   claims: number;
@@ -129,6 +139,16 @@ interface Turn {
   /** The last final text. */
   said: string;
   done: Promise<void>;
+}
+
+/** An action whose result is still to come. */
+interface Waiting {
+  name: string;
+  /** It only finds something out, and this one only in the list of files. */
+  looks: boolean;
+  searches: boolean;
+  /** It has nothing to report but that it has worked. */
+  silent: boolean;
 }
 
 /** The sentence that came with the actions of a reply. */
@@ -158,6 +178,8 @@ interface Made {
   unusable: number;
   /** It says something that is not true, as far as is known. Nothing of the reply is heard from here on. */
   claim?: { text: string; what: Claim };
+  /** It was too long, and its last call has not arrived. */
+  cut?: true;
 }
 
 export interface Extras {
@@ -178,6 +200,8 @@ const answered = (said: { role: "user" | "assistant"; text: string }[]): Message
   return hasWords(text) && (role === "assistant" || (next?.role === "assistant" && hasWords(next.text)));
 });
 const needsApproval = ({ code, data }: ActionResult): boolean => code === "waiting_for_user" && data["approval"] === true;
+/** The PC or the server has done it, and there is something about it that the user has to hear: the file is not attached, one window is still open. */
+const tellsMore = ({ data }: ActionResult): boolean => data["tell"] === true;
 const textOf = (turn: Turn): string => turn.replies.map(({ text }) => text).filter(Boolean).join(" ");
 /** Leaves out the silence before the voice begins. It is the only thing that the user waits for at that moment. */
 const fromTheVoice = (job: Job<Uint8Array>): Job<Uint8Array> => ({ usage: () => job.usage(), [Symbol.asyncIterator]: () => withoutLead(job) });
@@ -257,7 +281,10 @@ class ChainSession extends Emitter implements VoiceSession {
   readonly #log: Log | undefined;
   readonly #voice: string;
   readonly #address: string;
+  readonly #clock: (() => string) | undefined;
   readonly #tools: ToolDefinition[];
+  /** The same, by their names. */
+  readonly #known: Map<string, ToolDefinition>;
   /** Actions with nothing to report but that they have worked, and those that find something out. */
   readonly #silent: Uses;
   readonly #lookUps: Uses;
@@ -296,7 +323,7 @@ class ChainSession extends Emitter implements VoiceSession {
   #turn: Turn | undefined;
   #closed = false;
 
-  constructor(services: Services, settings: ChainSettings, { instructions, context, history, voice, address, tools }: VoiceSessionOptions, ready: Ready, learn: (step: StepName, works: boolean) => void, log: Log | undefined) {
+  constructor(services: Services, settings: ChainSettings, { instructions, context, history, voice, address, tools, clock }: VoiceSessionOptions, ready: Ready, learn: (step: StepName, works: boolean) => void, log: Log | undefined) {
     super();
     this.#services = services;
     this.#settings = settings;
@@ -305,12 +332,14 @@ class ChainSession extends Emitter implements VoiceSession {
     this.#log = log;
     this.#voice = voice;
     this.#address = address;
+    this.#clock = clock;
     this.#silent = usesOf(settings.say_when_done);
     this.#lookUps = usesOf(settings.looks_up);
     // Without a form of address, so that the instructions are the same for everybody.
     const example = settings.first_words.english[tools.length > 0 ? "request" : "question"][0];
     const { rules, tools: all } = forModel(example && addressed(example, ""), tools, (name) => this.#silent.has(name));
     this.#tools = all;
+    this.#known = new Map(tools.map((tool) => [tool.name, tool]));
     this.#context = { role: "system", text: context };
     this.#messages = [
       { role: "system", text: `${instructions}\n\n${rules}` }, ...(context ? [this.#context] : []),
@@ -356,12 +385,21 @@ class ChainSession extends Emitter implements VoiceSession {
   sendToolResult(callId: string, result: ActionResult, say?: string): void {
     for (const message of this.#messages) if (message.role === "tool" && message.callId === callId) message.text = JSON.stringify(result);
     const turn = this.#turn;
-    if (!turn?.waiting.delete(callId)) return;
-    turn.answered = true;
-    if (result.ok) turn.worked = this.#acted = true;
-    else turn.failed = true;
-    if (needsApproval(result)) turn.asks = true;
-    turn.given = say;
+    const call = turn?.waiting.get(callId);
+    if (!turn || !call) return;
+    turn.waiting.delete(callId);
+    const { name, looks, searches, silent } = call;
+    const [tells, approval] = [tellsMore(result), needsApproval(result)];
+    if (!searches) turn.answered = true;
+    if (!result.ok) turn.failed = true;
+    else if (!looks) turn.worked = this.#acted = true;
+    else if (turn.looked !== "really") turn.looked = searches ? "list" : "really";
+    if (approval) turn.asks = true;
+    if (tells) turn.tells = true;
+    turn.given = tells ? undefined : say;
+    // A second try that works makes up for the first one. What a search has found is mostly a step to something else.
+    if (result.ok) turn.untold = turn.untold.filter((one) => one.name !== name || one.round === turn.rounds || (looks && !searches));
+    if (!approval && (tells || !(result.ok && (silent || searches)))) turn.untold.push({ name, round: turn.rounds });
     if (turn.waiting.size === 0) turn.goOn();
   }
 
@@ -420,8 +458,8 @@ class ChainSession extends Emitter implements VoiceSession {
 
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
-      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Set(), goOn: () => {}, given: undefined,
-      rounds: 0, unasked: 0, called: "nothing", failed: false, worked: false, answered: false, asks: false, empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
+      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Map(), goOn: () => {}, given: undefined,
+      rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: false, looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
@@ -443,7 +481,7 @@ class ChainSession extends Emitter implements VoiceSession {
         turn.about = this.#about = aboutOf(words, this.#tools.length > 0, this.#lastAbout());
         turn.forTheUser = this.#forTheUser = asksForWords(words, turn.about, this.#forTheUser);
       }
-      const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" && !thanked ? this.#firstWords(turn, words) : undefined)}` };
+      const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" && !thanked ? this.#firstWords(turn, words) : undefined, this.#clock?.())}` };
       if (turn.how === "prompt") turn.passing.add(message);
       else turn.asked = { words, message };
       this.#messages.push(message);
@@ -657,13 +695,15 @@ class ChainSession extends Emitter implements VoiceSession {
     turn.replies.push(reply);
     turn.rounds += 1;
 
-    let rest = "";
+    let [rest, letters] = ["", 0];
     const begun = turn.sentences[0]?.ready;
     // Asked to do something, it now and then says what it has found, and only then looks. That is never more than two sentences.
     let held = made.mayCall && turn.called === "nothing" && begun !== undefined && (turn.order || begun === "go_on");
     for await (const part of this.#ask(turn, "think", (how) => this.#services.think(question, how))) {
       signal.throwIfAborted();
       if (part.type === "text") {
+        letters += part.text.length;
+        if (letters > MOST_LETTERS) break;
         rest += part.text;
         if (held) held = cutSentences(rest, true).sentences.length <= MOST_BEFORE_A_CALL;
         if (!held) rest = this.#say(turn, made, rest, false);
@@ -681,6 +721,7 @@ class ChainSession extends Emitter implements VoiceSession {
         rest = beside ? "" : this.#say(turn, made, rest, true);
       } else if (part.type === "call") this.#act(turn, made, part.call);
       else if (part.type === "end") {
+        if (part.cut) made.cut = true;
         if (part.thinking && part.calls.length > 0) reply.thinking = part.thinking;
         for (const call of part.calls.slice(reply.calls?.length ?? 0)) this.#act(turn, made, call);
       }
@@ -696,17 +737,29 @@ class ChainSession extends Emitter implements VoiceSession {
       }
       signal.throwIfAborted();
       const finished = this.#finishLines(turn, made);
-      if (turn.asks) return this.#askForApproval(turn);
+      if (made.cut) return this.#tooLong(turn, reply);
+      // The question is on the screen, and there is nothing to think about. But what else has come of the turn has to be told as well.
+      if (turn.asks && turn.untold.length === 0) return this.#askForApproval(turn);
       if (finished) return false;
-      if (turn.given !== undefined && made.count === 1 && this.#pass(turn, turn.given)) return false;
+      if (turn.given !== undefined && made.count === 1 && turn.untold.length <= 1 && this.#pass(turn, turn.given)) return false;
       // Some hosts pass on a call that was not allowed. That could go on for ever, and every reply is paid for.
       if (!made.mayCall && (turn.unasked += 1) > MOST_UNASKED) return this.#sayNotDone(turn, reply, textOf(turn));
       if (made.count > 0 || made.claim === undefined) return true;
     }
+    if (made.cut) return this.#tooLong(turn, reply);
     return made.claim === undefined ? false : this.#correct(turn, reply, made.claim.text);
   }
 
-  /** The question is on the screen, and there is nothing to think about. How it ends is told when the user has answered. */
+  /** What the model wanted to do does not fit into one reply, so its last call has never arrived. It is told so once. */
+  #tooLong(turn: Turn, reply: Reply): boolean {
+    if ((turn.cut += 1) > MOST_CUT) return this.#sayNotDone(turn, reply, textOf(turn));
+    const note: Message = { role: "user", text: fromTheApp(TOO_LONG) };
+    turn.passing.add(note);
+    this.#messages.push(note);
+    return true;
+  }
+
+  /** Says that it is on the screen. How it ends is told when the user has answered. */
   #askForApproval(turn: Turn): false {
     if (this.#playReady(turn, "approval")) return false;
     const [text] = this.#settings.first_words[turn.hindi ? "hindi" : "english"].approval;
@@ -746,8 +799,9 @@ class ChainSession extends Emitter implements VoiceSession {
     return this.#sayNotDone(turn, reply, claim);
   }
 
-  /** The end of a turn in which the model has not said anything true. `said` shows its language. */
+  /** The end of a turn in which the model has not said anything true. `said` shows its language. Whoever has asked for nothing has to hear nothing. */
   #sayNotDone(turn: Turn, reply: Reply, said: string): false {
+    if (turn.how === "prompt") return false;
     const { english, hindi } = this.#settings.not_done;
     const inHindiNow = turn.hindi || inHindi(said);
     this.#add(turn, reply, this.#toSay(turn, addressed(inHindiNow ? hindi : english, inHindiNow ? inHindiLetters(this.#address) : this.#address)));
@@ -757,7 +811,7 @@ class ChainSession extends Emitter implements VoiceSession {
   /** Lets the sentence that came with the actions be heard if they have all worked. True when the turn is complete with it. */
   #finishLines(turn: Turn, made: Made): boolean {
     const { reply, count, silent, lookUps, beside, lines, unusable } = made;
-    let why = count === 0 ? this.#alone(turn, reply, lines) : !silent ? "results" : turn.failed ? "failed" : undefined;
+    let why = count === 0 ? this.#alone(turn, reply, lines) : !silent || turn.tells ? "results" : turn.failed ? "failed" : undefined;
     if (count === 0 && turn.called !== "nothing" && beside && (why === "empty" || lines.length === 0)) {
       // The results are in, and it calls nothing more. So what it wrote is the answer.
       this.#say(turn, made, beside, true);
@@ -808,11 +862,18 @@ class ChainSession extends Emitter implements VoiceSession {
       return;
     }
     made.count += 1;
-    if (made.count === 1) turn.failed = false;
+    if (made.count === 1) [turn.failed, turn.tells, turn.asks, turn.given] = [false, false, false, undefined];
+    if (!made.mayCall) {
+      answer.text = NOT_NOW;
+      made.silent = false;
+      return;
+    }
     const counts = (uses: Uses): boolean => uses.has(name) && (uses.get(name)?.includes(String(args?.["op"])) ?? true);
-    made.silent &&= counts(this.#silent);
+    const silent = counts(this.#silent);
+    made.silent &&= silent;
     made.lookUps &&= counts(this.#lookUps);
-    turn.waiting.add(id);
+    const tool = this.#known.get(name);
+    turn.waiting.set(id, { name, looks: tool?.looks === true || (tool?.looks?.includes(String(args?.["op"])) ?? false), searches: tool?.searches ?? false, silent });
     this.emit("tool-call", { callId: id, name, arguments: args ?? {}, ...(args ? {} : { unreadable: true }) });
     // Only while nothing but the first words has been heard: a second search must not say it again.
     if (counts(this.#lookUps) && turn.sentences.length === 1 && turn.sentences[0]!.ready) this.#playReady(turn, "look_up");
@@ -883,8 +944,10 @@ class ChainSession extends Emitter implements VoiceSession {
     }
     if (turn.letter && ENDS_A_LETTER.test(sentence)) turn.letter = false;
     else if (turn.letter || turn.forTheUser) return undefined;
-    const claim = claimIn(own, this.#tools.length === 0, turn.about);
-    return claim === "state" && (this.#acted || turn.answered) ? undefined : claim;
+    const talks = this.#tools.length === 0;
+    const claim = turn.looked ? claimAfterLooking(own, turn.looked === "list", talks, turn.about) : claimIn(own, talks, turn.about);
+    // What an earlier action has done can still be so. But whoever has just asked for something does not want to hear of an earlier one.
+    return claim === "state" && (turn.answered || (this.#acted && !turn.order)) ? undefined : claim;
   }
 
   /** One more sentence of the reply. What the user is only to read is shown at once. */
@@ -893,6 +956,7 @@ class ChainSession extends Emitter implements VoiceSession {
     // Two at a time: this one waits until the one before last is out.
     if (turn.aloud) sentence.out = this.#speak(turn, sentence, turn.sentences.at(-2), turn.sentences.at(-1));
     turn.sentences.push(sentence);
+    turn.untold = [];
     this.#show(turn);
   }
 

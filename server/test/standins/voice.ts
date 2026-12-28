@@ -172,6 +172,8 @@ export class MockSession extends Emitter implements VoiceSession {
   readonly #parts: Parts;
   readonly #said: Said[] = [];
   readonly #calls = new Set<string>();
+  /** Those of them whose result can still change. */
+  readonly #open = new Set<string>();
   #sound = { ...nothing };
   /** The sound of a turn that was stopped before it was understood, and when. */
   #before: { ms: number; quietMs: number; at: number } | undefined;
@@ -232,9 +234,10 @@ export class MockSession extends Emitter implements VoiceSession {
   }
 
   sendToolResult(callId: string, result: ActionResult, say?: string): void {
-    // What the user has to approve gets a second result.
-    if (!this.#calls.delete(callId)) return this.#wrong("a result belongs to no action that is still open");
-    if (result.code === "waiting_for_user" && result.data["approval"] === true) this.#calls.add(callId);
+    // What the user has to approve, what takes long and what counts down can end in another way later.
+    if (!this.#calls.has(callId)) return this.#wrong("a result belongs to no action that is still open");
+    if (result.data["approval"] === true || result.data["still_going_on"] === true || typeof result.data["countdown_seconds"] === "number") this.#open.add(callId);
+    if (!this.#open.has(callId)) this.#calls.delete(callId);
     this.results.push({ callId, result, ...(say === undefined ? {} : { say }) });
     const turn = this.#turn;
     if (turn?.waiting.delete(callId) && turn.waiting.size === 0) turn.goOn();

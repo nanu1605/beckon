@@ -5,17 +5,22 @@ import type { Routine, Routines } from "./routines.ts";
 const LOOK_AGAIN_MS = 60_000;
 /** After this, for example when the server was off, a routine would only surprise. */
 const LATE_MS = 5 * 60_000;
+/** A PC that is not there at the time of a routine mostly comes back in a moment. */
+const COMES_BACK_MS = 2_000;
 
 /** Runs the routines at their time (10.3, action 32). */
 export class Clock {
   readonly #routines: Routines;
   readonly #run: (routine: Routine, late: boolean) => Promise<void>;
+  readonly #isHere: (userId: string) => boolean;
   readonly #log: Log;
   #timer: NodeJS.Timeout | undefined;
   #stopped = false;
 
-  constructor(routines: Routines, run: (routine: Routine, late: boolean) => Promise<void>, log: Log) {
+  /** `isHere`: the PC of a user is connected to this server. */
+  constructor(routines: Routines, isHere: (userId: string) => boolean, run: (routine: Routine, late: boolean) => Promise<void>, log: Log) {
     this.#routines = routines;
+    this.#isHere = isHere;
     this.#run = run;
     this.#log = log;
   }
@@ -36,11 +41,12 @@ export class Clock {
   }
 
   async #look(): Promise<void> {
-    for (const { routine, late } of await this.#routines.take(new Date(), LATE_MS)) {
+    const { taken, waits } = await this.#routines.take(new Date(), LATE_MS, this.#isHere);
+    for (const { routine, late } of taken) {
       void this.#run(routine, late).catch((err: unknown) => this.#log.error({ err }, "routines.failed"));
     }
     const next = await this.#routines.next();
-    this.#wait(next ? next.getTime() - Date.now() : LOOK_AGAIN_MS);
+    this.#wait(waits ? COMES_BACK_MS : next ? next.getTime() - Date.now() : LOOK_AGAIN_MS);
   }
 
   stop(): void {

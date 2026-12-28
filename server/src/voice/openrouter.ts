@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Response } from "undici";
 import type { Log } from "../lib/log.ts";
 import { type Access, Connection, readJson, readWords } from "./connection.ts";
-import { createAsker, question } from "./dialect.ts";
+import { createAsker, mostTokens, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
 import { noUsage, type ProviderUsage, VoiceFailure } from "./provider.ts";
 import { aloneInHindi, failureOf, job, type Question, type Services, TurnedDown, voiceFor } from "./services.ts";
@@ -17,11 +17,6 @@ import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
 const ADDRESS = "https://openrouter.ai/api/v1";
 /** Only hosts that neither keep what they are sent nor train on it. */
 const PRIVATE = { data_collection: "deny", zdr: true };
-/**
- * Room for two short documents in the calls of one reply; a spoken reply needs about 60. OpenRouter holds back credit for the
- * whole allowance of every request, so it stays low.
- */
-const MOST_TOKENS = 1_500;
 
 /** OpenRouter's code for "the money for your last requests is still being settled". */
 const UNSETTLED = "openrouter_in_flight_budget";
@@ -98,7 +93,7 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
     },
 
     think(asked, { signal, again }) {
-      const { conversation, messages, tools, wordsOnly, most = MOST_TOKENS } = asked;
+      const { conversation, messages, tools, wordsOnly, most = mostTokens(tools.length > 0 && !wordsOnly) } = asked;
       const { model, hosts, effort } = models.think;
       if (performance.now() > first.until) first = { host: 0, until: 0 };
       // The host that is asked every time still has the beginning of the conversation in memory: quicker, and a fifth of the cost.

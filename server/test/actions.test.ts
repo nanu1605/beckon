@@ -82,12 +82,13 @@ test("a slip of the model does nothing, and it is told what was wrong", async ()
 
 test("an action that takes long is waited for as long as the PC says that it is still at it, also after an approval", async () => {
   const [me, pc] = await user({ turns: [[{ heard: "Read the big file." }, { call: "files_find", args: { query: "big" } }, { say: "Found." }], [{ heard: "Move the film." }, { call: "files_move_rename", args: { items: [{ from: "f_1", to: "D:" }] } }, { say: "That needs your approval." }]] });
-  /** Longer than a PC may be silent in this test, which is 400 ms. */
-  const slowly = async (id: string): Promise<void> => {
-    for (let i = 0; i < 5; i += 1) { await wait(200); me.line.send({ type: "action.progress", request_id: id, done: 0, total: 1 }); }
+  /** A PC may be silent for 400 ms in this test, and after so long the conversation goes on without it. */
+  const slowly = async (id: string, times: number): Promise<void> => {
+    for (let i = 0; i < times; i += 1) { await wait(200); me.line.send({ type: "action.progress", request_id: id, done: 0, total: 1 }); }
+    await wait(200);
     pc.result(id, { summary: "Done at last." });
   };
-  pc.answers["files.find"] = ({ id }) => { void slowly(id); return undefined; };
+  pc.answers["files.find"] = ({ id }) => { void slowly(id, 1); return undefined; };
   let answer: ReturnType<FakePc["asks"]> | undefined;
   pc.answers["files.move_rename"] = (request) => { answer = pc.asks(request, "Move it?"); return undefined; };
   await me.ready();
@@ -97,7 +98,7 @@ test("an action that takes long is waited for as long as the PC says that it is 
   me.say();
   await me.replied();
   answer!("once");
-  await slowly(pc.asked[1]!.id);
+  await slowly(pc.asked[1]!.id, 5);
   await eventually(() => assert.equal(results().at(-1)!.summary, "Done at last."));
   assert.deepEqual(pc.cancelled, []);
   me.close();

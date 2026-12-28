@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { ActionResult } from "../../shared/generated/typescript/protocol.ts";
 import { Facts, isSecret } from "../src/actions/facts.ts";
-import { bestOf, meansAll } from "../src/actions/match.ts";
-import { isNamedBy, isYes, siteOf, wantsEnter } from "../src/actions/outside.ts";
+import { bestOf, find as findIn, meansAll } from "../src/actions/match.ts";
+import { domainOf, isNamedBy, isSaidBy, isYes, siteOf, wantsEnter } from "../src/actions/outside.ts";
 import { lasting, Reminders } from "../src/actions/reminders.ts";
 import { Routines } from "../src/actions/routines.ts";
-import { addressOf } from "../src/actions/sites.ts";
-import { localOf, momentOf, nextAfter, nextRun, readSchedule, spoken } from "../src/actions/when.ts";
+import { addressOf, isKnownSite } from "../src/actions/sites.ts";
+import { localOf, momentOf, nextAfter, nextRun, readSchedule, secondsIn, spoken, withoutTimes } from "../src/actions/when.ts";
 import { beginsDictation, endsDictation } from "../src/conversation/dictation.ts";
 import { isNo } from "../src/conversation/stop-words.ts";
 import { cleanUp } from "../src/jobs/jobs.ts";
@@ -67,8 +67,20 @@ test("what the user means is found in any order and in both scripts, and several
   const find = (asked: string): string[] => bestOf(asked, all, (text) => text);
   assert.deepEqual([find("bank"), find("the parcel one"), find("bijli bill"), find("Meera's birthday"), find("call Rahul"), find("dentist"), find("")], [["Call the bank"], ["Collect the parcel from the gate"], ["बिजली का बिल भरना है"], ["Meera ka birthday"], ["Call Rahul"], [], []]);
   assert.deepEqual(find("call"), ["Call the bank", "Call Rahul"]);
-  assert.deepEqual(["all", "all my reminders", "sab kuch", "everything"].map(meansAll), [true, true, true, true]);
-  assert.deepEqual(["all bills", "bank", ""].map(meansAll), [false, false, false]);
+  assert.deepEqual(["all", "all my reminders", "sab kuch", "everything", "सब"].map((asked) => meansAll(asked)), [true, true, true, true, true]);
+  assert.deepEqual(["all bills", "bank", ""].map((asked) => meansAll(asked)), [false, false, false]);
+  // What fits only by half is not what was meant (7.6, rule 4).
+  const find_ = (asked: string, texts: string[]): object => findIn(asked, texts, (text) => text);
+  assert.deepEqual(find_("dentist appointment", ["Appointment at the bank"]), { sure: [], near: ["Appointment at the bank"] });
+  assert.deepEqual(find_("call mummy", ["Call Rahul"]), { sure: [], near: ["Call Rahul"] });
+  assert.deepEqual(find_("bank appointment", ["Appointment at the bank"]), { sure: ["Appointment at the bank"], near: [] });
+});
+
+test("lengths and times of day are found in what people say", () => {
+  assert.deepEqual(["the ten-minute timer", "10 minute timer", "das minute wala timer", "timer for 1 hour 30 minutes", "half an hour", "एक घंटे वाला टाइमर", "45 sec", "दस मिनट", "the bank", "at 4 o'clock"].map(secondsIn),
+    [600, 600, 600, 5_400, 1_800, 3_600, 45, 600, undefined, undefined]);
+  assert.deepEqual(["my four o'clock reminder", "9 pm tablets", "chaar baje wala bank", "10:30 call", "बैंक वाला चार बजे", "2 dozen eggs"].map((text) => withoutTimes(text).replace(/\s+/g, " ").trim()),
+    ["my reminder", "tablets", "wala bank", "call", "बैंक वाला", "2 dozen eggs"]);
 });
 
 test("a reminder is set, listed, put off and cancelled, and its results say what is true", async () => {
@@ -78,7 +90,7 @@ test("a reminder is set, listed, put off and cancelled, and its results say what
   const act = (wish: Parameters<Reminders["act"]>[2], now = new Date()): Promise<ActionResult> => reminders.act(me, INDIA, wish, now);
   const later = localOf(new Date(Date.now() + 5 * 60 * 60_000), INDIA);
   assert.deepEqual(said(await act({ op: "create", text: "Call the bank", when: "2026-12-25T16:00" }, NOW)), [true, "done", "The reminder is set for today at 4:00 PM."]);
-  assert.deepEqual(said(await act({ op: "create", when: later })), [false, "failed", "Nothing was set, because it is not clear what to remind the user of. Ask them."]);
+  assert.deepEqual(said(await act({ op: "create", when: later })), [false, "needs_choice", "Nothing was set yet, because it is not clear what to remind the user of. Ask them."]);
   assert.match((await act({ op: "create", text: "x" })).summary, /time is missing/);
   assert.match((await act({ op: "create", text: "x", when: "2020-01-01T10:00" })).summary, /already passed/);
   assert.match((await act({ op: "create", text: "x", when: "four" })).summary, /"four" is no date/);
@@ -88,12 +100,15 @@ test("a reminder is set, listed, put off and cancelled, and its results say what
 
   const list = await act({ op: "list" }, NOW);
   assert.equal(list.summary, "There are 2 reminders and 1 timer, 1 for today.");
-  assert.deepEqual(list.data["reminders"], [{ text: "Call the bank", when: "2026-12-25T16:00" }, { text: "Tablets", when: "2026-12-26T09:00", repeat: "daily" }]);
+  assert.deepEqual((list.data["reminders"] as Record<string, unknown>[]).map(({ ref, ...one }) => (assert.match(String(ref), /^r_[0-9a-f]{8}$/), one)), [
+    { kind: "reminder", text: "Call the bank", when: "2026-12-25T16:00" }, { kind: "reminder", text: "Tablets", when: "2026-12-26T09:00", repeat: "daily" },
+  ]);
+  assert.deepEqual((list.data["timers"] as Record<string, unknown>[]).map(({ set_for }) => set_for), ["10 minutes"]);
   assert.deepEqual((await act({ op: "cancel", text: "dentist" })).code, "not_found");
   assert.deepEqual((await act({ op: "cancel" })).code, "needs_choice");
   assert.deepEqual(said(await act({ op: "cancel", text: "the timer" })), [true, "done", "The timer is cancelled."]);
   assert.match((await act({ op: "cancel", text: "bank wala reminder" }, NOW)).summary, /^The reminder "Call the bank" for today at 4:00 PM is cancelled\.$/);
-  assert.match((await act({ op: "snooze", text: "tablets", duration: 1_800 })).summary, /^It comes again /);
+  assert.equal((await act({ op: "snooze", text: "tablets", duration: 1_800 }, NOW)).summary, '"Tablets" comes tomorrow at 9:30 AM now, and no longer tomorrow at 9:00 AM.');
   assert.equal((await act({ op: "cancel", text: "all" })).ok, true);
   assert.deepEqual((await act({ op: "list" })).summary, "There are no reminders and no timers.");
   // Nobody can touch what belongs to somebody else.
@@ -103,6 +118,78 @@ test("a reminder is set, listed, put off and cancelled, and its results say what
   // A slip cannot fill the database.
   await server.database.query("INSERT INTO reminders (user_id, kind, text, due_at) SELECT $1, 'timer', '', now() + interval '1 hour' FROM generate_series(1, 200)", [me]);
   assert.match((await act({ op: "create", duration: 60 })).summary, /already 200 reminders/);
+});
+
+test("the reminder or timer that is meant is found, and what only comes near is a question", async () => {
+  const reminders = new Reminders(server.database, () => undefined);
+  type Act = Parameters<Reminders["act"]>[2];
+  /** Somebody with these reminders and timers, on the morning of 25 December. */
+  const having = async (...all: Act[]): Promise<(wish: Act, now?: Date) => Promise<ActionResult>> => {
+    const me = await someone();
+    for (const one of all) assert.ok((await reminders.act(me, INDIA, { ...one, op: "create" }, NOW)).ok);
+    // The clock of the database is another one.
+    await server.database.query("UPDATE reminders SET created_at = $2 WHERE user_id = $1", [me, NOW]);
+    return (wish, now = NOW) => reminders.act(me, INDIA, wish, now);
+  };
+  const left = async (act: (wish: Act) => Promise<ActionResult>): Promise<string[]> => {
+    const { data } = await act({ op: "list" });
+    return [...(data["reminders"] as { text: string }[]), ...(data["timers"] as { text?: string; set_for: string }[])].map((one) => one.text ?? (one as { set_for: string }).set_for);
+  };
+  const cancel = (text: string, more: Partial<Act> = {}): Act => ({ op: "cancel", text, ...more });
+  const tablets = { op: "create", text: "Heart tablets", when: "2026-12-25T21:00", repeat: "daily" } as const;
+
+  // "All" means all of that kind.
+  for (const [asked, stays] of [["all timers", ["Heart tablets"]], ["all my timers", ["Heart tablets"]], ["saare timer", ["Heart tablets"]], ["सारे टाइमर", ["Heart tablets"]], ["all timer", ["Heart tablets"]], ["all reminders", ["10 minutes", "20 minutes"]], ["sab reminder", ["10 minutes", "20 minutes"]], ["everything", []]] as const) {
+    const act = await having(tablets, { op: "create", duration: 600 }, { op: "create", duration: 1_200 });
+    assert.ok((await act(cancel(asked))).ok, asked);
+    assert.deepEqual(await left(act), stays, asked);
+  }
+
+  // One timer without a name is meant by whatever says "timer", and one of several by how long it runs or by its reference.
+  for (const asked of ["the timer", "10 minute timer", "ten-minute timer", "das minute wala timer", "timer for 10 minutes", "the first timer"]) {
+    const act = await having({ op: "create", duration: 600 }, { op: "create", text: "Pay the rent", when: "2026-12-30T18:00" });
+    assert.equal((await act(cancel(asked))).summary, "The timer is cancelled.", asked);
+  }
+  const two = await having({ op: "create", duration: 600 }, { op: "create", duration: 1_200 }, { op: "create", duration: 2_400, text: "Rice" });
+  const which = await two(cancel("the timer"));
+  assert.deepEqual([which.code, (which.data["options"] as { set_for: string }[]).map(({ set_for }) => set_for)], ["needs_choice", ["10 minutes", "20 minutes", "40 minutes"]]);
+  assert.equal((await two(cancel("the first timer"))).code, "needs_choice");
+  assert.ok((await two(cancel("20 minute timer"))).ok);
+  assert.ok((await two(cancel("timer", { duration: 600 }))).ok);
+  assert.ok((await two(cancel((which.data["options"] as { ref: string }[])[2]!.ref))).ok);
+  assert.deepEqual(await left(two), []);
+  const tea = await having({ op: "create", duration: 600, text: "Tea" });
+  assert.equal((await tea(cancel("the pasta timer"))).code, "needs_choice", "it has another name");
+
+  // Half of the words are not enough: nothing is cancelled, and the user is asked.
+  for (const [there, asked] of [["Appointment at the bank", "the dentist appointment"], ["Call Rahul", "call mummy"], ["Pay the electricity bill", "water bill"], ["Take the heart tablets", "vitamin tablets"]] as const) {
+    const act = await having({ op: "create", text: there, when: "2026-12-25T16:00" });
+    const result = await act(cancel(asked));
+    assert.deepEqual([result.code, result.summary.includes("Ask whether it is meant"), await left(act)], ["needs_choice", true, [there]], asked);
+  }
+
+  // The time tells two of the same words apart, and one at another time is only near.
+  const twice = await having({ op: "create", text: "Take the tablets", when: "2026-12-25T13:00" }, { op: "create", text: "Take the tablets", when: "2026-12-25T21:00" });
+  assert.match((await twice(cancel("tablets", { when: "2026-12-25T21:00" }))).summary, /for today at 9:00 PM is cancelled/);
+  const rent = await having({ op: "create", text: "Pay the rent", when: "2026-12-30T18:00" });
+  assert.deepEqual([(await rent(cancel("", { when: "2026-12-25T16:00" }))).code, (await rent(cancel("reminder", { when: "2026-12-25T18:00" }))).code], ["needs_choice", "needs_choice"]);
+  assert.ok((await rent(cancel("reminder", { when: "2026-12-30T00:00" }))).ok, "a day without a time");
+
+  // "Today's tablets" does not mean those of tomorrow, and whoever ends a series hears that it was one.
+  const daily = await having(tablets);
+  const skipped = await daily(cancel("tablets", { when: "2026-12-25T21:00" }));
+  assert.deepEqual([skipped.summary, skipped.data["tell"]], ['Only the one for today at 9:00 PM is left out. "Heart tablets" comes again tomorrow at 9:00 PM, and then daily.', true]);
+  const ended = await daily(cancel("tablets"));
+  assert.deepEqual([ended.summary, ended.data["tell"], await left(daily)], ['The reminder "Heart tablets" is cancelled for good. It came daily.', true, []]);
+
+  // To push something back never makes it earlier.
+  const bank = await having({ op: "create", text: "Call the bank", when: "2026-12-25T16:00" });
+  const later = await bank({ op: "snooze", text: "bank", duration: 1_800 });
+  assert.deepEqual([later.summary, later.data["tell"]], ['"Call the bank" comes today at 4:30 PM now, and no longer today at 4:00 PM.', true]);
+  assert.match((await bank({ op: "snooze", text: "bank", when: "2026-12-26T09:00" })).summary, /comes tomorrow at 9:00 AM now/);
+  assert.equal((await bank({ op: "snooze" })).code, "needs_choice", "nothing has come, so it is not clear what is meant");
+  // Every weekday begins on one, also when that is said on a Friday evening.
+  assert.match((await bank({ op: "create", text: "Stand-up", when: "2026-12-26T09:00", repeat: "weekdays" })).summary, /set for Monday, 28 December 2026, 9:00 AM, and then every weekday/);
 });
 
 test("the PC hears what is due, and what it has shown is over or moves on to its next time", async () => {
@@ -126,7 +213,7 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
   assert.ok(Math.abs(left[1]!.in_seconds - (24 * 3600 - 60)) < 90, "tomorrow at the same time");
   // The one that has just come is the one that is put off, also if it has moved on.
   const snoozed = await reminders.act(me, INDIA, { op: "snooze" });
-  assert.ok(["Once", "Every day"].includes(String(snoozed.data["text"])), JSON.stringify(snoozed));
+  assert.match(snoozed.summary, /^"(?:Once|Every day)" comes again /);
   await reminders.answer(me, once!.reminder_id, "snooze", 5);
   assert.ok(Math.abs((await reminders.upcoming(me)).find(({ text }) => text === "Once")!.in_seconds - 300) < 5);
   const other = await someone();
@@ -137,6 +224,29 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
   await cleanUp(server.database);
   const { rows } = await server.database.query<{ text: string }>("SELECT text FROM reminders WHERE user_id = $1 ORDER BY text", [me]);
   assert.deepEqual(rows.map(({ text }) => text), ["", "Every day", "Next month", "Once"]);
+});
+
+test("one that was put off without a connection comes only once, also if the clock of the PC is wrong", async () => {
+  const reminders = new Reminders(server.database, () => undefined);
+  const HOUR = 3_600_000;
+  for (const behind of [0, 7 * HOUR, -20 * 60_000]) {
+    const me = await someone();
+    // Three hours ago it came, five seconds later the user put it off for ten minutes, and it came again. Now the connection is back.
+    const due = new Date(Date.now() - 3 * HOUR);
+    const { rows: [row] } = await server.database.query<{ id: string }>("INSERT INTO reminders (user_id, kind, text, due_at) VALUES ($1, 'reminder', 'Call the bank', $2) RETURNING id", [me, due]);
+    const answered = new Date(due.getTime() + 5_000);
+    const onThePc = new Date(answered.getTime() + 10 * 60_000 - behind).toISOString();
+    await reminders.shown(me, row!.id, due.toISOString(), behind);
+    await reminders.answer(me, row!.id, "snooze", 10, answered);
+    await reminders.shown(me, row!.id, onThePc, behind);
+    assert.deepEqual(await reminders.upcoming(me), [], `behind by ${behind}`);
+  }
+  // A time that is another one does not count as shown.
+  const me = await someone();
+  const { rows: [row] } = await server.database.query<{ id: string }>("INSERT INTO reminders (user_id, kind, text, due_at) VALUES ($1, 'reminder', 'x', now() + interval '1 hour') RETURNING id", [me]);
+  await reminders.shown(me, row!.id, "no date");
+  await reminders.shown(me, row!.id, new Date().toISOString());
+  assert.equal((await reminders.upcoming(me)).length, 1);
 });
 
 test("facts are kept, found and forgotten, and secrets never get in", async () => {
@@ -192,10 +302,20 @@ test("a routine is checked before it is kept, and at a set time only harmless ac
   assert.equal(((await act({ op: "list" })).data["routines"] as unknown[]).length, 2);
   // Whoever takes one runs it, and one that was to run only once is gone.
   const at = new Date("2026-12-25T05:04:01Z");
-  const [mine, nobody] = [await routines.take(at, 60_000), await routines.take(at, 60_000)];
-  assert.deepEqual([mine.map(({ routine, late }) => [routine.steps, late]), nobody], [[[[{ action: "system.lock", parameters: {} }], false]], []]);
-  const monday = await routines.take(new Date("2026-12-28T04:00:00Z"), 60_000);
-  assert.deepEqual(monday.map(({ late }) => late), [true], "the server was off at nine");
+  const [here, away] = [(): boolean => true, (): boolean => false];
+  // The PC is not back yet after a new start of the server, so it waits for a moment.
+  assert.deepEqual(await routines.take(at, 60_000, away), { taken: [], waits: true });
+  const [mine, nobody] = [await routines.take(at, 60_000, here), await routines.take(at, 60_000, here)];
+  assert.deepEqual([mine.taken.map(({ routine, late }) => [routine.steps, late]), mine.waits, nobody.taken], [[[[{ action: "system.lock", parameters: {} }], false]], false, []]);
+  const monday = await routines.take(new Date("2026-12-28T04:00:00Z"), 60_000, away);
+  assert.deepEqual(monday.taken.map(({ late }) => late), [true], "nobody was there at nine, and now it would only surprise");
+  // What comes only near is not run, changed or deleted.
+  for (const op of ["delete", "update"] as const) assert.equal((await act({ op, name: "the work of Rahul", schedule: "" })).code, "needs_choice");
+  assert.ok("ok" in (await routines.find(me, "start the game")), "to start something is not what tells it apart");
+  // In another time zone, nine o'clock is another moment.
+  await act({ op: "update", name: "work day", schedule: "daily 09:00" });
+  await routines.moved(me, "Europe/London", new Date("2026-12-28T04:00:00Z"));
+  assert.equal((await routines.all(me)).find(({ name }) => name === "Start my work day")!.next_run!.toISOString(), "2026-12-28T09:00:00.000Z");
   assert.equal((await act({ op: "delete", name: "work" })).summary, "The routine Start my work day is deleted.");
   assert.equal((await act({ op: "delete", name: "work" })).code, "not_found");
 });
@@ -258,11 +378,17 @@ test("a reminder comes to the PC when it connects and when it changes, and is re
   again.socket.close();
 });
 
+test("whose page it is says the whole address, and not only its name", () => {
+  assert.deepEqual(["https://mail.google.com/x", "https://www.irctc.co.in/", "https://irctc.xyz/", "https://a.b.example.org/", "f_1"].map(domainOf), ["google.com", "irctc.co.in", "irctc.xyz", "example.org", undefined]);
+  assert.deepEqual(["https://www.irctc.co.in/nget", "https://docs.google.com/x", "https://irctc.xyz/", "https://google.com.evil.example/", "https://icicibank.com/"].map(isKnownSite), [true, true, false, false, false]);
+  assert.deepEqual([["https://bankofdharwad.com/", "Open the Bank of Dharwad site"], ["https://example.in/", "example dot in kholo"], ["https://www.example.in/", "open www.example.in"], ["https://example.in/a", "open example.in"], ["https://example.in/a", "open https://example.in/a"]].map(([address, words]) => isSaidBy(address!, words!)), [false, true, true, false, true]);
+});
+
 test("small rules: Enter, a yes, a no, dictation, and which address the user has named", () => {
   assert.deepEqual([wantsEnter("Type hello and press enter", "hello"), wantsEnter("Type hello and send it", "Hello"), wantsEnter("yahan likho theek hai aur bhej do", "theek hai"), wantsEnter("hello likh ke एंटर दबाओ", "hello")], [true, true, true, true]);
   assert.deepEqual([wantsEnter("Type: I will send the file by evening.", "I will send the file by evening."), wantsEnter("Type hello", "hello"), wantsEnter("Please write that I will send it tomorrow, and that I am sorry for the delay", "I shall do it tomorrow. Sorry for the delay.")], [false, false, false]);
-  for (const yes of ["Yes.", "Yes, please.", "haan ji", "हाँ, कर दो", "Sure, sir", "ठीक है", "Save it"]) assert.equal(isYes(yes), true, yes);
-  for (const no of ["Yes, but make it green tea", "Yesterday", "No", "haan lekin baad mein", ""]) assert.equal(isYes(no), false, no);
+  for (const yes of ["Yes.", "Yes, please.", "haan ji", "हाँ, कर दो", "Sure, sir", "ठीक है", "Save it", "Yes, that's right.", "Yes, remember that.", "Yes, go ahead.", "Okay, yes.", "Haan, theek hai.", "Haan, yaad rakho.", "हाँ, सही है।", "जी हाँ, याद रख लीजिए।".replace("लीजिए", "लो")]) assert.equal(isYes(yes), true, yes);
+  for (const no of ["Yes, but make it green tea", "Yesterday", "No", "haan lekin baad mein", "", "Yes, but not that.", "Yes, tell Rahul as well.", "Right, no.", "Haan, nahi", "That is a good one", "Ok so what does the letter say?"]) assert.equal(isYes(no), false, no);
   for (const no of ["No.", "No, thanks", "nahi, mat karo".replace(", mat karo", ""), "मत करो", "Don't do it"]) assert.equal(isNo(no), true, no);
   assert.equal(isNo("No, use the other folder"), false);
   for (const words of ["Type what I say.", "Type whatever I say from now on", "Start dictation", "Jo main bolun woh type karo", "जो मैं बोल रहा हूँ वो लिखो"]) assert.equal(beginsDictation(words), true, words);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isStop } from "../src/conversation/stop-words.ts";
+import { cancels, isNo, isStop } from "../src/conversation/stop-words.ts";
 
 test("stop words are known in both languages, and only when nothing else is said", () => {
   for (const words of [
@@ -11,4 +11,19 @@ test("stop words are known in both languages, and only when nothing else is said
     "", "…", "Stop the music.", "Don't stop.", "Cancel my meeting.", "Where is the bus stop?", "Never mind the rain, how warm is it?", "Please.", "Okay.", "Enough about me, how are you?", "Wait for me.", "Give me one minute to think.",
     "रुको, एक मिनट। यह वाला नहीं।", "गाना रोक दो।", "बस कब आएगी?", "रहने की जगह बताओ।", "चुप क्यों हो?",
   ]) assert.ok(!isStop(words), words);
+});
+
+test("whoever waits for a moment has not said no, and a no is one in both languages", () => {
+  for (const words of ["Cancel.", "Cancel it, please.", "No.", "No thanks.", "Never mind.", "Forget it.", "Stop.", "Rehne do.", "Nahi nahi.", "नहीं।", "रहने दो।", "कैंसल करो।", "छोड़ दो।", "Okay, cancel."]) assert.ok(isNo(words), words);
+  for (const words of ["Wait a minute.", "Hold on.", "Ruko.", "Ek minute.", "One minute.", "Be quiet.", "Bas.", "रुको एक मिनट।", "Wait, wait.", "Yes.", "What does it delete?", ""]) assert.ok(!isNo(words), words);
+});
+
+test("a whole sentence can cancel what waits, and a countdown stops with less than a card", () => {
+  for (const words of [
+    "Cancel the shutdown.", "Cancel it, please don't shut down.", "No, cancel that.", "Nahi, cancel karo.", "Cancel karo.", "Cancel kar do.", "कैंसल कर दो।", "Shutdown cancel kar do.", "No, don't delete them.", "Don't shut it down.", "Nahi, mat karo.",
+    "Delete mat karo.", "डिलीट मत करो।", "Stop the shutdown.", "Leave it, I need them.", "Ye rehne do.", "नहीं, रहने दो।",
+  ]) assert.ok(cancels(words, false) && cancels(words, true), words);
+  for (const words of ["Wait, I'm not finished.", "Please don't.", "Abhi mat band karo PC.", "Hey, stop it now.", "Ruko ruko!", "अभी बंद मत करो।"]) assert.ok(cancels(words, true), words);
+  for (const words of ["Don't cancel it.", "Cancel mat karo.", "Don't stop, go on.", "Yes, go ahead.", "What time is it?", "Haan, kar do.", "Which files are these? I don't know them."]) assert.ok(!cancels(words, false), words);
+  for (const words of ["Yes, do it.", "How long does it take?", "Don't cancel it.", "Haan, band kar do.", "Notepad band karo."]) assert.ok(!cancels(words, true), words);
 });
