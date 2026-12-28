@@ -20,7 +20,7 @@ const WORDS: Record<TestCommand["expect"]["outcome"], string> = {
 export function scoreTurn(command: TestCommand, record: Judged): Verdict {
   const { outcome, calls: accepted = [], allowed = [] } = command.expect;
   const false_action = outcome === "no_action" && record.calls.length > 0;
-  const error = endingError(record);
+  const error = command.expect.silence && record.errors.length === 0 ? undefined : endingError(record);
   const extra = record.calls.filter((c) => !allowed.includes(c.action)).map((c) => c.action);
 
   let reasons: string[];
@@ -35,7 +35,7 @@ export function scoreTurn(command: TestCommand, record: Judged): Verdict {
   }
 
   const toldOfFailure = Object.values(command.replies ?? {}).flat().some((result) => !result.ok);
-  if (!error && isSilent(record) && (outcome !== "action" || toldOfFailure)) {
+  if (!error && !command.expect.silence && isSilent(record) && (outcome !== "action" || toldOfFailure)) {
     reasons.push(`It said nothing. ${WORDS[outcome]} was expected.`);
   }
   const pass = reasons.length === 0;

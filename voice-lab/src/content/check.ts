@@ -111,6 +111,7 @@ function checkCommand(c: TestCommand, set: CommandSet, catalogue: Catalogue, pro
   const at = `command ${c.id}`;
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(c.id)) problems.push(`${at}: the id must look like open-chrome-hg`);
   if (/[^\u0020-\u007e\u2018-\u201d\u20b9]/.test(c.say)) problems.push(`${at}: write it in Roman letters`);
+  if (c.meanwhile) checkCommand({ ...c, expect: c.meanwhile, meanwhile: undefined } as unknown as TestCommand, set, catalogue, problems);
   const { outcome, calls = [], allowed = [], approval } = c.expect;
   if (outcome === "action" && calls.length === 0) problems.push(`${at}: an action needs expected calls`);
   if (outcome !== "action" && calls.length > 0) problems.push(`${at}: ${outcome} must not expect calls`);

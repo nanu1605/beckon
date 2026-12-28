@@ -110,6 +110,20 @@ export type Outcome =
   /** The right move is a polite "I can't". */
   | "refuse";
 
+export interface Expected {
+  outcome: Outcome;
+  /** Accepted answers. The test passes if the calls match any one of these lists, in any order. */
+  calls?: ExpectedCall[][];
+  /** Calls that are harmless here, for example `files.find` before asking which file. */
+  allowed?: string[];
+  /** The approval the PC would show (spec 10.4). */
+  approval?: "risky" | "dangerous";
+  /** What a good spoken reply does. Read by whoever judges the reply. */
+  reply?: string;
+  /** Saying nothing is right as well: whoever says "never mind" does not want an answer. */
+  silence?: boolean;
+}
+
 export interface TestCommand {
   /** Short and stable, for example `open-chrome-hg`. Recordings are stored under it. */
   id: string;
@@ -121,17 +135,11 @@ export interface TestCommand {
   noise?: boolean;
   /** Something that happened a moment earlier, given to the model as conversation context. */
   before?: string;
-  expect: {
-    outcome: Outcome;
-    /** Accepted answers. The test passes if the calls match any one of these lists, in any order. */
-    calls?: ExpectedCall[][];
-    /** Calls that are harmless here, for example `files.find` before asking which file. */
-    allowed?: string[];
-    /** The approval the PC would show (spec 10.4). */
-    approval?: "risky" | "dangerous";
-    /** What a good spoken reply does. Read by whoever judges the reply. */
-    reply?: string;
-  };
+  /** The app in front, as the PC tells it to the server. */
+  front?: string;
+  expect: Expected;
+  /** What is right as long as the product has no action for it. The phone and long tasks come in later phases. */
+  meanwhile?: Expected;
   /** The prepared answer for each action, in the order it is called. The last one repeats. */
   replies?: Record<string, ActionResult[]>;
 }
@@ -140,6 +148,8 @@ export interface CommandSet {
   version: number;
   /** The pretend moment of every test, so that "today" and "at four" have one right answer. */
   now: { date: string; time: string; weekday: string; time_zone: string; city: string };
+  /** The app in front, where a command does not name one. */
+  front?: string;
   /** The prepared answer for an action when a command does not give its own. One for every action. */
   default_replies: Record<string, ActionResult>;
   commands: TestCommand[];

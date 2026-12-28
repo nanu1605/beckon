@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test 'test/**/*.test.ts'"
+    "test": "node --test 'test/**/*.test.ts'",
+    "commands": "node commands/run.ts"
   },
   "dependencies": {
     "@fastify/helmet": "13.2.1",
@@ -30,6 +31,7 @@
     "@types/pg": "8.23.1",
     "@types/ws": "8.18.2",
     "typescript": "7.1.2",
-    "ws": "8.23.4"
+    "ws": "8.23.4",
+    "yaml": "2.9.1"
   }
 }

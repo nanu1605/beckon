@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "test", "../shared/generated/typescript"]
+  "include": ["src", "test", "commands", "../shared/generated/typescript"]
 }

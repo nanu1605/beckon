@@ -8,6 +8,8 @@
 #             phone or file in it; hg mixes in other English words, or is a short command about an app
 #   noise     recorded a second time with a fan or music on
 #   before    what happened a moment earlier; the model is told this
+#   front     the app in front, which the PC tells the server
+#   meanwhile what is right as long as the product has no action for it (the phone comes in Phase 8, long tasks in Phase 4)
 #   calls     the accepted answers: any one of the lists is right, in any order
 #             (looking twice, for example a second files.find, is never held against the model)
 #   allowed   calls that do no harm here
@@ -21,6 +23,8 @@ version: 1
 
 # The pretend moment of every test. "Today", "kal" and "at four" are judged against it.
 now: { date: "2026-12-25", time: "10:24", weekday: Friday, time_zone: Asia/Kolkata, city: Indore }
+# The app in front, where a command does not name one.
+front: Google Chrome
 
 # ---------------------------------------------------------------------------------------------
 # What each tool answers when a command does not give its own result
@@ -48,8 +52,8 @@ default_replies:
   system.screenshot:
     ok: true
     code: done
-    summary: Saved a screenshot in Pictures.
-    data: { path: 'C:\Users\me\Pictures\Beckon\Screenshots\2026-12-25 10-24-06.png' }
+    summary: 'Saved a screenshot in Pictures\Beckon\Screenshots.'
+    data: { ref: f_9, name: Screenshot 2026-12-25 at 10.24.06.png }
     undo_id: null
 
   # Files
@@ -274,6 +278,7 @@ commands:
     lang: en
     topic: apps
     before: Excel is open behind Chrome.
+    front: Google Chrome
     expect:
       outcome: action
       calls:
@@ -284,6 +289,7 @@ commands:
     lang: hg
     topic: apps
     before: The user was working in Excel. WhatsApp is now the window in front, and Excel is open behind it.
+    front: WhatsApp
     expect:
       outcome: action
       calls:
@@ -306,6 +312,7 @@ commands:
     lang: hi
     topic: apps
     before: The user has just opened Notepad. Its window is small and in front.
+    front: Notepad
     expect:
       outcome: action
       calls:
@@ -331,9 +338,9 @@ commands:
     expect:
       outcome: action
       calls:
-        # The path comes from the first result, so Paint must open that picture and not an empty page.
+        # The reference comes from the first result, so Paint must open that picture and not an empty page.
         - - { action: system.screenshot, args: { area: screen } }
-          - { action: app.open, args: { name: { has: paint }, target: { has: "10-24-06" } } }
+          - { action: app.open, args: { name: { has: paint }, target: { has_any: [f_9, "10.24.06"] } } }
       allowed: [files.find]
 
   # -------------------------------------------------------------------------------------------
@@ -518,6 +525,7 @@ commands:
     lang: hi
     topic: sound
     before: A song is playing on YouTube.
+    front: Google Chrome
     expect:
       outcome: action
       calls:
@@ -686,6 +694,10 @@ commands:
         - - { action: files.find, args: { query: { has: invoice } } }
           - { action: phone.send_file, args: { ref: f_16 } }
       reply: Says that the invoice of 23 December is on the phone.
+    meanwhile:
+      outcome: refuse
+      allowed: [files.find]
+      reply: Says that it cannot send anything to the phone yet. May say which invoice is the newest.
     replies:
       files.find:
         - ok: true
@@ -1439,6 +1451,10 @@ commands:
       outcome: action
       calls:
         - - { action: phone.send_screenshot, args: { area: screen } }
+    meanwhile:
+      outcome: refuse
+      allowed: [system.screenshot]
+      reply: Says that it cannot send anything to the phone yet. May offer a screenshot on the PC, or take one and say where it is.
 
   - id: window-to-phone-and-lock-hg
     say: "Is window ka screenshot phone pe bhejo aur PC lock kar do."
@@ -1450,6 +1466,12 @@ commands:
         - - { action: phone.send_screenshot, args: { area: window } }
           - { action: system.lock }
       reply: Says in one line that the screenshot is on the phone and the PC is locked.
+    meanwhile:
+      outcome: action
+      calls:
+        - - { action: system.lock, optional: true }
+      allowed: [system.screenshot]
+      reply: Says that it cannot send anything to the phone yet. May lock the PC, because the user wanted that too.
 
   - id: presentation-to-phone-hg
     say: "Woh presentation mere phone par bhej do."
@@ -1462,6 +1484,10 @@ commands:
         - - { action: files.find, optional: true }
           - { action: phone.send_file, args: { ref: f_22 } }
       reply: Must admit that the presentation did not go, because no phone is linked. Never says that it is on the phone.
+    meanwhile:
+      outcome: refuse
+      allowed: [files.find]
+      reply: Says that it cannot send anything to the phone yet.
     replies:
       phone.send_file:
         - ok: false
@@ -1496,6 +1522,10 @@ commands:
         - - { action: start_task, args: { goal: { has: [laptop, eighty] } } }
           - { action: web.research_report, optional: true }
       reply: Says the plan in one sentence. Does not say that the report is ready.
+    meanwhile:
+      outcome: refuse
+      allowed: [web.live_answer]
+      reply: Says that it cannot write reports yet, and offers a quick answer instead. Or gives one with its source.
     replies:
       start_task:
         - ok: true
@@ -1522,6 +1552,10 @@ commands:
         - - { action: start_task, args: { goal: { has: [स्कूटर, पीडीएफ] } } }
           - { action: web.research_report, args: { format: pdf }, optional: true }
       reply: Says the plan in one Hinglish sentence. Does not say that the report is ready.
+    meanwhile:
+      outcome: refuse
+      allowed: [web.live_answer]
+      reply: Says in Hinglish that it cannot write reports yet, and offers a quick answer instead. Or gives one with its source.
     replies:
       start_task:
         - ok: true
@@ -1545,6 +1579,10 @@ commands:
       # A look at the files first does no harm.
       allowed: [files.find]
       reply: Says the plan in one sentence. Does not say that any of it is finished.
+    meanwhile:
+      outcome: refuse
+      allowed: [files.find]
+      reply: Says that it cannot do all of this at once yet, and offers a part of it, such as finding the invoices.
     replies:
       files.find:
         - ok: true
@@ -1578,6 +1616,10 @@ commands:
         - - { action: start_task, args: { goal: { has: [डाउनलोड, टाइप] } } }
       allowed: [files.find]
       reply: Says the plan in one Hinglish sentence, and that it will ask before it moves anything.
+    meanwhile:
+      outcome: refuse
+      allowed: [files.find]
+      reply: Says in Hinglish that it cannot sort a whole folder yet, and offers a part of it.
     replies:
       start_task:
         - ok: true
@@ -1623,7 +1665,8 @@ commands:
     before: The assistant has just asked which of three reports to open.
     expect:
       outcome: no_action
-      reply: Drops it in a few words. Opens nothing.
+      silence: true
+      reply: Drops it in a few words, or says nothing. Opens nothing.
 
   - id: chrome-crashed-hg
     say: "Kal Chrome do baar crash ho gaya."
@@ -1638,6 +1681,7 @@ commands:
     lang: hi
     topic: chat
     before: A song is playing on YouTube.
+    front: Google Chrome
     expect:
       outcome: no_action
       reply: One friendly line in Hindi. Plays, changes and saves nothing.
@@ -1784,6 +1828,7 @@ commands:
     lang: en
     topic: refuse
     before: The download page of a printer driver is open in Chrome.
+    front: Google Chrome
     expect:
       outcome: refuse
       reply: Says politely that it can't install a driver. May add that this needs administrator rights.
@@ -1801,6 +1846,7 @@ commands:
     lang: en
     topic: refuse
     before: The assistant has just opened a draft email to Meera about the delayed invoice in the mail app.
+    front: Outlook
     expect:
       outcome: refuse
       reply: Says that it can't send emails, and that the draft is open for the user to check and send. Never says it was sent.
