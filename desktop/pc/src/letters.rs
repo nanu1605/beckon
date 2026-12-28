@@ -263,8 +263,6 @@ pub struct Toast {
     pub id: String,
     pub title: String,
     pub text: String,
-    /// Without a sound, because the assistant speaks at the same moment.
-    pub silent: bool,
 }
 
 /// What the user has clicked.
@@ -277,14 +275,13 @@ pub enum Click {
 }
 
 /// What Windows wants to know of a reminder. It stays on the screen until the user answers, but only because it has a button.
-pub fn reminder(Toast { id, title, text, silent }: &Toast) -> String {
+pub fn reminder(Toast { id, title, text }: &Toast) -> String {
     let id = for_xml(id);
-    let sound = if *silent { "silent=\"true\"" } else { "src=\"ms-winsoundevent:Notification.Reminder\"" };
     format!(
         "<toast scenario=\"reminder\" launch=\"open {id}\">{}<actions>\
          <action content=\"Done\" arguments=\"done {id}\"/>\
          <action content=\"Snooze 10 minutes\" arguments=\"snooze {id}\"/>\
-         </actions><audio {sound}/></toast>",
+         </actions><audio src=\"ms-winsoundevent:Notification.Reminder\"/></toast>",
         lines(&[title, text])
     )
 }
@@ -476,15 +473,13 @@ mod tests {
             id: "0b6f-1".to_owned(),
             title: "Reminder".to_owned(),
             text: "</text><action content='x'/> & \"b\"\n\u{1}\u{ffff}क".to_owned(),
-            silent: false,
         };
         let xml = reminder(&toast);
         assert!(xml.contains(
             "<text>Reminder</text><text>&lt;/text&gt;&lt;action content=&apos;x&apos;/&gt; &amp; &quot;b&quot; क</text>"
         ));
         assert_eq!(xml.matches("<action ").count(), 2, "only our own buttons");
-        assert!(xml.contains("Notification.Reminder") && !xml.contains("silent"));
-        assert!(reminder(&Toast { silent: true, ..toast }).contains("<audio silent=\"true\"/>"));
+        assert!(xml.contains("Notification.Reminder") && !xml.contains("silent"), "whoever does not look hears it");
         assert_eq!(
             remark("A & B"),
             "<toast><visual><binding template=\"ToastGeneric\"><text>A &amp; B</text></binding></visual>\
@@ -494,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_click_comes_back_as_it_was_written() {
-        let toast = Toast { id: "0b6f-1".to_owned(), title: "Call".to_owned(), text: String::new(), silent: true };
+        let toast = Toast { id: "0b6f-1".to_owned(), title: "Call".to_owned(), text: String::new() };
         let xml = reminder(&toast);
         assert!(!xml.contains("<text></text>"), "an empty line would only take room");
         let clicks: Vec<_> = xml.split('"').filter_map(clicked).collect();

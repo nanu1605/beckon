@@ -122,6 +122,8 @@ export class Desk {
   readonly #wishes = new PerMinute(MOST_IN_A_MINUTE);
   /** What a user was asked, by conversation, and in which words. */
   readonly #asked = new Map<string, { what: string; question: string; at: number }>();
+  /** When a user has said stop. A routine that has begun before does nothing more. */
+  readonly #stopped = new Map<string, number>();
 
   constructor(parts: DeskParts) { this.#parts = parts; }
 
@@ -143,7 +145,10 @@ export class Desk {
   waits(userId: string): "countdown" | "approval" | undefined { return this.#parts.requests.waits(userId); }
 
   /** The user says stop: what waits for an approval or counts down is cancelled. `everything`: also what they have only clicked on. */
-  cancel(userId: string, everything = false): void { this.#parts.requests.cancel(userId, everything ? this.#parts.pcOf(userId) : undefined); }
+  cancel(userId: string, everything = false): void {
+    this.#stopped.set(userId, performance.now());
+    this.#parts.requests.cancel(userId, everything ? this.#parts.pcOf(userId) : undefined);
+  }
 
   /** It never fails: whatever goes wrong is a result, from which the assistant speaks. */
   async run(wish: Wish): Promise<Outcome> {
@@ -250,18 +255,25 @@ export class Desk {
     await this.#parts.activity.write(user_id, "routine", "routines", not("offline", `The routine ${name} did not run, because ${why}.`));
   }
 
-  /** Runs one action after another. One that fails does not hold up the others. If one waits for the user, all of it does: it is not done yet. */
+  /**
+   * Runs one action after another. One that fails does not hold up the others. If one waits for the user, all of it does: it is not done yet.
+   * After a stop, nothing more begins. The PC says so too, because only it hears the shortcut.
+   */
   async routine({ name, steps }: Routine, wish: Omit<Wish, "tool" | "parameters">): Promise<Outcome> {
     const outcomes: { action: string; outcome: Outcome }[] = [];
-    let outside = false;
+    const begun = performance.now();
+    let [outside, stopped] = [false, false];
     for (const { action, parameters } of steps) {
       const outcome = await this.run({ ...wish, source: "routine", tool: action.replaceAll(".", "_"), parameters });
       outside ||= outcome.outside ?? false;
       outcomes.push({ action, outcome });
+      stopped = outcome.result.code === "cancelled" || (this.#stopped.get(wish.userId) ?? 0) > begun;
+      if (stopped) break;
     }
     const ended = (all: { action: string; told: Told }[]): Told => {
       const [worked, missed] = [all.filter(({ told: { result } }) => result.ok).length, all.find(({ told: { result } }) => !result.ok)?.told.result];
       const data = { results: all.map(({ action, told: { result: { ok, summary, data } } }) => ({ action, ok, summary, ...(Object.keys(data).length ? { data } : {}) })) };
+      if (stopped) return { result: not("cancelled", `The user has stopped the routine ${name}. ${worked} of ${count(steps.length, "action")} ${worked === 1 ? "was" : "were"} done, and the rest was not.`, data), ...(all.some(({ told }) => told.outside) ? { outside: true as const } : {}) };
       const summary = `The routine ${name} ran: ${worked === steps.length ? (worked === 1 ? "its action worked" : `all ${worked} actions worked`) : `${worked} of ${count(steps.length, "action")} worked`}.${missed ? ` ${missed.summary}` : ""}`;
       // Whoever has asked for it hears of what has not worked.
       const result = worked === 0 ? not("failed", summary, data) : done(summary, data);

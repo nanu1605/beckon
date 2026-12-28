@@ -22,21 +22,20 @@ use super::{
 };
 use crate::{
     file_rules,
-    shell::{self, wait},
+    shell::{self, Pulse, wait},
 };
 
-/// To another disk and back again, if it does not work.
-const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// So long a virus scanner may have something open.
 const A_MOMENT: Duration = Duration::from_secs(1);
 
 /// Puts something back that was moved or recycled. It never overwrites anything, and touches nothing that is another file by now.
 pub fn put_back(allowed: &Folders, moved: &Moved) -> Back {
-    let (allowed, moved) = (allowed.clone(), moved.clone());
-    shell::with_com(PATIENCE, move || home(&Grounds::now(&allowed), &moved)).unwrap_or(Back::Failed)
+    let (allowed, moved, pulse) = (allowed.clone(), moved.clone(), Pulse::default());
+    let goes_on = pulse.clone();
+    shell::with_com_while(&pulse, move || home(&Grounds::now(&allowed), &moved, &goes_on)).unwrap_or(Back::Failed)
 }
 
-fn home(grounds: &Grounds, moved: &Moved) -> Back {
+fn home(grounds: &Grounds, moved: &Moved, pulse: &Pulse) -> Back {
     let is_recycled = file_rules::in_the_bin(&moved.now.path);
     // The bin is hidden and lies outside of all allowed folders. Only what this app has put into it is taken out, by its place there.
     let there = if is_recycled {
@@ -55,7 +54,7 @@ fn home(grounds: &Grounds, moved: &Moved) -> Back {
     }
     let Some((folder, name)) = split(&moved.from) else { return Back::Failed };
     let Ok(folder) = grounds.folder_or_new(folder) else { return Back::Failed };
-    let Some(target) = settle(grounds, &now, held, &folder, name) else { return Back::Failed };
+    let Some(target) = settle(grounds, &now, held, &folder, name, pulse) else { return Back::Failed };
     if is_recycled {
         tidy_the_bin(&moved.now.path, &target, now.folder);
     }
@@ -64,7 +63,14 @@ fn home(grounds: &Grounds, moved: &Moved) -> Back {
 }
 
 /// Moves it into the folder under its old name, or under the next free one. Returns where it is.
-fn settle(grounds: &Grounds, now: &Item, held: Option<Held>, folder: &Held, name: &str) -> Option<String> {
+fn settle(
+    grounds: &Grounds,
+    now: &Item,
+    held: Option<Held>,
+    folder: &Held,
+    name: &str,
+    pulse: &Pulse,
+) -> Option<String> {
     let mut held = held;
     for _ in 0..10 {
         let is_taken = |name: &str| {
@@ -81,9 +87,9 @@ fn settle(grounds: &Grounds, now: &Item, held: Option<Held>, folder: &Held, name
             Err(Some(ERROR_NOT_SAME_DEVICE)) => {
                 // On some disks, nothing is deleted before the last one lets go of it.
                 drop(held.take());
-                if !bring(&now.path, &target) {
+                if !bring(&now.path, &target, pulse) {
                     // All of it or nothing.
-                    bring(&target, &now.path);
+                    bring(&target, &now.path, pulse);
                     return None;
                 }
             }
@@ -103,7 +109,7 @@ fn settle(grounds: &Grounds, now: &Item, held: Option<Held>, folder: &Held, name
 ///
 /// It never overwrites. If a file is there already, only `remove_copy` decides whether the other one may go. So `to` has to be free, or
 /// the place where the thing was before.
-pub fn bring(from: &str, to: &str) -> bool {
+pub fn bring(from: &str, to: &str, pulse: &Pulse) -> bool {
     let Some(there) = item_at(from) else { return !is_there(from) && is_there(to) };
     let arrived = item_at(to);
     if arrived.is_none() {
@@ -120,10 +126,10 @@ pub fn bring(from: &str, to: &str) -> bool {
     if there.folder {
         let has_place = arrived.map_or_else(|| make_folder_like(from, to).is_ok(), |arrived| arrived.folder);
         // On some disks, what was in it is there until the last program has let go of it.
-        return has_place && bring_all(from, to) && wait(A_MOMENT, || remove_empty_folder(from).is_ok());
+        return has_place && bring_all(from, to, pulse) && wait(A_MOMENT, || remove_empty_folder(from).is_ok());
     }
     // Windows copies the file, and then it takes the old one away if it can.
-    let has_arrived = arrived.is_some() || carry(from, to).is_ok();
+    let has_arrived = arrived.is_some() || carry(from, to, pulse).is_ok();
     has_arrived && (!is_there(from) || remove_copy(from, to))
 }
 
@@ -137,8 +143,11 @@ pub fn remove_copy(copy: &str, other: &str) -> bool {
 }
 
 /// Everything in a folder. Whatever can go, goes, also when something before it could not.
-fn bring_all(from: &str, to: &str) -> bool {
-    let bring = |Found { entry, .. }: &Found| bring(&join(from, &entry.name), &join(to, &entry.name));
+fn bring_all(from: &str, to: &str, pulse: &Pulse) -> bool {
+    let bring = |Found { entry, .. }: &Found| {
+        pulse.beat();
+        bring(&join(from, &entry.name), &join(to, &entry.name), pulse)
+    };
     disk::list(from).is_ok_and(|inside| inside.iter().filter(|found| !bring(found)).count() == 0)
 }
 

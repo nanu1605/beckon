@@ -131,6 +131,8 @@ pub enum NoBin {
     TooLong,
     /// It is only in the cloud, so there is nothing here to put into the bin.
     Cloud,
+    /// A folder with so much in it that there was no time to see all of it. Something in there may be too large, or only in the cloud.
+    TooMuch,
 }
 
 /// How something was found that has to go back.
@@ -165,7 +167,8 @@ pub trait Look: Send {
     fn about(&self) -> String;
 }
 
-pub trait Pc: Send + 'static {
+/// Something that takes minutes has a thread of its own, so several of them can ask at the same time.
+pub trait Pc: Send + Sync + 'static {
     // Time
 
     fn now(&self) -> FileTime;
@@ -227,8 +230,9 @@ pub trait Pc: Send + 'static {
     fn new_folder(&self, allowed: &Folders, parent: &str, name: &str) -> Result<(Item, bool), Refused>;
     /// Moves everything, or puts back what was moved if one of them fails. Never overwrites anything.
     fn move_all(&self, allowed: &Folders, moves: &[Move]) -> Or<Vec<Moved>>;
-    /// Why it could not go into the Recycle Bin. For a folder, everything in it counts.
-    fn no_bin(&self, item: &Item) -> Option<NoBin>;
+    /// Why it could not go into the Recycle Bin. For a folder, everything in it counts, as far as one can see within this time. Only after a
+    /// long look, not to have seen all of it is a reason too.
+    fn no_bin(&self, item: &Item, within: Duration) -> Option<NoBin>;
     /// Into the Recycle Bin, and never past it.
     fn recycle(&self, allowed: &Folders, path: &str) -> Or<Moved>;
     /// Puts something back that was moved or recycled. Never overwrites anything.

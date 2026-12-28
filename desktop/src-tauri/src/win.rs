@@ -5,8 +5,10 @@ use std::{ffi::c_void, mem::size_of, sync::LazyLock};
 use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
 use beckon_protocol::protocol::{Battery, PcStatus};
 use windows::{
-    Globalization::Calendar,
-    UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
+    UI::{
+        Notifications::{ToastNotificationManager, ToastNotificationMode},
+        ViewManagement::UISettings,
+    },
     Win32::{
         Foundation::{HWND, LPARAM, POINT, RECT, TRUE},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
@@ -50,6 +52,14 @@ use windows::{
     core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
+/// How large the user wants all text to be: "Text size" in the settings of Windows, from 1 to 2.25. The browser part draws its pages larger by
+/// it, on top of the scale of the screen. A window that did not grow as well would show only a part of its page.
+fn text_size() -> f64 {
+    static SETTINGS: LazyLock<Option<UISettings>> = LazyLock::new(|| UISettings::new().ok());
+    let size = SETTINGS.as_ref().and_then(|settings| settings.TextScaleFactor().ok()).unwrap_or(1.0);
+    size.clamp(1.0, 2.25)
+}
+
 /// All screens of the desktop.
 pub fn screens() -> Vec<Screen> {
     unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
@@ -77,7 +87,8 @@ pub fn screens() -> Vec<Screen> {
     let mut screens = Vec::new();
     // SAFETY: the function above has the form that Windows wants, and the vector outlives the call.
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut screens as isize)) };
-    screens
+    let text = text_size();
+    screens.into_iter().map(|screen: Screen| Screen { scale: screen.scale * text, ..screen }).collect()
 }
 
 fn rect(RECT { left, top, right, bottom }: RECT) -> Rect {
@@ -303,19 +314,14 @@ pub fn open_in_browser(address: &str) -> bool {
     address.starts_with("https://accounts.google.com/") && open(address)
 }
 
-/// Opens a web page in the user's browser. It has been checked before.
+/// Opens a web page in the user's browser. It has been checked before. Some offices still have no https.
 pub fn open_page(address: &str) -> bool {
-    address.starts_with("https://") && open(address)
+    (address.starts_with("https://") || address.starts_with("http://")) && open(address)
 }
 
 /// Opens the page in the settings of Windows that says which apps may use the microphone (13.5, 13.13).
 pub fn open_microphone_settings() -> bool {
     open("ms-settings:privacy-microphone")
-}
-
-/// The time zone of this PC as the rest of the world calls it, such as Asia/Calcutta. Windows itself says "India Standard Time".
-pub fn time_zone() -> Option<String> {
-    Some(Calendar::new().ok()?.GetTimeZone().ok()?.to_string())
 }
 
 /// Why nothing should speak by itself now, if so: a game or another full-screen app is in front, somebody gives a presentation,
@@ -557,11 +563,66 @@ pub fn watch_the_browser(window: &tauri::WebviewWindow, gone: impl Fn() + Send +
     });
 }
 
+/// Whether Windows may shut down.
+pub mod end {
+    use std::cell::OnceCell;
+
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
+            UI::{
+                Shell::{DefSubclassProc, SetWindowSubclass},
+                WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION},
+            },
+        },
+        core::HSTRING,
+    };
+
+    type Asks = Box<dyn Fn(bool) -> Option<&'static str>>;
+
+    thread_local! {
+        static ASKS: OnceCell<Asks> = const { OnceCell::new() };
+    }
+
+    /// Whenever Windows wants to shut down, `asks` is called with true. It says why that has to wait, or nothing. If Windows stays after all,
+    /// it is called with false. This has to happen on the thread of the window, and for one that the user can see.
+    pub fn watch(window: HWND, asks: impl Fn(bool) -> Option<&'static str> + 'static) {
+        ASKS.with(|cell| {
+            let _ = cell.set(Box::new(asks));
+        });
+        // SAFETY: the function below has the form that Windows wants. It ends with the window.
+        let _ = unsafe { SetWindowSubclass(window, Some(hears), 1, 0) };
+    }
+
+    /// Takes the reason back.
+    pub fn allow(window: HWND) {
+        // SAFETY: Windows checks the handle itself.
+        let _ = unsafe { ShutdownBlockReasonDestroy(window) };
+    }
+
+    unsafe extern "system" fn hears(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        if message == WM_QUERYENDSESSION || message == WM_ENDSESSION && w.0 == 0 {
+            let wants = message == WM_QUERYENDSESSION;
+            let why = ASKS.with(|cell| cell.get().and_then(|asks| asks(wants)));
+            // SAFETY: the window belongs to this thread, and the text lives until the call returns. Windows shows it to the user, who decides.
+            let is_held = why.map(|why| unsafe { ShutdownBlockReasonCreate(window, &HSTRING::from(why)) });
+            if is_held.is_some_and(|held| held.is_ok()) {
+                return LRESULT(0);
+            }
+        }
+        // SAFETY: Windows gets back exactly what it has sent.
+        unsafe { DefSubclassProc(window, message, w, l) }
+    }
+}
+
 /// What changes in Windows while the app runs.
 pub mod listen {
     use std::cell::OnceCell;
 
     use windows::{
+        Foundation::TypedEventHandler,
+        UI::ViewManagement::UISettings,
         Win32::{
             Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM},
             System::{
@@ -571,8 +632,9 @@ pub mod listen {
             },
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE,
-                PBT_APMRESUMEAUTOMATIC, RegisterClassW, WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
-                WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+                PBT_APMRESUMEAUTOMATIC, PostMessageW, RegisterClassW, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
+                WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
+                WTS_SESSION_UNLOCK,
             },
         },
         core::w,
@@ -625,6 +687,17 @@ pub mod listen {
                 Some(app.into()),
                 None,
             )?;
+            // Another size of the text changes every small window, like another scale of the screen.
+            let number = window.0 as isize;
+            let larger = TypedEventHandler::new(move |_, _| {
+                let window = Some(HWND(number as *mut _));
+                PostMessageW(window, WM_SETTINGCHANGE, WPARAM(0), LPARAM(0))
+            });
+            if let Ok(settings) = UISettings::new() {
+                let _ = settings.TextScaleFactorChanged(&larger);
+                // It tells only for as long as somebody has it.
+                std::mem::forget(settings);
+            }
             // Without it, only the microphone would stay open when the user locks Windows in the middle of a conversation.
             let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
             // Laptops that never sleep completely may not tell all windows that they have woken up, but those that have asked for it.

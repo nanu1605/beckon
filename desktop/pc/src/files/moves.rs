@@ -2,7 +2,7 @@
 //! own choice for a name that is taken may be another one. What really happened is what is on the disk afterwards.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     io::ErrorKind,
     rc::Rc,
@@ -38,26 +38,27 @@ use super::{
     scope::{Grounds, Held, Use, is_really_far},
     why::{trouble, trouble_with_folder, with_names},
 };
-use crate::{file_rules, shell};
+use crate::{
+    file_rules,
+    shell::{self, Pulse},
+};
 
-/// So long the way to another disk may take. On its own disk, everything moves at once. After that it is stopped, and all of it goes
-/// back, which may take as long again.
-const FORTH: Duration = Duration::from_secs(5 * 60);
-const FORTH_AND_BACK: Duration = Duration::from_secs(12 * 60);
-
+/// On its own disk, everything moves at once. To another one, it takes as long as it takes, as long as it goes on. If it stands still, it is
+/// stopped, and all of it goes back.
 pub fn move_all(allowed: &Folders, moves: &[Move]) -> Or<Vec<Moved>> {
-    let (allowed, moves) = (allowed.clone(), moves.to_vec());
-    shell::with_shell(FORTH_AND_BACK, move || work(&Grounds::now(&allowed), &moves)).unwrap_or_else(|| {
+    let (allowed, moves, pulse) = (allowed.clone(), moves.to_vec(), Pulse::default());
+    let goes_on = pulse.clone();
+    shell::with_shell_while(&pulse, move || work(&Grounds::now(&allowed), &moves, &goes_on)).unwrap_or_else(|| {
         Err(not(ResultCode::Timeout, "Windows has not answered in time, so it is not known what became of the files."))
     })
 }
 
-fn work(grounds: &Grounds, moves: &[Move]) -> Or<Vec<Moved>> {
+fn work(grounds: &Grounds, moves: &[Move], pulse: &Pulse) -> Or<Vec<Moved>> {
     let nothing = |why| add(why, " Nothing was moved.");
     let wishes = moves.iter().map(|one| Wish::of(grounds, one)).collect::<Or<Vec<_>>>().map_err(nothing)?;
     let far = fit_together(&wishes).and_then(|()| Far::look(&wishes)).map_err(nothing)?;
     let ways: Vec<Way> = wishes.iter().map(Wish::way).collect();
-    let report = run(&wishes, &ways);
+    let report = run(&wishes, &ways, pulse);
     // On some disks, a file that was moved away disappears only when nobody holds it any more.
     drop(wishes);
     far.remove_second_copies(&report);
@@ -66,7 +67,7 @@ fn work(grounds: &Grounds, moves: &[Move]) -> Or<Vec<Moved>> {
         return Ok(moved.into_iter().flatten().collect());
     };
     // Half of it is worse than nothing (11.5).
-    let back = ways.iter().zip(&moved).rev().filter(|(way, moved)| !way.back(moved.as_ref()));
+    let back = ways.iter().zip(&moved).rev().filter(|(way, moved)| !way.back(moved.as_ref(), pulse));
     let stuck: Vec<&Way> = back.map(|(way, _)| way).collect();
     Err(report.sentence(&ways[first], &stuck))
 }
@@ -297,13 +298,13 @@ impl Way {
     }
 
     /// Whether it is at its old place, after it was brought back there if it had to be.
-    fn back(&self, moved: Option<&Moved>) -> bool {
+    fn back(&self, moved: Option<&Moved>, pulse: &Pulse) -> bool {
         match moved {
             // Only the letters of its name have changed, or nothing at all.
             Some(Moved { from, now }) if same(&now.path, from) => now.path == *from || rename(&now.path, from).is_ok(),
-            Some(Moved { from, now }) => bring(&now.path, from),
+            Some(Moved { from, now }) => bring(&now.path, from, pulse),
             // A part of it may have arrived. The name was free before, so whatever has it now came from there.
-            None => bring(&self.target, &self.before.path),
+            None => bring(&self.target, &self.before.path, pulse),
         }
     }
 }
@@ -314,7 +315,7 @@ struct Report {
     /// What has become of the things that were asked for, and what did not work. It may tell the same thing twice.
     items: Vec<Told>,
     error: Option<Error>,
-    /// The time was over, so it was stopped.
+    /// It has stood still, so it was stopped.
     late: bool,
 }
 
@@ -335,10 +336,7 @@ impl Report {
         let told = self.items.iter().find(|one| one.how.is_err()).map(|one| (Error::from(one.how), &one.from));
         let told = told.or_else(|| Some((self.error.clone()?, &first.plain)));
         let why = match told {
-            _ if self.late => {
-                let minutes = FORTH.as_secs() / 60;
-                not(ResultCode::Timeout, format!("It took longer than {minutes} minutes, so it was stopped."))
-            }
+            _ if self.late => not(ResultCode::Timeout, "Nothing went on for three minutes, so it was stopped."),
             None => failed(format!("Windows has not moved {}.", short(name_of(&first.plain)))),
             // The shell may tell of a single file in a folder.
             Some((error, path)) if !path.is_empty() && !same(path, &first.plain) => trouble(error, path),
@@ -355,10 +353,10 @@ impl Report {
 }
 
 /// Lets the shell move everything, or stop at the first thing that does not work.
-fn run(wishes: &[Wish], ways: &[Way]) -> Report {
+fn run(wishes: &[Wish], ways: &[Way], pulse: &Pulse) -> Report {
     let report = Rc::new(RefCell::new(Report::default()));
     let asked = ways.iter().map(|way| way.plain.to_lowercase()).collect();
-    let sink = Sink { report: Rc::clone(&report), asked, until: Instant::now() + FORTH };
+    let sink = Sink { report: Rc::clone(&report), asked, pulse: pulse.clone(), so_far: Cell::default() };
     let error = perform(wishes, &sink.into()).err();
     let mut report = report.take();
     report.error = error;
@@ -396,13 +394,15 @@ fn perform(wishes: &[Wish], sink: &IFileOperationProgressSink) -> Result<()> {
     }
 }
 
-/// Listens to the shell, and stops it when the time is over. It belongs to the thread that has made it, and says so.
+/// Listens to the shell, and stops it if it stands still. It belongs to the thread that has made it, and says so.
 #[implement(IFileOperationProgressSink, Agile = false)]
 struct Sink {
     report: Rc<RefCell<Report>>,
     /// The old places of the things that were asked for, in small letters. The shell also tells of each file in a folder.
     asked: HashSet<String>,
-    until: Instant,
+    pulse: Pulse,
+    /// How far it has come, in the shell's own measure.
+    so_far: Cell<u32>,
 }
 
 impl Sink {
@@ -413,11 +413,12 @@ impl Sink {
         if told.how.is_err() || self.asked.contains(&told.from.to_lowercase()) {
             self.report.borrow_mut().items.push(told);
         }
+        self.pulse.beat();
         Ok(())
     }
 
     fn may_go_on(&self) -> Result<()> {
-        if Instant::now() < self.until {
+        if !self.pulse.must_stop() {
             return Ok(());
         }
         self.report.borrow_mut().late = true;
@@ -494,7 +495,10 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     ) -> Result<()> {
         Ok(())
     }
-    fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+    fn UpdateProgress(&self, _: u32, so_far: u32) -> Result<()> {
+        if self.so_far.replace(so_far) != so_far {
+            self.pulse.beat();
+        }
         self.may_go_on()
     }
     fn ResetTimer(&self) -> Result<()> {

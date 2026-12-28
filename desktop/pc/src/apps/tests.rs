@@ -18,6 +18,7 @@ use beckon_core::act::{
     paths::split,
     pc::{App, Closed, Size, Window},
     results::Or,
+    windows::is_of,
 };
 use beckon_protocol::protocol::ResultCode;
 use windows::{
@@ -52,10 +53,7 @@ use super::{
     order,
     start::run,
 };
-use crate::{
-    app_rules::belongs,
-    shell::{handle, keep_com, number, wait, with_shell},
-};
+use crate::shell::{handle, keep_com, number, wait, with_shell};
 
 const SOON: Duration = Duration::from_secs(10);
 
@@ -461,7 +459,7 @@ fn opens(apps: &Apps, list: &[App], app: &App, target: Option<&str>) -> Option<W
     let begin = Instant::now();
     tried(&format!("{} is started", app.name), || apps.start(app, target)).ok()?;
     let is_new = |window: &Window| before.iter().all(|old| old.handle != window.handle);
-    let its = || all(&[], None).into_iter().find(|window| is_new(window) && belongs(window, app, list));
+    let its = || all(&[], None).into_iter().find(|window| is_new(window) && is_of(window, app, list));
     wait(Duration::from_secs(20), || its().is_some());
     let (took, window) = (begin.elapsed().as_millis(), its());
     let comes = |window: &Window| wait(Duration::from_secs(3), || number(main_window_of(in_front())) == window.handle);

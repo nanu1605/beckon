@@ -54,6 +54,8 @@ pub struct Surfaces {
     main_sleeps: AtomicBool,
     /// How high the content of the card is, once its page has said so.
     card_height: Mutex<Option<f64>>,
+    /// The window of the card is on its way out, which takes a moment.
+    card_goes: AtomicBool,
 }
 
 /// Where a window can be put again later: its corner, and its size without the invisible border that Windows adds.
@@ -76,6 +78,7 @@ impl Surfaces {
             main_place: Mutex::new(None),
             main_sleeps: AtomicBool::new(false),
             card_height: Mutex::new(None),
+            card_goes: AtomicBool::new(false),
         }
     }
 
@@ -131,6 +134,13 @@ impl Surfaces {
         if self.window(ORB_WINDOW).is_none() {
             // It appears as soon as its page is there.
             self.create(ORB_WINDOW, SHORT_NAME, false)?;
+            // Windows listens only to an app of which one sees something, so the orb is asked whether the PC may shut down.
+            self.on_main_thread(|surfaces| {
+                if let Some((_, handle)) = surfaces.window(ORB_WINDOW) {
+                    let app = surfaces.app.clone();
+                    win::end::watch(handle, move |wants| app.state::<App>().windows_ends(wants));
+                }
+            });
         }
         if self.window(QUICK_BAR).is_none() {
             let bar = self.create(QUICK_BAR, concat!(short_name!(), " quick bar"), true)?;
@@ -158,6 +168,13 @@ impl Surfaces {
             if let Some((window, _)) = self.window(label) {
                 let _ = window.destroy();
             }
+        }
+    }
+
+    /// Nothing is being done any more. Has to be called on the main thread.
+    pub fn windows_may_end(&self) {
+        if let Some((_, handle)) = self.window(ORB_WINDOW) {
+            win::end::allow(handle);
         }
     }
 
@@ -253,9 +270,21 @@ impl Surfaces {
     pub fn create_card(&self) -> tauri::Result<()> {
         if self.window(CARD).is_none() {
             *self.card_height.lock().expect("no other thread has failed here") = None;
-            self.create(CARD, SHORT_NAME, true)?;
+            self.card_goes.store(false, SeqCst);
+            let app = self.app.clone();
+            self.create(CARD, SHORT_NAME, true)?.on_window_event(move |event| {
+                // Alt + F4 may not take only the window away. The question would wait on, and nobody would see it.
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    app.state::<App>().cancel_the_card();
+                }
+            });
         }
         Ok(())
+    }
+
+    pub fn card_goes(&self) -> bool {
+        self.card_goes.load(SeqCst) && self.window(CARD).is_some()
     }
 
     /// The page says how high its content is, and then the card appears.
@@ -278,6 +307,7 @@ impl Surfaces {
 
     pub fn remove_card(&self) {
         if let Some((window, _)) = self.window(CARD) {
+            self.card_goes.store(true, SeqCst);
             let _ = window.destroy();
         }
     }
@@ -318,6 +348,7 @@ impl Surfaces {
     pub fn open_quick_bar(&self) {
         let Some((window, handle)) = self.window(QUICK_BAR) else { return };
         if !self.bar_is_open.swap(true, SeqCst) {
+            self.state().nothing_found();
             self.before.store(win::foreground().0 as isize, SeqCst);
             if let Some((screen, pointer_y)) = win::screen_with_the_mouse() {
                 let bar = place::quick_bar(&screen, pointer_y, BAR);
@@ -346,8 +377,9 @@ impl Surfaces {
 
     /// The page says how high the bar and the answer are together. The bar itself stays where it is.
     pub fn size_quick_bar(&self, height: f64) {
-        let Some((window, handle)) = self.window(QUICK_BAR) else { return };
-        let (Some(now), Ok(scale)) = (win::place_of(handle), window.scale_factor()) else { return };
+        let Some((_, handle)) = self.window(QUICK_BAR) else { return };
+        let (Some(now), Some(screen)) = (win::place_of(handle), win::screen_of(handle)) else { return };
+        let scale = screen.scale;
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
         let height = (height.clamp(BAR, 2_000.0) * scale).round() as i32;
         if self.bar_is_open.load(SeqCst) {
@@ -363,6 +395,7 @@ impl Surfaces {
         // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. So the page
         // empties itself first, and then it says that its window can go.
         self.state().tell(QUICK_BAR, AppEvent::Closed);
+        self.state().nothing_found();
         if win::foreground() == handle {
             win::give_back(HWND(self.before.load(SeqCst) as *mut _));
         }

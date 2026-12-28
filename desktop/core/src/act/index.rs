@@ -230,6 +230,14 @@ impl Index {
         for (id, _) in all.iter().filter(|(_, path)| !roots.iter().any(|root| paths::holds(root, path))) {
             forget(&work, *id)?;
         }
+        // If it is allowed again, it has to be looked through again. Until then, nobody may say that something is not there.
+        let looked: Vec<String> = {
+            let mut all = work.prepare_cached("SELECT key FROM looked")?;
+            all.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for key in looked.iter().filter(|key| !roots.iter().any(|root| paths::holds(root, key))) {
+            work.execute("DELETE FROM looked WHERE key = ?1", [key])?;
+        }
         work.commit()
     }
 

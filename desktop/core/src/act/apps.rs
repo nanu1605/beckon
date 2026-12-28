@@ -17,7 +17,7 @@ use super::{
     pc::{App, Closed, Opening, Pc, Size, Window},
     results::{Or, With, count, done, ends_of, not, short},
     web,
-    windows::{app_of, plain_name},
+    windows::{app_of, is_of, plain_name},
 };
 
 /// Nobody has more windows than this, and nobody waits longer.
@@ -48,7 +48,6 @@ fn names_of(app: &App) -> Vec<&str> {
     std::iter::once(&app.name).chain(&app.also).map(String::as_str).collect()
 }
 
-/// An open app, with its windows. The one used last comes first.
 /// Whether a program shows web pages, several of them in one window.
 fn is_browser(program: &str) -> bool {
     const ALL: [&str; 9] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "iexplore", "arc", "chromium"];
@@ -56,6 +55,7 @@ fn is_browser(program: &str) -> bool {
     ALL.contains(&name.trim_end_matches(".exe"))
 }
 
+/// An open app, with its windows. The one used last comes first.
 struct Running {
     name: String,
     also: Vec<String>,
@@ -149,9 +149,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let name = short(&app.name);
         if !new_window {
             let apps = self.pc.apps();
-            let open =
-                self.pc.windows().into_iter().find(|window| app_of(window, &apps).is_some_and(|other| other == app));
-            if let Some(window) = open {
+            if let Some(window) = self.pc.windows().into_iter().find(|window| is_of(window, app, &apps)) {
                 return match self.pc.to_front(&window) {
                     Ok(()) => done(format!("{name} was open already, and is in front now.")),
                     Err(result) => result,
@@ -203,10 +201,14 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Meant::Nothing => Vec::new(),
         };
         // "Excel" is an app that is not open now, and not the page about Excel in the browser.
-        if let Meant::One(app) = pick(&query, &self.pc.apps(), names_of)
+        let apps = self.pc.apps();
+        if let Meant::One(app) = pick(&query, &apps, names_of)
             && found.is_empty()
         {
-            return Err(not(ResultCode::NotFound, format!("{} is not open.", short(&app.name))));
+            let windows: Vec<Window> = self.pc.windows().into_iter().filter(|one| is_of(one, app, &apps)).collect();
+            let name = short(&app.name);
+            let closed = || not(ResultCode::NotFound, format!("{name} is not open."));
+            return if windows.is_empty() { Err(closed()) } else { Ok((name, windows)) };
         }
         let windows: Vec<(String, Window)> = running
             .iter()

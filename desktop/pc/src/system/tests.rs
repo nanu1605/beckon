@@ -79,8 +79,9 @@ fn sound_brightness_and_bluetooth_answer_in_time() {
 
 const PLAYER: &str = "TRIAL_PLAYER";
 
-/// Shows which song it is.
+/// Shows which song it is. The third one is the last.
 fn show(controls: &SystemMediaTransportControls, song: u32) -> Result<()> {
+    controls.SetIsNextEnabled(song < 3)?;
     let shown = controls.DisplayUpdater()?;
     shown.SetType(MediaPlaybackType::Music)?;
     shown.MusicProperties()?.SetTitle(&HSTRING::from(format!("Song {song}")))?;
@@ -180,16 +181,51 @@ fn a_player_does_what_it_is_told_and_says_what_it_plays() {
         (Heard::Play, "Song 1"),
         (Heard::Next, "Song 2"),
         (Heard::Next, "Song 3"),
+        // Behind the last one there is none, and nobody claims that there was.
+        (Heard::Next, ""),
         (Heard::Previous, "Song 2"),
         // It knows no "stop", so it pauses.
         (Heard::Stop, "Song 2"),
     ]
-    .map(|(command, song)| (says(command), format!("{song} by Somebody")));
+    .map(|(command, song)| (says(command), song));
     let _ = player.kill();
     let _ = player.wait();
     assert!(begins);
     for (result, song) in results {
+        if song.is_empty() {
+            assert_eq!(result.summary, "What plays now has no next one.");
+            continue;
+        }
         assert!(result.ok, "{}", result.summary);
-        assert_eq!(result.data["title"], song);
+        assert_eq!(result.data["title"], format!("{song} by Somebody"));
     }
+}
+
+/// Whoever comes home from London hears "at four" by the clock of India again, also in an app that has run all the time.
+#[test]
+fn a_new_time_zone_is_noticed() {
+    let Some(_alone) = alone() else { return };
+    keep_com();
+    let tool = |wish: &[&str]| {
+        let said = Command::new("tzutil").args(wish).output().unwrap();
+        String::from_utf8_lossy(&said.stdout).trim().to_owned()
+    };
+    let (before, was) = (time_zone(), tool(&["/g"]));
+    let mut seen = Vec::new();
+    for (name, zones, ahead) in [
+        ("India Standard Time", ["Asia/Kolkata", "Asia/Calcutta"], 19_800),
+        ("Tokyo Standard Time", ["Asia/Tokyo", "Asia/Tokyo"], 32_400),
+    ] {
+        tool(&["/s", name]);
+        let is_there = || time_zone().is_some_and(|zone| zones.contains(&zone.as_str())) && offset(now()) == ahead;
+        let begin = Instant::now();
+        while !is_there() && begin.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        println!("{name}: {:?}, {} s ahead, after {} ms", time_zone(), offset(now()), begin.elapsed().as_millis());
+        seen.push(is_there());
+    }
+    tool(&["/s", &was]);
+    println!("at first {before:?} ({was}), and now {:?} ({})", time_zone(), tool(&["/g"]));
+    assert_eq!(seen, [true, true]);
 }

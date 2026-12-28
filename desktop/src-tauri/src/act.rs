@@ -10,7 +10,7 @@ use std::{
 
 use beckon_core::{
     act::{
-        approval::Kind,
+        approval::{Answer, Kind, Question},
         hands::{self, Card, Content, Hands, Limits, Order, Orders, Outside, Shown},
         history::{self, Lines},
         index::Index,
@@ -22,7 +22,7 @@ use beckon_core::{
         web,
         when::FileTime,
     },
-    api::Belongs,
+    api::{ApiError, Belongs},
     link::{LinkCommand, envelope},
     preferences::Change,
     talk::Event,
@@ -161,8 +161,15 @@ impl Drop for Still {
             tells.abort();
         }
         let app = self.app.state::<App>();
-        if app.busy.fetch_sub(1, SeqCst) == 1 && app.ends.load(SeqCst) {
-            // The user has said "Quit" meanwhile. What came of the action is still on its way to the server.
+        if app.busy.fetch_sub(1, SeqCst) != 1 {
+            return;
+        }
+        let windows_waits = app.windows_waits.swap(false, SeqCst);
+        if windows_waits {
+            app.surfaces.on_main_thread(Surfaces::windows_may_end);
+        }
+        if windows_waits || app.ends.load(SeqCst) {
+            // The user has said "Quit" meanwhile, or Windows waits for this app. What came of the action is still on its way to the server.
             let handle = self.app.clone();
             spawn(async move {
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -319,12 +326,20 @@ impl App {
             // The user may just have allowed something for good.
             view.rules = Rules::open(&self.settings);
         });
+        self.refresh_tray();
         if !shows {
             return self.surfaces.remove_card();
         }
         let handle = self.handle.clone();
         spawn(async move {
             let app = handle.state::<Self>();
+            // The window of the last one may still be on its way out, and this one needs its own.
+            for _ in 0..100 {
+                if !app.surfaces.card_goes() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             if app.surfaces.create_card().is_err() {
                 app.log.event("window.card_failed");
             }
@@ -333,6 +348,15 @@ impl App {
                 app.surfaces.remove_card();
             }
         });
+    }
+
+    /// The user has closed the card with Alt + F4, which means the same as Escape.
+    pub fn cancel_the_card(&self) {
+        let id = match &locked(&self.view).card {
+            Some(Card::Question(Question { id, .. }) | Card::Countdown { id, .. }) => id.clone(),
+            None => return,
+        };
+        self.order(Order::Answer { id, answer: Answer::Cancel });
     }
 
     /// The assistant looks at the screen, or has seen enough (16.3).
@@ -373,10 +397,11 @@ impl App {
         let now = system::now();
         match self.session.activity(before).await {
             Ok(page) => Ok(history::lines(&self.settings, page, before.is_none(), now)),
-            Err(error) if before.is_none() => {
-                history::kept(&self.settings, now).ok_or_else(|| error.message().to_owned())
-            }
-            Err(error) => Err(error.message().to_owned()),
+            // Without a connection, what was there the last time is better than nothing. Any other error is said as it is.
+            Err(error) => match history::kept(&self.settings, now) {
+                Some(kept) if before.is_none() && error == ApiError::Offline => Ok(kept),
+                _ => Err(error.message().to_owned()),
+            },
         }
     }
 
@@ -490,13 +515,14 @@ impl App {
         let (message, v, ts) = envelope();
         let shown = ReminderShownMessage { id: message, v, ts, reminder_id: id.clone(), due_at };
         self.send(LinkCommand::Send(Box::new(AppToServer::ReminderShown(shown))));
-        // The assistant says it as well, if it can and may speak now. Then the notification needs no sound of its own.
+        // The assistant says it as well, if it can and may speak now. The notification has its own sound in any case: the server may refuse the
+        // voice, for example when the minutes of the day are used up, and nobody may miss a timer for that.
         let speaks = {
             let view = locked(&self.view);
             view.online && view.can_talk
         };
         let speaks = speaks && !self.locked.load(SeqCst) && win::wants_quiet().is_none();
-        let toast = Toast { id: id.clone(), title: title.clone(), text: text.clone(), silent: speaks };
+        let toast = Toast { id: id.clone(), title: title.clone(), text: text.clone() };
         let seen = spawn_blocking(move || toast::show(APP_ID, &toast)).await.is_ok_and(|shown| shown.is_ok());
         if !seen {
             // The user has switched the notifications off, and still wants to be reminded.
@@ -540,7 +566,19 @@ impl App {
         };
         let (message, v, ts) = envelope();
         let answer = ReminderAnswerMessage { id: message, v, ts, reminder_id: id, answer, minutes };
-        self.send(LinkCommand::Send(Box::new(AppToServer::ReminderAnswer(answer))));
+        // The click may have started the app, and then there is no connection yet. Without this answer, the server would believe that the
+        // reminder is over, and its next list would take it away again.
+        let mut waiting = locked(&self.unsent);
+        if !self.send(LinkCommand::Send(Box::new(AppToServer::ReminderAnswer(answer.clone())))) {
+            waiting.push(answer);
+        }
+    }
+
+    /// There is a connection now, or there will be one. What the user has clicked before goes first.
+    pub fn send_the_unsent(&self) {
+        for answer in locked(&self.unsent).drain(..) {
+            self.send(LinkCommand::Send(Box::new(AppToServer::ReminderAnswer(answer))));
+        }
     }
 
     /// The server has said what comes in the next days.
@@ -560,6 +598,7 @@ impl App {
     /// Nobody is signed in any more. What the last user wanted to be reminded of, and their emails, are nobody else's business.
     pub fn forget_the_user(&self) {
         locked(&self.reminders).forget();
+        locked(&self.unsent).clear();
         self.rings.notify_one();
         let drafts = self.folder.join(DRAFTS);
         spawn_blocking(move || {

@@ -5,7 +5,7 @@ use beckon_protocol::protocol::{self, ChangeSettings, Character, GreetingMode, H
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    act::{MAIL, mail},
+    act::{MAIL, history, mail},
     devices::Pick,
     settings::Settings,
 };
@@ -102,6 +102,8 @@ impl Preferences {
     pub fn forget(settings: &Settings) {
         settings.remove(ACCOUNT);
         settings.remove(TIME_ZONE);
+        // The server sends these lines again when the same person comes back.
+        settings.remove(history::KEY);
     }
 
     /// "At four" means the clock of this PC. If the server knows another time zone, this is what it has to hear. Windows and the server do

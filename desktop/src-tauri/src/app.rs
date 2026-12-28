@@ -28,12 +28,12 @@ use beckon_core::{
     sign_in::{Failure, SignIn, Step, Ways},
     talk::{self, Event, Mode, Talk},
 };
-use beckon_pc::toast::Listening as Clicks;
+use beckon_pc::{system, toast::Listening as Clicks};
 use beckon_protocol::{
     identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
-        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, PcStatusMessage, Platform, ServerToApp,
-        TextInputMessage, Usage, WebSource, WelcomeMessage,
+        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, PcStatusMessage, Platform,
+        ReminderAnswerMessage, ServerToApp, TextInputMessage, Usage, WebSource, WelcomeMessage,
     },
     short_name,
 };
@@ -265,9 +265,13 @@ pub struct App {
     pub picture_sides: Mutex<(u32, u32)>,
     /// Hears the clicks on notifications as long as it is there.
     pub clicks: Mutex<Option<Clicks>>,
+    /// Clicks on notifications that the server has not heard of yet, because there was no connection.
+    pub unsent: Mutex<Vec<ReminderAnswerMessage>>,
     /// How many actions are being done right now, and whether the app is to end after them.
     pub busy: AtomicU32,
     pub ends: AtomicBool,
+    /// Windows wanted to shut down in the middle of an action, and waits for its end.
+    pub windows_waits: AtomicBool,
     /// The app is about to start again by itself.
     starts_again: AtomicBool,
 }
@@ -370,8 +374,10 @@ impl App {
             front: Mutex::default(),
             picture_sides: Mutex::new((1_568, 2_560)),
             clicks: Mutex::default(),
+            unsent: Mutex::default(),
             busy: AtomicU32::new(0),
             ends: AtomicBool::new(false),
+            windows_waits: AtomicBool::new(false),
             starts_again: AtomicBool::new(false),
         })
     }
@@ -449,6 +455,17 @@ impl App {
         self.close_main();
         tray::ends_later(&self.handle);
         false
+    }
+
+    /// Windows wants to shut down, or stays after all. In the middle of an action, this is why it has to wait: a move that breaks off would
+    /// leave half of the files here and half of them there. The user can still insist.
+    pub fn windows_ends(&self, wants: bool) -> Option<&'static str> {
+        let waits = wants && self.busy.load(SeqCst) > 0;
+        self.windows_waits.store(waits, SeqCst);
+        if waits {
+            self.log.event("windows.waits");
+        }
+        waits.then_some("Something is still being done, such as moving files. It ends by itself.")
     }
 
     // The pages.
@@ -580,6 +597,7 @@ impl App {
         let in_use = tell.downgrade();
         *locked(&self.link) = Some(tell);
         spawn(link.run());
+        self.send_the_unsent();
         let handle = self.handle.clone();
         spawn(async move {
             while let Some(event) = events.recv().await {
@@ -642,7 +660,7 @@ impl App {
                 if let Some(acting) = acting {
                     self.take_limits(&acting);
                 }
-                let zone = win::time_zone().filter(|_| clock_is_right(&ts));
+                let zone = system::time_zone().filter(|_| clock_is_right(&ts));
                 if let Some(change) = Preferences::other_time_zone(&self.settings, &settings.time_zone, zone) {
                     let handle = self.handle.clone();
                     spawn(async move {
@@ -771,8 +789,8 @@ impl App {
         let _ = self.talk.send(event);
     }
 
-    /// What was found for the last question has nothing to do with the next one.
-    fn nothing_found(&self) {
+    /// What was found for the last question has nothing to do with the next one, and goes with the bar in which it stood.
+    pub fn nothing_found(&self) {
         self.change(|view| (view.found, view.sources) = (Vec::new(), Vec::new()));
     }
 
@@ -839,12 +857,13 @@ impl App {
         }
     }
 
-    fn refresh_tray(&self) {
-        let (online, muted) = {
+    pub fn refresh_tray(&self) {
+        let sign = {
             let view = locked(&self.view);
-            (view.online, view.talking.muted)
+            let waits = matches!(view.card, Some(Card::Question(_)));
+            tray::Sign { offline: !view.online, muted: view.talking.muted, waits }
         };
-        tray::show(&self.handle, online, muted);
+        tray::show(&self.handle, sign);
     }
 
     // What the user has set.

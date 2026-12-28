@@ -23,7 +23,7 @@ use crate::{apps, clipboard, files, screen, shell, system, typing, web};
 pub trait Home: Send + Sync + 'static {
     /// All windows of this app. They are never closed, typed into or seen in a picture.
     fn windows(&self) -> Vec<isize>;
-    /// The window that the user worked in before they opened the quick bar. Nothing if the bar is closed.
+    /// The window that the user worked in before they opened the quick bar. Nothing while the bar is closed.
     fn before(&self) -> Option<isize>;
     /// The colour of the character, for the glow: red, green and blue.
     fn accent(&self) -> [u8; 3];
@@ -172,8 +172,8 @@ impl<H: Home> Pc for Windows<H> {
         files::move_all(allowed, moves)
     }
 
-    fn no_bin(&self, item: &Item) -> Option<NoBin> {
-        files::no_bin(item)
+    fn no_bin(&self, item: &Item, within: Duration) -> Option<NoBin> {
+        files::no_bin(item, within)
     }
 
     fn recycle(&self, allowed: &Folders, path: &str) -> Or<Moved> {

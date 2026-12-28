@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{undo::UndoLog, when::FileTime};
 use crate::settings::Settings;
 
-pub(super) const KEY: &str = "activity";
+pub(crate) const KEY: &str = "activity";
 
 #[derive(Clone, Serialize)]
 pub struct Line {
@@ -65,7 +65,7 @@ mod tests {
         assert!(kept(&settings, 1).is_none());
         let now =
             Item { path: "b".into(), folder: false, size: 1, changed: 1, created: 1, identity: None, cloud: false };
-        let id = UndoLog::new(settings.clone()).add(&[Moved { from: "a".into(), now }], 1).unwrap();
+        let id = UndoLog::new(settings.clone()).add("", &[Moved { from: "a".into(), now }], 1).unwrap();
         let item = |number: i64, undo: Option<&str>| serde_json::json!({ "activity_id": number, "at": "2026-12-28T10:00:00.000Z", "source": "voice", "action": "files.move_rename", "summary": "Moved.", "code": "done", "undo_id": undo });
         let page = serde_json::json!({ "items": [item(3, Some(&id)), item(2, Some("u_1_elsewhere")), item(1, None)], "more": true });
         let page: ActivityPage = serde_json::from_value(page).unwrap();

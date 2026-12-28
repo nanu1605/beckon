@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 
 use super::{
     approval::Kind as Allowed,
-    hands::{Act, Content, Hands, Outside, Request, Shown},
+    hands::{Act, Content, Ends, Hands, Outside, Request, Shown, Then},
     index::{Entry, Hit, Wanted},
     kinds::{self, Opens, called},
     names::{Meant, Query, fold, pick},
     paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
-    results::{Or, With, count, done, listed, not, plain, short},
+    results::{MOST_BYTES, Or, With, count, done, listed, not, plain, short, whole},
     scope::{Known, Refused, label},
     search::{Sought, sought},
     when::{Days, FileTime, Local},
@@ -30,12 +30,13 @@ use super::{
 const MOST_FOUND: usize = 200;
 /// Of so many, the assistant hears where they lie, when they were changed and how large they are.
 const MOST_WITH_ALL: usize = 20;
-/// The server takes messages of up to 64 KB. A name can have 255 letters, and one in Hindi has three bytes.
-const MOST_BYTES: usize = 40_000;
 /// Nobody reads more than this on the screen.
 const MOST_SHOWN: usize = 8;
 /// So many folders with the same name are searched.
 const MOST_FOLDERS: usize = 5;
+/// So long a look into a folder may take: before the question, and right before it is deleted.
+const A_GLANCE: Duration = Duration::from_secs(2);
+const A_LONG_LOOK: Duration = Duration::from_secs(60);
 
 /// "D:", "D drive", "drive D"
 fn drive_said(said: &str) -> Option<String> {
@@ -102,17 +103,23 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if let Some(path) = self.referred(said)? {
             return Ok(path);
         }
-        let missing =
-            || not(ResultCode::NotFound, format!("Nothing is called exactly {}. Look for it first.", short(said)));
         if said.contains([':', '\\', '/']) {
-            return self.folder_meant(said);
+            return self.path_from(said, true);
         }
-        self.one_of(said, self.called_exactly(said, Kind::Any))?.ok_or_else(missing)
+        self.one_of(said, self.called_exactly(said, Kind::Any))?.ok_or_else(|| {
+            let why = format!("Nothing is called exactly {}.{} Look for it first.", short(said), self.unfinished());
+            not(ResultCode::NotFound, why)
+        })
     }
 
     /// The folder that somebody means: "downloads", `Documents\Invoices`, a reference, a whole path, or the name of any folder that
     /// is known.
     pub(super) fn folder_meant(&self, said: &str) -> Or<String> {
+        self.path_from(said, false)
+    }
+
+    /// The same. `strictly`, a path may not begin in a folder that is only called alike: something would be moved or deleted there.
+    fn path_from(&self, said: &str, strictly: bool) -> Or<String> {
         let said = said.trim();
         if let Some(path) = self.referred(said)? {
             return Ok(path);
@@ -125,35 +132,67 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         let plain = said.replace('/', r"\");
         let (first, rest) = plain.trim_matches('\\').split_once('\\').unwrap_or((plain.trim_matches('\\'), ""));
-        let start = self.start_of(first)?;
+        let (start, is_it) = self.start_of(first)?;
         if rest.is_empty() {
-            Ok(start)
-        } else {
-            paths::clean(&paths::join(&start, rest)).map_err(|refused| Refused::Path(refused).result(said))
+            return Ok(start);
         }
+        let path = paths::clean(&paths::join(&start, rest)).map_err(|refused| Refused::Path(refused).result(said))?;
+        if strictly && !is_it { Err(self.only_alike(first, &start, &path)) } else { Ok(path) }
     }
 
-    /// The user's own names count before ours: a folder that is called Movies is meant by "movies", and not Videos.
-    fn start_of(&self, first: &str) -> Or<String> {
+    /// There is only a folder with a similar name. `path` is what it would be there.
+    fn only_alike(&self, said: &str, folder: &str, path: &str) -> ActionResult {
+        let places = self.places();
+        let why = format!(
+            "There is no folder called {}, only {}. Nothing was done. Ask whether that one is meant.",
+            short(said),
+            label(folder, &places)
+        );
+        not(ResultCode::NeedsChoice, why).with("options", vec![Value::from(label(path, &places))])
+    }
+
+    /// The user's own names count before ours: a folder that is called Movies is meant by "movies", and not Videos. Also says whether it is
+    /// called so, and not only alike.
+    fn start_of(&self, first: &str) -> Or<(String, bool)> {
         let places = self.places();
         let ours = places
             .iter()
             .find(|(_, name)| same(name, first))
             .or_else(|| places.iter().find(|(_, name)| is_nearly(name, first)));
         if let Some((path, _)) = ours {
-            return Ok(path.clone());
+            return Ok((path.clone(), true));
         }
         let exact = self.called_exactly(first, Kind::Folder);
-        if let Some(known) = Known::meant(first).filter(|_| exact.len() != 1) {
-            return self
-                .pc
-                .known(known)
-                .ok_or_else(|| not(ResultCode::NotFound, format!("Windows does not say where {} is.", known.name())));
+        if let Some(known) = Known::meant(first).filter(|_| exact.is_empty()) {
+            let nowhere = || not(ResultCode::NotFound, format!("Windows does not say where {} is.", known.name()));
+            return Ok((self.pc.known(known).ok_or_else(nowhere)?, true));
         }
-        let folders = if exact.is_empty() { self.folders_called(first) } else { exact };
-        self.one_of(first, folders)?.ok_or_else(|| {
-            not(ResultCode::NotFound, format!("There is no folder called {} in the allowed folders.", short(first)))
-        })
+        let folders = self.all_called(first, exact);
+        let folder = self.one_of(first, folders)?.ok_or_else(|| {
+            let name = short(first);
+            let why = format!("There is no folder called {name} in the allowed folders.{}", self.unfinished());
+            not(ResultCode::NotFound, why)
+        })?;
+        let is_it = same(name_of(&folder), first) || is_nearly(name_of(&folder), first);
+        Ok((folder, is_it))
+    }
+
+    /// All folders that can be meant by a name. With two of the user's own called Photos, it can also be our word for Pictures.
+    fn all_called(&self, name: &str, exact: Vec<String>) -> Vec<String> {
+        let ours = Known::meant(name).filter(|_| exact.len() > 1).and_then(|known| self.pc.known(known));
+        if exact.is_empty() { self.folders_called(name) } else { exact.into_iter().chain(ours).collect() }
+    }
+
+    /// Until every folder was looked through once, what is not found may still be there.
+    fn unfinished(&self) -> &'static str {
+        // Nobody ever looks through a folder that is not there, such as one on a disk that is not plugged in.
+        let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
+        let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).filter(is_there).collect();
+        if self.index.is_complete(&roots) {
+            ""
+        } else {
+            " The list of files is still being made, so it may be found in a few minutes."
+        }
     }
 
     /// The only one, or none, or a question.
@@ -163,7 +202,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         let places = self.places();
         let options: Vec<Value> = all.iter().take(MOST_FOLDERS).map(|path| Value::from(label(path, &places))).collect();
-        let why = format!("There are {} called {}. Ask which one is meant.", all.len(), short(said));
+        let why = format!("{} can mean {} things here. Ask which one is meant.", short(said), all.len());
         Err(not(ResultCode::NeedsChoice, why).with("options", options))
     }
 
@@ -189,10 +228,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// The folder into which something is to go. One with only a similar name could be the wrong one, so the user is asked.
     fn folder_to_go_to(&self, said: &str) -> Or<String> {
-        let found = self.folder_meant(said)?;
-        if !self.item(&found)?.folder {
-            return Err(not(ResultCode::NotFound, format!("{} is no folder.", short(said))));
-        }
+        let found = self.path_from(said, true)?;
+        self.folder_there(&found)?;
         let said = said.trim().trim_matches(['\\', '/']);
         let last = said.rsplit(['\\', '/']).next().unwrap_or(said);
         let places = self.places();
@@ -200,21 +237,34 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             || said.contains(':')
             || drive_said(said).is_some()
             || Known::meant(last).is_some()
+            || same(name_of(&found), last)
             || is_nearly(name_of(&found), last)
             || places.iter().any(|(path, name)| same(path, &found) && is_nearly(name, last));
-        if is_it {
-            return Ok(found);
+        if is_it { Ok(found) } else { Err(self.only_alike(last, &found, &found)) }
+    }
+
+    /// A folder that something is to go into. If there never was one, it is not "not there any more".
+    pub(super) fn folder_there(&self, path: &str) -> Or<()> {
+        match self.pc.item(&self.folders(), path) {
+            Ok(item) if item.folder => Ok(()),
+            Ok(_) => Err(not(ResultCode::NotFound, format!("{} is no folder.", short(name_of(path))))),
+            Err(Refused::Gone) => {
+                let (name, place) = (short(name_of(path)), self.place(path));
+                let why = format!("There is no folder {name} in {place}. Offer to make it.");
+                Err(not(ResultCode::NotFound, why))
+            }
+            Err(refused) => Err(refused.result(name_of(path))),
         }
-        let place = label(&found, &places);
-        let why = format!(
-            "There is no folder called {}, only {place}. Nothing was moved. Ask whether that one is meant, or make a new one first.",
-            short(last)
-        );
-        Err(not(ResultCode::NeedsChoice, why).with("options", vec![Value::from(place)]))
     }
 
     pub(super) fn item(&self, path: &str) -> Or<Item> {
-        self.pc.item(&self.folders(), path).map_err(|refused| refused.result(name_of(path)))
+        self.pc.item(&self.folders(), path).map_err(|refused| match refused {
+            // Something that was only named, and never found, may never have been there.
+            Refused::Gone if !self.refs.knows(path) => {
+                not(ResultCode::NotFound, format!("There is no {} in {}.", short(name_of(path)), self.place(path)))
+            }
+            refused => refused.result(name_of(path)),
+        })
     }
 
     /// Where something lies, as the user calls it.
@@ -241,11 +291,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let mut place = String::new();
         if let Some(said) = wish.r#where.as_deref().map(str::trim).filter(|said| !said.is_empty()) {
             let folders = match self.folder_meant(said) {
-                Ok(folder) => vec![folder],
+                // Whoever may not look there does not know that there is nothing.
+                Ok(folder) => vec![self.item(&folder)?.path],
                 // It may be in any of them.
                 Err(result) if result.code == ResultCode::NeedsChoice => {
-                    let exact = self.called_exactly(said, Kind::Folder);
-                    if exact.is_empty() { self.folders_called(said) } else { exact }
+                    self.all_called(said, self.called_exactly(said, Kind::Folder))
                 }
                 Err(result) => return Err(result),
             };
@@ -293,18 +343,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             self.app.found(Vec::new());
             let is_called = wanted.name.is_some() || !wanted.endings.is_empty();
             let what = if is_called { format!(" that fits \"{}\"", short(said)) } else { String::new() };
-            // Nobody ever looks through a folder that is not there, such as one on a disk that is not plugged in.
-            let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
-            let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).filter(is_there).collect();
-            let unfinished = if self.index.is_complete(&roots) {
-                ""
-            } else {
-                " The list of files is still being made, so it may be found in a few minutes."
-            };
-            return Ok(not(
-                ResultCode::NotFound,
-                format!("There is no {}{what}{place}{time}.{unfinished}", called(kind, 1)),
-            ));
+            let why = format!("There is no {}{what}{place}{time}.{}", called(kind, 1), self.unfinished());
+            return Ok(not(ResultCode::NotFound, why));
         }
         let places = self.places();
         let one = |hands: &mut Self, item: &Item| {
@@ -391,7 +431,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// What one thing is called in a question: "Invoice 0412.pdf", or "the folder Invoices with 500 files".
     fn named(&self, item: &Item) -> String {
-        let name = short(name_of(&item.path));
+        self.named_as(item, short(name_of(&item.path)))
+    }
+
+    fn named_as(&self, item: &Item, name: String) -> String {
         if item.folder { format!("the folder {name}{}", self.with_files([item])) } else { name }
     }
 
@@ -496,6 +539,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             if item.cloud { format!("{place} (it has to be fetched from the cloud first)") } else { place.to_owned() };
         Act {
             tier: ActionTier::Dangerous,
+            details: whole(name_of(&item.path)),
             note: Some("Only open it if you know where it comes from."),
             ..Act::everyday(format!("Open the program {name} from {from}?"), move |hands: &mut Self| {
                 let opened = hands.is_the_same(&item, true).and_then(|()| hands.open_now(&item.path, false));
@@ -515,6 +559,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     pub(super) fn new_folder(&mut self, wish: &FilesNewFolderParameters) -> Or<Act<P, O>> {
         let (parent, name) = (self.folder_meant(&wish.parent)?, wish.name.trim().to_owned());
+        self.folder_there(&parent)?;
         paths::check_new_name(&name).map_err(|refused| Refused::Path(refused).result(&name))?;
         let place = label(&parent, &self.places());
         Ok(Act::everyday(format!("Make the folder {} in {place}?", short(&name)), move |hands: &mut Self| {
@@ -602,11 +647,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             kind: Some(Allowed::Move),
             details: details.collect(),
             ..Act::everyday(question, move |hands: &mut Self| {
-                let same = items.iter().try_for_each(|item| hands.is_the_same(item, false));
-                match same.and_then(|()| hands.pc.move_all(&hands.folders(), &moves)) {
-                    Ok(moved) => hands.moved(&moved, &said),
-                    Err(result) => result,
+                if let Err(result) = items.iter().try_for_each(|item| hands.is_the_same(item, false)) {
+                    return result.into();
                 }
+                let (folders, whose) = (hands.folders(), hands.undo.whose());
+                let work = move |pc: &P| -> Then<P, O> {
+                    let moved = pc.move_all(&folders, &moves);
+                    Box::new(move |hands| match moved {
+                        Ok(moved) => hands.moved(&moved, &said, &whose),
+                        Err(result) => result,
+                    })
+                };
+                Ends::Slowly { what: format!("Moving {what}"), work: Box::new(work) }
             })
         })
     }
@@ -637,13 +689,14 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         Ok(name)
     }
 
-    /// Writes down what was moved, so that it can be undone and is found again.
-    fn moved(&mut self, moved: &[Moved], said: &str) -> ActionResult {
+    /// Writes down what was moved, so that it can be undone and is found again. `whose` is who has moved it: by the end of a long way,
+    /// somebody else can have signed in.
+    fn moved(&mut self, moved: &[Moved], said: &str, whose: &str) -> ActionResult {
         // Older changes of the same files can still be undone, wherever they are now.
         for one in moved {
-            self.undo.follow(&one.from, &one.now.path);
+            self.undo.follow(whose, &one.from, &one.now.path);
         }
-        let undo = self.undo.add(moved, self.pc.now());
+        let undo = self.undo.add(whose, moved, self.pc.now());
         for one in moved {
             self.refs.moved(&one.from, &one.now.path);
             let _ = self.index.gone(&one.from);
@@ -686,8 +739,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 items.push(item);
             }
         }
-        let cannot: Vec<(String, NoBin)> =
-            items.iter().filter_map(|item| Some((short(name_of(&item.path)), self.pc.no_bin(item)?))).collect();
+        let cannot: Vec<(String, NoBin)> = items
+            .iter()
+            .filter_map(|item| Some((short(name_of(&item.path)), self.pc.no_bin(item, A_GLANCE)?)))
+            .collect();
         if let Some((name, why)) = cannot.first() {
             let more =
                 if cannot.len() > 1 { format!(" The same goes for {} more.", cannot.len() - 1) } else { String::new() };
@@ -699,14 +754,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         Ok(Act {
             tier: ActionTier::Risky,
             kind: Some(Allowed::Recycle),
-            details: items.iter().map(|item| self.named(item)).collect(),
+            // Two files can differ only in the middle of their names, so nothing is cut here.
+            details: items.iter().map(|item| self.named_as(item, plain(name_of(&item.path)))).collect(),
             ..Act::everyday(format!("Send {what}{from} to the Recycle Bin?"), move |hands: &mut Self| {
-                hands.recycle(&items, &what)
+                hands.recycle(items, what)
             })
         })
     }
 
-    fn recycle(&mut self, items: &[Item], what: &str) -> ActionResult {
+    fn recycle(&mut self, items: Vec<Item>, what: String) -> Ends<P, O> {
         // One that cannot go, for example because it was opened while the card waited, keeps all of them where they are.
         let folders = self.folders();
         let ready = items.iter().try_for_each(|item| {
@@ -714,22 +770,38 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             self.pc.could_move(&folders, &item.path).map(|_| ()).map_err(|why| why.result(name_of(&item.path)))
         });
         if let Err(result) = ready {
-            return result;
+            return result.into();
         }
-        let (mut moved, mut stopped) = (Vec::new(), None);
-        for item in items {
-            match self.pc.recycle(&self.folders(), &item.path) {
-                Ok(one) => {
-                    let _ = self.index.gone(&item.path);
-                    moved.push(one);
-                }
-                Err(result) => {
-                    stopped = Some(result);
-                    break;
+        let (whose, about) = (self.undo.whose(), format!("Deleting {what}"));
+        let work = move |pc: &P| -> Then<P, O> {
+            let (mut moved, mut stopped) = (Vec::new(), items.iter().find_map(|item| no_bin(pc, item)));
+            for item in items.iter().take(if stopped.is_none() { items.len() } else { 0 }) {
+                match pc.recycle(&folders, &item.path) {
+                    Ok(one) => moved.push(one),
+                    Err(result) => {
+                        stopped = Some(result);
+                        break;
+                    }
                 }
             }
+            Box::new(move |hands| hands.recycled(&items, &what, &moved, stopped, &whose))
+        };
+        Ends::Slowly { what: about, work: Box::new(work) }
+    }
+
+    /// What has come of it.
+    fn recycled(
+        &mut self,
+        items: &[Item],
+        what: &str,
+        moved: &[Moved],
+        stopped: Option<ActionResult>,
+        whose: &str,
+    ) -> ActionResult {
+        for one in moved {
+            let _ = self.index.gone(&one.from);
         }
-        let undo = self.undo.add(&moved, self.pc.now());
+        let undo = self.undo.add(whose, moved, self.pc.now());
         match stopped {
             None => done(capital(&if items.len() == 1 {
                 format!("{what} is in the Recycle Bin.")
@@ -766,14 +838,19 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     // -- Undo -----------------------------------------------------------------------------------
 
     /// "Undo that." What was done lately is what the user means. After an hour, they may have forgotten what it was, so they are asked.
-    pub(super) fn undo_last(&mut self) -> ActionResult {
+    pub(super) fn undo_last(&mut self) -> Ends<P, O> {
         const ASKS_AFTER: FileTime = 3_600 * 10_000_000;
         const ASKED_FOR: Duration = Duration::from_secs(180);
+        // Without this, something else would go back than what the user has in mind.
+        if let Some(one) = self.aside.last() {
+            let why = format!("{} is not finished yet. When it is, it can be undone.", one.what);
+            return not(ResultCode::Failed, why).into();
+        }
         let (now, clock) = (self.pc.now(), self.app.clock());
         let Some((id, (at, moved))) = self.undo.last(now).and_then(|id| Some((id.clone(), self.undo.get(&id, now)?)))
         else {
             let why = "There is no move, rename or deletion of the last 30 days that could be undone.";
-            return not(ResultCode::NotFound, why);
+            return not(ResultCode::NotFound, why).into();
         };
         let asked = self.asked_undo.take().is_some_and(|(before, when)| before == id && clock < when + ASKED_FOR);
         if now - at < ASKS_AFTER || asked {
@@ -788,7 +865,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             "Nothing was done yet. The last change that can be undone is from {day} at {}: {what}. Ask whether to undo it, and call this again after a yes.",
             then.clock()
         );
-        not(ResultCode::NeedsChoice, why)
+        not(ResultCode::NeedsChoice, why).into()
     }
 
     /// "2 files went from Downloads to the Recycle Bin"
@@ -807,13 +884,27 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
     }
 
-    pub(super) fn undo(&mut self, id: &str) -> ActionResult {
+    pub(super) fn undo(&mut self, id: &str) -> Ends<P, O> {
         let Some((_, moved)) = self.undo.get(id, self.pc.now()) else {
-            return not(ResultCode::NotFound, "This can't be undone any more.");
+            return not(ResultCode::NotFound, "This can't be undone any more.").into();
         };
-        let folders = self.folders();
-        // The last one first, as somebody would do it by hand.
-        let back: Vec<(&Moved, Back)> = moved.iter().rev().map(|one| (one, self.pc.put_back(&folders, one))).collect();
+        let (id, whose, folders) = (id.to_owned(), self.undo.whose(), self.folders());
+        let what = if let [one] = moved.as_slice() {
+            format!("Putting {} back", short(name_of(&one.from)))
+        } else {
+            format!("Putting {} back", count(moved.len(), "file", "files"))
+        };
+        let work = move |pc: &P| -> Then<P, O> {
+            // The last one first, as somebody would do it by hand.
+            let back: Vec<Back> = moved.iter().rev().map(|one| pc.put_back(&folders, one)).collect();
+            Box::new(move |hands| hands.is_back(&id, &moved, back, &whose))
+        };
+        Ends::Slowly { what, work: Box::new(work) }
+    }
+
+    /// Writes down what has gone back, and says so.
+    fn is_back(&mut self, id: &str, moved: &[Moved], back: Vec<Back>, whose: &str) -> ActionResult {
+        let back: Vec<(&Moved, Back)> = moved.iter().rev().zip(back).collect();
         let there: Vec<(&Moved, String)> = back
             .iter()
             .filter_map(|(one, back)| match back {
@@ -829,13 +920,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         for (one, path) in &there {
             self.refs.moved(&one.now.path, path);
-            self.undo.follow(&one.now.path, path);
+            self.undo.follow(whose, &one.now.path, path);
             let _ = self.index.gone(&one.now.path);
             if let Ok(item) = self.item(path) {
                 self.know(&item);
             }
         }
-        let mut said = self.how_it_went(&moved, &back);
+        let mut said = self.how_it_went(moved, &back);
         if there.len() == moved.len() {
             return done(said);
         }
@@ -944,6 +1035,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     }
 }
 
+/// Why this cannot go into the bin after all, seen right before the first one goes. The look before the question may have been too short for
+/// a large folder.
+fn no_bin<P: Pc>(pc: &P, item: &Item) -> Option<ActionResult> {
+    let why = in_a_sentence(pc.no_bin(item, A_LONG_LOOK)?);
+    let name = short(name_of(&item.path));
+    let said = format!("{name} cannot go to the Recycle Bin, because {why}. Nothing was deleted.");
+    Some(not(ResultCode::NotSupported, said))
+}
+
 /// The bin of each drive, as `C:\$Recycle.Bin\S-1-5-…\$RABC123.pdf`.
 fn in_the_bin(one: &Moved) -> bool {
     one.now.path.to_lowercase().contains(r"\$recycle.bin\")
@@ -995,5 +1095,6 @@ fn in_a_sentence(why: NoBin) -> &'static str {
         NoBin::TooLarge => "it is larger than the bin",
         NoBin::TooLong => "its path is too long for it",
         NoBin::Cloud => "it is only in the cloud and not on this PC",
+        NoBin::TooMuch => "there is so much in it that nobody could look through it",
     }
 }

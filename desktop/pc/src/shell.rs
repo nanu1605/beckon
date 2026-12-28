@@ -3,7 +3,11 @@
 //! limit, nobody knows whether it was done, unless somebody looks.
 
 use std::{
-    sync::{Once, mpsc::sync_channel},
+    sync::{
+        Arc, Once,
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+        mpsc::{Receiver, RecvTimeoutError, sync_channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -55,6 +59,59 @@ pub fn with_com<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + S
     on_own_thread(COINIT_MULTITHREADED, limit, work, || {})
 }
 
+/// Something that can take as long as it likes, such as a film on its way to a slow stick. It says whenever it has come further, and whoever
+/// waits for it counts only the time in which nothing has happened.
+#[derive(Clone, Default)]
+pub struct Pulse(Arc<(AtomicU64, AtomicBool)>);
+
+impl Pulse {
+    /// Without any sign for so many seconds, it has to stop, and after so many more, nobody waits any longer.
+    const STANDS_STILL: u32 = 180;
+    const IS_LOST: u32 = 900;
+
+    pub fn beat(&self) {
+        self.0.0.fetch_add(1, SeqCst);
+    }
+
+    /// Whether it has stood still for so long that it has to stop.
+    pub fn must_stop(&self) -> bool {
+        self.0.1.load(SeqCst)
+    }
+
+    fn wait<T>(&self, hear: &Receiver<T>, second: Duration) -> Option<T> {
+        // Whole seconds are counted, and not the clock. While the PC sleeps, nothing goes on, and that is nobody's fault.
+        let (mut last, mut quiet) = (0, 0);
+        loop {
+            match hear.recv_timeout(second) {
+                Ok(result) => return Some(result),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let now = self.0.0.load(SeqCst);
+            quiet = if now == last { quiet + 1 } else { 0 };
+            last = now;
+            if quiet >= Self::STANDS_STILL {
+                self.0.1.store(true, SeqCst);
+            }
+            if quiet >= Self::STANDS_STILL + Self::IS_LOST {
+                return None;
+            }
+        }
+    }
+}
+
+/// The same as `with_shell`, for as long as it goes on.
+pub fn with_shell_while<T: Send + 'static>(pulse: &Pulse, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let kind = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
+    let hear = begin(kind, work, || answer_for(Duration::from_secs(2)))?;
+    pulse.wait(&hear, Duration::from_secs(1))
+}
+
+/// The same as `with_com`, for as long as it goes on.
+pub fn with_com_while<T: Send + 'static>(pulse: &Pulse, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    pulse.wait(&begin(COINIT_MULTITHREADED, work, || {})?, Duration::from_secs(1))
+}
+
 /// Lets COM run on between two calls of `with_com`, for as long as the app lives. To be called before the first of them. The
 /// crate `windows` keeps some objects of WinRT for good, but with the last thread that ends COM, Windows unloads the libraries
 /// that they come from. The next picture or notification would then crash the app.
@@ -72,6 +129,14 @@ fn on_own_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     after: impl FnOnce() + Send + 'static,
 ) -> Option<T> {
+    begin(kind, work, after)?.recv_timeout(limit).ok()
+}
+
+fn begin<T: Send + 'static>(
+    kind: COINIT,
+    work: impl FnOnce() -> T + Send + 'static,
+    after: impl FnOnce() + Send + 'static,
+) -> Option<Receiver<T>> {
     let (tell, hear) = sync_channel(1);
     thread::Builder::new()
         .name("windows".to_owned())
@@ -85,7 +150,7 @@ fn on_own_thread<T: Send + 'static>(
             }
         })
         .ok()?;
-    hear.recv_timeout(limit).ok()
+    Some(hear)
 }
 
 /// Answers what Windows and other programs ask this thread.
@@ -172,4 +237,29 @@ pub fn own_desktop_is_in_front() -> bool {
         known
     };
     known.is_ok() && until_zero(&name) == "Default"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_goes_on_is_waited_for_and_who_stands_still_is_not() {
+        let (pulse, (tell, hear)) = (Pulse::default(), sync_channel(1));
+        let theirs = pulse.clone();
+        // A second is a hundredth of one here. It goes on for longer than it could stand still.
+        let work = thread::spawn(move || {
+            for _ in 0..40 {
+                theirs.beat();
+                thread::sleep(Duration::from_millis(50));
+            }
+            let stopped = theirs.must_stop();
+            while !theirs.must_stop() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let _ = tell.send(stopped);
+        });
+        assert_eq!(pulse.wait(&hear, Duration::from_millis(5)), Some(false));
+        work.join().unwrap();
+    }
 }

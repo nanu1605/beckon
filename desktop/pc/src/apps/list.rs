@@ -42,7 +42,7 @@ use windows::{
 };
 
 use crate::{
-    app_rules::{add_usual_names, is_app, load, save},
+    app_rules::{add_registered, add_usual_names, is_app, load, save},
     registry,
     shell::{take, until_zero, with_com, with_shell},
 };
@@ -137,13 +137,7 @@ fn read() -> Result<Vec<App>> {
         add_shortcut(&mut apps, &shortcut);
     }
     for (short, path) in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().flat_map(app_paths) {
-        let is_it = |app: &&mut App| app.arguments.is_empty() && app.target.eq_ignore_ascii_case(&path);
-        match apps.iter_mut().find(is_it) {
-            // "winword" for Word.
-            Some(app) if app.also.contains(&short) => {}
-            Some(app) => app.also.push(short),
-            None => apps.extend(Some(App { name: short, target: path, ..App::default() }).filter(is_app)),
-        }
+        add_registered(&mut apps, short, path);
     }
     add_usual_names(&mut apps);
     Ok(apps)

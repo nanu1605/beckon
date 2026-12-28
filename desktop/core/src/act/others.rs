@@ -26,7 +26,7 @@ use super::{
     names::{Meant, Query, pick},
     paths,
     pc::Pc,
-    results::{Or, With, done, ends_of, listed, not, pieces, plain, short},
+    results::{Or, With, done, ends_of, lines, listed, not, pieces, short, whole},
     scope::{Known, label},
     web,
     when::Local,
@@ -73,7 +73,12 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         })
     }
 
-    pub(super) fn power(mode: SystemPowerParametersMode) -> Act<P, O> {
+    pub(super) fn power(&self, mode: SystemPowerParametersMode) -> Or<Act<P, O>> {
+        if let Some(one) = self.aside.first() {
+            let why =
+                format!("{} is not finished yet, so the PC stays on. When it is, the PC can be shut down.", one.what);
+            return Err(not(ResultCode::Failed, why));
+        }
         let restart = mode == SystemPowerParametersMode::Restart;
         let (question, text, does) = if restart {
             ("Restart the PC?", RESTARTING, "restarts")
@@ -82,13 +87,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         let result = done(format!("The PC {does} in 10 seconds, unless the user stops it."))
             .with("countdown_seconds", BEFORE_POWER.as_secs());
-        Act {
+        Ok(Act {
             tier: ActionTier::Risky,
             kind: Some(Allowed::Power),
             note: Some("Apps with unsaved work ask before they close."),
             countdown: Some(Countdown { text, lasts: BEFORE_POWER, result }),
             ..Act::everyday(question, move |hands: &mut Self| hands.pc.shut_down(restart))
-        }
+        })
     }
 
     // -- Pictures of the screen -----------------------------------------------------------------
@@ -174,8 +179,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Where::Spotify => (web::Place::SpotifyWeb, "Spotify in the browser"),
         };
         let (query, address) = (short(&wish.query), web::search(place, &wish.query));
-        let to_play = wish.play || matches!(wish.r#where, Where::Spotify);
-        Act::everyday(format!("Search {name} for {query}?"), move |hands: &mut Self| {
+        let (to_play, details) = (wish.play || matches!(wish.r#where, Where::Spotify), whole(&wish.query));
+        let act = Act::everyday(format!("Search {name} for {query}?"), move |hands: &mut Self| {
             if address.len() > mail::LINK_LIMIT {
                 return not(ResultCode::NotSupported, "This is too long for a search.");
             }
@@ -187,7 +192,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 Ok(()) => done(format!("The results for {query} are open on {name}.")),
                 Err(result) => result,
             }
-        })
+        });
+        Act { details, ..act }
     }
 
     // -- Notes, documents, emails ---------------------------------------------------------------
@@ -295,11 +301,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             return Ok(None);
         }
         let folder = self.folder_meant(said)?;
-        if self.item(&folder)?.folder {
-            Ok(Some(folder))
-        } else {
-            Err(not(ResultCode::NotFound, format!("{} is no folder.", short(said))))
-        }
+        self.folder_there(&folder)?;
+        Ok(Some(folder))
     }
 
     fn make(
@@ -495,7 +498,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         // This is only asked when the user has not asked for it themselves. Then they have to see what it is.
         let enter = wish.press_enter.unwrap_or(false);
-        let text = plain(&wish.text);
+        let text = lines(&wish.text);
         let question = format!(
             "Type this into the window in front{}? {}",
             if enter { ", and press Enter" } else { "" },

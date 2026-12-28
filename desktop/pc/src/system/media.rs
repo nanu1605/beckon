@@ -155,7 +155,16 @@ pub fn control(command: Command) -> ActionResult {
     {
         return readings::media(command, Played::Already, title_of(session));
     }
-    let Some((session, command)) = pick(&all, command) else { return without_report(command, !all.is_empty()) };
+    let Some((session, command)) = pick(&all, command) else {
+        // The one that plays says itself what it can do. A single video in the browser has no next one.
+        return match command {
+            Command::Next if all.iter().any(plays) => not(ResultCode::NotSupported, "What plays now has no next one."),
+            Command::Previous if all.iter().any(plays) => {
+                not(ResultCode::NotSupported, "What plays now has none before it.")
+            }
+            _ => without_report(command, !all.is_empty()),
+        };
+    };
     let (title, was_at) = (title_of(session), position(session));
     if !matches!(tell(session, command), Ok(true)) {
         return without_report(command, true);
@@ -181,15 +190,18 @@ fn is_quiet_soon() -> bool {
     loud().is_empty()
 }
 
-/// Tells the windows of these programs what the keys for media would tell the window in front.
-fn tell_windows(programs: &[u32], command: APPCOMMAND_ID) {
-    let windows = all(&[], desktops().as_ref());
-    for window in windows.iter().filter(|window| programs.contains(&window.process)) {
+/// Tells the windows of these programs what the keys for media would tell the window in front. False if they have none: the sound of a browser
+/// comes from a process of its own.
+fn tell_windows(programs: &[u32], command: APPCOMMAND_ID) -> bool {
+    let mut windows = all(&[], desktops().as_ref());
+    windows.retain(|window| programs.contains(&window.process));
+    for window in &windows {
         let to = handle(window.handle);
         let (from, what) = (WPARAM(to.0 as usize), LPARAM(isize::try_from(command.0 << 16).unwrap_or_default()));
         // SAFETY: Windows checks the handle itself, and the message holds only numbers. Nobody waits for the program.
         let _ = unsafe { PostMessageW(Some(to), WM_APPCOMMAND, from, what) };
     }
+    !windows.is_empty()
 }
 
 fn press(which: VIRTUAL_KEY) {
@@ -212,8 +224,11 @@ fn without_report(command: Command, others_wait: bool) -> ActionResult {
         Command::Next => (APPCOMMAND_MEDIA_NEXTTRACK, VK_MEDIA_NEXT_TRACK),
         Command::Previous => (APPCOMMAND_MEDIA_PREVIOUSTRACK, VK_MEDIA_PREV_TRACK),
     };
-    tell_windows(&loud, tell);
+    let is_told = tell_windows(&loud, tell);
     if matches!(command, Command::Next | Command::Previous) {
+        if !is_told {
+            press(which);
+        }
         let why = "The program that plays was told so, but it does not say whether it has followed.";
         return not(ResultCode::Timeout, why);
     }

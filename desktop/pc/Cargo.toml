@@ -30,6 +30,7 @@ features = [
     "Data_Xml_Dom",
     "Devices_Radios",
     "Foundation",
+    "Globalization",
     "Foundation_Collections",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",

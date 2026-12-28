@@ -7,8 +7,9 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     },
+    thread,
     time::Duration,
 };
 
@@ -29,7 +30,7 @@ use super::{
     index::Index,
     pc::Pc,
     refs::Refs,
-    results::{Or, ends_of, for_the_user, not},
+    results::{Or, ends_of, for_the_server, for_the_user, not},
     scope::{Folders, Known},
     undo::UndoLog,
 };
@@ -43,6 +44,14 @@ pub(super) const BEFORE_SLEEP: Duration = Duration::from_secs(5);
 pub(super) const BEFORE_POWER: Duration = Duration::from_secs(10);
 /// For so long, text from outside counts in a conversation that is taken up again. The server remembers one for twelve hours.
 const REMEMBERED: Duration = Duration::from_secs(12 * 3_600);
+/// After a stop, a routine does nothing more, unless the user has said something new since then.
+const STAYS_STOPPED: Duration = Duration::from_secs(30);
+/// By then, the server has sent the next step of a routine.
+const NEXT_STEP: Duration = Duration::from_secs(3);
+/// Almost everything is moved or deleted by then. What takes longer goes on beside everything else.
+const SOON: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 1_000 });
+/// So often, somebody looks whether that is over.
+const LOOKS: Duration = Duration::from_millis(150);
 
 /// What a card beside the orb shows (13.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -210,7 +219,28 @@ impl Orders {
     }
 }
 
-pub(super) type Work<P, O> = Box<dyn FnOnce(&mut Hands<P, O>) -> ActionResult + Send>;
+pub(super) type Work<P, O> = Box<dyn FnOnce(&mut Hands<P, O>) -> Ends<P, O> + Send>;
+/// The part of an action that can take minutes. It has nothing but the PC.
+pub(super) type Slow<P, O> = Box<dyn FnOnce(&P) -> Then<P, O> + Send>;
+/// What belongs to it when it is over.
+pub(super) type Then<P, O> = Box<dyn FnOnce(&mut Hands<P, O>) -> ActionResult + Send>;
+
+/// How an action ends.
+pub(super) enum Ends<P, O> {
+    Now(ActionResult),
+    /// A film goes to another disk for minutes, and "pause the music" cannot wait for that. So this has a thread of its own, and everything
+    /// else goes on. `what` begins a sentence: "Moving film.mkv".
+    Slowly {
+        what: String,
+        work: Slow<P, O>,
+    },
+}
+
+impl<P, O> From<ActionResult> for Ends<P, O> {
+    fn from(result: ActionResult) -> Self {
+        Self::Now(result)
+    }
+}
 
 /// An action that was checked and is ready to be done.
 pub(super) struct Act<P, O> {
@@ -233,9 +263,9 @@ pub(super) struct Countdown {
 
 impl<P, O> Act<P, O> {
     /// Everybody may do this at any time. The question is for the case that somebody else demands one.
-    pub fn everyday(
+    pub fn everyday<E: Into<Ends<P, O>>>(
         question: impl Into<String>,
-        work: impl FnOnce(&mut Hands<P, O>) -> ActionResult + Send + 'static,
+        work: impl FnOnce(&mut Hands<P, O>) -> E + Send + 'static,
     ) -> Self {
         Self {
             tier: ActionTier::Everyday,
@@ -244,7 +274,7 @@ impl<P, O> Act<P, O> {
             details: Vec::new(),
             note: None,
             countdown: None,
-            work: Box::new(work),
+            work: Box::new(|hands| work(hands).into()),
         }
     }
 }
@@ -259,6 +289,10 @@ enum For {
     /// A click in the app.
     App {
         action: &'static str,
+    },
+    /// The same for Undo, where the page waits for what comes of it.
+    Undo {
+        tell: Sender<ActionResult>,
     },
 }
 
@@ -289,8 +323,17 @@ struct Counting<P, O> {
     work: Work<P, O>,
 }
 
+/// Something that goes on beside everything else.
+pub(super) struct Aside<P, O> {
+    wish: For,
+    pub what: String,
+    over: Receiver<Then<P, O>>,
+    /// As long as this lives, the app does not end, and the server knows that the PC is still at it.
+    still: Box<dyn Send>,
+}
+
 pub struct Hands<P, O> {
-    pub(super) pc: P,
+    pub(super) pc: Arc<P>,
     pub(super) app: O,
     pub(super) index: Arc<Index>,
     pub(super) refs: Refs,
@@ -305,8 +348,13 @@ pub struct Hands<P, O> {
     /// The first one is on the card.
     waiting: VecDeque<Waiting<P, O>>,
     counting: Option<Counting<P, O>>,
+    pub(super) aside: Vec<Aside<P, O>>,
     shown: Option<Card>,
     last_word: Option<Duration>,
+    /// When the user has stopped everything.
+    stopped: Option<Duration>,
+    /// The conversation of the last step of a routine that runs by itself, and when it was over.
+    last_alone: Option<(String, Duration)>,
     /// The user was asked whether they mean this old change, and when.
     pub(super) asked_undo: Option<(String, Duration)>,
 }
@@ -357,7 +405,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let lane = Arc::new(Lane::default());
         let (sender, orders) = channel();
         let hands = Self {
-            pc,
+            pc: Arc::new(pc),
             app,
             index,
             refs: Refs::default(),
@@ -369,8 +417,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             outside: HashMap::new(),
             waiting: VecDeque::new(),
             counting: None,
+            aside: Vec::new(),
             shown: None,
             last_word: None,
+            stopped: None,
+            last_alone: None,
             asked_undo: None,
         };
         (hands, Orders { sender, lane }, orders)
@@ -432,7 +483,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// When something is due next.
     fn next(&self) -> Option<Duration> {
-        self.waiting.iter().filter_map(|one| one.until).chain(self.counting.as_ref().map(|one| one.until)).min()
+        let over = (!self.aside.is_empty()).then(|| self.app.clock() + LOOKS);
+        self.waiting
+            .iter()
+            .filter_map(|one| one.until)
+            .chain(self.counting.as_ref().map(|one| one.until))
+            .chain(over)
+            .min()
     }
 
     pub fn follow(&mut self, order: Order) {
@@ -447,7 +504,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     }
                 }
             }
-            Order::CancelWaiting | Order::StopEverything => {
+            Order::CancelWaiting => {
+                self.take_back(|_| true);
+            }
+            Order::StopEverything => {
+                self.stopped = Some(self.app.clock());
                 self.take_back(|_| true);
             }
             Order::Look => {}
@@ -458,12 +519,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             Order::Undo { id, tell } => {
                 let still = self.app.working(None);
-                let result = self.undo(&id);
-                self.report("undo_last", &result);
-                let _ = tell.send(ActionResult { summary: for_the_user(&result.summary), ..result });
-                drop(still);
+                let ends = self.undo(&id);
+                self.end(For::Undo { tell }, ends, still);
             }
-            Order::Asked(last_word) => self.last_word = Some(last_word),
+            Order::Asked(last_word) => {
+                self.last_word = Some(last_word);
+                self.stopped = None;
+            }
             Order::Limits(limits) => self.limits = limits,
             Order::Front => {
                 let front = self.pc.in_use().map(|window| self.name_of_window(&window));
@@ -475,6 +537,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// Ends what has waited for too long, and does what was counted down.
     pub fn look_at_the_clock(&mut self) {
+        self.look_beside();
         let now = self.app.clock();
         while let Some(at) = self.waiting.iter().position(|one| one.until.is_some_and(|until| now >= until)) {
             let Some(one) = self.waiting.remove(at) else { break };
@@ -487,7 +550,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         {
             // The card has to be gone before the PC sleeps.
             self.show_card();
-            let result = (one.work)(self);
+            // Nothing that is counted down takes its time afterwards.
+            let Ends::Now(result) = (one.work)(self) else { return };
             if !result.ok {
                 // The assistant has already said that it would happen.
                 self.app.tell(&for_the_user(&result.summary));
@@ -495,6 +559,21 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
         }
         self.show_card();
+    }
+
+    /// Whether something that goes on beside everything else is over by now.
+    fn look_beside(&mut self) {
+        let over = |one: &Aside<P, O>| match one.over.try_recv() {
+            Ok(then) => Some(Some(then)),
+            Err(TryRecvError::Disconnected) => Some(None),
+            Err(TryRecvError::Empty) => None,
+        };
+        while let Some((at, then)) = self.aside.iter().enumerate().find_map(|(at, one)| Some((at, over(one)?))) {
+            let one = self.aside.remove(at);
+            let result = then.map_or_else(lost, |then| then(self));
+            self.answer(&one.wish, result);
+            drop(one.still);
+        }
     }
 
     fn request(&mut self, message: ActionRequestMessage) {
@@ -517,6 +596,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 not(ResultCode::Cancelled, "It was cancelled before it had begun, so nothing was done."),
             );
         }
+        let (alone, routine) = (unattended.unwrap_or(false), source == Source::Routine);
+        if routine && self.is_stopped(conversation_id.as_deref(), alone) {
+            let why = "The user has stopped the routine, so this was not done.";
+            return self.answer(&wish, not(ResultCode::Cancelled, why));
+        }
         // To look at some large folders can take longer than the server waits for an answer.
         let still = self.app.working(Some(&id));
         let call =
@@ -535,7 +619,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if matches!(source, Source::Routine | Source::Task) {
             self.last_word = None;
         }
-        self.go_on(wish, act, outside, must_ask, unattended.unwrap_or(false), Some(still));
+        self.go_on(wish, act, outside, must_ask, alone, Some(still));
+        if routine && alone {
+            self.last_alone = Some((conversation, self.app.clock()));
+        }
+    }
+
+    /// Whether this is a step of a routine that the user has stopped. The server sends one step after the other, and the shortcut for stop
+    /// is only heard here. One that runs by itself at its time counts only if it was running then.
+    fn is_stopped(&self, conversation: Option<&str>, alone: bool) -> bool {
+        let Some(at) = self.stopped.filter(|at| self.app.clock() < *at + STAYS_STOPPED) else { return false };
+        let was_running = |(id, over): &(String, Duration)| Some(id.as_str()) == conversation && at < *over + NEXT_STEP;
+        !alone || self.last_alone.as_ref().is_some_and(was_running)
     }
 
     /// What was checked is done now, or waits for the user. `alone`: nobody may be there, because a routine runs at its time. `still` tells
@@ -594,7 +689,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     ActionTier::Dangerous => Tier::Dangerous,
                 },
                 question: ends_of(&question.text, 440, 50),
-                details: question.details.iter().take(500).map(|one| ends_of(one, 440, 50)).collect(),
+                details: for_the_server(&question.details),
                 may_always_allow: question.always.is_some(),
                 always_allow_covers: question.always.map(str::to_owned),
                 // Those before it have their own time.
@@ -637,10 +732,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 let why = "The user has stopped it before it had begun, so nothing was done.";
                 return self.answer(&wish, not(ResultCode::Cancelled, why));
             }
-            let result = (act.work)(self);
+            // The question is answered, so its card goes before the work begins.
+            self.show_card();
+            let ends = (act.work)(self);
             self.lane.end();
-            self.answer(&wish, result);
-            return drop(still);
+            return self.end(wish, ends, still);
         };
         // Two at a time make no sense: whoever wants to shut down now does not want to sleep any more.
         self.stop_counting();
@@ -653,6 +749,27 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             wish,
             work: act.work,
         });
+    }
+
+    /// Something is done, or goes on beside everything else from now on.
+    fn end(&mut self, wish: For, ends: Ends<P, O>, still: Box<dyn Send>) {
+        let result = match ends {
+            Ends::Now(result) => result,
+            Ends::Slowly { what, work } => {
+                let ((tell, over), pc) = (channel(), Arc::clone(&self.pc));
+                let begun = thread::Builder::new().name("beside".to_owned()).spawn(move || tell.send(work(&pc)));
+                match over.recv_timeout(SOON) {
+                    Ok(then) => then(self),
+                    Err(RecvTimeoutError::Timeout) => return self.aside.push(Aside { wish, what, over, still }),
+                    Err(RecvTimeoutError::Disconnected) if begun.is_err() => {
+                        not(ResultCode::Failed, "Windows has no room for this at the moment, so nothing was done.")
+                    }
+                    Err(RecvTimeoutError::Disconnected) => lost(),
+                }
+            }
+        };
+        self.answer(&wish, result);
+        drop(still);
     }
 
     /// The user does not want it any more. False if nothing like it waits.
@@ -708,6 +825,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                     self.app.tell(&for_the_user(&result.summary));
                 }
                 self.report(action, &result);
+            }
+            For::Undo { tell } => {
+                self.report("undo_last", &result);
+                let _ = tell.send(ActionResult { summary: for_the_user(&result.summary), ..result });
             }
         }
     }
@@ -809,7 +930,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
             ActionCall::SystemLock(_) => Ok(self.lock(request)),
             ActionCall::SystemSleep(_) => self.sleep(),
-            ActionCall::SystemPower(wish) => Ok(Self::power(wish.mode)),
+            ActionCall::SystemPower(wish) => self.power(wish.mode),
             ActionCall::SystemScreenshot(wish) => Ok(Act::everyday("Take a screenshot?", move |hands: &mut Self| {
                 hands.screenshot(wish.area).unwrap_or_else(|result| result)
             })),
@@ -854,6 +975,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
         }
     }
+}
+
+/// The thread has gone without a word.
+fn lost() -> ActionResult {
+    not(ResultCode::Failed, "It broke off, so it is not known what became of the files.")
 }
 
 pub(super) const SLEEPING: &str = "Sleeping";

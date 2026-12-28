@@ -3,7 +3,11 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, atomic::AtomicBool, mpsc::Receiver},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::AtomicBool,
+        mpsc::{Receiver, channel},
+    },
     time::Duration,
 };
 
@@ -79,6 +83,10 @@ pub struct World {
     pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
     /// Whatever begins like this lies on a disk that does not answer.
     pub silent: Option<String>,
+    /// There is so much in this folder that a short look sees nothing of what cannot go into the bin.
+    pub deep: Option<String>,
+    /// Moving, deleting and putting back wait until the test says something or lets go of the other end.
+    pub far: Option<Receiver<()>>,
     numbers: u128,
 }
 
@@ -147,6 +155,14 @@ impl MadeUp {
 
     fn note(&self, what: impl Into<String>) {
         self.world().done.push(what.into());
+    }
+
+    /// It is a long way to another disk.
+    fn go_there(&self) {
+        let far = self.world().far.take();
+        if let Some(far) = far {
+            let _ = far.recv();
+        }
     }
 
     fn scope(&self, allowed: &Folders) -> Scope {
@@ -339,6 +355,7 @@ impl Pc for MadeUp {
         self.look_at(allowed, &path).map(|item| (item, new))
     }
     fn move_all(&self, allowed: &Folders, moves: &[Move]) -> Or<Vec<Moved>> {
+        self.go_there();
         if let Some(result) = self.world().breaks.clone() {
             return Err(result);
         }
@@ -352,16 +369,21 @@ impl Pc for MadeUp {
         }
         Ok(all)
     }
-    fn no_bin(&self, item: &Item) -> Option<NoBin> {
-        (item.size > 1_000_000_000).then_some(NoBin::TooLarge)
+    fn no_bin(&self, item: &Item, within: Duration) -> Option<NoBin> {
+        let is_seen = within > Duration::from_secs(10) || self.world().deep.as_ref() != Some(&item.path);
+        let is_large = |thing: &Thing| thing.size > 1_000_000_000;
+        let holds_one = self.world().disk.iter().any(|(path, thing)| holds(&item.path, path) && is_large(thing));
+        (is_seen && holds_one).then_some(NoBin::TooLarge)
     }
     fn recycle(&self, allowed: &Folders, path: &str) -> Or<Moved> {
+        self.go_there();
         let from = self.could_move(allowed, path).map_err(|refused| refused.result(split(path).unwrap().1))?;
         let to = format!("{BIN}$R{}", from.identity.unwrap().file);
         self.world().move_to(&from.path, &to);
         Ok(Moved { from: from.path, now: item(&to, &self.world().disk[&to]) })
     }
     fn put_back(&self, _: &Folders, moved: &Moved) -> Back {
+        self.go_there();
         let mut world = self.world();
         let Some(thing) = world.disk.get(&moved.now.path).cloned() else { return Back::Gone };
         if thing.in_use {
@@ -625,6 +647,13 @@ impl Desk {
         change(&mut request);
         self.hands.follow(Order::Request(Box::new(request)));
         id
+    }
+
+    /// A click on Undo in the page, and what the page says then.
+    pub fn undo(&mut self, id: &str) -> ActionResult {
+        let (tell, hear) = channel();
+        self.hands.follow(Order::Undo { id: id.to_owned(), tell });
+        hear.try_recv().expect("it is over by now")
     }
 
     /// The result of an everyday action.

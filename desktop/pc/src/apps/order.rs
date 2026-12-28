@@ -23,10 +23,12 @@ use windows::Win32::{
 use super::{
     front::bring_to_front,
     not_in_front,
-    open_windows::{all, desktops, in_front, is_in_alt_tab, main_window_of},
+    open_windows::{
+        all, class, describe, desktops, in_front, is_in_alt_tab, is_minimised, is_ours, is_shown, main_window_of,
+    },
 };
 use crate::{
-    app_rules::{Trail, order},
+    app_rules::{Trail, is_part_of_windows, order},
     shell::{handle, number},
 };
 
@@ -77,6 +79,16 @@ pub fn listen() {
         }
     };
     let _ = thread::Builder::new().name("windows in use".to_owned()).spawn(listen);
+}
+
+/// The window that was in front last and does not belong to this app. The taskbar, the Start menu and notifications only come in between, but
+/// whoever has gone to the desktop works in no window any more.
+pub fn last_of_others(own: &[isize]) -> Option<HWND> {
+    let used = used().clone();
+    let is_desktop = |window: &HWND| ["Progman", "WorkerW"].contains(&class(*window).as_str());
+    let comes_between = |window: &HWND| is_part_of_windows(&class(*window), &describe(*window).program);
+    let mut others = used.into_iter().map(handle).filter(|window| !is_ours(*window, own) && is_shown(*window));
+    others.find(|window| is_desktop(window) || !is_minimised(*window) && !comes_between(window))
 }
 
 fn sorted(mut windows: Vec<Window>) -> Vec<Window> {

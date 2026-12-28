@@ -21,6 +21,11 @@ impl Refs {
         self.0.get(number.checked_sub(1)?).map(String::as_str)
     }
 
+    /// Whether something was there under this path once.
+    pub fn knows(&self, path: &str) -> bool {
+        self.0.iter().any(|known| same(known, path))
+    }
+
     /// Something has gone to another place, with everything in it. Whoever says "open it" afterwards means the same file.
     pub fn moved(&mut self, from: &str, to: &str) {
         let start = from.trim_end_matches('\\').len();

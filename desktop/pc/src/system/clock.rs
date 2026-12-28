@@ -2,6 +2,7 @@
 
 use beckon_core::act::when::FileTime;
 use windows::{
+    Globalization::Calendar,
     Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
         System::{
@@ -23,6 +24,11 @@ fn from_windows(time: FILETIME) -> FileTime {
 pub fn now() -> FileTime {
     // SAFETY: the call takes nothing and returns a value.
     from_windows(unsafe { GetSystemTimeAsFileTime() })
+}
+
+/// The time zone of this PC as the rest of the world calls it, such as Asia/Calcutta. Windows itself says "India Standard Time".
+pub fn time_zone() -> Option<String> {
+    Some(Calendar::new().ok()?.GetTimeZone().ok()?.to_string())
 }
 
 /// In seconds, and as it is at that time: with summer time or without, by the rules of that year.

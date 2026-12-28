@@ -39,17 +39,19 @@ use super::{
 };
 use crate::{file_rules, shell};
 
-/// Why something cannot go into the bin, as far as one can know before. For a folder, everything in it counts, but nobody waits for
-/// that longer than two seconds.
-pub fn no_bin(item: &Item) -> Option<NoBin> {
+/// After a look of this length, not to have seen everything in a folder is a reason too.
+const LONG: Duration = Duration::from_secs(30);
+
+/// Why something cannot go into the bin, as far as one can know before. For a folder, everything in it counts that can be seen within this time.
+pub fn no_bin(item: &Item, within: Duration) -> Option<NoBin> {
     let item = item.clone();
     let look = move || {
         let file = disk::open(&item.path, FILE_READ_ATTRIBUTES, disk::ALL, false).ok()?;
         let path = disk::plain_path(&file).unwrap_or_else(|| item.path.clone());
-        let inside = if item.folder { sum(&path, Instant::now() + Duration::from_secs(2)) } else { Sum::default() };
-        obstacle(&item, &path, &inside)
+        let inside = if item.folder { sum(&path, Instant::now() + within) } else { Sum::default() };
+        obstacle(&item, &path, &inside).or((inside.cut && within >= LONG).then_some(NoBin::TooMuch))
     };
-    shell::with_com(Duration::from_secs(4), look).flatten()
+    shell::with_com(within + Duration::from_secs(2), look).flatten()
 }
 
 /// `path` has no link in it, so it says on which disk the thing is.
@@ -108,8 +110,7 @@ fn put_in(grounds: &Grounds, path: &str) -> Or<Moved> {
     }
     if inside.cut {
         // What nobody has seen may be only in the cloud, and then it would not be in this bin.
-        let summary = format!("There is so much in {name} that it could not be checked, so it was not deleted.");
-        return Err(not(ResultCode::Timeout, summary));
+        return Err(sentence(NoBin::TooMuch, &name));
     }
     let recycled = shell_recycles(&plain);
     let before = held.item.clone();
@@ -165,6 +166,7 @@ fn sentence(why: NoBin, name: &str) -> ActionResult {
         NoBin::TooLarge => "is too large for the Recycle Bin",
         NoBin::TooLong => "lies too deep in its folders for the Recycle Bin",
         NoBin::Cloud => "is only in the cloud, so it cannot go into the Recycle Bin of this PC",
+        NoBin::TooMuch => "holds so much that nobody could look through it",
     };
     not(ResultCode::NotSupported, format!("{name} {why}. It was not deleted."))
 }

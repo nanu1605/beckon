@@ -10,6 +10,7 @@ use beckon_core::act::{
     paths::{split, stem_and_ending},
     pc::{App, Window},
     results::{Or, With, not, short},
+    windows::is_of,
 };
 use beckon_protocol::protocol::{ActionResult, ResultCode};
 use windows::{
@@ -46,7 +47,7 @@ use super::{
     rights::wants_admin,
 };
 use crate::{
-    app_rules::{Busy, Doing, belongs, opened, parameter, runs_what_it_gets},
+    app_rules::{Busy, Doing, opened, parameter, runs_what_it_gets},
     shell::{handle, number, size, take, with_com, with_shell},
 };
 
@@ -263,13 +264,15 @@ fn hand_over(app: &App, target: &str) -> std::result::Result<(), Problem> {
         return Err(Problem::Runs);
     }
     let parameters = parameter(target).ok_or(Problem::CannotOpen)?;
+    let is_program = app.package.is_empty() && Path::new(&app.target).is_file();
     // An entry with arguments of its own starts something special, so it gets nothing more.
-    let is_classic = app.package.is_empty() && app.arguments.is_empty() && Path::new(&app.target).is_file();
+    let is_classic = is_program && app.arguments.is_empty();
     let is_address = target.contains("://");
     match handler_for(app, target).ok().flatten() {
-        // A browser takes an address on its command line, also one that comes as a package.
+        // A browser takes an address on its command line, also one that comes as a package. Its arguments in the Start menu only say where
+        // the click came from.
         Some(_) if is_address => {
-            let place = if is_classic { app.target.clone() } else { entry(app) };
+            let place = if is_program { app.target.clone() } else { entry(app) };
             Ok(run(&place, Some(parameters))?)
         }
         // As if the user had chosen the app in "Open with".
@@ -300,7 +303,7 @@ fn doing(app: &App, apps: &[App], before: &[Window]) -> Doing {
     // SAFETY: Windows writes only into `pointer`.
     let _ = unsafe { GetCursorPos(&raw mut pointer) };
     let was_there = before.iter().any(|window| window.handle == number(front));
-    let is_its = || belongs(&describe(front), app, apps);
+    let is_its = || is_of(&describe(front), app, apps);
     let says_something = !front.is_invalid() && !is_ours(front, &[]) && (was_there || !is_its());
     Doing { input: last_input(), pointer: (pointer.x, pointer.y), front: says_something.then(|| number(front)) }
 }

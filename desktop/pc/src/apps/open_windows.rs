@@ -40,6 +40,7 @@ use windows::{
     core::{BOOL, GUID, HSTRING, Owned, PWSTR, Result, w},
 };
 
+use super::order::last_of_others;
 use crate::{
     app_rules::is_part_of_windows,
     shell::{handle, is_denied, number, size, until_zero, wait},
@@ -199,13 +200,19 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
     own.contains(&number(window)) || process_of(window) == process::id()
 }
 
-/// The window that the user works in. If that is one of this app, it is the one before it, as far as somebody has remembered it. The
-/// desktop and the taskbar are no windows that anybody works in.
+/// The window that the user works in. If a small one of this app is in front, it is the one before it. For the bar, that is `before`. Whoever has
+/// held the button of the card with the mouse is in the card, and means the window that they came from. Nobody works on the desktop or in
+/// the taskbar, and the main window of this app is never touched.
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     // While one window hands over to the next, there is none for a moment.
     wait(Duration::from_millis(200), || !in_front().is_invalid());
     let front = in_front();
-    let window = if is_ours(front, own) { before.map(handle)? } else { front };
+    let window = match before {
+        _ if !is_ours(front, own) => front,
+        Some(before) => handle(before),
+        None if is_in_alt_tab(front, None) => return None,
+        None => last_of_others(own)?,
+    };
     let is_nothing =
         ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class(window).as_str());
     (exists(window) && !is_nothing).then(|| describe(window))

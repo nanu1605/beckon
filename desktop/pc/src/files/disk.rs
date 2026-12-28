@@ -1,6 +1,7 @@
 //! Files and folders as Windows knows them: where a path really leads, and the number that stays with a file.
 
 use std::{
+    ffi::c_void,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, ErrorKind},
     os::windows::{
@@ -18,16 +19,20 @@ use windows::{
     Win32::{
         Foundation::{ERROR_INVALID_NAME, HANDLE},
         Storage::FileSystem::{
-            CreateDirectoryExW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE,
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SYSTEM,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_NAME_OPENED,
-            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo,
-            GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MOVE_FILE_FLAGS,
-            MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH, MoveFileExW, VOLUME_NAME_DOS, VOLUME_NAME_NT,
+            COPYPROGRESSROUTINE_PROGRESS, CreateDirectoryExW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_HIDDEN,
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+            FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+            FILE_NAME_OPENED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FileIdInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandleEx,
+            GetFinalPathNameByHandleW, LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVE_FILE_FLAGS, MOVEFILE_COPY_ALLOWED,
+            MOVEFILE_WRITE_THROUGH, MoveFileExW, MoveFileWithProgressW, PROGRESS_CONTINUE, VOLUME_NAME_DOS,
+            VOLUME_NAME_NT,
         },
     },
     core::{Error, HSTRING, Result},
 };
+
+use crate::shell::Pulse;
 
 /// Others may do with it whatever they like meanwhile.
 pub const ALL: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
@@ -213,8 +218,26 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
 }
 
 /// The same for a single file that goes to another disk. Windows copies it, and then it deletes the old one if it can.
-pub fn carry(from: &str, to: &str) -> Result<()> {
-    move_with(from, to, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)
+pub fn carry(from: &str, to: &str, pulse: &Pulse) -> Result<()> {
+    unsafe extern "system" fn goes_on(
+        _: i64,
+        _: i64,
+        _: i64,
+        _: i64,
+        _: u32,
+        _: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+        _: HANDLE,
+        _: HANDLE,
+        pulse: *const c_void,
+    ) -> COPYPROGRESSROUTINE_PROGRESS {
+        // SAFETY: this is the address that was given to the call below, which has not returned yet.
+        unsafe { &*pulse.cast::<Pulse>() }.beat();
+        PROGRESS_CONTINUE
+    }
+    let (from, to, how) = (exact(from), exact(to), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH);
+    let pulse = (&raw const *pulse).cast();
+    // SAFETY: the texts and what `pulse` points to live until the call returns, and the function above has the form that Windows wants.
+    unsafe { MoveFileWithProgressW(&HSTRING::from(from), &HSTRING::from(to), Some(goes_on), Some(pulse), how) }
 }
 
 fn move_with(from: &str, to: &str, how: MOVE_FILE_FLAGS) -> Result<()> {

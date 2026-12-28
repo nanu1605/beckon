@@ -11,7 +11,7 @@ use std::{
 use beckon_core::act::{
     kinds::{Opens, opens, runner},
     pc::{App, Window},
-    windows::app_of,
+    windows::{is_of, shows_what_it_gets},
 };
 
 /// Names that people say and that stand in no list of Windows, by the id of the app. For an app of a package, that is the name of the
@@ -84,6 +84,23 @@ pub fn add_usual_names(apps: &mut [App]) {
     }
 }
 
+/// Adds a program that is registered under "App Paths", with the short name that one can type into "Run". Mostly it is in the list already, and
+/// then this is one more name for it: "winword" for Word. Today's browsers have an argument in the Start menu that only says where the
+/// click came from. So the only entry with this program counts too. Otherwise "open Chrome" would mean an app that is never open.
+pub fn add_registered(apps: &mut Vec<App>, short: String, path: String) {
+    let is_it = |app: &App| app.target.eq_ignore_ascii_case(&path);
+    let plain = apps.iter().position(|app| app.arguments.is_empty() && is_it(app));
+    let only_one = || {
+        let mut all = apps.iter().enumerate().filter(|(_, app)| is_it(app));
+        all.next().filter(|_| all.next().is_none() && !shows_what_it_gets(&path)).map(|(at, _)| at)
+    };
+    match plain.or_else(only_one).and_then(|at| apps.get_mut(at)) {
+        Some(app) if app.also.contains(&short) => {}
+        Some(app) => app.also.push(short),
+        None => apps.extend(Some(App { name: short, target: path, ..App::default() }).filter(is_app)),
+    }
+}
+
 fn names(app: &App) -> impl Iterator<Item = &String> {
     iter::once(&app.name).chain(&app.also)
 }
@@ -127,12 +144,8 @@ pub fn asks_inside(class: &str) -> bool {
 /// a browser that gets an address. So if nothing new comes for a while, `or_old` lets the foremost of its windows count.
 pub fn opened<'a>(app: &App, apps: &[App], before: &[Window], now: &'a [Window], or_old: bool) -> Option<&'a Window> {
     let is_new = |window: &&Window| !before.iter().any(|old| old.handle == window.handle);
-    let its = |window: &&Window| belongs(window, app, apps);
+    let its = |window: &&Window| is_of(window, app, apps);
     now.iter().filter(is_new).find(its).or_else(|| now.iter().filter(|_| or_old).find(its))
-}
-
-pub fn belongs(window: &Window, app: &App, apps: &[App]) -> bool {
-    app_of(window, apps).is_some_and(|its| (&its.id, &its.target) == (&app.id, &app.target))
 }
 
 /// What the user does at one moment, as far as Windows tells it.
@@ -179,12 +192,15 @@ pub fn order(front_to_back: &[isize], used_last_first: &[isize]) -> Vec<isize> {
     used.chain(rest).copied().collect()
 }
 
-/// Going through the windows. Whoever says "next window" twice wants the third one, although the second one is now the one used last.
-/// So the order stays as it was for as long as nobody else brings a window to the front.
+/// Going through the windows. "The previous window" is the one that was used before this one, and "the next window" is the same one, as with
+/// Alt + Tab. Whoever says it twice wants the third one, although the second one is now the one used last. So the order stays as it was
+/// for as long as nobody else brings a window to the front, and the other word leads back.
 #[derive(Debug, Default)]
 pub struct Trail {
     order: Vec<isize>,
     at: usize,
+    /// With which word it has begun.
+    back: bool,
 }
 
 impl Trail {
@@ -193,15 +209,14 @@ impl Trail {
         if goes_on && self.order.get(self.at) == Some(&front) {
             self.order.retain(|window| now.contains(window));
         } else {
-            self.order = now;
+            (self.order, self.back) = (now, back);
         }
         let count = self.order.len();
-        self.at = match (self.order.iter().position(|window| *window == front), back) {
+        self.at = match self.order.iter().position(|window| *window == front) {
             // Something else is in front, such as the desktop.
-            (None, false) => 0,
-            (None, true) => count.checked_sub(1)?,
-            (Some(at), false) => (at + 1) % count,
-            (Some(at), true) => (at + count - 1) % count,
+            None => 0,
+            Some(at) if back == self.back => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
         };
         self.order.get(self.at).copied().filter(|window| *window != front)
     }
@@ -288,6 +303,42 @@ mod tests {
         ] {
             assert_eq!(means(said), name, "{said}");
         }
+    }
+
+    #[test]
+    fn a_browser_is_in_the_list_once() {
+        // As in the list of a real Windows.
+        let from_menu = |id: &str, name: &str, target: &str| App {
+            arguments: "--source-shortcut-location=start-menu".into(),
+            ..app(id, name, target)
+        };
+        let (chrome, cmd) = (r"C:\Google\Chrome\Application\chrome.exe", r"C:\Windows\System32\cmd.exe");
+        let mut apps = vec![
+            from_menu("Chrome", "Google Chrome", chrome),
+            app("Word", "Word", r"C:\Office\WINWORD.EXE"),
+            App { arguments: "/k tools.bat".into(), ..app("Tools", "Tools prompt", cmd) },
+        ];
+        for (short, path) in [
+            ("chrome", r"C:\GOOGLE\Chrome\Application\chrome.exe"),
+            ("chrome", chrome),
+            ("Winword", r"C:\Office\winword.exe"),
+            ("cmd", cmd),
+            ("7zFM", r"C:\7-Zip\7zFM.exe"),
+        ] {
+            add_registered(&mut apps, short.into(), path.into());
+        }
+        let names: Vec<_> = apps.iter().map(|app| (app.name.as_str(), app.also.join(" "))).collect();
+        let none = String::new;
+        assert_eq!(
+            names,
+            [
+                ("Google Chrome", "chrome".into()),
+                ("Word", "Winword".into()),
+                ("Tools prompt", none()),
+                ("cmd", none()),
+                ("7zFM", none())
+            ]
+        );
     }
 
     #[test]
@@ -409,14 +460,18 @@ mod tests {
     }
 
     #[test]
-    fn next_goes_on_and_comes_round() {
+    fn next_and_previous_begin_with_the_window_before_and_go_on() {
         let mut trail = Trail::default();
-        assert_eq!(trail.step(vec![1, 2, 3], 1, false, false), Some(2));
-        assert_eq!(trail.step(vec![2, 1, 3], 2, true, false), Some(3));
-        assert_eq!(trail.step(vec![3, 2, 1], 3, true, true), Some(2));
+        for back in [false, true] {
+            assert_eq!(trail.step(vec![1, 2, 3], 1, false, back), Some(2));
+            assert_eq!(trail.step(vec![2, 1, 3], 2, true, back), Some(3));
+            // The other word leads back, and the first one goes round.
+            assert_eq!(trail.step(vec![3, 2, 1], 3, true, !back), Some(2));
+            assert_eq!(trail.step(vec![2, 3, 1], 2, true, !back), Some(1));
+        }
         // Somebody has clicked on 1 meanwhile, so it begins anew.
-        assert_eq!(trail.step(vec![1, 2, 3], 1, true, false), Some(2));
-        assert_eq!(trail.step(vec![1, 2, 3], 1, false, true), Some(3));
+        assert_eq!(trail.step(vec![1, 2, 3], 1, false, false), Some(2));
+        assert_eq!(trail.step(vec![1, 2, 3], 1, true, true), Some(2));
         // The desktop is in front.
         assert_eq!(trail.step(vec![1, 2, 3], 0, false, false), Some(1));
         assert_eq!(trail.step(vec![1], 1, false, false), None);

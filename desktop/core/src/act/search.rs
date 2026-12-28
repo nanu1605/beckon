@@ -38,6 +38,13 @@ impl Says {
     }
 }
 
+/// Words that only say which ones of a kind are meant: "all photos", "latest PDF". Beside others, they can belong to a name, as in "New York
+/// photos".
+const WHICH: [&str; 17] = [
+    "all", "any", "every", "some", "latest", "newest", "recent", "last", "new", "sab", "sabhi", "saare", "saari",
+    "sare", "sari", "naye", "nayi",
+];
+
 fn says(word: &str) -> Option<Says> {
     const WORD: &[&str] = &["docx", "doc", "docm", "rtf"];
     const SHEETS: &[&str] = &["xlsx", "xls", "xlsm", "xlsb", "csv"];
@@ -115,6 +122,10 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
             hints.retain(|says| matches!(says, Says::Endings(_)));
         }
     }
+    let is_kind = !hints.is_empty() || !matches!(kind, Kind::Any | Kind::Folder);
+    if is_kind && name.iter().all(|word| WHICH.contains(&word.to_lowercase().as_str())) {
+        name.clear();
+    }
     let query = |words: &[&str]| Some(Query::of(&words.join(" "))).filter(|query| !query.is_empty());
     Sought {
         name: query(&name),
@@ -149,6 +160,10 @@ mod tests {
             ("goa photos", Kind::Folder, "goa", "goa photos", 1),
             ("my photos", Kind::Image, "", "photos", 1),
             ("meri photos", Kind::Image, "", "photos", 1),
+            ("all my photos", Kind::Image, "", "all photos", 1),
+            ("Saari photo", Kind::Any, "", "saari photo", 1),
+            ("latest", Kind::Pdf, "", "", 0),
+            ("New York photos", Kind::Image, "new york", "new york photos", 1),
             ("excel file", Kind::Any, "", "excel", 1),
             ("my word document", Kind::Document, "", "word", 1),
             ("excel", Kind::Pdf, "excel", "", 0),

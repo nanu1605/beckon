@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { forTheUser } from "../src/actions/results.ts";
 import { type Acting, eventually, startActing } from "./helpers/acting.ts";
 import type { FakePc } from "./helpers/pc.ts";
 import { wait } from "./helpers/server.ts";
@@ -221,6 +222,35 @@ test("a routine of which a step waits for the user is not done, a no closes its 
   }
 });
 
+test("a stop ends a routine, and not only the step that is at work", async () => {
+  for (const how of ["spoken", "typed", "shortcut"] as const) {
+    const [me, pc] = await acting.user({ turns: [[{ heard: "Start my work day." }, { call: "routines", args: { op: "run", name: "Start my work day" } }, { say: "It ran." }], [{ heard: "Stop." }, { say: "Never heard." }]] });
+    const steps = ["Outlook", "Excel", "Teams", "Spotify"].map((name) => ({ action: "app.open", parameters: { name } }));
+    await acting.server.database.query("INSERT INTO routines (user_id, name, steps) VALUES ($1, 'Start my work day', $2)", [me.account.user.id, JSON.stringify(steps)]);
+    const opened: unknown[] = [];
+    pc.answers["app.open"] = async ({ parameters: { name } }) => {
+      if (name === "Excel") {
+        if (how === "spoken") me.say();
+        if (how === "typed") me.type("stop");
+        // What the PC has begun, it brings to its end.
+        await wait(100);
+      }
+      // Only the PC hears the shortcut.
+      if (name === "Teams" && how === "shortcut") return { code: "cancelled", summary: "The user has stopped the routine, so this was not done." };
+      opened.push(name);
+      return { summary: `Opened ${name}.` };
+    };
+    await me.ready();
+    me.say();
+    await eventually(async () => {
+      const [line] = (await lines(me)).filter(([action]) => action === "routines");
+      assert.deepEqual(line, ["routines", "You have stopped the routine Start my work day. 2 of 4 actions were done, and the rest was not.", "cancelled", null], how);
+    });
+    assert.deepEqual(opened, ["Outlook", "Excel"], how);
+    me.close();
+  }
+});
+
 test("without a plan, or when the money of the day is used up, no routine runs by itself, and the page Activity says why", async () => {
   const [me, pc] = await acting.user({ turns: [] });
   const due = (): Promise<unknown> => acting.server.database.query("INSERT INTO routines (user_id, name, steps, schedule, next_run) VALUES ($1, 'Morning', '[{\"action\": \"app.open\", \"parameters\": {\"name\": \"Outlook\"}}]', 'daily 09:00', now() - interval '1 second') ON CONFLICT (user_id, lower(name)) DO UPDATE SET next_run = EXCLUDED.next_run", [me.account.user.id]);
@@ -295,6 +325,9 @@ test("a video that is not found is not said to play", async () => {
 });
 
 test("the user reads their own version, and not what is meant for the model", async () => {
+  // A file can be called like the beginning of a hint.
+  const [ends, hints] = ["1 of 2 files is back where it was. Offer letter.pdf is not there any more.", "There is no folder Bills in Documents. Offer to make it."];
+  assert.deepEqual([ends, hints].map(forTheUser), [ends, "There is no folder Bills in Documents."]);
   const [me, pc] = await acting.user({ turns: [[
     { call: "reminders", args: { op: "create", text: "Rent" } }, { call: "reminders", id: "wrong", args: { op: "create", text: "Rent", when: "four" } }, { call: "app_open", args: { name: "Canva" } }, { say: "When?" },
   ], [DELETE, NEEDS]] });

@@ -60,6 +60,13 @@ pub fn plain(text: &str) -> String {
     text.chars().filter(|letter| !letter.is_control() && !turns(*letter)).collect()
 }
 
+/// The same for a text of several lines. Without its line breaks, "hello" and "world" would become one word.
+pub fn lines(text: &str) -> String {
+    let all: Vec<String> =
+        text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ").split('\n').map(plain).collect();
+    all.join("\n")
+}
+
 /// A text of any length for a question: its beginning and its end.
 pub fn ends_of(text: &str, first: usize, last: usize) -> String {
     let letters: Vec<char> = text.chars().collect();
@@ -67,6 +74,29 @@ pub fn ends_of(text: &str, first: usize, last: usize) -> String {
         return text.to_owned();
     }
     letters[..first].iter().chain(&['…']).chain(&letters[letters.len() - last..]).collect()
+}
+
+/// The server takes messages of up to 64 KB. A name can have 255 letters, and one in Hindi has three bytes for each.
+pub const MOST_BYTES: usize = 40_000;
+
+/// The list below a question, as much of it as fits into one message.
+pub fn for_the_server(details: &[String]) -> Vec<String> {
+    let mut bytes = 0;
+    let fits = |one: &String| {
+        bytes += one.len() + 3;
+        bytes < MOST_BYTES
+    };
+    let mut all: Vec<String> = details.iter().map(|one| ends_of(one, 440, 50)).take(499).take_while(fits).collect();
+    if all.len() < details.len() {
+        all.push(format!("and {} more", details.len() - all.len()));
+    }
+    all
+}
+
+/// All of a name or a text, for the list below a question in which `short` has cut it. Nothing if nothing was cut.
+pub fn whole(text: &str) -> Vec<String> {
+    let all = plain(text);
+    if short(text) == all { Vec::new() } else { pieces(&all, 300) }
 }
 
 /// A long text in pieces, for the list below a question.
@@ -78,7 +108,19 @@ pub fn pieces(text: &str, long: usize) -> Vec<String> {
 /// The sentences of a result are for the assistant, who speaks of "the user" and gets a hint what to do next. This is what the user
 /// themselves reads of them. The server does the same for the page "Activity" (`forTheUser`).
 pub fn for_the_user(summary: &str) -> String {
-    const HINTS: [&str; 6] = ["Ask ", "Offer ", "Look for ", "If it is a website", "After a yes", "Write "];
+    // As they are written here, and not only their first word: a file can be called "Offer letter.pdf".
+    const HINTS: [&str; 10] = [
+        "Ask whether ",
+        "Ask which ",
+        "Ask what ",
+        "Ask the user",
+        "Offer to ",
+        "Offer a web search",
+        "Look for it ",
+        "Look for the files ",
+        "If it is a website, ",
+        "After a yes, ",
+    ];
     const WORDS: [(&str, &str); 18] = [
         ("the user's", "your"),
         ("The user's", "Your"),
@@ -153,9 +195,33 @@ mod tests {
             ),
             ("It still plays. The user can stop it there.", "It still plays. You can stop it there."),
             ("Ask the user what it is to be called.", "Ask you what it is to be called."),
+            (
+                "1 of 2 files is back where it was. Offer letter.pdf is not there any more.",
+                "1 of 2 files is back where it was. Offer letter.pdf is not there any more.",
+            ),
+            ("There is no folder Bills in Documents. Offer to make it.", "There is no folder Bills in Documents."),
         ] {
             assert_eq!(for_the_user(theirs), ours);
         }
+    }
+
+    #[test]
+    fn a_long_list_fits_into_one_message_and_says_how_much_is_missing() {
+        let names: Vec<String> = (0..200).map(|number| format!("{number} {}", "एक बहुत लंबा नाम ".repeat(8))).collect();
+        let sent = for_the_server(&names);
+        assert!(sent.iter().map(String::len).sum::<usize>() < MOST_BYTES + 100 && sent.len() < 200);
+        assert_eq!(sent.last().unwrap(), &format!("and {} more", 200 - (sent.len() - 1)));
+        assert_eq!(for_the_server(&names[..3]), &names[..3]);
+        let many = vec!["a".to_owned(); 700];
+        assert_eq!((for_the_server(&many).len(), for_the_server(&many)[499].as_str()), (500, "and 201 more"));
+    }
+
+    #[test]
+    fn what_was_cut_can_be_read_as_a_whole() {
+        assert!(whole("Invoice.pdf").is_empty());
+        let long = format!("{}.pdf", "a".repeat(100));
+        assert_eq!(whole(&long), [long]);
+        assert_eq!(lines("Dear Sir,\r\n\u{202e}hello\tthere\u{7}"), "Dear Sir,\nhello there");
     }
 
     #[test]

@@ -29,8 +29,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// What can wait for a slow connection: 20 seconds of speech.
 const MOST_WAITING: usize = 1_024;
-/// So many messages are kept until the connection is back.
-const MOST_KEPT: usize = 100;
+/// So many messages are kept until the connection is back. All of them go out at once then, and the server closes a connection that sends a
+/// hundred within ten seconds.
+const MOST_KEPT: usize = 60;
 
 /// What the rest of the app hears from the connection.
 #[derive(Debug, Clone, PartialEq)]

@@ -14,6 +14,7 @@ use super::{
     made_up::{Desk, HOME, from_routine, question},
     pc::{Closed, Program},
     results::not,
+    rules::belongs_to,
     scope::{Folders, Known},
 };
 
@@ -400,7 +401,7 @@ fn moving_asks_once_for_all_and_can_be_undone() {
     assert_eq!(hear.recv().unwrap().code, ResultCode::NotFound);
     assert_eq!(desk.pc.world().worked, worked + 2);
     assert_eq!(desk.does("undo_last", json!({})).code, ResultCode::NotFound, "once is enough");
-    assert_eq!(desk.hands.undo(&result.undo_id.unwrap()).code, ResultCode::NotFound);
+    assert_eq!(desk.undo(&result.undo_id.unwrap()).code, ResultCode::NotFound);
 }
 
 #[test]
@@ -770,20 +771,20 @@ fn undo_finds_what_was_moved_again() {
     let (invoice, folder) = (desk.find("invoice 0412"), desk.find("invoices"));
     let first = into(&mut desk, &invoice, "Invoices", "folder");
     let second = into(&mut desk, &folder, "Bills 2026", "name");
-    assert_eq!(desk.hands.undo(&first).summary, "Invoice 0412.pdf is back in Downloads.");
-    assert_eq!(desk.hands.undo(&second).summary, "Invoices is back in Documents.");
+    assert_eq!(desk.undo(&first).summary, "Invoice 0412.pdf is back in Downloads.");
+    assert_eq!(desk.undo(&second).summary, "Invoices is back in Documents.");
 
     // What is not there now can be there again later, so nothing is forgotten.
     let first = into(&mut desk, &invoice, "Invoices", "folder");
     let away = desk.pc.world().disk.remove(&format!(r"{HOME}\Documents\Invoices\Invoice 0412.pdf")).unwrap();
-    assert_eq!(desk.hands.undo(&first).summary, "Invoice 0412.pdf is not there any more.");
+    assert_eq!(desk.undo(&first).summary, "Invoice 0412.pdf is not there any more.");
     desk.pc.world().disk.insert(format!(r"{HOME}\Documents\Invoices\Invoice 0412.pdf"), away);
-    assert!(desk.hands.undo(&first).ok);
+    assert!(desk.undo(&first).ok);
 
     // Another file has the old name by now. The reference stays with the first one.
     let first = into(&mut desk, &invoice, "Invoices", "folder");
     desk.pc.world().put(&format!(r"{HOME}\Downloads\Invoice 0412.pdf"), false, 777, 0);
-    let said = desk.hands.undo(&first).summary;
+    let said = desk.undo(&first).summary;
     assert_eq!(
         said,
         "Invoice 0412.pdf is back in Downloads. Invoice 0412.pdf is called Invoice 0412 (2).pdf now, because the old name was taken."
@@ -969,7 +970,7 @@ fn a_question_fits_into_its_message_and_still_shows_everything() {
 fn what_is_typed_on_somebody_elses_wish_is_shown_before() {
     let mut desk = Desk::new();
     desk.ask_because("type_text", json!({ "text": "I agree to\nthe new price.", "press_enter": true }), "outside");
-    assert_eq!(desk.asks(), "Type this into the window in front, and press Enter? I agree tothe new price.");
+    assert_eq!(desk.asks(), "Type this into the window in front, and press Enter? I agree to\nthe new price.");
 }
 
 #[test]
@@ -1007,7 +1008,7 @@ fn undo_leaves_alone_what_is_somebody_elses() {
         world.disk.remove(&bin[0]);
         world.disk.get_mut(&bin[1]).unwrap().in_use = true;
     }
-    let result = desk.hands.undo(&id);
+    let result = desk.undo(&id);
     assert!(
         !result.ok
             && result.summary.starts_with("1 of 3 files is back where it was.")
@@ -1023,7 +1024,7 @@ fn undo_leaves_alone_what_is_somebody_elses() {
     for thing in desk.pc.world().disk.values_mut() {
         thing.in_use = false;
     }
-    assert!(desk.hands.undo(&id).ok);
+    assert!(desk.undo(&id).ok);
 }
 
 #[test]
@@ -1460,4 +1461,243 @@ fn what_was_not_allowed_says_what_it_was() {
     desk.work_off();
     let nobody = desk.result(&id).unwrap().summary;
     assert_eq!(nobody, format!("The user has not answered the question on the card, so nothing was done: {asked}"));
+}
+
+/// What the second review has found. In all of these, something was said or done that was not so.
+fn moves(desk: &mut Desk, from: &str, to: &str, to_is: &str) -> ActionResult {
+    desk.does("files.move_rename", json!({ "items": [{ "from": from, "to": to, "to_is": to_is }] }))
+}
+
+#[test]
+fn undo_goes_back_to_the_old_place_and_not_to_where_the_name_went() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    let invoice = desk.find("invoice 0412");
+    let number =
+        |desk: &Desk, path: &str| desk.pc.world().disk.get(&format!(r"{HOME}\{path}")).map(|thing| thing.number);
+    let first = number(&desk, r"Downloads\Invoice 0412.pdf");
+    // The same invoice is downloaded once more, and that one goes elsewhere.
+    let undo = moves(&mut desk, &invoice, "Invoices", "folder").undo_id.unwrap();
+    desk.pc.world().put(&format!(r"{HOME}\Downloads\Invoice 0412.pdf"), false, 777, 0);
+    desk.list();
+    assert!(moves(&mut desk, r"Downloads\Invoice 0412.pdf", "desktop", "folder").ok);
+    assert_eq!(desk.undo(&undo).summary, "Invoice 0412.pdf is back in Downloads.");
+    assert_eq!(number(&desk, r"Downloads\Invoice 0412.pdf"), first);
+
+    // There and back, and then both of it back.
+    assert!(
+        moves(&mut desk, &invoice, "Invoices", "folder").ok && moves(&mut desk, &invoice, "Downloads", "folder").ok
+    );
+    assert_eq!(desk.does("undo_last", json!({})).summary, r"Invoice 0412.pdf is back in Documents\Invoices.");
+    assert_eq!(desk.does("undo_last", json!({})).summary, "Invoice 0412.pdf is back in Downloads.");
+
+    // Two pictures change their names.
+    with(&desk, &[], &[r"Pictures\front.jpg", r"Pictures\back.jpg"]);
+    let (front, back) = (desk.find("front"), desk.find("back"));
+    let names = |desk: &Desk| (number(desk, r"Pictures\front.jpg"), number(desk, r"Pictures\back.jpg"));
+    let before = names(&desk);
+    for (from, to) in [(&front, "x"), (&back, "front"), (&front, "back")] {
+        assert!(moves(&mut desk, from, to, "name").ok);
+    }
+    assert_eq!(names(&desk), (before.1, before.0));
+    (0..3).for_each(|_| assert!(desk.does("undo_last", json!({})).ok));
+    assert_eq!(names(&desk), before);
+}
+
+#[test]
+fn what_is_found_too_late_to_be_too_large_keeps_all_of_them() {
+    let mut desk = Desk::new();
+    with(&desk, &[r"Videos\Raw"], &[]);
+    desk.pc.world().put(&format!(r"{HOME}\Videos\Raw\a.mov"), false, 2_000_000_000, 1);
+    let deep = format!(r"{HOME}\Videos\Raw");
+    // There is so much in it that the look before the question has not come so far.
+    desk.pc.world().deep = Some(deep);
+    let items = [desk.find("invoice 0412"), desk.find("raw"), desk.find("budget")];
+    let id = desk.ask("files.delete", json!({ "items": items }));
+    desk.answer(Answer::Once);
+    let result = desk.result(&id).unwrap();
+    assert_eq!(
+        (result.code, result.summary.as_str(), result.undo_id),
+        (
+            ResultCode::NotSupported,
+            "Raw cannot go to the Recycle Bin, because it is larger than the bin. Nothing was deleted.",
+            None
+        )
+    );
+    assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Documents\Budget 2026.xlsx"));
+}
+
+#[test]
+fn who_may_not_look_somewhere_does_not_say_that_nothing_is_there() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    desk.pc.world().put(r"D:\", true, 0, 900);
+    for place in ["D drive", r"D:\Tally", r"C:\Windows"] {
+        let result = desk.does("files.find", json!({ "query": "tally backup", "where": place }));
+        assert_eq!(result.code, ResultCode::OutOfScope, "{place}: {}", result.summary);
+    }
+    let invoice = desk.find("invoice 0412");
+    // What never was is not "not there any more".
+    for (action, wish) in [
+        ("files.move_rename", json!({ "items": [{ "from": invoice, "to": r"Documents\Bills", "to_is": "folder" }] })),
+        ("files.new_folder", json!({ "parent": r"Documents\Bills", "name": "New" })),
+        ("files.find", json!({ "query": "x", "where": r"Documents\Bills" })),
+    ] {
+        let result = desk.does(action, wish);
+        let begins = if action == "files.find" { "There is no Bills in" } else { "There is no folder Bills in" };
+        assert!(result.code == ResultCode::NotFound && result.summary.starts_with(begins), "{}", result.summary);
+    }
+}
+
+#[test]
+fn a_name_that_only_looks_alike_leads_to_a_question_in_a_path_too() {
+    let mut desk = Desk::new();
+    for kind in [Kind::Move, Kind::Recycle] {
+        always_allow(&desk.settings, kind, true);
+    }
+    with(&desk, &[r"Documents\Budget old", r"Documents\Budget old\Rent"], &[r"Documents\Budget old\notes.md"]);
+    let invoice = desk.find("invoice 0412");
+    let deleted = desk.does("files.delete", json!({ "items": [r"Budget\notes.md"] }));
+    let moved = moves(&mut desk, &invoice, r"Budget\Rent", "folder");
+    for (result, option) in [(deleted, r"Documents\Budget old\notes.md"), (moved, r"Documents\Budget old\Rent")] {
+        assert_eq!(result.code, ResultCode::NeedsChoice, "{}", result.summary);
+        assert_eq!(result.data["options"], json!([option]));
+        assert!(result.summary.starts_with(r"There is no folder called Budget, only Documents\Budget old."));
+    }
+    // What was offered can be taken.
+    assert!(moves(&mut desk, &invoice, r"Documents\Budget old\Rent", "folder").ok);
+    // To look into it harms nobody.
+    assert!(desk.does("files.open", json!({ "path": r"Budget\notes.md" })).ok);
+
+    // Two folders of the user are called like our word for a third one.
+    with(&desk, &[r"Desktop\Goa", r"Desktop\Goa\Photos", r"Documents\Shaadi", r"Documents\Shaadi\Photos"], &[]);
+    let asked = moves(&mut desk, &invoice, "Photos", "folder");
+    assert_eq!(asked.code, ResultCode::NeedsChoice);
+    assert_eq!(asked.data["options"], json!([r"Desktop\Goa\Photos", r"Documents\Shaadi\Photos", "Pictures"]));
+}
+
+#[test]
+fn a_folder_can_be_called_my_folder() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    with(&desk, &[r"Documents\My Folder", r"Documents\S"], &[]);
+    let invoice = desk.find("invoice 0412");
+    for name in ["My Folder", "S"] {
+        let result = moves(&mut desk, &invoice, name, "folder");
+        assert_eq!(result.summary, format!(r"Invoice 0412.pdf is in Documents\{name} now."));
+    }
+}
+
+#[test]
+fn a_folder_that_is_allowed_again_has_to_be_looked_through_again() {
+    let mut desk = Desk::new();
+    let (work, usual) = (r"D:\Work".to_owned(), Known::ALL.map(|which| format!(r"{HOME}\{}", which.name())).to_vec());
+    set_folders(&desk.settings, &Folders { added: vec![work.clone()], removed: Vec::new() });
+    desk.pc.world().put(&work, true, 0, 9);
+    let says = |desk: &mut Desk| {
+        let found = desk.does("files.find", json!({ "query": "tally backup" })).summary;
+        let folder = desk.does("files.open", json!({ "path": "Tally" })).summary;
+        assert_eq!(found.contains("still being made"), folder.contains("still being made"), "{found} {folder}");
+        found.contains("still being made")
+    };
+    assert!(says(&mut desk));
+    let number = desk.index.folder(&work, &[]).unwrap();
+    desk.index.finish(&work, &std::collections::HashSet::from([number])).unwrap();
+    assert!(!says(&mut desk));
+    // It is switched off, and on again.
+    desk.index.keep_only(&usual).unwrap();
+    assert!(says(&mut desk));
+}
+
+#[test]
+fn a_long_way_holds_up_nobody() {
+    let mut desk = Desk::new();
+    belongs_to(&desk.settings, "asha@example.com");
+    let (film, invoice) = (desk.find("holiday"), desk.find("invoice 0412"));
+    let earlier = desk.ask("files.delete", json!({ "items": [invoice] }));
+    desk.answer(Answer::Once);
+    assert!(desk.result(&earlier).unwrap().ok);
+
+    let (arrives, far) = channel();
+    desk.pc.world().far = Some(far);
+    let way = desk.ask("files.move_rename", json!({ "items": [{ "from": film, "to": "Videos", "to_is": "folder" }] }));
+    desk.answer(Answer::Once);
+    assert!(desk.result(&way).is_none() && desk.pc.world().card.is_none(), "it goes on, and nothing is asked any more");
+    assert_eq!(desk.pc.world().at_work, [way.clone()], "the server hears that the PC is still at it");
+    // Everything else goes on. But "undo that" does not mean what was done before, and nothing stops in the middle.
+    assert!(desk.does("system.volume", json!({ "change": -10 })).ok);
+    let undo = desk.does("undo_last", json!({}));
+    assert_eq!(undo.summary, "Moving holiday.mp4 is not finished yet. When it is, it can be undone.");
+    let power = desk.does("system.power", json!({ "mode": "shutdown" }));
+    assert!(!power.ok && power.summary.contains("so the PC stays on"), "{}", power.summary);
+
+    // Somebody else signs in before it is over. It stays what the first one has done.
+    belongs_to(&desk.settings, "rahul@example.com");
+    arrives.send(()).unwrap();
+    while desk.result(&way).is_none() {
+        desk.hands.look_at_the_clock();
+    }
+    assert_eq!(desk.result(&way).unwrap().summary, "holiday.mp4 is in Videos now.");
+    assert!(desk.pc.world().at_work.is_empty() && desk.has(r"Videos\holiday.mp4"));
+    assert_eq!(desk.does("undo_last", json!({})).code, ResultCode::NotFound);
+    belongs_to(&desk.settings, "asha@example.com");
+    assert_eq!(desk.does("undo_last", json!({})).summary, "holiday.mp4 is back in Downloads.");
+}
+
+#[test]
+fn whatever_the_question_cuts_stands_below_it() {
+    let mut desk = Desk::new();
+    let name = "Agreement for the flat in Koregaon Park between Asha Patel, 2025 version, and Rahul Sharma.pdf";
+    let program = "Setup of the printer in the office on the second floor, version 7 for Windows 11 only.exe";
+    with(&desk, &[], &[&format!(r"Documents\{name}"), &format!(r"Downloads\{program}")]);
+    let (file, setup) = (desk.find("agreement"), desk.find("setup of the printer"));
+    for (action, wish, whole) in [
+        ("files.delete", json!({ "items": [file] }), name),
+        ("files.open", json!({ "ref": setup }), program),
+        (
+            "web.open",
+            json!({ "url": format!("https://example.com/{}?account=5010&amount=125000&{}", "a".repeat(120), "q".repeat(60)) }),
+            "account=5010&amount=125000",
+        ),
+        (
+            "type_text",
+            json!({ "text": format!("Dear Sir,\r\nI agree. {} Account 5010. {}", "a".repeat(120), "b".repeat(60)) }),
+            "Dear Sir,\nI agree. aaa",
+        ),
+    ] {
+        desk.ask_because(action, wish, "Somebody else wants this.");
+        let world = desk.pc.world();
+        let asked = question(world.card.as_ref());
+        assert!(asked.text.contains('…'), "{}", asked.text);
+        assert!(asked.details.concat().contains(whole), "{:?}", asked.details);
+        drop(world);
+        desk.answer(Answer::Cancel);
+    }
+}
+
+#[test]
+fn a_stop_ends_a_routine_and_not_only_the_step_that_is_at_work() {
+    let mut desk = Desk::new();
+    let step = |desk: &mut Desk, alone: bool, conversation: &str| {
+        let conversation = conversation.to_owned();
+        let id = desk.ask_with("system.volume", json!({ "change": 10 }), |request| {
+            from_routine(request);
+            (request.unattended, request.conversation_id) = (Some(alone), Some(conversation));
+        });
+        desk.result(&id).unwrap().code
+    };
+    for alone in [false, true] {
+        assert_eq!(step(&mut desk, alone, "one"), ResultCode::Done);
+        desk.hands.follow(Order::StopEverything);
+        assert_eq!(step(&mut desk, alone, "one"), ResultCode::Cancelled, "the next step comes after the stop");
+        assert!(desk.does("system.volume", json!({ "change": 10 })).ok, "the user's own wishes go on");
+        // Another one begins at its time.
+        assert_eq!(step(&mut desk, true, "two"), ResultCode::Done);
+        // The user asks for the routine once more.
+        desk.hands.follow(Order::Asked(desk.pc.world().clock));
+        assert_eq!(step(&mut desk, alone, "one"), ResultCode::Done);
+        desk.hands.follow(Order::StopEverything);
+        desk.pass(31);
+        assert_eq!(step(&mut desk, alone, "one"), ResultCode::Done);
+    }
 }

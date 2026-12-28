@@ -1,5 +1,5 @@
-//! The sign on the icon beside the clock that the microphone is switched off (spec 15.5). It is drawn in code on top of the
-//! icon, which itself stays as it is.
+//! The signs on the icon beside the clock (spec 15.5): a slash if the microphone is switched off, and a dot if an approval waits. They are
+//! drawn in code on top of the icon, which itself stays as it is.
 
 /// From this corner to that one, as a part of the width.
 const FROM: (f32, f32) = (0.16, 0.16);
@@ -12,8 +12,22 @@ const AMBER: [u8; 3] = [0xFF, 0xB0, 0x20];
 /// On a light taskbar, the amber of the dark one could hardly be seen.
 const DARK_AMBER: [u8; 3] = [0xB4, 0x5F, 0x06];
 
+/// The middle of the dot, at the lower right, and how wide it is.
+const DOT: (f32, f32) = (0.77, 0.77);
+const DOT_WIDTH: f32 = 12.5;
+
 /// Draws a slash over a square icon. `pixels` are red, green, blue and opacity, line by line.
 pub fn cross_out(pixels: &mut [u8], width: usize, light_taskbar: bool) {
+    draw(pixels, width, light_taskbar, FROM, TO, STROKE);
+}
+
+/// Draws a dot in the corner of it.
+pub fn dot(pixels: &mut [u8], width: usize, light_taskbar: bool) {
+    draw(pixels, width, light_taskbar, DOT, DOT, DOT_WIDTH);
+}
+
+/// A line with round ends. If both ends are the same, that is a dot.
+fn draw(pixels: &mut [u8], width: usize, light_taskbar: bool, from: (f32, f32), to: (f32, f32), wide: f32) {
     let colour = if light_taskbar { DARK_AMBER } else { AMBER };
     #[expect(clippy::cast_precision_loss, reason = "an icon has a few pixels")]
     let size = width as f32;
@@ -21,10 +35,10 @@ pub fn cross_out(pixels: &mut [u8], width: usize, light_taskbar: bool) {
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "an icon has a few pixels")]
         let (x, y) = ((index % width) as f32 + 0.5, (index / width) as f32 + 0.5);
-        let away = distance((x, y), (FROM.0 * size, FROM.1 * size), (TO.0 * size, TO.1 * size)) / scale;
+        let away = distance((x, y), (from.0 * size, from.1 * size), (to.0 * size, to.1 * size)) / scale;
         // One pixel of blur at the edges, or the slash would look like a staircase.
         let covered = |half: f32| (half + 0.5 - away).clamp(0.0, 1.0);
-        let (stroke, gap) = (covered(STROKE / 2.0), covered(STROKE / 2.0 + GAP));
+        let (stroke, gap) = (covered(wide / 2.0), covered(wide / 2.0 + GAP));
         let under = f32::from(pixel[3]) / 255.0 * (1.0 - gap);
         let opacity = stroke + under * (1.0 - stroke);
         if opacity > 0.0 {
@@ -43,7 +57,8 @@ fn byte(value: f32) -> u8 {
 
 fn distance((x, y): (f32, f32), (ax, ay): (f32, f32), (bx, by): (f32, f32)) -> f32 {
     let (dx, dy) = (bx - ax, by - ay);
-    let along = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    let long = (dx * dx + dy * dy).max(f32::EPSILON);
+    let along = (((x - ax) * dx + (y - ay) * dy) / long).clamp(0.0, 1.0);
     (x - ax - along * dx).hypot(y - ay - along * dy)
 }
 
@@ -66,5 +81,16 @@ mod tests {
         cross_out(&mut empty, 32, true);
         assert_eq!(empty[(16 * 32 + 16) * 4..][..4], [0xB4, 0x5F, 0x06, 255]);
         assert_eq!(empty[(16 * 32 + 4) * 4..][..4], [0; 4]);
+    }
+
+    #[test]
+    fn the_dot_stands_in_the_corner_with_a_gap_around_it() {
+        let white = [255, 255, 255, 255];
+        let mut icon = white.repeat(32 * 32);
+        dot(&mut icon, 32, false);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&icon[(y * 32 + x) * 4..][..4]).unwrap();
+        assert_eq!([at(24, 24), at(28, 24)], [[0xFF, 0xB0, 0x20, 255]; 2]);
+        assert_eq!(at(24, 17)[3], 0, "a gap around it");
+        assert_eq!([at(16, 16), at(4, 28), at(28, 4), at(0, 0)], [white; 4]);
     }
 }

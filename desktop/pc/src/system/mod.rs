@@ -29,7 +29,7 @@ use beckon_protocol::{
 use tokio::{runtime, time::timeout};
 use windows::{Win32::Foundation::ERROR_TIMEOUT, core::Result};
 
-pub use self::clock::{now, offset};
+pub use self::clock::{now, offset, time_zone};
 use crate::{
     readings::{VolumeWish, Wish},
     shell::{with_com, with_shell},

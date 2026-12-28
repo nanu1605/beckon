@@ -10,8 +10,10 @@ const RESULT_MS = 15_000;
 const APPROVAL_MS = 130_000;
 /** After this, the conversation does not wait any longer for a PC that is still at it. How it ends is told later. */
 const GOES_ON_MS = 14_000;
-/** Whoever holds a request for longer than this is not working on it any more. Moving a film to a slow disk can take minutes. */
-const LONGEST_MS = 15 * 60_000;
+/** Whoever holds a request for longer than this is not working on it any more. A large film can take an hour to a slow stick, and the PC says that it goes on. */
+const LONGEST_MS = 3 * 60 * 60_000;
+/** So long another model may take for what the PC has sent. It has a limit of its own, which is much shorter. */
+const MODEL_MS = 15 * 60_000;
 
 /** A text or a picture that belongs to a result, and is too large for a message. It is held here until the request is over, and never written down. */
 export interface Content {
@@ -181,7 +183,7 @@ export class Requests {
       return true;
     }
     // A model is asked now, and that has its own time limit.
-    this.#wait(id, open, LONGEST_MS);
+    this.#wait(id, open, MODEL_MS);
     const result = await open.onContent(content, open.stop.signal);
     if (result) this.#finish(id, open, result);
     return true;

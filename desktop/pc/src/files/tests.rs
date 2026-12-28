@@ -446,7 +446,7 @@ fn nothing_gets_past_the_recycle_bin() {
     for (name, value, why) in [("NukeOnDelete", 1, NoBin::Off), ("MaxCapacity", 1, NoBin::TooLarge)] {
         let path = place.write("a.txt", &"large ".repeat(1 << 20));
         let _changed = Setting::to(&settings, name, value);
-        assert_eq!(no_bin(&item(&place.allowed, &path).unwrap()), Some(why));
+        assert_eq!(no_bin(&item(&place.allowed, &path).unwrap(), Duration::from_secs(2)), Some(why));
         assert_eq!(recycle(&place.allowed, &path).unwrap_err().code, ResultCode::NotSupported);
         assert!(Path::new(&path).exists());
         // Our own look comes first, and it reads what nobody has documented. If it misses something, the shell alone has to keep the
@@ -495,7 +495,7 @@ fn what_lies_too_deep_stays_where_it_is() {
     // It can be looked at, but the shell can do nothing with it.
     assert_eq!(item(&place.allowed, &path).unwrap().path, path);
     for name in [&path, &place.path("Deep")] {
-        assert_eq!(no_bin(&item(&place.allowed, name).unwrap()), Some(NoBin::TooLong));
+        assert_eq!(no_bin(&item(&place.allowed, name).unwrap(), Duration::from_secs(2)), Some(NoBin::TooLong));
         assert_eq!(recycle(&place.allowed, name).unwrap_err().code, ResultCode::NotSupported);
     }
     let refused = move_all(&place.allowed, &[Move { from: path, ..place.to("", "", "a.txt") }]).unwrap_err();
@@ -519,7 +519,7 @@ fn the_recycle_bin_gives_everything_back() {
     let before = place.all();
     for name in ["a.txt", "Deep"] {
         let path = place.path(name);
-        assert_eq!(no_bin(&item(&place.allowed, &path).unwrap()), None);
+        assert_eq!(no_bin(&item(&place.allowed, &path).unwrap(), Duration::from_secs(2)), None);
         let recycled = recycle(&place.allowed, &path).unwrap();
         let note = file_rules::note_of(&recycled.now.path).expect("it lies in the bin");
         assert!(!Path::new(&path).exists() && Path::new(&recycled.now.path).exists() && Path::new(&note).exists());
