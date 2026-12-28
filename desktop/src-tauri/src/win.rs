@@ -610,6 +610,7 @@ pub mod end {
             if is_held.is_some_and(|held| held.is_ok()) {
                 return LRESULT(0);
             }
+            allow(window);
         }
         // SAFETY: Windows gets back exactly what it has sent.
         unsafe { DefSubclassProc(window, message, w, l) }

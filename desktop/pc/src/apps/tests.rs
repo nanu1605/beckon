@@ -385,10 +385,25 @@ fn has_explorer() -> bool {
     is_there
 }
 
+/// Waits until no window has come or gone for two seconds. A real app that another test has started may still be on its way.
+fn wait_until_it_is_quiet() {
+    let now = || all(&[], None).iter().map(|window| window.handle).collect::<Vec<_>>();
+    let (mut last, mut since, begin) = (now(), Instant::now(), Instant::now());
+    while since.elapsed() < Duration::from_secs(2) && begin.elapsed() < Duration::from_secs(30) {
+        thread::sleep(Duration::from_millis(100));
+        let next = now();
+        if next != last {
+            (last, since) = (next, Instant::now());
+        }
+    }
+    println!("it was quiet after {} ms, with {} windows", begin.elapsed().as_millis(), last.len());
+}
+
 #[test]
 fn the_desktop_comes_into_view_and_goes_again() {
     let Some(_alone) = alone() else { return };
     let others = [Other::new(Manner::Goes), Other::new(Manner::Goes)];
+    wait_until_it_is_quiet();
     let are_away = || others.iter().all(|other| is_minimised(other.handle()));
     let has_explorer = has_explorer();
     // What is so already stays so.
@@ -532,6 +547,8 @@ fn real_apps_come_to_the_front_and_go() {
         let is_back = wait(SOON, || number(main_window_of(in_front())) == window.handle);
         println!("  its window is in front again: {is_back} after {} ms", begin.elapsed().as_millis());
         let _ = tried("  closed", || super::close(&window, &[]));
+        // Every Windows has this one.
+        assert!(is_back || said != "edge");
     }
     let _ = fs::remove_dir_all(&folder);
 }

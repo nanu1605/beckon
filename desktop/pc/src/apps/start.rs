@@ -56,8 +56,10 @@ use crate::{
 const LIMIT: Duration = Duration::from_secs(12);
 /// How long the first window of an app may take.
 const FIRST_WINDOW: Duration = Duration::from_secs(30);
-/// An app that is open already is quick. If nothing new comes for so long, it has only shown again what it had open.
+/// An app that is open already is quick. If nothing new comes for so long, it has only shown again what it had open. A browser shows an
+/// address in the window that it has.
 const ONLY_THE_OLD_ONE: Duration = Duration::from_secs(5);
+const ONLY_A_NEW_PAGE: Duration = Duration::from_secs(1);
 
 /// Why an app was not started.
 enum Problem {
@@ -116,8 +118,10 @@ pub fn start(app: &App, target: Option<&str>, apps: Vec<App>) -> Or<()> {
     let work = move || {
         let before = all(&[], None);
         begin(&app, target.as_deref())?;
+        let is_page = target.is_some_and(|target| target.contains("://"));
+        let patience = if is_page { ONLY_A_NEW_PAGE } else { ONLY_THE_OLD_ONE };
         // Nobody waits for this, because the first window of a big app can take long.
-        with_com(Duration::ZERO, move || come_forward(&app, &apps, &before));
+        with_com(Duration::ZERO, move || come_forward(&app, &apps, &before, patience));
         Ok(())
     };
     match with_shell(LIMIT, work) {
@@ -309,14 +313,14 @@ fn doing(app: &App, apps: &[App], before: &[Window]) -> Doing {
 }
 
 /// Waits for the window of an app that has just been started, and brings it to the front if Windows leaves it behind.
-fn come_forward(app: &App, apps: &[App], before: &[Window]) {
+fn come_forward(app: &App, apps: &[App], before: &[Window], patience: Duration) {
     let (begin, mut busy) = (Instant::now(), Busy::new(doing(app, apps, before)));
     while begin.elapsed() < FIRST_WINDOW {
         // Looking costs a little each time, and whoever has waited for long does not mind a moment more.
         thread::sleep((begin.elapsed() / 10).clamp(Duration::from_millis(100), Duration::from_secs(1)));
         let is_busy = busy.look(doing(app, apps, before));
         let now = all(&[], None);
-        if let Some(window) = opened(app, apps, before, &now, begin.elapsed() > ONLY_THE_OLD_ONE) {
+        if let Some(window) = opened(app, apps, before, &now, begin.elapsed() > patience) {
             // It needs a moment to come by itself, if Windows lets it.
             thread::sleep(Duration::from_millis(200));
             if !is_busy {

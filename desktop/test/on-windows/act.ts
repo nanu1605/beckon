@@ -9,12 +9,12 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, ENTER, ESCAPE, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
-  TALK, theAppIsNeeded, until,
+  ALT, APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  stop, TALK, theAppIsNeeded, until, windows,
 } from "./pc.ts";
 
 const EMAIL = "asha@example.com";
@@ -22,6 +22,11 @@ interface Result { ok: boolean; code: string; summary: string; data: Record<stri
 const [DOWNLOADS, DOCUMENTS, PICTURES] = ["Downloads", "Documents", "Pictures"].map((name) => join(PROFILE, name)) as [string, string, string];
 const A = 0x41;
 const C = 0x43;
+/** The videos of this user lie on a second disk, if there is one. */
+const FILMS = SELF && existsSync("D:\\Films") ? "D:\\Films" : undefined;
+const results = async (): Promise<Result[]> => (await control("/results")) as Result[];
+/** Changes a setting of Windows for this user, or takes it away. */
+const windowsSetting = (key: string, name: string, kind?: string, value?: string): void => { spawnSync("reg", value === undefined ? ["delete", `HKCU\\${key}`, "/v", name, "/f"] : ["add", `HKCU\\${key}`, "/v", name, "/t", kind!, "/d", value, "/f"], { stdio: "ignore" }); };
 
 /** Types a word into the bar, and the played model calls this. Returns what it is told at once. Whoever says "in Hindi" gets Hindi letters. */
 const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40): Promise<Result> => {
@@ -86,6 +91,7 @@ await step("the app is installed and somebody is signed in", async () => {
   make(join(DOCUMENTS, "hidden plan.txt"), "secret", 1);
   spawnSync("attrib", ["+h", join(DOCUMENTS, "hidden plan.txt")]);
   copyFileSync("C:\\Windows\\System32\\whoami.exe", join(DOWNLOADS, "small tool.exe"));
+  if (FILMS) windowsSetting("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "My Video", "REG_EXPAND_SZ", FILMS);
   await startServer({ WITH_VOICE: "yes" });
   // A customer in the trial may not type as much as this test does.
   await control("/sql", { text: "UPDATE plans SET typed_messages_a_day = 1000, live_answers_a_day = 1000 WHERE id = 'trial'" });
@@ -141,9 +147,10 @@ await step("files are found soon after the first start, also with the word of th
 });
 
 await step("the apps of this PC are known", async () => {
-  const apps = await until("the list of apps", async () => existsSync(join(DATA, "apps.json")) && (JSON.parse(readFileSync(join(DATA, "apps.json"), "utf8")) as { name: string; also: string[] }[]), 30);
+  const apps = await until("the list of apps", async () => existsSync(join(DATA, "apps.json")) && (JSON.parse(readFileSync(join(DATA, "apps.json"), "utf8")) as { name: string; also: string[]; target: string }[]), 30);
   say(`        ${apps.length} apps: ${apps.map(({ name, also }) => [name, ...also].join(" = ")).join(", ")}`);
   assert.ok(apps.some(({ name, also }) => [name, ...also].some((one) => /^notepad$/i.test(one))), "Notepad is one of them");
+  for (const browser of ["chrome.exe", "msedge.exe"]) assert.ok(apps.filter(({ target }) => target.toLowerCase().endsWith(`\\${browser}`)).length <= 1, `${browser} is there once`);
 });
 
 interface Use { processes: number; parts: string[]; private_mb: number; cpu_seconds: number; cores: number }
@@ -205,9 +212,10 @@ await step("windows get large, small and go away, and the desktop comes into vie
   const other = await act("app_switch", { name: "Notepad" });
   assert.equal(other.ok, true, other.summary);
   await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 5);
-  await act("app_switch", { direction: "next" });
+  // It is the one that was used before this one, and not the one that was used longest ago.
+  const back = await act("app_switch", { direction: "previous" });
+  assert.equal(back.summary, "Paint is in front now.");
   await picture("switched");
-  say(`        in front now: ${JSON.stringify(await front())}`);
   await act("app_minimise", { target: "all", state: "minimise" });
   await sleep(700);
   await picture("desktop");
@@ -229,6 +237,22 @@ await step("an app with unsaved text is asked to close, and the truth is told", 
   spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
   await act("app_close", { name: "Paint" });
   assert.equal((await act("app_close", { name: "Excel" })).code, "not_found");
+  await closeBar();
+});
+
+await step("a browser that is open comes to the front, and no second one opens", async () => {
+  const browsers = async (): Promise<number> => (await windowsOf("msedge")).length;
+  assert.equal((await act("app_open", { name: "Edge" })).summary, "Opened Microsoft Edge.");
+  await until("the browser", browsers, 30);
+  await sleep(3_000);
+  const first = await browsers();
+  await act("app_open", { name: "Notepad" });
+  await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 15);
+  const again = await act("app_open", { name: "Edge" });
+  assert.match(again.summary, /open already/);
+  await until("the browser in front", async () => (await front()).process.toLowerCase() === "msedge", 5);
+  assert.equal(await browsers(), first);
+  for (const program of ["msedge.exe", "notepad.exe"]) spawnSync("taskkill", ["/F", "/IM", program], { stdio: "ignore" });
   await closeBar();
 });
 
@@ -310,6 +334,44 @@ await step("a program waits for the button that is held, and Cancel is a no", as
   await asks.getByRole("button", { name: "Cancel" }).click();
   assert.equal((await later(count)).code, "denied");
   await until("the card to go", async () => !(await card()), 5);
+  // Alt + F4 on the card is a no as well. Otherwise the question would go on waiting where nobody sees it.
+  await act("files_open", { ref: tool.ref });
+  await until("the card again", card, 10);
+  const more = (await results()).length;
+  await holdButton("Hold to allow once", 250);
+  await hands("press", { keys: [ALT, F4], hold: 30 });
+  assert.equal((await later(more)).code, "denied");
+  await until("the card to go", async () => !(await card()), 5);
+  await closeBar();
+});
+
+await step("what was approved with the mouse is typed into the window below the card, and that window is looked at", async () => {
+  await act("app_open", { name: "Notepad" });
+  await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 15);
+  let count = (await results()).length + 1;
+  // A document was read before, and these words do not ask for typing.
+  assert.equal((await act("type_text", { text: "Reference 4711" }, "yes please")).code, "waiting_for_user");
+  await until("the card", card, 10);
+  await picture("typing-asks");
+  await holdButton("Hold to allow once");
+  const typed = await later(count);
+  assert.equal(typed.ok, true, typed.summary);
+  await closeBar();
+  await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 10);
+  await hands("press", { keys: [CTRL, A], hold: 30 });
+  await hands("press", { keys: [CTRL, C], hold: 30 });
+  await sleep(300);
+  assert.equal((await hands<string>("clipboard")).trim(), "Reference 4711");
+  count = (await results()).length + 1;
+  const seen = (await control("/shown")).pictures.length;
+  assert.equal((await act("screen_explain", { area: "active_window", question: "What does he want?" }, "what does he want")).code, "waiting_for_user");
+  await until("the card", card, 10);
+  await holdButton("Hold to allow once");
+  const looked = await later(count);
+  assert.equal(looked.ok, true, looked.summary);
+  const [shown] = (await control("/shown")).pictures.slice(seen);
+  writeFileSync(join(pictures, "the-window-that-was-looked-at.jpg"), Buffer.from(shown.bytes, "base64"));
+  spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
   await closeBar();
 });
 
@@ -377,6 +439,44 @@ await step("files go into the Recycle Bin and come back", async () => {
   assert.equal(undone.ok, true, undone.summary);
   assert.ok(existsSync(join(DOWNLOADS, "old backup.zip")));
   count = 0;
+  await closeBar();
+});
+
+await step("a film goes to another disk, and everything else goes on meanwhile", async () => {
+  if (!FILMS) return say("        there is no second disk");
+  const [here, there] = [join(DOWNLOADS, "long film.mkv"), join(FILMS, "long film.mkv")];
+  const size = 6 * 2 ** 30;
+  const film = openSync(here, "w");
+  ftruncateSync(film, size);
+  closeSync(film);
+  const { ref } = await until("the film", async () => (await act("files_find", { query: "long film" })).data["files"]?.[0] as { ref: string } | undefined, 15);
+  await act("files_move_rename", { items: [{ from: ref, to: "videos", to_is: "folder" }] });
+  await until("the card", card, 10);
+  await holdButton("Hold to allow once");
+  const began = performance.now();
+  const since = (): number => Math.round(performance.now() - began);
+  await until("the card to go at once", async () => !(await card()), 3);
+  // Windows asks whether it may shut down, and then somebody stops that.
+  const window = (await orb())!.handle;
+  const mayEnd = await hands("may_end", { handle: window });
+  await hands("stays", { handle: window });
+  const arrived = async (): Promise<boolean> => (await results()).some(({ summary }) => summary === "long film.mkv is in Videos now.");
+  const louder = await act("system_volume", { change: 5 }, "louder");
+  const [volumeAfter, wasThere] = [since(), await arrived()];
+  const undo = wasThere ? undefined : await act("undo_last", {}, "Undo that.");
+  await until("the film on the other disk", arrived, 240);
+  measures["a_film_of_6_gb_to_another_disk_ms"] = since();
+  say(`        ${since()} ms. The volume had its answer after ${volumeAfter} ms (${louder.code}). Windows might have shut down: ${mayEnd}. "Undo that": ${undo?.summary}`);
+  assert.ok(existsSync(there) && !existsSync(here) && statSync(there).size === size);
+  if (!wasThere) {
+    assert.equal(mayEnd, false, "Windows has to wait for the end of it");
+    assert.match(undo!.summary, /is not finished yet|is back in Downloads/);
+  }
+  assert.ok(await hands("may_end", { handle: window }), "and now it may");
+  // And back again.
+  if (existsSync(there)) await act("undo_last", {}, "Undo that.");
+  await until("the film at its old place", async () => existsSync(here) && !existsSync(there), 240);
+  rmSync(here);
   await closeBar();
 });
 
@@ -463,7 +563,8 @@ await step("a song in the browser stops and goes on when the user says so", asyn
     await song("plays");
     await sleep(2_000);
     const paused = await act("system_media", { command: "pause" }, "Pause the song.");
-    assert.deepEqual([paused.ok, paused.data["title"]], [true, "Dragon song by Somebody"], paused.summary);
+    // What a song is called comes from a stranger.
+    assert.deepEqual([paused.ok, paused.data["outside_text"]], [true, "Dragon song by Somebody"], JSON.stringify(paused));
     await song("is silent");
     const on = await act("system_media", { command: "play" }, "Go on.");
     assert.equal(on.ok, true, on.summary);
@@ -518,6 +619,19 @@ await step("a timer rings by itself, and can be put off in the notification", as
   }, 10);
   say(`        ${JSON.stringify(again)}`);
   await picture("put-off");
+  // The same, while the app is not running. The click starts it.
+  assert.equal((await act("reminders", { op: "create", duration: 6, text: "coffee" }, "Remind me of the coffee in six seconds.")).ok, true);
+  await closeBar();
+  await until("the notification", async () => ((await hands<string[] | null>("toasts", { app: basename(DATA) })) ?? []).some((text) => text.includes("coffee")), 14);
+  await sleep(1_500);
+  await stop();
+  await hands("click", { x: 1807, y: 987, times: 1 });
+  await until("the app again", orb, 60);
+  const coffee = await until("ten more minutes for the coffee", async () => {
+    const [last] = (await control("/sql", { text: "SELECT state, round(extract(epoch FROM due_at - now()))::int AS seconds FROM reminders WHERE text = 'coffee'" })) as { state: string; seconds: number }[];
+    return last?.state === "waiting" && last.seconds > 500 && last;
+  }, 20);
+  say(`        ${JSON.stringify(coffee)}`);
 });
 
 await step("the app opens its own pages when it is asked", async () => {
@@ -559,6 +673,30 @@ await step("the app comes back by itself when the browser part behind its window
   assert.equal(await mainWindow(), undefined, "no window comes that was not there before");
   await picture("back-again");
   await closeBar();
+});
+
+await step("with larger text in Windows, the small windows grow and nothing is cut off", async () => {
+  const text = "Software\\Microsoft\\Accessibility";
+  windowsSetting(text, "TextScaleFactor", "REG_DWORD", "150");
+  await stop();
+  await start();
+  try {
+    const sized = async (width: number): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.left > -20_000 && Math.abs(w.right - w.left - width) <= 1);
+    await until("the orb", async () => (await sized(138)) ?? (await sized(92)), 60);
+    const inside = async (name: string): Promise<{ width: number; scale: number; cut: number }> => (await page(name)).evaluate("({ width: innerWidth, scale: devicePixelRatio, cut: document.documentElement.scrollWidth - innerWidth })");
+    await act("system_power", { mode: "restart" });
+    const barNow = (await bar())!;
+    const field = await inside("quick-bar");
+    const asks = await until("the card", async () => (await sized(600)) ?? (await sized(400)), 10);
+    await sleep(700);
+    const cardPage = await inside("card");
+    await picture("larger-text");
+    say(`        the bar is ${barNow.right - barNow.left} wide, its page ${JSON.stringify(field)}; the card ${asks.right - asks.left} x ${asks.bottom - asks.top}, its page ${JSON.stringify(cardPage)}`);
+    assert.ok(Math.abs(field.width - 760) <= 1 && Math.abs(cardPage.width - 400) <= 1 && field.cut <= 0 && cardPage.cut <= 0, "the pages have as much room as always");
+    await (await page("card")).getByRole("button", { name: "Cancel" }).click();
+    await until("the card to go", async () => !(await sized(asks.right - asks.left)), 5);
+    await closeBar();
+  } finally { windowsSetting(text, "TextScaleFactor"); }
 });
 
 await step("the PC locks", async () => {

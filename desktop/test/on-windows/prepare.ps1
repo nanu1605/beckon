@@ -41,6 +41,12 @@ $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 New-Item -Force $edge | Out-Null
 Set-ItemProperty $edge 'HideFirstRunExperience' 1 -Type DWord
 
+# Many people keep their videos on a second disk, or on a stick. This machine has one too.
+if (Test-Path D:\) {
+  New-Item -ItemType Directory -Force D:\Films | Out-Null
+  icacls D:\Films /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+}
+
 # The pages of an app can be read only if an administrator allows it for this one program.
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
 New-Item -Force $policy | Out-Null

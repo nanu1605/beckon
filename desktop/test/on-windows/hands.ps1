@@ -188,6 +188,18 @@ public static class Hands
         }
     }
 
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr one, IntPtr two, uint how, uint time, out IntPtr answer);
+
+    /// Asks a window as Windows does before it shuts down. Nothing follows, because Windows itself has not asked. False: it wants to stay.
+    public static bool MayEnd(long window)
+    {
+        IntPtr answer;
+        if (SendMessageTimeout(new IntPtr(window), 0x0011, IntPtr.Zero, IntPtr.Zero, 0, 5000, out answer) == IntPtr.Zero) throw new Exception("it does not answer");
+        return answer != IntPtr.Zero;
+    }
+    /// And then it stays after all.
+    public static bool Stays(long window) { IntPtr answer; return SendMessageTimeout(new IntPtr(window), 0x0016, IntPtr.Zero, IntPtr.Zero, 0, 5000, out answer) != IntPtr.Zero; }
+
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint one, IntPtr two, uint how);
 
     /// Turns on the animations of Windows, as nearly every PC has them. A server has them off.
@@ -303,6 +315,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'animate' { [Hands]::Animate() }
       'take' { [Hands]::Take($ask.modifiers, $ask.key) }
       'give_back' { [Hands]::GiveBack() }
+      'may_end' { [Hands]::MayEnd($ask.handle) }
+      'stays' { [Hands]::Stays($ask.handle) }
       'find' { Find-Named $ask.name }
       'show_icon' { Show-Icon $ask.program }
       'taskbar' { Get-TaskbarNames }
