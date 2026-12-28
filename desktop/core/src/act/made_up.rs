@@ -239,15 +239,20 @@ impl Pc for MadeUp {
     }
     fn close(&self, window: &Window) -> Or<Closed> {
         self.note(format!("close {}", window.handle));
-        Ok(self.world().closing.get(&window.handle).cloned().unwrap_or(Closed::Gone))
+        let mut world = self.world();
+        let became = world.closing.get(&window.handle).cloned().unwrap_or(Closed::Gone);
+        if matches!(became, Closed::Gone | Closed::Hidden) {
+            world.windows.retain(|other| other.handle != window.handle);
+        }
+        Ok(became)
     }
     fn resize(&self, window: &Window, to: Size) -> Or<()> {
         self.note(format!("{to:?} {}", window.handle));
         Ok(())
     }
-    fn show_desktop(&self) -> Or<bool> {
-        self.note("desktop");
-        Ok(true)
+    fn show_desktop(&self, on: bool) -> Or<()> {
+        self.note(format!("desktop {on}"));
+        Ok(())
     }
     fn volume(&self, wish: &SystemVolumeParameters) -> ActionResult {
         self.note(format!("volume {:?} {:?} {:?}", wish.level, wish.change, wish.mute));

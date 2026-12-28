@@ -42,11 +42,12 @@ pub fn app_of<'a>(window: &Window, apps: &'a [App]) -> Option<&'a App> {
     by_id.or_else(plain).or_else(only_one).or_else(below).or_else(|| apps.iter().find(called_so))
 }
 
-/// How a window is called when its app is not in the list: by its program, or by its title.
+/// How a window is called when its app is not in the list: by its program. Never by its title, because this name leaves the PC, and a title
+/// can name a document or a person.
 pub fn plain_name(window: &Window) -> String {
     let file = window.program.rsplit('\\').next().unwrap_or_default();
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    if stem.is_empty() { window.title.clone() } else { stem.to_owned() }
+    if stem.is_empty() { "an unknown app".to_owned() } else { stem.to_owned() }
 }
 
 #[cfg(test)]
@@ -88,5 +89,6 @@ mod tests {
         assert_eq!(name(window("", r"C:\Portable\editor.exe")), None);
         assert_eq!(name(window("", "")), None);
         assert_eq!(plain_name(&window("", r"C:\Portable\editor.exe")), "editor");
+        assert_eq!(plain_name(&Window { title: "Letter to Asha".into(), ..window("", "") }), "an unknown app");
     }
 }

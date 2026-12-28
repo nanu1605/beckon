@@ -333,10 +333,40 @@ fn watch(what: &str) -> ActionResult {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT};
+
     use super::*;
+    use crate::apps::{
+        send,
+        tests::{alone, desktop},
+    };
+
+    #[test]
+    fn the_screen_goes_off_and_a_hand_brings_it_back() {
+        let Some(_alone) = alone() else { return };
+        let can = abilities();
+        println!("S1 {}, S2 {}, S3 {}, Modern Standby {}", can.SystemS1, can.SystemS2, can.SystemS3, can.AoAc);
+        // More than once, because the screen can take its time to go off.
+        let hand = thread::spawn(|| {
+            for _ in 0..3 {
+                pause(Duration::from_secs(6));
+                let moves = MOUSEINPUT { dx: 5, dy: 5, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() };
+                send(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: moves } }]);
+            }
+        });
+        let begin = Instant::now();
+        let result = sleep_with_the_screen();
+        println!("{} after {} ms", serde_json::to_string(&result).unwrap(), begin.elapsed().as_millis());
+        assert!(begin.elapsed() < Duration::from_secs(20), "it ends when somebody touches the PC");
+        hand.join().unwrap();
+    }
 
     #[test]
     fn hears_of_the_screens_and_gives_the_right_back() {
+        // What Windows says of the screens is kept in one place, so only one may listen at a time.
+        let _desktop = desktop();
         assert!(Listening::start().is_ok());
         // Whether this account has the right is another question. Asking twice has to give the same.
         assert_eq!(MayShutDown::take().is_ok(), MayShutDown::take().is_ok());

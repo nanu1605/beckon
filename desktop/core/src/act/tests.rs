@@ -154,23 +154,25 @@ fn an_app_cannot_be_used_to_get_around_the_rules() {
 #[test]
 fn closing_says_what_really_happened() {
     let mut desk = Desk::new();
-    let close = |desk: &mut Desk, parameters| desk.does("app.close", parameters);
+    let all = desk.pc.world().windows.clone();
+    // Every time, all of them are open again.
+    let close = |desk: &mut Desk, parameters| {
+        desk.pc.world().windows.clone_from(&all);
+        desk.does("app.close", parameters)
+    };
     assert_eq!(close(&mut desk, json!({ "name": "this" })).summary, "Closed Word.");
+    let one_of_two = "Closed one window of Google Chrome. 1 window of it is still open.";
     let one = close(&mut desk, json!({ "name": "chrome" }));
-    assert_eq!(
-        (one.summary.as_str(), &one.data["still_open"]),
-        ("Closed one window of Google Chrome. 1 window of it is still open.", &json!(1))
-    );
+    assert_eq!((one.summary.as_str(), &one.data["still_open"]), (one_of_two, &json!(1)));
     assert_eq!(
         close(&mut desk, json!({ "name": "chrome", "all_windows": true })).summary,
         "Closed all 2 windows of Google Chrome."
     );
     assert_eq!(desk.done(), ["close 1", "close 2", "close 2", "close 3"]);
-    assert_eq!(
-        close(&mut desk, json!({ "name": "YouTube" })).summary,
-        "Closed Google Chrome.",
-        "a window is also known by its title"
-    );
+    // A window is also known by its title. Its app may have others.
+    assert_eq!(close(&mut desk, json!({ "name": "YouTube" })).summary, one_of_two);
+    desk.pc.world().windows = all[1..].to_vec();
+    assert_eq!(desk.does("app.close", json!({ "name": "this" })).summary, one_of_two);
     assert_eq!(close(&mut desk, json!({ "name": "Excel" })).code, ResultCode::NotFound);
     desk.pc.world().closing.insert(1, Closed::Asks);
     let asks = close(&mut desk, json!({ "name": "Word" }));
@@ -178,14 +180,17 @@ fn closing_says_what_really_happened() {
     desk.pc.world().closing.insert(1, Closed::Hidden);
     assert!(close(&mut desk, json!({ "name": "Word" })).summary.contains("may still run"));
     // The assistant hears which app is in front, and never what its window says.
+    desk.pc.world().windows.clone_from(&all);
     desk.pc.world().windows[0].title = "Letter to the bank.docx".to_owned();
     desk.hands.follow(Order::Front);
     assert_eq!(desk.pc.world().front.as_deref(), Some("Word"));
     assert_eq!(desk.does("app.switch", json!({ "direction": "next" })).summary, "Google Chrome is in front now.");
     assert_eq!(
-        desk.does("app.minimise", json!({ "target": "all", "state": "minimise" })).summary,
-        "The desktop is in view."
+        ["minimise", "restore"]
+            .map(|state| desk.does("app.minimise", json!({ "target": "all", "state": state })).summary),
+        ["The desktop is in view.", "The windows are back."]
     );
+    assert!(desk.done().ends_with(&["desktop true".to_owned(), "desktop false".to_owned()]));
     assert_eq!(
         desk.does("app.minimise", json!({ "target": "word", "state": "maximise" })).summary,
         "Word fills the screen now."

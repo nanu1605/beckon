@@ -4,14 +4,18 @@ use std::{ffi::c_void, process, time::Duration};
 
 use beckon_core::act::pc::Window;
 use windows::{
+    Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS},
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, RECT, TRUE},
+        Foundation::{HANDLE, HWND, LPARAM, RECT, TRUE, UNICODE_STRING},
         Graphics::Dwm::{DWM_CLOAKED_SHELL, DWMWA_CLOAKED, DwmGetWindowAttribute},
         Security::{
             GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
             TokenIntegrityLevel,
         },
-        Storage::{EnhancedStorage::PKEY_AppUserModel_ID, Packaging::Appx::GetApplicationUserModelId},
+        Storage::{
+            EnhancedStorage::PKEY_AppUserModel_ID, FileSystem::QueryDosDeviceW,
+            Packaging::Appx::GetApplicationUserModelId,
+        },
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             Threading::{
@@ -27,12 +31,13 @@ use windows::{
             },
             WindowsAndMessaging::{
                 EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetPropW,
-                GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-                IsWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow,
+                IsIconic, IsWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW,
             },
         },
     },
-    core::{BOOL, GUID, Owned, PWSTR, Result, w},
+    core::{BOOL, GUID, HSTRING, Owned, PWSTR, Result, w},
 };
 
 use crate::{
@@ -78,6 +83,12 @@ pub fn is_shown(window: HWND) -> bool {
 pub fn is_minimised(window: HWND) -> bool {
     // SAFETY: Windows checks the handle itself.
     unsafe { IsIconic(window) }.as_bool()
+}
+
+/// Whether the program behind a window does not answer. Windows says so only after some seconds.
+pub fn hangs(window: HWND) -> bool {
+    // SAFETY: Windows checks the handle itself.
+    unsafe { IsHungAppWindow(window) }.as_bool()
 }
 
 /// Why Windows does not draw a window although it calls it visible: 0 if it does. That happens to sleeping apps of the Store, and to
@@ -208,12 +219,42 @@ pub fn look_into(process: u32) -> Result<Owned<HANDLE>> {
     unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).map(|process| Owned::new(process)) }
 }
 
-pub fn program(process: HANDLE) -> String {
-    let (mut path, mut length) = ([0; 1024], 1024);
-    // SAFETY: Windows writes at most `length` letters into `path`.
-    let _ =
-        unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &raw mut length) };
-    until_zero(&path)
+/// The path of a program, or nothing. `opened` is its process, if this app may look into it.
+pub fn program_of(process: u32, opened: Option<HANDLE>) -> String {
+    let asked = opened.map(|process| {
+        let (mut path, mut length) = ([0; 1024], 1024);
+        let into = PWSTR(path.as_mut_ptr());
+        // SAFETY: Windows writes at most `length` letters into `path`.
+        let _ = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, into, &raw mut length) };
+        until_zero(&path)
+    });
+    asked.filter(|path| !path.is_empty()).or_else(|| file_of(process)).unwrap_or_default()
+}
+
+/// The file of a process that this app may not open, such as a program with administrator rights or a virus scanner. Microsoft does not
+/// describe this question, but other programs that show processes have asked it for years.
+fn file_of(process: u32) -> Option<String> {
+    const FILE_OF_PROCESS: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+    #[repr(C)]
+    struct Question {
+        process: usize,
+        name: UNICODE_STRING,
+    }
+    let mut path = vec![0_u16; 32_767];
+    let name = UNICODE_STRING { Length: 0, MaximumLength: 65_534, Buffer: PWSTR(path.as_mut_ptr()) };
+    let mut question = Question { process: process as usize, name };
+    let (asked, room) = ((&raw mut question).cast(), size::<Question>());
+    // SAFETY: Windows writes the path into the vector, whose size stands in the question, and nothing else.
+    unsafe { NtQuerySystemInformation(FILE_OF_PROCESS, asked, room, std::ptr::null_mut()) }.ok().ok()?;
+    let path = String::from_utf16_lossy(path.get(..usize::from(question.name.Length) / 2)?);
+    // It begins with the name of the disk, such as `\Device\HarddiskVolume3`, and not with a letter.
+    ('A'..='Z').find_map(|letter| {
+        let mut disk = [0; 512];
+        // SAFETY: Windows writes no more than there is room for.
+        let length = unsafe { QueryDosDeviceW(&HSTRING::from(format!("{letter}:")), Some(&mut disk)) };
+        let rest = (length > 0).then(|| path.strip_prefix(&until_zero(&disk))).flatten()?;
+        rest.starts_with('\\').then(|| format!("{letter}:{rest}"))
+    })
 }
 
 /// The id of an app that comes as a package. Only these have one that others can read. What another app gives itself stays its secret.
@@ -240,13 +281,33 @@ fn process_with(window: HWND) -> u32 {
     process
 }
 
+/// Windows hides a window whose program has not answered for some seconds, and puts a picture in its place. The picture belongs to Windows
+/// and has the same title, with a few words behind it. This is the window itself.
+fn behind_the_picture(picture: HWND) -> Option<HWND> {
+    let shown = title(picture);
+    let is_it = |window: &HWND| {
+        let its = || Some(title(*window)).filter(|title| !title.is_empty());
+        hangs(*window) && !is_picture(*window) && its().is_some_and(|title| shown.starts_with(&title))
+    };
+    everything().into_iter().map(handle).find(is_it)
+}
+
+pub fn is_picture(window: HWND) -> bool {
+    class(window) == "Ghost"
+}
+
 /// The process of the app behind a window. The frame around an app of the Store belongs to a helper of Windows. The app itself is in a
 /// window inside, but only as long as the frame is not minimised.
 fn process_of(window: HWND) -> u32 {
-    let is_frame = class(window) == "ApplicationFrameWindow";
-    // SAFETY: Windows checks the handle itself, and the text lives as long as the program.
-    let inside = || unsafe { FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None) }.ok();
-    process_with(is_frame.then(inside).flatten().unwrap_or(window))
+    let its = if class(window) == "ApplicationFrameWindow" {
+        // SAFETY: Windows checks the handle itself, and the text lives as long as the program.
+        unsafe { FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None) }.ok()
+    } else if is_picture(window) {
+        behind_the_picture(window)
+    } else {
+        None
+    };
+    process_with(its.unwrap_or(window))
 }
 
 pub fn describe(window: HWND) -> Window {
@@ -260,7 +321,7 @@ pub fn describe(window: HWND) -> Window {
         handle: number(window),
         title: title(window),
         id,
-        program: opened.as_ref().map(|process| program(**process)).unwrap_or_default(),
+        program: program_of(process, opened.as_deref().copied()),
         process,
         minimised: is_minimised(window),
     }
@@ -301,9 +362,12 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_STYLE, WS_POPUP, WS_VISIBLE};
 
     use super::*;
+    use crate::apps::tests::desktop;
 
     #[test]
     fn a_question_counts_for_the_window_behind_it_and_nothing_else_does() {
+        // These windows can come to the front, and that would disturb the others.
+        let _desktop = desktop();
         let new = |owner: Option<HWND>, kind: WINDOW_EX_STYLE, shown: WINDOW_STYLE| {
             let (class, style) = (w!("STATIC"), WS_POPUP | shown);
             // SAFETY: the class belongs to Windows, and the window lives and ends on this thread.
@@ -325,6 +389,14 @@ mod tests {
             unsafe { DestroyWindow(window) }.unwrap();
         }
         assert!(!exists(second) && !exists(other));
+    }
+
+    #[test]
+    fn a_program_is_known_even_if_it_may_not_be_opened() {
+        let (us, file) = (process::id(), std::env::current_exe().unwrap().to_string_lossy().to_lowercase());
+        let opened = look_into(us).unwrap();
+        assert_eq!([program_of(us, Some(*opened)), program_of(us, None)].map(|path| path.to_lowercase()), [&*file; 2]);
+        assert_eq!(program_of(0, None), "");
     }
 
     #[test]

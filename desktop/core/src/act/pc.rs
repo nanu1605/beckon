@@ -188,8 +188,8 @@ pub trait Pc: Send + 'static {
     /// Asks a window to close, and waits up to two seconds for that. Parts of Windows and this app itself refuse.
     fn close(&self, window: &Window) -> Or<Closed>;
     fn resize(&self, window: &Window, to: Size) -> Or<()>;
-    /// Shows the desktop, or brings the windows back. True if the desktop is what one sees now.
-    fn show_desktop(&self) -> Or<bool>;
+    /// Shows the desktop, or brings the windows back. If it is so already, nothing happens.
+    fn show_desktop(&self, on: bool) -> Or<()>;
 
     // Sound, screen and power (5 to 12)
 

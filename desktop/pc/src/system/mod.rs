@@ -12,6 +12,8 @@ mod power;
 mod slow;
 mod startup;
 mod status;
+#[cfg(test)]
+mod tests;
 mod volume;
 
 use std::time::Duration;
@@ -64,7 +66,7 @@ pub fn brightness(wish: &SystemBrightnessParameters) -> ActionResult {
 
 pub fn bluetooth(wish: &SystemBluetoothParameters) -> ActionResult {
     let on = wish.state == Switch::On;
-    with_com(Duration::from_secs(12), move || bluetooth::set(on)).unwrap_or_else(|| silent("Bluetooth was switched"))
+    with_com(Duration::from_secs(15), move || bluetooth::set(on)).unwrap_or_else(|| silent("Bluetooth was switched"))
 }
 
 pub fn lock() -> ActionResult {

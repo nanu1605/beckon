@@ -14,7 +14,10 @@ use windows::{
 };
 
 use super::finished;
-use crate::{apps::run, shell::with_shell};
+use crate::{
+    apps::{let_others_come_forward, run},
+    shell::with_shell,
+};
 
 const LIMIT: Duration = Duration::from_secs(3);
 
@@ -93,7 +96,11 @@ pub fn set(on: bool) -> ActionResult {
 
 /// The way that is left: the page in the settings of Windows where the user finds the switch.
 fn by_hand(page: &'static str, why: &str) -> ActionResult {
-    let is_open = with_shell(Duration::from_secs(3), move || run(page, None).is_ok()) == Some(true);
+    let open = move || {
+        let_others_come_forward();
+        run(page, None).is_ok()
+    };
+    let is_open = with_shell(Duration::from_secs(3), open) == Some(true);
     let how = if is_open {
         "The page for it is open in the settings now."
     } else {

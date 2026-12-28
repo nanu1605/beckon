@@ -250,13 +250,15 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 Err(result) => return result,
             }
         }
-        let left = windows.len() - closed;
+        // The user may have meant only one of them: "close this".
+        let left = self.running().iter().find(|one| short(&one.name) == name).map_or(0, |one| one.windows.len());
         if hidden {
             return done(format!("The window of {name} is closed. The app itself may still run beside the clock."));
         }
         if left > 0 {
             return done(format!(
-                "Closed one window of {name}. {} of it {} still open.",
+                "Closed {} of {name}. {} of it {} still open.",
+                if closed == 1 { "one window".to_owned() } else { count(closed, "window", "windows") },
                 count(left, "window", "windows"),
                 if left == 1 { "is" } else { "are" }
             ))
@@ -300,9 +302,9 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             if state == State::Maximise {
                 return Err(not(ResultCode::NotSupported, "One window at a time can fill the screen. Ask which one."));
             }
-            return Ok(Act::everyday("Show the desktop?", |hands: &mut Self| match hands.pc.show_desktop() {
-                Ok(true) => done("The desktop is in view."),
-                Ok(false) => done("The windows are back."),
+            let on = state == State::Minimise;
+            return Ok(Act::everyday("Show the desktop?", move |hands: &mut Self| match hands.pc.show_desktop(on) {
+                Ok(()) => done(if on { "The desktop is in view." } else { "The windows are back." }),
                 Err(result) => result,
             }));
         }

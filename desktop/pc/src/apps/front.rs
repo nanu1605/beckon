@@ -22,13 +22,13 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
-            FlashWindowEx, GetLastActivePopup, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible, MSG,
-            PM_REMOVE, PeekMessageW, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WM_HOTKEY,
+            FlashWindowEx, GetLastActivePopup, GetWindowThreadProcessId, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW,
+            SW_RESTORE, SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WM_HOTKEY,
         },
     },
 };
 
-use super::open_windows::{in_front, is_minimised, main_window_of};
+use super::open_windows::{hangs, in_front, is_minimised, main_window_of};
 use crate::shell::{handle, number, size, wait};
 
 /// No keyboard has this key, and no program does anything with it. UI Automation, a part of Windows, uses the same one.
@@ -119,8 +119,8 @@ fn with_shared_input(window: HWND) {
         // SAFETY: Windows checks the handles itself, and the input is separated again on the same thread.
         unsafe {
             let (theirs, ours) = (GetWindowThreadProcessId(front, None), GetCurrentThreadId());
-            let hangs = [front, handle(window)].into_iter().any(|window| IsHungAppWindow(window).as_bool());
-            if theirs != 0 && !hangs && AttachThreadInput(ours, theirs, true).as_bool() {
+            let one_hangs = hangs(front) || hangs(handle(window));
+            if theirs != 0 && !one_hangs && AttachThreadInput(ours, theirs, true).as_bool() {
                 let _ = BringWindowToTop(handle(window));
                 plainly(handle(window));
                 let _ = AttachThreadInput(ours, theirs, false);
@@ -174,4 +174,85 @@ pub fn bring_to_front(window: HWND) -> bool {
         flash(window);
     }
     worked
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::VK_ESCAPE,
+        WindowsAndMessaging::{
+            SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_MINIMIZE,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        },
+    };
+
+    use super::{
+        super::{
+            open_windows::class,
+            tests::{Manner, Other, alone, press},
+        },
+        *,
+    };
+
+    /// So long after a key or a click, Windows lets no other program come to the front. A machine for tests may have another time than a
+    /// PC, which has 200 seconds. Returns what it was before.
+    fn keep_others_behind_for(time: u32) -> windows::core::Result<u32> {
+        let (mut before, how) = (0_u32, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        // SAFETY: Windows writes only into `before`. The new time stands in the place of an address, and nobody reads there.
+        unsafe {
+            SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, Some((&raw mut before).cast()), how)?;
+            let time = std::ptr::without_provenance_mut(time as usize);
+            SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(time), how)?;
+        }
+        Ok(before)
+    }
+
+    #[test]
+    fn a_window_comes_to_the_front_although_the_user_works_in_another_one() {
+        let Some(_alone) = alone() else { return };
+        let (wanted, used) = (Other::new(Manner::Goes), Other::new(Manner::Goes));
+        send_nothing();
+        let before = keep_others_behind_for(200_000);
+        println!("others stay behind for {before:?} ms on this machine, and for 200000 now");
+        // "Plainly" has to fail. Otherwise the others prove nothing.
+        let names = ["plainly", "after an empty input", "with our own key", "with shared input", "as Alt + Tab does"];
+        let ways: [fn(HWND); 5] = [plainly, after_an_empty_input, with_our_own_key, with_shared_input, as_alt_tab_does];
+        for (name, go) in names.into_iter().zip(ways) {
+            assert!(used.is_clicked());
+            let begin = Instant::now();
+            go(wanted.handle());
+            let worked = wait(Duration::from_millis(600), || is_in_front(wanted.handle()));
+            println!("{name}: {worked} after {} ms", begin.elapsed().as_millis());
+        }
+        for put_away in [false, true] {
+            if put_away {
+                // SAFETY: Windows checks the handle itself.
+                let _ = unsafe { ShowWindowAsync(wanted.handle(), SW_MINIMIZE) };
+                assert!(wait(Duration::from_secs(2), || is_minimised(wanted.handle())));
+            }
+            assert!(used.is_clicked());
+            let begin = Instant::now();
+            let worked = bring_to_front(wanted.handle());
+            println!("all together: {worked} after {} ms", begin.elapsed().as_millis());
+            assert!(worked && in_front() == wanted.handle());
+        }
+        // Only who could come to the front may change this.
+        send_nothing();
+        let _ = before.and_then(keep_others_behind_for);
+    }
+
+    #[test]
+    fn with_the_start_menu_open_the_answer_is_true_too() {
+        let Some(_alone) = alone() else { return };
+        let wanted = Other::new(Manner::Goes);
+        press(&[VK_LWIN]);
+        let is_open = || class(in_front()) == "Windows.UI.Core.CoreWindow";
+        println!("the Start menu is open: {}", wait(Duration::from_secs(3), is_open));
+        let worked = bring_to_front(wanted.handle());
+        println!("a window comes in front of it: {worked}, and there is {} now", class(in_front()));
+        assert_eq!(worked, in_front() == wanted.handle());
+        if is_open() {
+            press(&[VK_ESCAPE]);
+        }
+    }
 }

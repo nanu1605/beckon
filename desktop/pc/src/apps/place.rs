@@ -13,8 +13,8 @@ use windows::Win32::{
     UI::{
         Shell::{IShellDispatch4, Shell},
         WindowsAndMessaging::{
-            GWL_STYLE, GetWindowLongPtrW, IsHungAppWindow, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-            ShowWindowAsync, WINDOW_STYLE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+            GWL_STYLE, GetWindowLongPtrW, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync,
+            WINDOW_STYLE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
         },
     },
 };
@@ -22,7 +22,7 @@ use windows::Win32::{
 use super::{
     does_not_answer,
     front::bring_to_front,
-    open_windows::{all, class, in_front, is_in_alt_tab, is_minimised, is_out_of_reach},
+    open_windows::{all, class, hangs, in_front, is_in_alt_tab, is_minimised, is_out_of_reach},
 };
 use crate::{
     app_rules::is_part_of_windows,
@@ -70,9 +70,7 @@ pub fn resize(window: HWND, to: Size) -> Or<()> {
     if wait(Duration::from_millis(800), is_so) {
         return Ok(());
     }
-    // SAFETY: as above.
-    let hangs = unsafe { IsHungAppWindow(window) }.as_bool();
-    Err(if hangs {
+    Err(if hangs(window) {
         does_not_answer()
     } else if is_out_of_reach(window) {
         let why = "That window belongs to a program with administrator rights, so only the user can change its size.";
@@ -91,23 +89,27 @@ fn desktop_is_shown() -> bool {
     !covers_it && !all(&[], None).iter().any(is_left)
 }
 
-/// Shows the desktop, or brings the windows back, as the Windows key and D do. Explorer remembers which windows it has put away. True
-/// if the desktop is what one sees now.
-pub fn show_desktop() -> Or<bool> {
-    let was_shown = desktop_is_shown();
+/// Shows the desktop, or brings the windows back, as the Windows key and D do. One switch does both, so this looks first which way it
+/// would go. Explorer remembers which windows it has put away.
+pub fn show_desktop(on: bool) -> Or<()> {
+    if desktop_is_shown() == on {
+        return Ok(());
+    }
     // SAFETY: the object is alive while it is used, and frees itself.
     let asked = unsafe {
         CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER)
             .and_then(|shell| shell.ToggleDesktop())
     };
     // It also says yes when Explorer has done nothing.
-    if asked.is_ok() && wait(Duration::from_millis(1_500), || desktop_is_shown() != was_shown) {
-        return Ok(!was_shown);
+    if asked.is_ok() && wait(Duration::from_millis(1_500), || desktop_is_shown() == on) {
+        return Ok(());
     }
-    // Explorer brings back only what it has put away itself. If the user has done that, the desktop stays, and that is no failure.
-    if was_shown {
-        return Ok(true);
-    }
-    let why = "Windows has not shown the desktop. The user can press the Windows key and D.";
-    Err(not(ResultCode::Failed, why))
+    Err(not(
+        ResultCode::Failed,
+        if on {
+            "Windows has not shown the desktop. The user can press the Windows key and D."
+        } else {
+            "Windows brings back only what it has put away all at once. The user can click on the others in the taskbar."
+        },
+    ))
 }

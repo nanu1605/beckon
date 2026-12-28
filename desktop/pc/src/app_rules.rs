@@ -52,13 +52,15 @@ pub fn is_app(app: &App) -> bool {
     let (target, id) = (app.target.to_lowercase(), app.id.to_lowercase());
     let is_document = [".url", ".chm", ".txt", ".pdf", ".htm", ".html", ".rtf"].iter().any(|end| target.ends_with(end));
     let is_website = |text: &str| text.starts_with("http://") || text.starts_with("https://");
+    // The shortcut of a game is a file ending in .url too, but what stands in it starts the game: `steam://rungameid/730`.
+    let is_game = id.contains("://") && !is_website(&id);
     let program = target.rsplit('\\').next().unwrap_or_default();
-    // Not every maker has a program of its own for that. Some say it to their installer: "Installer.exe /uninstall".
+    // What removes a program is not always a program of its own. Some makers say it to their installer: "Installer.exe /uninstall".
     let removes = program.starts_with("unins")
         || program == "msiexec.exe"
         || app.name.to_lowercase().starts_with("uninstall")
         || app.arguments.to_lowercase().contains("uninstall");
-    !app.name.is_empty() && !is_document && !is_website(&target) && !is_website(&id) && !removes
+    !app.name.is_empty() && (is_game || !is_document) && !is_website(&target) && !is_website(&id) && !removes
 }
 
 /// Adds what people call an app, unless some app is called so already: on Windows 10, "Snipping Tool" is another app than the one that
@@ -121,10 +123,12 @@ pub fn asks_inside(class: &str) -> bool {
     INSIDE.contains(&class)
 }
 
-/// The window that has come with the start of an app: one that was not there before.
-pub fn opened<'a>(app: &App, apps: &[App], before: &[Window], now: &'a [Window]) -> Option<&'a Window> {
+/// The window that has come with the start of an app: one that was not there before. Some apps only show again what they have open, such as
+/// a browser that gets an address. So if nothing new comes for a while, `or_old` lets the foremost of its windows count.
+pub fn opened<'a>(app: &App, apps: &[App], before: &[Window], now: &'a [Window], or_old: bool) -> Option<&'a Window> {
     let is_new = |window: &&Window| !before.iter().any(|old| old.handle == window.handle);
-    now.iter().filter(is_new).find(|window| belongs(window, app, apps))
+    let its = |window: &&Window| belongs(window, app, apps);
+    now.iter().filter(is_new).find(its).or_else(|| now.iter().filter(|_| or_old).find(its))
 }
 
 pub fn belongs(window: &Window, app: &App, apps: &[App]) -> bool {
@@ -303,6 +307,7 @@ mod tests {
     fn manuals_websites_and_what_removes_a_program_are_no_apps() {
         assert!(is_app(&app("Chrome", "Google Chrome", r"C:\Chrome\chrome.exe")));
         assert!(is_app(&app("steam://rungameid/730", "Counter-Strike 2", "steam://rungameid/730")));
+        assert!(is_app(&app("steam://rungameid/730", "Counter-Strike 2", r"C:\Menu\Steam\Counter-Strike 2.url")));
         assert!(is_app(&app("Microsoft.Windows.ControlPanel", "Control Panel", "")));
         for (id, target) in [
             ("Manual", r"C:\Tool\Manual.PDF"),
@@ -353,11 +358,15 @@ mod tests {
         let before = [window(1, "", r"C:\Word\WINWORD.EXE")];
         let now =
             [window(1, "", r"C:\Word\WINWORD.EXE"), window(2, "", r"C:\Chrome\chrome.exe"), window(3, "Word", "")];
-        assert_eq!(opened(&apps[1], &apps, &before, &now).map(|window| window.handle), Some(3));
-        assert_eq!(opened(&apps[1], &apps, &now, &now), None);
+        let which =
+            |app: &App, before: &[Window], or_old| opened(app, &apps, before, &now, or_old).map(|one| one.handle);
+        assert_eq!([which(&apps[1], &before, false), which(&apps[1], &before, true)], [Some(3), Some(3)]);
+        // Nothing new has come, so in the end it is the one that lies in front.
+        assert_eq!([which(&apps[1], &now, false), which(&apps[1], &now, true)], [None, Some(1)]);
         // The list was read anew meanwhile.
         let older = App { also: vec!["Browser".into()], ..apps[0].clone() };
-        assert_eq!(opened(&older, &apps, &before, &now).map(|window| window.handle), Some(2));
+        assert_eq!(which(&older, &before, false), Some(2));
+        assert_eq!(which(&app("Notes", "Notes", r"C:\Notes\notes.exe"), &before, true), None);
     }
 
     #[test]

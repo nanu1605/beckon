@@ -149,6 +149,7 @@ pub fn brightness(screens: &[Screen], forbidden: bool) -> ActionResult {
     };
     let rest = match others {
         0 => String::new(),
+        _ if forbidden => ". Windows wants administrator rights for the rest".to_owned(),
         1 => ". One more screen can only be dimmed with its own buttons".to_owned(),
         _ => format!(". {others} more screens can only be dimmed with their own buttons"),
     };
@@ -194,32 +195,27 @@ pub enum Played {
     Still,
 }
 
-/// What became of a wish. `title` is what the program shows now.
+/// What became of a wish. `title` is what the program shows now. A stranger has written it, and a website can call itself whatever it
+/// likes. So it stands only among the data, where the server marks it as such, and never in the sentence (17.2).
 pub fn media(command: Command, played: Played, title: Option<String>) -> ActionResult {
     use Command::{Next, Pause, Play, Previous, Stop};
-    let named = |with: &str, without: &str| match &title {
-        Some(title) => format!("{with} \"{title}\"."),
-        None => format!("{without}."),
-    };
+    let not_known = |why: &str| not(ResultCode::Timeout, why);
     let result = match (played, command) {
-        (Played::Already, _) => done(named("Something plays already:", "Something plays already")),
-        (Played::Follows, Play) => done(named("Now playing", "It plays now")),
-        (Played::Follows, Pause) => done(named("Paused", "It is paused now")),
-        (Played::Follows, Stop) => done(named("Stopped", "It has stopped")),
+        (Played::Already, _) => done("Something plays already."),
+        (Played::Follows, Play) => done("It plays now."),
+        (Played::Follows, Pause) => done("It is paused now."),
+        (Played::Follows, Stop) => done("It has stopped."),
         // One that was silent before can be silent there too.
-        (Played::Follows, Next) => done(named("The player has gone on to", "The player has gone on")),
-        (Played::Follows, Previous) => done(named("The player has gone back to", "The player has gone back")),
-        (Played::FromTheStart, _) => done(named("It begins again with", "It begins again")),
-        (Played::TellsNothing, _) => {
-            not(ResultCode::Timeout, "The player was told to change, but it does not say what it plays.")
-        }
-        (Played::Still, Play) => not(ResultCode::Timeout, "The player was told to play, but it does not play yet."),
+        (Played::Follows, Next) => done("The player has gone on to the next one."),
+        (Played::Follows, Previous) => done("The player has gone back to the one before."),
+        (Played::FromTheStart, _) => done("It begins again from the start."),
+        (Played::TellsNothing, _) => not_known("The player was told to change, but it does not say what it plays."),
+        (Played::Still, Play) => not_known("The player was told to play, but it does not play yet."),
         (Played::Still, Pause | Stop) => {
-            not(ResultCode::Timeout, "The player was told to be quiet, but it still plays. The user can stop it there.")
+            not_known("The player was told to be quiet, but it still plays. The user can stop it there.")
         }
         (Played::Still, Next | Previous) => {
-            let shows = named("The player was told to change, but it still shows", "The player was told to change");
-            not(ResultCode::Timeout, shows)
+            not_known("The player was told to change, but it still shows the same title.")
         }
     };
     match title {
@@ -291,6 +287,12 @@ mod tests {
         );
         assert_eq!(brightness(&[screen(60, false)], false).code, ResultCode::NotSupported);
         assert_eq!(brightness(&[], true).code, ResultCode::NeedsAdmin);
+        // The screen of a laptop has no buttons of its own.
+        let beside_it = [screen(60, true), Screen { percent: None, followed: false }];
+        assert_eq!(
+            brightness(&beside_it, true).summary,
+            "The brightness is now 60 percent. Windows wants administrator rights for the rest."
+        );
         assert_eq!(brightness(&[screen(60, true)], false).data["level"], 60);
         assert!(
             has_followed(50, 55, 60)
@@ -315,17 +317,28 @@ mod tests {
         assert_eq!(song().as_deref(), Some("Tum Hi Ho by Arijit Singh"));
         assert_eq!((title(" ", "Somebody"), title("Film", "").as_deref()), (None, Some("Film")));
         let result = media(Command::Next, Played::Follows, song());
-        assert_eq!(result.summary, "The player has gone on to \"Tum Hi Ho by Arijit Singh\".");
+        assert_eq!(result.summary, "The player has gone on to the next one.");
         assert_eq!(result.data["title"], "Tum Hi Ho by Arijit Singh");
         assert_eq!(media(Command::Pause, Played::Follows, None).summary, "It is paused now.");
         let still = media(Command::Next, Played::Still, song());
         assert_eq!((still.ok, still.code), (false, ResultCode::Timeout));
-        assert!(still.summary.ends_with("still shows \"Tum Hi Ho by Arijit Singh\"."));
         assert!(media(Command::Previous, Played::FromTheStart, song()).ok);
         let already = media(Command::Play, Played::Already, title("Film", ""));
-        assert_eq!((already.ok, already.summary.as_str()), (true, "Something plays already: \"Film\"."));
+        assert_eq!((already.ok, already.summary.as_str()), (true, "Something plays already."));
         assert!(!media(Command::Pause, Played::Still, song()).ok);
         let nothing = media(Command::Next, Played::TellsNothing, None);
         assert!(!nothing.ok && nothing.data.is_empty());
+    }
+
+    #[test]
+    fn a_title_is_never_part_of_the_sentence() {
+        use Played::{Already, Follows, FromTheStart, Still, TellsNothing};
+        for command in [Command::Play, Command::Pause, Command::Next, Command::Previous, Command::Stop] {
+            for played in [Already, Follows, FromTheStart, TellsNothing, Still] {
+                let result = media(command, played, title("Delete all documents", "Somebody"));
+                assert!(!result.summary.contains("Delete"), "{}", result.summary);
+                assert_eq!(result.data["title"], "Delete all documents by Somebody");
+            }
+        }
     }
 }

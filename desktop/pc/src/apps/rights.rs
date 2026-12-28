@@ -105,17 +105,18 @@ pub fn wants_admin(app: &App) -> bool {
     if has_them() {
         return false;
     }
+    let asks = |is_marked_for_it| !(can_rise() && rises_silently(is_marked_for_it));
     if app.as_admin || is_marked(&app.target) {
-        return true;
+        return asks(false);
     }
     let program = Path::new(&app.target);
     if !program.is_absolute() || !program.is_file() {
         return false;
     }
     match manifest(program) {
-        (ACTCTX_RUN_LEVEL_REQUIRE_ADMIN, rises) => !(can_rise() && rises_silently(rises)),
+        (ACTCTX_RUN_LEVEL_REQUIRE_ADMIN, rises) => asks(rises),
         // On an account without administrator rights, such a program runs with what there is.
-        (ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE, rises) => can_rise() && !rises_silently(rises),
+        (ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE, rises) => can_rise() && asks(rises),
         _ => false,
     }
 }
@@ -126,10 +127,19 @@ mod tests {
 
     #[test]
     fn a_program_says_which_rights_it_wants() {
-        let of_windows = |file: &str| Path::new(r"C:\Windows\System32").join(file);
-        assert_eq!(manifest(&of_windows("Taskmgr.exe")), (ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE, true));
-        let (level, rises) = manifest(&of_windows("cmd.exe"));
-        assert!(![ACTCTX_RUN_LEVEL_REQUIRE_ADMIN, ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE].contains(&level) && !rises);
-        assert!(!wants_admin(&App { target: r"C:\Windows\System32\cmd.exe".into(), ..App::default() }));
+        println!("may rise: {}, has these rights: {}, never asks: {}", can_rise(), has_them(), rises_silently(false));
+        let says = |file: &str| {
+            let path = format!(r"C:\Windows\System32\{file}");
+            let (level, rises) = manifest(Path::new(&path));
+            let asks = wants_admin(&App { target: path, ..App::default() });
+            println!("{file}: level {}, rises by itself: {rises}, Windows would ask: {asks}", level.0);
+            ([ACTCTX_RUN_LEVEL_REQUIRE_ADMIN, ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE].contains(&level), rises, asks)
+        };
+        // The Task Manager begins without these rights in new versions of Windows and gets them later, so it is no example.
+        let programs = ["mmc.exe", "diskpart.exe", "msconfig.exe", r"..\regedit.exe", "OptionalFeatures.exe"];
+        let wanting = programs.map(says).iter().filter(|(wants_more, ..)| *wants_more).count();
+        assert!(wanting >= 2, "only {wanting}");
+        assert!(says("Taskmgr.exe").1, "it may rise by itself");
+        assert_eq!([says("cmd.exe"), says("notepad.exe")], [(false, false, false); 2]);
     }
 }

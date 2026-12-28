@@ -317,3 +317,73 @@ fn watch_start_menus(tell: &Sender<()>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{env, process, time::Instant};
+
+    use super::{
+        super::{rights::wants_admin, tests::alone},
+        *,
+    };
+    use crate::shell::wait;
+
+    /// A shortcut as an installer makes it.
+    fn make_shortcut(at: PathBuf, program: &'static str, as_admin: bool) {
+        let make = move || -> Result<()> {
+            // SAFETY: all texts live until the calls return.
+            unsafe {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                link.SetPath(&HSTRING::from(program))?;
+                if as_admin {
+                    let more: IShellLinkDataList = link.cast()?;
+                    more.SetFlags(more.GetFlags()? | SLDF_RUNAS_USER.0.cast_unsigned())?;
+                }
+                link.cast::<IPersistFile>()?.Save(&HSTRING::from(at.as_os_str()), true)
+            }
+        };
+        with_shell(Duration::from_secs(10), make).unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_new_app_is_in_the_list_soon_and_goes_again() {
+        let Some(_alone) = alone() else { return };
+        let folder = env::temp_dir().join(format!("list-trial-{}", process::id()));
+        let file = folder.join("apps.json");
+        let (begin, list) = (Instant::now(), List::follow(&folder));
+        assert!(wait(Duration::from_secs(90), || !list.all().is_empty()));
+        println!("{} apps after {} ms", list.all().len(), begin.elapsed().as_millis());
+        for app in list.all() {
+            println!("  {app:?}, asks for an administrator: {}", wants_admin(&app));
+        }
+
+        let menu = start_menus()[0].join("Programs");
+        let new = ["Trial one.lnk", "Trial two.lnk", "Trial game.url", "Trial site.url"].map(|name| menu.join(name));
+        make_shortcut(new[0].clone(), r"C:\Windows\System32\whoami.exe", false);
+        make_shortcut(new[1].clone(), r"C:\Windows\System32\where.exe", true);
+        fs::write(&new[2], "[InternetShortcut]\r\nURL=steam://rungameid/730\r\n").unwrap();
+        fs::write(&new[3], "[InternetShortcut]\r\nURL=https://example.com/\r\n").unwrap();
+        let find = |name: &str| list.all().into_iter().find(|app| app.name == name);
+        let begin = Instant::now();
+        let has_come = wait(Duration::from_secs(60), || find("Trial one").is_some());
+        println!("new ones are there: {has_come}, after {} ms", begin.elapsed().as_millis());
+        let raw = with_shell(Duration::from_secs(60), apps_folder).unwrap().unwrap();
+        for app in raw.iter().filter(|app| app.name.starts_with("Trial")) {
+            println!("  Windows lists {app:?}");
+        }
+        let found = ["Trial one", "Trial two", "Trial game", "Trial site"].map(find);
+        new.iter().for_each(|file| fs::remove_file(file).unwrap());
+
+        let [plain, with_rights, game, site] = found;
+        assert!(!plain.unwrap().as_admin && with_rights.unwrap().as_admin);
+        assert_eq!(game.expect("a game is an app").id, "steam://rungameid/730");
+        assert_eq!(site, None, "a website is none");
+        let begin = Instant::now();
+        let has_gone = wait(Duration::from_secs(60), || find("Trial one").is_none());
+        println!("they are gone: {has_gone}, after {} ms", begin.elapsed().as_millis());
+        // The next start begins with what is in the file.
+        let is_saved = || !load(&file).is_empty() && load(&file).iter().all(|app| app.name != "Trial one");
+        assert!(has_gone && wait(Duration::from_secs(5), is_saved));
+        let _ = fs::remove_dir_all(&folder);
+    }
+}

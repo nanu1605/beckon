@@ -6,16 +6,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use beckon_core::act::results::short;
 use beckon_protocol::protocol::ActionResult;
 use windows::{
-    Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS, SystemProcessInformation},
+    Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation},
     Win32::{
-        Foundation::{STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING},
-        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, QueryDosDeviceW, VerQueryValueW},
+        Foundation::STATUS_INFO_LENGTH_MISMATCH,
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION,
         UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY},
     },
-    core::{HSTRING, PCWSTR, PWSTR, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 use super::{
@@ -23,10 +24,10 @@ use super::{
     status::{Counter, drives, memory, processor_times},
 };
 use crate::{
-    apps::open_windows::{id_of_process, look_into, program},
+    apps::open_windows::{id_of_process, look_into, program_of},
     health::{self, Load, Process, Processes, busiest, by_program, joined_by_name, processor_load, without_ending},
     readings::percent,
-    shell::{size, take, until_zero},
+    shell::{take, until_zero},
 };
 
 const FOR_SO_LONG: Duration = Duration::from_secs(3);
@@ -48,7 +49,9 @@ pub fn look() -> Option<ActionResult> {
     let mut apps = busiest(&by_program(&before, &after, passed, processors));
     for app in apps.iter_mut().filter(|app| !app.is_named) {
         let has_time = start.elapsed() < NO_LONGER;
-        app.name = if has_time { name_of(app.process, &app.name) } else { without_ending(&app.name).to_owned() };
+        let name = if has_time { name_of(app.process, &app.name) } else { without_ending(&app.name).to_owned() };
+        // The makers may write what they like into their programs, also whole paragraphs.
+        app.name = short(&name);
     }
     Some(health::slow(&Load {
         processor_percent: processor,
@@ -129,38 +132,12 @@ fn parse(memory: &[u64]) -> Processes {
 
 /// What the maker calls the program. Without an answer, the name of the file is enough.
 fn name_of(process: usize, file: &str) -> String {
-    let opened = u32::try_from(process).ok().and_then(|process| look_into(process).ok());
+    let process = u32::try_from(process).unwrap_or(0);
+    let opened = look_into(process).ok();
     let id = opened.as_ref().map(|process| id_of_process(**process)).filter(|id| !id.is_empty());
-    let path = opened.as_ref().map(|process| program(**process)).filter(|path| !path.is_empty());
     let shown = id.and_then(|id| name_in_the_start_menu(&id));
-    let described = || path.or_else(|| file_of(process)).and_then(|path| description(&path));
+    let described = || description(&program_of(process, opened.as_deref().copied()));
     shown.or_else(described).unwrap_or_else(|| without_ending(file).to_owned())
-}
-
-/// The file of a process that this app may not open, such as a virus scanner. Microsoft does not describe this question, but other
-/// programs that show processes have asked it for years.
-fn file_of(process: usize) -> Option<String> {
-    const FILE_OF_PROCESS: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
-    #[repr(C)]
-    struct Question {
-        process: usize,
-        name: UNICODE_STRING,
-    }
-    let mut path = vec![0_u16; 32_767];
-    let name = UNICODE_STRING { Length: 0, MaximumLength: 65_534, Buffer: PWSTR(path.as_mut_ptr()) };
-    let mut question = Question { process, name };
-    let (asked, room) = ((&raw mut question).cast(), size::<Question>());
-    // SAFETY: Windows writes the path into the vector, whose size stands in the question, and nothing else.
-    unsafe { NtQuerySystemInformation(FILE_OF_PROCESS, asked, room, std::ptr::null_mut()) }.ok().ok()?;
-    let path = String::from_utf16_lossy(path.get(..usize::from(question.name.Length) / 2)?);
-    // It begins with the name of the disk, such as `\Device\HarddiskVolume3`, and not with a letter.
-    ('A'..='Z').find_map(|letter| {
-        let mut disk = [0; 512];
-        // SAFETY: Windows writes no more than there is room for.
-        let length = unsafe { QueryDosDeviceW(&HSTRING::from(format!("{letter}:")), Some(&mut disk)) };
-        let rest = (length > 0).then(|| path.strip_prefix(&until_zero(&disk))).flatten()?;
-        rest.starts_with('\\').then(|| format!("{letter}:{rest}"))
-    })
 }
 
 fn name_in_the_start_menu(id: &str) -> Option<String> {
@@ -213,12 +190,25 @@ mod tests {
         let process = all.get(&us).expect("this one runs");
         let file = std::env::current_exe().unwrap().to_string_lossy().to_lowercase();
         assert!(file.ends_with(&process.file.to_lowercase()) && process.memory > 0 && process.born > 0);
-        assert_eq!(file_of(us).map(|path| path.to_lowercase()), Some(file));
+    }
+
+    #[test]
+    fn nearly_every_program_has_a_file() {
+        let all = processes().expect("Windows lists its processes");
+        let has_none = |id: usize, process: &Process| {
+            let path = program_of(u32::try_from(id).unwrap(), None).to_lowercase();
+            !path.ends_with(&process.file.to_lowercase())
+        };
+        let without: Vec<&str> =
+            all.iter().filter(|(id, process)| has_none(**id, process)).map(|(_, process)| &*process.file).collect();
+        println!("{} programs run. These have no file: {without:?}", all.len());
+        // Only the parts of Windows that are no program, such as "Registry".
+        assert!(without.len() * 5 < all.len());
     }
 
     #[test]
     fn a_program_says_what_it_is() {
         assert!(description(r"C:\Windows\System32\cmd.exe").is_some_and(|name| !name.is_empty()));
-        assert_eq!(description(r"C:\No such file.exe"), None);
+        assert_eq!((description(r"C:\No such file.exe"), description("")), (None, None));
     }
 }

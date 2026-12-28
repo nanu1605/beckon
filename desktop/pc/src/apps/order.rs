@@ -88,9 +88,9 @@ fn sorted(mut windows: Vec<Window>) -> Vec<Window> {
     windows
 }
 
-/// All windows but those of this app, also on other desktops. The one used last comes first.
-pub fn windows(own: &[isize]) -> Vec<Window> {
-    sorted(all(own, desktops().as_ref()))
+/// All windows but those of this app, on the present desktop or on all of them. The one used last comes first.
+pub fn windows(own: &[isize], everywhere: bool) -> Vec<Window> {
+    sorted(all(own, everywhere.then(desktops).flatten().as_ref()))
 }
 
 /// Where the last step has led, and when it was.
@@ -98,7 +98,7 @@ pub type LastStep = Mutex<Option<(Trail, Instant)>>;
 
 /// Goes to the next window, or to the one before. Only those on the present desktop count, as with Alt + Tab.
 pub fn step(back: bool, own: &[isize], last: &LastStep) -> Or<Option<Window>> {
-    let windows = sorted(all(own, None));
+    let windows = windows(own, false);
     let now: Vec<isize> = windows.iter().map(|window| window.handle).collect();
     let mut front = number(main_window_of(in_front()));
     // Whoever types into the quick bar is still in the window behind it. The main window of this app is one to go away from.

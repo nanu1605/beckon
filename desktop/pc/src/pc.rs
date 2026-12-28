@@ -95,8 +95,8 @@ impl<H: Home> Pc for Windows<H> {
         apps::resize(window, to)
     }
 
-    fn show_desktop(&self) -> Or<bool> {
-        apps::show_desktop()
+    fn show_desktop(&self, on: bool) -> Or<()> {
+        apps::show_desktop(on)
     }
 
     fn volume(&self, wish: &SystemVolumeParameters) -> ActionResult {

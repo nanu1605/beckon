@@ -20,6 +20,8 @@ mod order;
 mod place;
 mod rights;
 mod start;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -31,7 +33,7 @@ use beckon_protocol::protocol::{ActionResult, ResultCode};
 use windows::Win32::Foundation::HWND;
 
 pub(crate) use self::{
-    front::{key, send},
+    front::{key, let_others_come_forward, send},
     start::{last_input, run},
 };
 use crate::{
@@ -60,8 +62,12 @@ impl Apps {
     }
 
     pub fn windows(&self, own: &[isize]) -> Vec<Window> {
-        let own = own.to_vec();
-        with_com(LOOKING, move || order::windows(&own)).unwrap_or_default()
+        let look = |everywhere| {
+            let own = own.to_vec();
+            with_com(LOOKING, move || order::windows(&own, everywhere))
+        };
+        // Only Explorer knows about the other desktops. If it hangs, those here are still open, and somebody may want to close them.
+        look(true).or_else(|| look(false)).unwrap_or_default()
     }
 
     pub fn start(&self, app: &App, target: Option<&str>) -> Or<()> {
@@ -95,8 +101,8 @@ pub fn resize(window: &Window, to: Size) -> Or<()> {
     with_window(window, move |window| place::resize(window, to))
 }
 
-pub fn show_desktop() -> Or<bool> {
-    with_shell(MOVING, place::show_desktop).unwrap_or_else(|| Err(silent()))
+pub fn show_desktop(on: bool) -> Or<()> {
+    with_shell(MOVING, move || place::show_desktop(on)).unwrap_or_else(|| Err(silent()))
 }
 
 /// Does something with the window of an app, and never with a part of Windows. A question that an app asks counts for the window behind
@@ -108,8 +114,10 @@ fn with_window<T: Send + 'static>(window: &Window, work: impl FnOnce(HWND) -> Or
         if !open_windows::exists(window) {
             return Err(not(ResultCode::NotFound, "That window is not open any more."));
         }
-        // Windows puts a picture in the place of a window whose program has not answered for some seconds.
-        if open_windows::class(window) == "Ghost" {
+        // Windows puts a picture in the place of a window whose program has not answered for some seconds. The window itself is hidden then,
+        // and must not count as closed.
+        let is_away = !open_windows::is_shown(window) && open_windows::hangs(window);
+        if open_windows::is_picture(window) || is_away {
             return Err(does_not_answer());
         }
         if is_part_of_windows(&open_windows::class(window), &open_windows::describe(window).program) {
@@ -131,6 +139,9 @@ fn silent() -> ActionResult {
 
 /// Windows has kept a window behind the others, or its program does not let anybody touch it.
 fn not_in_front(window: HWND) -> ActionResult {
+    if open_windows::hangs(window) {
+        return does_not_answer();
+    }
     if open_windows::is_out_of_reach(window) {
         let why =
             "That window belongs to a program with administrator rights, so only the user can bring it to the front.";

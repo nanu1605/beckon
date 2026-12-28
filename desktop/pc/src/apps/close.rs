@@ -23,9 +23,7 @@ use windows::{
                 UIA_WindowIsModalPropertyId,
             },
             Input::KeyboardAndMouse::IsWindowEnabled,
-            WindowsAndMessaging::{
-                GA_ROOTOWNER, GetAncestor, IsHungAppWindow, IsWindowVisible, PostMessageW, WM_CLOSE,
-            },
+            WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, IsWindowVisible, PostMessageW, WM_CLOSE},
         },
     },
     core::Result,
@@ -34,7 +32,7 @@ use windows::{
 use super::{
     does_not_answer,
     front::bring_to_front,
-    open_windows::{class, cloaked, desktops, everything, exists, is_in_alt_tab, is_ours},
+    open_windows::{class, cloaked, desktops, everything, exists, hangs, is_in_alt_tab, is_ours},
 };
 use crate::{
     app_rules::asks_inside,
@@ -111,8 +109,8 @@ pub fn close(window: HWND, own: &[isize]) -> Or<Closed> {
     if closed == Closed::Asks {
         bring_to_front(window);
     }
-    // SAFETY: Windows checks the handle itself.
-    if closed == Closed::Still && unsafe { IsHungAppWindow(window) }.as_bool() {
+    // Windows hides the window of a program that hangs, and shows a picture of it. So "hidden" says nothing about it either.
+    if matches!(closed, Closed::Still | Closed::Hidden) && hangs(window) {
         return Err(does_not_answer());
     }
     Ok(closed)

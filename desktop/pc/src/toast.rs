@@ -22,9 +22,7 @@ use windows::{
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotificationMode},
     Win32::{
-        Foundation::{
-            CLASS_E_NOAGGREGATION, ERROR_TIMEOUT, WPN_E_NOTIFICATION_DISABLED, WPN_E_NOTIFICATION_HIDDEN,
-        },
+        Foundation::{CLASS_E_NOAGGREGATION, ERROR_TIMEOUT, WPN_E_NOTIFICATION_DISABLED, WPN_E_NOTIFICATION_HIDDEN},
         System::{
             Com::{
                 CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoInitializeEx, CoRegisterClassObject, CoRevokeClassObject,
