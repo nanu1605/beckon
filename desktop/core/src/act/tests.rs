@@ -189,6 +189,15 @@ fn closing_says_what_really_happened() {
         "Closed all 2 windows of Google Chrome."
     );
     assert_eq!(desk.done(), ["close 1", "close 2", "close 2", "close 3"]);
+    // Some programs end with their first window. And one window can be closed although the next one can't.
+    let every = json!({ "name": "chrome", "all_windows": true });
+    desk.pc.world().goes_along = Some((2, 3));
+    assert_eq!(close(&mut desk, every.clone()).summary, "Closed all 2 windows of Google Chrome.");
+    desk.pc.world().goes_along = None;
+    desk.pc.world().out_of_reach = Some(3);
+    let in_part = close(&mut desk, every);
+    let why = "That window belongs to a program with administrator rights. 1 window of it is closed.";
+    assert_eq!((in_part.code, in_part.summary.as_str()), (ResultCode::Failed, why));
     // A window is also known by its title.
     assert_eq!(close(&mut desk, json!({ "name": "the letter" })).summary, "Closed Word.");
     desk.pc.world().windows = all[1..].to_vec();
@@ -1692,6 +1701,13 @@ fn whatever_the_question_cuts_stands_below_it() {
     for (action, wish, whole) in [
         ("files.delete", json!({ "items": [file] }), name),
         ("files.open", json!({ "ref": setup }), program),
+        ("app.open", json!({ "name": "Notepad", "target": setup }), program),
+        ("app.open", json!({ "name": "Notepad", "target": file }), name),
+        (
+            "app.open",
+            json!({ "name": "Chrome", "target": format!("https://example.com/{}?account=5010&{}", "a".repeat(160), "q".repeat(60)) }),
+            "account=5010&qqq",
+        ),
         (
             "web.open",
             json!({ "url": format!("https://example.com/{}?account=5010&amount=125000&{}", "a".repeat(120), "q".repeat(60)) }),

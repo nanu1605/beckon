@@ -15,6 +15,16 @@ const OFFLINE = "I'm offline. I'll be back when the connection returns.";
 const siteOf = (address: string): string => new URL(address).hostname.replace(/^www\./, "");
 const HELP: Record<Help, string> = { privacy: "Open Windows settings", microphone: "Choose a microphone" };
 
+/** So many letters at the end of a name always stay. They hold the type of the file, and what tells two names apart. */
+const END = 18;
+/** What a reader takes for one letter. In Hindi, that can be several signs. */
+const letters = new Intl.Segmenter();
+/** A name that is too long for its place is cut in the middle. */
+const Middle = ({ children }: { children: string }) => {
+  const all = [...letters.segment(children)].map(({ segment }) => segment);
+  return <span class="middle" dir="auto"><span>{all.slice(0, -END).join("")}</span><span>{all.slice(-END).join("")}</span></span>;
+};
+
 /** The bar that the Talk shortcut opens (13.1, 16.3): it listens, and one can type in it. The answer stands under it. */
 const QuickBar = () => {
   const [text, setText] = useState("");
@@ -24,13 +34,17 @@ const QuickBar = () => {
   const [leaving, setLeaving] = useState(false);
   /** The last answer has faded. */
   const [gone, setGone] = useState(false);
-  const [held, setHeld] = useState(false);
+  /** The mouse is on it, or somebody goes through the answer with the keyboard. */
+  const [pointed, setPointed] = useState(false);
+  const [inside, setInside] = useState(false);
+  const held = pointed || inside;
   const [away, setAway] = useState(true);
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
-  /** The words that were sent last. */
+  /** The words that were sent last, and whether they stand in the field again because that did not work. */
   const sent = useRef("");
+  const isBack = useRef(false);
   /** The words in the field now, and those that were left there when the bar was closed. */
   const typed = useRef("");
   const left = useRef("");
@@ -66,14 +80,16 @@ const QuickBar = () => {
         isOpen.current = false;
         left.current = typed.current;
         setAway(true);
-        setHeld(false);
+        setPointed(false);
         show(undefined);
         break;
       case "answer":
         // Who has closed the bar does not want to see the answer any more.
         if (isOpen.current) show(event.text, event.help);
-        // It has arrived after all, although the connection broke off in between, so nobody has to send it again.
-        setText((now) => (now === sent.current ? "" : now));
+        // It has arrived after all, although the connection broke off in between, so nobody has to send it again. Whoever types the same
+        // words once more keeps them.
+        if (isBack.current) setText("");
+        isBack.current = false;
         break;
       case "state": {
         const { live, mode, hears, says } = event.state.talking;
@@ -129,8 +145,8 @@ const QuickBar = () => {
   // New words are an answer of their own.
   useEffect(() => { saidAt.current = performance.now(); setGone(false); setLeaving(false); }, [says, found.length, sources.length]);
 
-  // The answer stays while it is spoken, while the mouse is on it, and while something is typed. Then it fades. The bar goes
-  // with it, unless the microphone is still open.
+  // The answer stays while it is spoken, while the mouse or the focus is on it, and while something is typed. Then it fades. The bar
+  // goes with it, unless the microphone is still open.
   const typing = text !== "";
   const answered = !away && !gone && (note !== undefined || says !== "" || found.length > 0 || sources.length > 0);
   const busy = waiting || mode === "working" || mode === "speaking";
@@ -145,7 +161,12 @@ const QuickBar = () => {
   useEffect(() => { if (gone && answers.current && !live && !busy && !held && !typing && !away) void closeQuickBar(); }, [gone, live, busy, held, typing]);
 
   /** What could not be sent stands in the field again. */
-  const fail = (words: string): void => { show(words); setText((now) => now || sent.current); };
+  const fail = (words: string): void => {
+    show(words);
+    if (typed.current) return;
+    isBack.current = true;
+    setText(sent.current);
+  };
   const online = state?.online;
   useEffect(() => { if (waiting && online === false) fail(OFFLINE); }, [online]);
 
@@ -168,9 +189,9 @@ const QuickBar = () => {
         // The bar can open under a mouse that nobody touches. Only one that moves holds it.
         const last = pointer.current;
         pointer.current = { x, y };
-        if (last && (last.x !== x || last.y !== y)) setHeld(true);
+        if (last && (last.x !== x || last.y !== y)) setPointed(true);
       }}
-      onMouseLeave={() => setHeld(false)}
+      onMouseLeave={() => setPointed(false)}
     >
       <form
         class="bar"
@@ -179,6 +200,7 @@ const QuickBar = () => {
           const words = text.trim();
           if (!words || waiting) return;
           sent.current = words;
+          isBack.current = false;
           answers.current = true;
           setText("");
           show(undefined);
@@ -198,6 +220,7 @@ const QuickBar = () => {
             spellcheck={false}
             onInput={(event) => {
               const words = event.currentTarget.value;
+              isBack.current = false;
               if (words && live && !told.current) {
                 told.current = true;
                 void tellTyping();
@@ -216,7 +239,13 @@ const QuickBar = () => {
         )}
       </form>
       {answered && (
-        <section class={`answer${leaving ? " leaving" : ""}`} role="status">
+        <section
+          class={`answer${leaving ? " leaving" : ""}`}
+          role="status"
+          // A click with the mouse brings the focus here as well. That alone holds nothing: the mouse can be far away by now.
+          onFocusIn={(event) => setInside((event.target as Element).matches(":focus-visible"))}
+          onFocusOut={() => setInside(false)}
+        >
           {says && <p>{says}</p>}
           {note && <p class={says ? "aside" : undefined}>{note.text}</p>}
           {note?.help && <button type="button" class="button main" onClick={() => void help(note.help!)}>{HELP[note.help]}</button>}
@@ -224,7 +253,9 @@ const QuickBar = () => {
             <ul class="found" aria-label="Found">
               {found.map(({ reference, name, folder, is_folder }) => (
                 <li key={reference}>
-                  <button type="button" onClick={() => void openFound(reference)}>{is_folder ? <FolderIcon /> : <FileIcon />}<span>{name}</span><small>{folder}</small></button>
+                  <button type="button" title={name} aria-label={`${is_folder ? "Folder" : "File"} ${name}`} aria-description={folder} onClick={() => void openFound(reference)}>
+                    {is_folder ? <FolderIcon /> : <FileIcon />}<Middle>{name}</Middle><small title={folder}><Middle>{folder}</Middle></small>
+                  </button>
                 </li>
               ))}
             </ul>

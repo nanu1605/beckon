@@ -41,9 +41,10 @@ use windows::{
 };
 
 use super::{
-    front::{bring_to_front, let_others_come_forward},
+    front::{bring_to_front, is_in_front, let_others_come_forward},
     list::is_gone,
     open_windows::{all, describe, in_front, is_ours},
+    order::was_in_front,
     rights::wants_admin,
 };
 use crate::{
@@ -312,22 +313,30 @@ fn doing(app: &App, apps: &[App], before: &[Window]) -> Doing {
     Doing { input: last_input(), pointer: (pointer.x, pointer.y), front: says_something.then(|| number(front)) }
 }
 
-/// Waits for the window of an app that has just been started, and brings it to the front if Windows leaves it behind.
+/// Waits for the window of an app that has just been started, and brings it to the front if Windows leaves it behind. One that has come by
+/// itself is left alone: a moment later, the user can be somewhere else already.
 fn come_forward(app: &App, apps: &[App], before: &[Window], patience: Duration) {
     let (begin, mut busy) = (Instant::now(), Busy::new(doing(app, apps, before)));
     while begin.elapsed() < FIRST_WINDOW {
         // Looking costs a little each time, and whoever has waited for long does not mind a moment more.
         thread::sleep((begin.elapsed() / 10).clamp(Duration::from_millis(100), Duration::from_secs(1)));
-        let is_busy = busy.look(doing(app, apps, before));
+        let mut is_busy = busy.look(doing(app, apps, before));
         let now = all(&[], None);
-        if let Some(window) = opened(app, apps, before, &now, begin.elapsed() > patience) {
-            // It needs a moment to come by itself, if Windows lets it.
-            thread::sleep(Duration::from_millis(200));
-            if !is_busy {
-                bring_to_front(handle(window.handle));
+        let Some(window) = opened(app, apps, before, &now, begin.elapsed() > patience) else { continue };
+        let is_new = before.iter().all(|old| old.handle != window.handle);
+        let has_come = || is_in_front(handle(window.handle)) || is_new && was_in_front(window.handle);
+        // It needs a moment for that, if Windows lets it.
+        for _ in 0..2 {
+            if has_come() {
+                return;
             }
-            return;
+            thread::sleep(Duration::from_millis(100));
+            is_busy = busy.look(doing(app, apps, before));
         }
+        if !is_busy && !has_come() {
+            bring_to_front(handle(window.handle));
+        }
+        return;
     }
 }
 

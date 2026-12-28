@@ -257,6 +257,8 @@ const Switch = ({ title, on, onChange }: { title: string; on: boolean; onChange:
 /** The settings of the assistant that this version needs. The whole list comes in Phase 5 (13.6). */
 const Assistant = ({ state }: { state: AppState }) => {
   const { shown, problem, change } = useChanges(state.preferences);
+  /** The city as it is being typed. Nothing that changes in the app takes it out of the field. */
+  const [typed, setTyped] = useState<string>();
   const [devices, setDevices] = useState<Awaited<ReturnType<typeof soundDevices>>>({ microphones: [], speakers: [] });
   // The user may have plugged something in while another window was in front.
   useEffect(() => {
@@ -295,7 +297,12 @@ const Assistant = ({ state }: { state: AppState }) => {
       <Choose title="Hindi in writing" value={hindi_script} choices={[{ value: "roman", text: "Theek hai" }, { value: "devanagari", text: "ठीक है" }]} onChoose={set("hindi_script")} />
       <label class="row">
         <span>My city, for the weather</span>
-        <input class="field short" maxLength={80} autocomplete="off" spellcheck={false} placeholder="Not set" value={city} onChange={(event) => { const words = event.currentTarget.value.trim(); if (words !== city) set("city")(words); }} />
+        <input
+          class="field short" maxLength={80} autocomplete="off" spellcheck={false} placeholder="Not set" value={typed ?? city} onInput={(event) => setTyped(event.currentTarget.value)}
+          onChange={(event) => { const words = event.currentTarget.value.trim(); setTyped(undefined); if (words !== city) set("city")(words); }}
+          // Whoever only looks something up in another window goes on typing afterwards. Then the field is still the active one.
+          onBlur={(event) => { if (document.activeElement !== event.currentTarget) setTyped(undefined); }}
+        />
       </label>
       <Choose title="Write emails in" value={email} choices={[{ value: "program", text: "My mail app" }, { value: "gmail", text: "Gmail in the browser" }, { value: "outlook", text: "Outlook.com" }, { value: "outlook_work", text: "Outlook for work" }]} onChoose={set("email")} />
       <Choose title="Microphone" value={microphone?.id ?? ""} choices={device(devices.microphones, microphone)} onChoose={pick("microphone", devices.microphones)} />
@@ -407,8 +414,8 @@ const MainWindow = () => {
       {state && !state.account && <SignIn signedOut={state.signed_out} />}
       {state?.account && !signedOutBefore.current && <Tabs state={state} />}
       {/* What waits for the user stands above everything else, whichever page is open (10.4). */}
-      {state?.account && state.card && <div class="waits"><Waiting card={state.card} /></div>}
-      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} /></main> : <Home state={state} first={signedOutBefore.current} />)}
+      {state?.account && state.card && <div key={state.card.id} class="waits"><Waiting card={state.card} /></div>}
+      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} online={state.online} /></main> : <Home state={state} first={signedOutBefore.current} />)}
     </div>
   );
 };

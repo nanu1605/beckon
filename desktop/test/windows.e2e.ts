@@ -62,7 +62,9 @@ const STATE: AppState = {
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
-const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light" } = {}): Promise<Fake> => {
+const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light"; hasTouch?: true } = {}): Promise<Fake> => {
+  // The program always knows this, and the settings can't be drawn without it.
+  answers = { sound_devices: { microphones: [], speakers: [] }, ...answers };
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, ...options });
   const page = await context.newPage();
   const complaints: string[] = [];
@@ -120,6 +122,25 @@ const soon = async (look: () => void): Promise<void> => {
 };
 const called = (fake: Fake, command: string): Promise<void> => soon(() => assert.ok(commands(fake).includes(command), `${command} is missing: ${commands(fake).join(", ")}`));
 const lastCalled = (fake: Fake, command: string): Promise<void> => soon(() => assert.equal(commands(fake).at(-1), command));
+const given = (fake: Fake, command: string): Record<string, unknown>[] => fake.calls.filter((call) => call.command === command).map((call) => call.given);
+/** Whether one sees all of it, without scrolling. */
+const inSight = (locator: Page): Promise<boolean> => locator.evaluate((element: Element) => {
+  const { top, bottom } = element.getBoundingClientRect();
+  for (let around = element.parentElement; around; around = around.parentElement) {
+    const box = around.getBoundingClientRect();
+    if (getComputedStyle(around).overflowY !== "visible" && (top < box.top - 1 || bottom > box.bottom + 1)) return false;
+  }
+  return true;
+});
+/** What is too small for a finger (15.4): from the middle of each of these, how far a click still reaches it. */
+const tooSmall = (locator: Page): Promise<string[]> => locator.evaluateAll((all: HTMLElement[]) => all.flatMap((element) => {
+  element.scrollIntoView({ block: "center" });
+  const { left, top, width, height } = element.getBoundingClientRect();
+  const [x, y] = [left + width / 2, top + height / 2];
+  const far = (dx: number, dy: number): number => { let steps = 0; while (steps < 22 && element.contains(document.elementFromPoint(x + dx * steps, y + dy * steps))) steps += 1; return steps; };
+  const [wide, high] = [far(-1, 0) + far(1, 0), far(0, -1) + far(0, 1)];
+  return wide < 44 || high < 44 ? [`${element.getAttribute("aria-label") ?? element.textContent}: ${wide} x ${high}`] : [];
+}));
 
 describe("the windows", { concurrency: 5 }, () => {
 
@@ -796,6 +817,62 @@ test("the settings of the assistant: whoever is quicker than the server loses no
   assert.equal(await page.getByRole("alert").count(), 0);
 });
 
+test("what is being typed or chosen stays, whatever else changes in the app", async () => {
+  const fake = await open("main", signedIn, MAIN);
+  const { page } = fake;
+  let left = 9;
+  const something = (): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, minutes: { left: (left -= 1), of: 10 }, nudge: "Good morning, sir." } });
+  const city = page.getByRole("textbox", { name: "My city, for the weather" });
+  await city.click();
+  await page.keyboard.type("Benga");
+  await something();
+  assert.equal(await city.inputValue(), "Benga");
+  // Somebody looks something up in another window. The field keeps its place in this one.
+  await city.evaluate((field: Element) => field.dispatchEvent(new FocusEvent("blur")));
+  await something();
+  await page.keyboard.type("luru");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.deepEqual(given(fake, "set_preference"), [{ change: { city: "Bengaluru" } }]));
+  // Whoever takes back what they have typed sees again what counts.
+  await fake.tell({ kind: "state", state: { ...signedIn, preferences: { ...STATE.preferences, city: "Bengaluru" } } });
+  await city.fill("Pune");
+  await city.fill("Bengaluru");
+  await page.keyboard.press("Tab");
+  await something();
+  assert.equal(await city.inputValue(), "");
+
+  // A list of choices that is open stays open, and keeps the choice that somebody is at.
+  const greeting = page.getByLabel("Greeting");
+  await greeting.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await something();
+  assert.ok(await greeting.evaluate((list: Element) => list.matches(":open")));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.deepEqual(given(fake, "set_preference").at(-1), { change: { greeting: "off" } }));
+  // Nor does somebody lose the shortcut that they are about to press.
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
+  await something();
+  assert.ok(await page.getByRole("textbox", { name: "Press the new shortcut" }).evaluate((box: Element) => box === document.activeElement));
+  assert.deepEqual(fake.complaints, []);
+
+  // Signing in, and the bar in which somebody types the same words once more.
+  const first = await open("main", STATE, MAIN, { sign_in_ways: { google: true, email: true } });
+  await first.page.getByRole("button", { name: "Continue with email" }).click();
+  await first.page.keyboard.type("asha@exam");
+  await first.tell({ kind: "state", state: { ...STATE, online: false } });
+  assert.equal(await first.page.getByLabel("Email address").inputValue(), "asha@exam");
+  const bar = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  await bar.tell({ kind: "opened", longest_answer: 220 });
+  await bar.page.keyboard.type("next");
+  await bar.page.keyboard.press("Enter");
+  await bar.page.keyboard.type("next");
+  await bar.tell({ kind: "answer", text: "This is the next one, sir." });
+  await bar.page.getByText("This is the next one").waitFor();
+  assert.equal(await bar.page.getByRole("textbox").inputValue(), "next");
+});
+
 test("the floating orb: click, double click and dragging", async () => {
   const fake = await open("orb", signedIn, { width: 92, height: 92 });
   const { page } = fake;
@@ -941,8 +1018,8 @@ test("the card says its whole height at once, although its window is still small
   const fake = await open("card", { ...signedIn, card: QUESTION }, { width: 92, height: 92 });
   await called(fake, "size_card");
   await fake.page.waitForTimeout(400);
-  const height = await fake.page.evaluate(() => document.querySelector<HTMLElement>(".small-card")!.offsetHeight);
-  assert.deepEqual([...new Set(fake.calls.filter(({ command }) => command === "size_card").map(({ given }) => given["height"]))], [height]);
+  const height = await fake.page.evaluate(() => document.querySelector<HTMLElement>(".small-card")!.offsetHeight + 2); // and the line around it
+  assert.deepEqual([...new Set(given(fake, "size_card").map((one) => one["height"]))], [height]);
   await fake.page.setViewportSize({ width: 400, height });
   const box = (await fake.page.getByRole("button", { name: "Open in app" }).boundingBox())!;
   assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= 400, JSON.stringify(box));
@@ -989,9 +1066,14 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   await page.keyboard.up("Space");
   await page.getByText("Hold it a little longer").waitFor();
   assert.deepEqual(answers(fake), []);
+  // With the answer, the window goes. A key that is still down would type into the one below.
   await page.keyboard.down("Enter");
-  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "always" }]));
+  await page.getByRole("button", { name: "Let go to always allow" }).waitFor();
+  await picture(fake, "36-let-go");
+  await page.keyboard.down("Enter"); // Windows repeats it
+  assert.deepEqual(answers(fake), []);
   await page.keyboard.up("Enter");
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "always" }]));
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.keyboard.press("Escape");
   await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }, { id: "q1", answer: "cancel" }]));
@@ -1000,16 +1082,152 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   assert.deepEqual(fake.complaints, []);
 });
 
+test("whoever leaves the button before the key is up has allowed nothing", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  // The focus goes elsewhere, another window comes to the front, or somebody thinks better of it.
+  for (const leave of [() => page.keyboard.press("Tab"), () => page.evaluate(() => document.activeElement!.dispatchEvent(new FocusEvent("blur"))), () => page.keyboard.press("Escape")]) {
+    await page.getByRole("button", { name: "Hold to allow once" }).focus();
+    await page.keyboard.down("Enter");
+    await page.getByRole("button", { name: "Let go to allow once" }).waitFor();
+    await leave();
+    await page.getByRole("button", { name: "Hold to allow once" }).waitFor();
+    await page.keyboard.up("Enter");
+  }
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }], "only Esc has said something"));
+});
+
+test("whoever slides off the button has stopped it, with the mouse and with a finger", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD, {}, { hasTouch: true });
+  const { page } = fake;
+  const middle = async (name: string): Promise<[number, number]> => { const box = await page.getByRole("button", { name }).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  for (const [name, x, y] of [["Hold to allow once", 200, 40], ["Always allow", -60, 200]] as const) {
+    await page.mouse.move(...await middle(name));
+    await page.mouse.down();
+    await page.locator(".holding").waitFor();
+    await page.mouse.move(x, y);
+    assert.equal(await page.locator(".holding").count(), 0);
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+  }
+  const client = await page.context().newCDPSession(page);
+  const touch = (type: string, ...points: [number, number][]): Promise<void> => client.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y]) => ({ x, y })) });
+  await touch("touchStart", await middle("Hold to allow once"));
+  await page.locator(".holding").waitFor();
+  await touch("touchMove", [200, 40]);
+  await page.waitForTimeout(900);
+  await touch("touchEnd");
+  assert.deepEqual(answers(fake), []);
+});
+
 test("where nothing may move, two presses take the place of holding", async () => {
   const fake = await open("card", { ...signedIn, card: { ...QUESTION, id: "q2" } }, CARD, {}, { reducedMotion: "reduce" });
   const { page } = fake;
-  await page.getByRole("button", { name: "Hold to allow once" }).focus();
-  await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Press again: allow once" }).waitFor();
+  const again = page.getByRole("button", { name: "Press again to allow once" });
+  await page.getByRole("button", { name: "Press to always allow" }).waitFor();
+  await page.getByRole("button", { name: "Press to allow once" }).focus();
+  // One long press is one press, although Windows repeats the key.
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(550);
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await again.waitFor();
   assert.deepEqual(answers(fake), [], "one press only asks");
   await picture(fake, "33-approval-calm");
+  await page.waitForTimeout(550);
   await page.keyboard.press("Enter");
   await soon(() => assert.deepEqual(answers(fake), [{ id: "q2", answer: "once" }]));
+  // Nor is a double click more than one press.
+  await page.getByRole("button", { name: "Press to always allow" }).click({ clickCount: 3, delay: 200 });
+  await page.getByRole("button", { name: "Press again to always allow" }).waitFor();
+  assert.equal(answers(fake).length, 1);
+  await page.waitForTimeout(550);
+  await page.getByRole("button", { name: "Press again to always allow" }).click();
+  await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q2", answer: "always" }]));
+});
+
+test("a screen reader presses twice, because it can't hold a button", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  await page.getByRole("button", { name: "Hold to allow once" }).evaluate((button: HTMLElement) => button.click());
+  await page.waitForTimeout(550);
+  assert.deepEqual(answers(fake), []);
+  await page.getByRole("button", { name: "Press again to allow once" }).evaluate((button: HTMLElement) => button.click());
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+});
+
+/** As high as the page wants, but never higher than there is room: so the program makes the window of the card (`place::card`). */
+const openCard = async (card: AppState["card"], room: { high: number }): Promise<Fake> => {
+  const fake = await open("card", { ...signedIn, card }, { width: 92, height: 92 });
+  const follow = ({ height }: Record<string, unknown>): Promise<void> => fake.page.setViewportSize({ width: 400, height: Math.min(height as number, Math.floor(room.high)) });
+  fake.answers("size_card", follow);
+  await called(fake, "size_card");
+  await follow(given(fake, "size_card").at(-1)!);
+  return fake;
+};
+
+test("however little room there is, the card begins with its question, and everything on it can be reached", async () => {
+  const room = { high: 2_000 };
+  const fake = await openCard(QUESTION, room);
+  const { page } = fake;
+  const frame = page.locator(".frame");
+  // Whether a scroll bar can be seen in any picture, although there is room for everything.
+  await page.evaluate(() => {
+    const w = window as unknown as { flashes: number };
+    w.flashes = 0;
+    const look = (): void => { const box = document.querySelector(".frame")!; if (getComputedStyle(box).overflowY !== "hidden" && box.scrollHeight > box.clientHeight) w.flashes += 1; requestAnimationFrame(look); };
+    look();
+  });
+  await page.getByText("Show all 6").click();
+  await soon(() => assert.equal(given(fake, "size_card").length, 2));
+  await page.waitForTimeout(250);
+  assert.deepEqual([await frame.evaluate((box: Element) => box.scrollHeight - box.clientHeight), await page.evaluate(() => (window as unknown as { flashes: number }).flashes)], [0, 0]);
+
+  // 1920 x 1080 and 1366 x 768 at several scales, in points of the page, with a taskbar of 48: the orb at home, and in the middle of the right edge.
+  const screens = [1080, 1080 / 1.25, 1080 / 1.5, 1080 / 2, 768, 768 / 1.25];
+  const first = async (): Promise<boolean> => await inSight(page.getByRole("heading")) && await inSight(page.locator(".asks"));
+  const asks = (id: string): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, card: { ...QUESTION, id } } });
+  for (const high of screens.flatMap((height) => [height - 164, height / 2 - 54])) {
+    room.high = high;
+    await asks(`at-${high}`);
+    await soon(() => assert.equal(page.viewportSize().height, Math.min(371, Math.floor(high))));
+    assert.ok(await first(), `the question at ${high}`);
+    await page.getByText("Show all 6").click();
+    await soon(() => assert.equal(page.viewportSize().height, Math.min(497, Math.floor(high))));
+    assert.ok(await first(), `the question with its list at ${high}`);
+    if (high < 497) await page.locator(".frame.cut").waitFor();
+    await page.mouse.move(200, 60);
+    await page.mouse.wheel(0, 2_000);
+    await page.waitForFunction(() => { const box = document.querySelector(".frame")!; return box.scrollTop + box.clientHeight >= box.scrollHeight - 1; });
+    for (const last of [page.getByRole("button", { name: "Cancel" }), page.getByText("Always allow covers")]) assert.ok(await inSight(last), `the end at ${high}`);
+  }
+  await picture(fake, "37-too-little-room");
+  // The one before was scrolled down to its end. The next one begins at its beginning all the same.
+  await asks("next");
+  assert.ok(await first());
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("what the question shortens stands in full below it, also if it is a single thing", async () => {
+  const name = "Agreement for the flat in Koregaon Park, 2025, Asha Patel and Rahul Sharma.pdf";
+  const file = { ...QUESTION, id: "one", text: "Move Agreement for the flat in Koregaon Park,…nd Rahul Sharma.pdf from Downloads into Documents?", details: [`${name} → Documents`] };
+  const fake = await open("card", { ...signedIn, card: file }, { width: 400, height: 900 });
+  const { page } = fake;
+  await page.getByText("Show all of it").click();
+  assert.ok(await page.getByText(name).isVisible());
+  // A long text comes in pieces, and is one text here. It keeps its lines.
+  const letter = `Dear Sir,\n${"please pay ".repeat(26)}5010 0234 5678 90 by Friday.\nWith kind regards,\nAsha Patel, Accounts of the house`;
+  assert.ok(letter.slice(0, 300).endsWith("5010"), "the number is torn in two");
+  await fake.tell({ kind: "state", state: { ...signedIn, card: { ...file, id: "text", text: `Type this into the window in front? ${letter.slice(0, 160)}…${letter.slice(-40)}`, details: [letter.slice(0, 300), letter.slice(300)] } } });
+  await page.getByText("Show all of it").click();
+  assert.equal(await page.locator(".all").innerText(), letter);
+  assert.match(await page.locator(".asks").innerText(), /Dear Sir,\nplease/);
+  await picture(fake, "38-all-of-it");
+  // Where nothing was left out, there is nothing to open.
+  await fake.tell({ kind: "state", state: { ...signedIn, card: { ...file, id: "short", text: "Move a.pdf from Downloads into Documents?", details: ["a.pdf → Documents"] } } });
+  await page.getByText("Move a.pdf").waitFor();
+  assert.equal(await page.locator("summary").count(), 0);
 });
 
 test("a program can only be allowed once, and the card says why it asks", async () => {
@@ -1070,6 +1288,97 @@ test("what was done stands in the page Activity, and what can be undone has a bu
   assert.deepEqual(fake.complaints, []);
 });
 
+const line = (activity_id: number, summary: string, rest: object = {}) => ({ activity_id, at: new Date(Date.now() - (100 - activity_id) * 60_000).toISOString(), source: "voice", action: "app.open", summary, code: "done", undo_id: null, can_undo: false, ...rest });
+
+test("Activity says 'not done' only where nothing was done", async () => {
+  const items = [
+    line(9, "3 of 5 are in the Recycle Bin. a4.txt is open in Excel.", { code: "failed", undo_id: "u_1_x", can_undo: true }), line(8, "1 of 2 is in the Recycle Bin. b.txt is not there any more.", { code: "not_found", undo_id: "u_2_x" }),
+    line(7, "The PC has not answered in time, so it is not known whether it was done.", { code: "timeout" }), line(6, "The PC has lost its connection.", { code: "offline" }),
+    line(5, "Typed the first 120 letters, then you stopped it.", { code: "cancelled" }), line(4, "2 of 3 files are back where they were.", { code: "failed", action: "undo_last", source: "app" }),
+    line(3, "You have not allowed this, so nothing was done.", { code: "denied" }), line(2, "Windows wants administrator rights.", { code: "needs_admin", source: "typed" }), line(1, "Opened Notepad."),
+  ];
+  const { page } = await open("main", { ...signedIn, page: "activity" }, MAIN, { activity: { items, more: false, old: false } });
+  await page.getByText("Opened Notepad.").waitFor();
+  assert.deepEqual(await page.locator(".activity li .aside").allTextContents(), [
+    "By voice, only in part", "By voice, only in part", "By voice", "By voice", "By voice", "In the app", "By voice, not done", "Typed, not done", "By voice",
+  ]);
+});
+
+test("Activity looks again when the connection is back, and says beside the button why older ones do not come", async () => {
+  const fake = await open("main", { ...signedIn, online: false, page: "activity" }, MAIN, { activity: { items: [line(3, "Opened Notepad.")], more: false, old: true } });
+  const { page } = fake;
+  const shown = (): Promise<string[]> => page.locator(".activity li p:first-child").allTextContents();
+  await page.getByText("this is what was here the last time").waitFor();
+  // While the list is on its way, something more is done.
+  let finish: (page: unknown) => void = () => undefined;
+  fake.answers("activity", () => new Promise((resolve) => { finish = resolve; }));
+  await fake.tell({ kind: "state", state: { ...signedIn, page: "activity" } });
+  await soon(() => assert.equal(given(fake, "activity").length, 2));
+  await fake.tell({ kind: "activity", line: line(60, "The volume is now 30 percent.") as never });
+  await page.getByText("The volume is now 30 percent.").waitFor();
+  const newest = { items: Array.from({ length: 50 }, (_, i) => line(59 - i, `Opened Excel ${59 - i}.`)), more: true, old: false };
+  finish(newest);
+  await page.getByText("this is what was here the last time").waitFor({ state: "detached" });
+  assert.deepEqual([(await shown()).length, ...(await shown()).slice(0, 2)], [51, "The volume is now 30 percent.", "Opened Excel 59."]);
+
+  // Older ones, once without a connection.
+  fake.answers("activity", ({ before }: { before?: number }) => (before ? new Error("I'm offline. I'll be back when the connection returns.") : newest));
+  const older = page.getByRole("button", { name: "Show older ones" });
+  await older.click();
+  await page.getByRole("alert").getByText("I'm offline.").waitFor();
+  assert.ok(await inSight(page.getByRole("alert")) && await inSight(older), "the message stands where somebody has just pressed");
+  await picture(fake, "39-no-older-ones");
+  const last = line(9, "Moved a.pdf to Desktop.", { undo_id: "u_1_x", can_undo: true });
+  fake.answers("activity", ({ before }: { before?: number }) => (before ? { items: [last], more: false, old: false } : newest));
+  await older.click();
+  await page.getByRole("button", { name: "Undo: Moved a.pdf" }).waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  // The connection breaks for a moment. Whoever is reading far down keeps their place, and what was undone meanwhile has no button.
+  last.can_undo = false;
+  await fake.tell({ kind: "state", state: { ...signedIn, online: false, page: "activity" } });
+  await fake.tell({ kind: "state", state: { ...signedIn, page: "activity" } });
+  await page.getByRole("button", { name: "Undo: Moved a.pdf" }).waitFor({ state: "detached" });
+  assert.deepEqual([(await shown()).length, (await shown()).at(-1)], [52, "Moved a.pdf to Desktop."]);
+  assert.deepEqual(fake.complaints, []);
+
+  // The request from before fails only when the connection is long back.
+  const slow = await open("main", { ...signedIn, online: false, page: "activity" }, MAIN, { activity: () => new Promise((resolve) => { finish = resolve; }) });
+  await called(slow, "activity");
+  slow.answers("activity", newest);
+  await slow.tell({ kind: "state", state: { ...signedIn, page: "activity" } });
+  await slow.page.getByText("Opened Excel 59.").waitFor();
+  finish({ items: [line(3, "Opened Notepad.")], more: false, old: true });
+  await slow.page.waitForTimeout(50);
+  assert.deepEqual([await slow.page.getByText("Opened Excel 59.").count(), await slow.page.getByText("this is what was here the last time").count()], [1, 0]);
+});
+
+test("Undo goes away beside everything that is undone, also far down, and also by voice", async () => {
+  const [near, far, farther] = [line(90, "Moved a.pdf to Desktop.", { undo_id: "u_3_x", can_undo: true }), line(40, "Moved b.pdf to Desktop.", { undo_id: "u_2_x", can_undo: true }), line(30, "Moved c.pdf to Desktop.", { undo_id: "u_1_x", can_undo: true })];
+  const all = [near, ...Array.from({ length: 49 }, (_, i) => line(89 - i, "Opened Notepad.")), far, farther];
+  const fake = await open("main", { ...signedIn, page: "activity" }, MAIN, {
+    // Fifty lines at a time, as the server does.
+    activity: ({ before = 1_000 }: { before?: number }) => { const left = all.filter(({ activity_id }) => activity_id < before); return { items: left.slice(0, 50), more: left.length > 50, old: false }; },
+    undo: () => { far.can_undo = false; return "b.pdf is back in Downloads."; },
+  });
+  const { page } = fake;
+  const buttons = (): Promise<string[]> => page.getByRole("button", { name: /^Undo: / }).evaluateAll((every: Element[]) => every.map((one) => one.getAttribute("aria-label")!.slice(12, 17)));
+  await page.getByRole("button", { name: "Show older ones" }).click();
+  await page.getByText("Moved c.pdf").waitFor();
+  assert.deepEqual(await buttons(), ["a.pdf", "b.pdf", "c.pdf"]);
+  await page.getByRole("button", { name: "Undo: Moved b.pdf" }).click();
+  await page.getByText("b.pdf is back in Downloads.").waitFor();
+  await page.getByRole("button", { name: "Undo: Moved b.pdf" }).waitFor({ state: "detached" });
+  assert.deepEqual(await buttons(), ["a.pdf", "c.pdf"]);
+  // "Undo that", and later "undo that" once more.
+  for (const [id, one, rest] of [[91, near, ["c.pdf"]], [92, farther, []]] as const) {
+    one.can_undo = false;
+    await fake.tell({ kind: "activity", line: line(id, "It is back in Downloads.", { action: "undo_last" }) as never });
+    await page.waitForFunction((count: number) => document.querySelectorAll("[aria-label^='Undo: ']").length === count, rest.length);
+    assert.deepEqual(await buttons(), rest);
+  }
+  assert.deepEqual(fake.complaints, []);
+});
+
 test("without a connection, Activity shows what was there, and says when there is nothing or a problem", async () => {
   const old = await open("main", { ...signedIn, online: false, page: "activity" }, MAIN, { activity: { items: [], more: false, old: true } });
   await old.page.getByText("this is what was here the last time").waitFor();
@@ -1123,6 +1432,19 @@ test("an approval stands in the main window too, whichever page is open", async 
   }
 });
 
+test("in a low main window, a question with a long list keeps its buttons", async () => {
+  // So large is the window on 1920 x 1080 at 200 %.
+  const fake = await open("main", { ...signedIn, card: { ...QUESTION, details: Array.from({ length: 200 }, (_, i) => `Photo ${i}.jpg`) } as AppState["card"] }, { width: 960, height: 492 });
+  const { page } = fake;
+  await page.getByText("Show all 200").click();
+  assert.ok(await inSight(page.locator(".asks")));
+  await page.mouse.move(480, 140);
+  await page.mouse.wheel(0, 2_000);
+  await page.waitForFunction(() => { const box = document.querySelector(".waits")!; return box.scrollTop + box.clientHeight >= box.scrollHeight - 1; });
+  for (const last of [page.getByRole("button", { name: "Cancel" }), page.getByText("Always allow covers")]) assert.ok(await inSight(last));
+  await picture(fake, "41-low-window");
+});
+
 test("the quick bar shows what was found and where an answer comes from, and a click opens it", async () => {
   const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
   const { page } = fake;
@@ -1140,6 +1462,88 @@ test("the quick bar shows what was found and where an answer comes from, and a c
   await page.getByRole("button", { name: "example.com", exact: true }).click();
   await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "open_source").map(({ given }) => given), [{ address: "https://www.example.com/petrol/pune" }]));
   assert.deepEqual(fake.complaints, []);
+});
+
+test("the quick bar: whoever goes through the found files with the keyboard has all the time they need", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const { page } = fake;
+  const files = (word: string) => [0, 1].map((i) => ({ reference: `${word}_${i}`, name: `${word} ${i}.pdf`, folder: "Downloads", is_folder: false }));
+  const finds = (word: string): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, found: files(word), talking: { ...QUIET, says: `Two of ${word}, sir.` } } });
+  const isOn = (name: string): Promise<boolean> => page.getByRole("button", { name }).evaluate((element: Element) => element === document.activeElement);
+  const list = page.getByRole("list", { name: "Found" });
+  await page.clock.install();
+  await fake.tell({ kind: "opened", longest_answer: 380 });
+  await finds("Invoice");
+  await page.keyboard.press("Tab"); // the microphone
+  await page.keyboard.press("Tab");
+  await page.clock.runFor(60_000);
+  assert.ok(await isOn("Invoice 0"));
+  // The mouse only passes by.
+  await page.mouse.move(300, 200);
+  await page.mouse.move(310, 210);
+  await page.mouse.move(310, 470);
+  await page.clock.runFor(60_000);
+  assert.ok(await isOn("Invoice 0") && !commands(fake).includes("close_quick_bar"));
+  // Back in the field, the usual time begins.
+  await page.getByRole("textbox").focus();
+  await page.clock.runFor(5_900);
+  assert.equal(await list.count(), 1);
+  await page.clock.runFor(500);
+  assert.equal(await list.count(), 0);
+  await called(fake, "close_quick_bar");
+
+  // What had the focus can go away with its list, or with the bar. And a click with the mouse holds nothing: it can be far away by now.
+  const again = async (): Promise<void> => { await fake.tell({ kind: "closed" }); await fake.tell({ kind: "opened", longest_answer: 380 }); await finds("Bill"); };
+  for (const leave of [() => finds("Letter"), again, () => page.getByRole("button", { name: "Bill 1" }).click().then(() => page.mouse.move(310, 470))]) {
+    await again();
+    await page.getByRole("button", { name: "Bill 0" }).focus();
+    await page.clock.runFor(10_000);
+    assert.equal(await list.count(), 1);
+    await leave();
+    await page.clock.runFor(10_000);
+    assert.equal(await list.count(), 0);
+  }
+});
+
+test("the quick bar: a long name is cut in the middle, and everybody learns whether it is a file or a folder", async () => {
+  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const { page } = fake;
+  const long = "Agreement for the flat in Koregaon Park between Asha Patel and Rahul Sharma, signed 20";
+  const found = [`${long}25.pdf`, `${long}26.docx`].map((name, i) => ({ reference: `f_${i}`, name, folder: "Documents\\Family\\Flat\\Agreements and receipts of the last years\\Old", is_folder: false }));
+  await fake.tell({ kind: "opened", longest_answer: 380 });
+  await fake.tell({ kind: "state", state: { ...signedIn, found: [...found, { reference: "f_2", name: "Flat", folder: "Desktop", is_folder: true }] } });
+  await page.getByRole("button", { name: "Folder Flat" }).waitFor();
+  for (const [i, end] of ["signed 2025.pdf", "signed 2026.docx"].entries()) {
+    const button = page.getByRole("button", { name: `File ${found[i]!.name}`, exact: true });
+    assert.equal(await button.getAttribute("title"), found[i]!.name);
+    const [first, last] = [button.locator(".middle").first().locator("span").first(), button.locator(".middle").first().locator("span").last()];
+    assert.ok(await first.evaluate((part: Element) => part.scrollWidth > part.clientWidth), "there is not enough room for all of it");
+    assert.ok((await last.textContent()).endsWith(end));
+    const [box, small] = [await last.boundingBox(), await button.locator("small").boundingBox()];
+    assert.ok(await last.evaluate((part: Element) => part.scrollWidth <= part.clientWidth) && box.x + box.width <= small.x, "its end is there");
+  }
+  assert.equal(await page.getByRole("button", { name: "Folder Flat" }).getAttribute("aria-description"), "Desktop");
+  await picture(fake, "40-long-names");
+});
+
+test("what one can click on is large enough for a finger", async () => {
+  const card = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  await card.page.waitForTimeout(200); // it grows
+  assert.deepEqual(await tooSmall(card.page.locator("button, summary")), []);
+  const bar = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  await bar.tell({ kind: "opened", longest_answer: 380 });
+  const sources = Array.from({ length: 9 }, (_, i) => ({ title: "A page", url: `https://page-${i}.example.com/` }));
+  await bar.tell({ kind: "state", state: { ...signedIn, sources, found: [{ reference: "f", name: "a.pdf", folder: "Downloads", is_folder: false }] } });
+  await bar.page.waitForTimeout(200);
+  assert.deepEqual(await tooSmall(bar.page.locator(".answer button")), []);
+  const rules = { always: [{ kind: "move" as const, covers: "Moving and renaming files" }], usual: signedIn.rules.usual, added: ["D:\\Work"] };
+  const main = await open("main", { ...signedIn, rules, card: QUESTION }, MAIN, { activity: { items: [line(1, "Moved it.", { undo_id: "u", can_undo: true })], more: true, old: true } });
+  await main.page.getByRole("switch", { name: "Music" }).waitFor();
+  // Beside a switch, its words can be clicked as well.
+  assert.deepEqual(await tooSmall(main.page.locator("button, summary, select, .field, label:has([type=checkbox], [type=radio])")), []);
+  await main.tell({ kind: "state", state: { ...signedIn, page: "activity" } });
+  await main.page.getByText("Moved it.").waitFor();
+  assert.deepEqual(await tooSmall(main.page.locator("button")), []);
 });
 
 test("while the assistant looks at the screen, a chip says so, with the name of the character", async () => {

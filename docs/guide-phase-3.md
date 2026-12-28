@@ -40,7 +40,7 @@ Tap **Alt + Shift + Space** and say the sentence. Say it in your own words if yo
 | 10 | "Move the last two downloads into Beckon Test." | A card appears above the orb and asks. **Hold** the button until its ring is full. Then they are there |
 | 11 | "Undo that." | They are back in Downloads |
 | 12 | "Delete those two files." | The card asks again. After it, they are in the Recycle Bin |
-| 13 | In the main window, open **Activity** and click **Undo** at the last line | They are back |
+| 13 | In the main window, open **Activity**. The newest line is at the top. Click **Undo** beside the deleted files | They are back in Downloads |
 
 **Writing**
 

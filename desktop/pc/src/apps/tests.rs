@@ -525,6 +525,9 @@ fn real_apps_come_to_the_front_and_go() {
     for target in [None, letter.to_str()] {
         assert!(other.is_clicked());
         let window = opens(&apps, &list, &notepad, target).expect("it comes to the front");
+        // Whoever goes on elsewhere as soon as it is there is not called back.
+        assert!(other.is_clicked());
+        assert!(!wait(Duration::from_millis(900), || in_front() != other.handle()), "it stays behind now");
         if target.is_some() {
             assert!(wait(SOON, || all(&[], None).iter().any(|one| one.title.contains("A trial letter"))), "{window:?}");
         }

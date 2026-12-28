@@ -124,6 +124,8 @@ const firstLetters = async (): Promise<number> => {
   await closeBar();
   return lost ? typed[lost]! : 0;
 };
+/** Right after a start, the page of the bar is only just there, and the first letters can get lost. Nobody types as soon as this test does. */
+const typesSoon = async (): Promise<void> => { assert.ok((await firstLetters()) < 1_000, "one can type at once"); };
 
 await step("the first letters after the start arrive", async () => {
   // This machine has something to say about its disk when somebody signs in for the first time.
@@ -635,6 +637,8 @@ await step("a timer rings by itself, and can be put off in the notification", as
 });
 
 await step("the app opens its own pages when it is asked", async () => {
+  // A click on a notification has just started it.
+  await typesSoon();
   assert.equal((await act("beckon_control", { op: "open", page: "activity" })).ok, true);
   await until("the main window", mainWindow, 10);
   await (await page("main")).getByRole("region", { name: "Activity" }).getByText("Today").waitFor();
@@ -667,8 +671,7 @@ await step("the app comes back by itself when the browser part behind its window
   await letGo();
   spawnSync("taskkill", ["/F", "/IM", "msedgewebview2.exe"], { stdio: "ignore" });
   await until("a new orb", async () => { const now = await orb(); return now && now.handle !== before; }, 60);
-  // The page of the bar is only just there. Nobody is as quick as this test.
-  assert.ok((await firstLetters()) < 1_000, "one can type at once");
+  await typesSoon();
   assert.equal((await act("pc_status")).ok, true, "and it works");
   assert.equal(await mainWindow(), undefined, "no window comes that was not there before");
   await picture("back-again");
@@ -683,6 +686,7 @@ await step("with larger text in Windows, the small windows grow and nothing is c
   try {
     const sized = async (width: number): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.left > -20_000 && Math.abs(w.right - w.left - width) <= 1);
     await until("the orb", async () => (await sized(138)) ?? (await sized(92)), 60);
+    await typesSoon();
     const inside = async (name: string): Promise<{ width: number; scale: number; cut: number }> => (await page(name)).evaluate("({ width: innerWidth, scale: devicePixelRatio, cut: document.documentElement.scrollWidth - innerWidth })");
     await act("system_power", { mode: "restart" });
     const barNow = (await bar())!;

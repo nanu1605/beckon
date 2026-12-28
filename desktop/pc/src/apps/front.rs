@@ -72,7 +72,7 @@ fn what_answers(window: HWND) -> HWND {
 
 /// Whether the user sees the window in front, or a question of it. A minimised window can be the one in front for Windows too, and nobody
 /// sees it. Two windows with the same hidden owner have nothing else in common, so only what one can see counts.
-fn is_in_front(window: HWND) -> bool {
+pub fn is_in_front(window: HWND) -> bool {
     let front = in_front();
     !front.is_invalid() && !is_minimised(window) && main_window_of(front) == main_window_of(window)
 }

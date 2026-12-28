@@ -62,6 +62,10 @@ pub struct World {
     pub windows: Vec<Window>,
     /// What each window does when it is asked to close.
     pub closing: BTreeMap<isize, Closed>,
+    /// Closing the first window takes the second one along.
+    pub goes_along: Option<(isize, isize)>,
+    /// A window of a program with administrator rights.
+    pub out_of_reach: Option<isize>,
     pub mail: Option<Program>,
     pub copied: String,
     /// Everything that was done, in short words.
@@ -265,9 +269,17 @@ impl Pc for MadeUp {
     fn close(&self, window: &Window) -> Or<Closed> {
         self.note(format!("close {}", window.handle));
         let mut world = self.world();
+        if world.windows.iter().all(|other| other.handle != window.handle) {
+            return Err(not(ResultCode::NotFound, "That window is not open any more."));
+        }
+        if world.out_of_reach == Some(window.handle) {
+            let why = "That window belongs to a program with administrator rights.";
+            return Err(not(ResultCode::NeedsAdmin, why));
+        }
         let became = world.closing.get(&window.handle).cloned().unwrap_or(Closed::Gone);
         if matches!(became, Closed::Gone | Closed::Hidden) {
-            world.windows.retain(|other| other.handle != window.handle);
+            let along = world.goes_along.filter(|(first, _)| *first == window.handle).map(|(_, other)| other);
+            world.windows.retain(|other| other.handle != window.handle && Some(other.handle) != along);
         }
         Ok(became)
     }

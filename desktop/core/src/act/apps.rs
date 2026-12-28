@@ -15,7 +15,7 @@ use super::{
     hands::{Act, Hands, Outside},
     names::{Meant, Query, pick},
     pc::{App, Closed, Opening, Pc, Size, Window},
-    results::{Or, With, count, done, ends_of, not, short},
+    results::{Or, With, count, done, ends_of, not, pieces, short, whole},
     web,
     windows::{app_of, is_of, plain_name},
 };
@@ -112,18 +112,21 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let address = web::check(&address).map_err(web::Refusal::result)?;
             let site = web::site_of(&address);
             let shown = ends_of(address.as_str(), 160, 40);
-            return Ok(Act::everyday(format!("Open {shown} in {name}?"), move |hands: &mut Self| {
+            let details = if shown == address.as_str() { Vec::new() } else { pieces(address.as_str(), 300) };
+            let act = Act::everyday(format!("Open {shown} in {name}?"), move |hands: &mut Self| {
                 match hands.pc.start(&app, Some(address.as_str())) {
                     Ok(()) => done(format!("Opened {site} in {name}.")),
                     Err(result) => result,
                 }
-            }));
+            });
+            return Ok(Act { details, ..act });
         }
         let path = self.path_meant(Some(target), None)?;
         let item = self.item(&path)?;
         // Whatever the app is: a program or a script asks for the same approval here as when it is opened by itself (10.4).
         let runs = !item.folder && self.pc.opening(&item) != Opening::Shows;
-        let file = short(super::paths::split(&item.path).map_or(item.path.as_str(), |(_, name)| name));
+        let file = super::paths::split(&item.path).map_or(item.path.as_str(), |(_, name)| name);
+        let (file, details) = (short(file), whole(file));
         let question = if runs {
             format!("Open the program or shortcut {file} from {} with {name}?", self.place(&item.path))
         } else {
@@ -139,9 +142,10 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
         });
         Ok(if runs {
-            Act { tier: ActionTier::Dangerous, note: Some("Only open it if you know where it comes from."), ..act }
+            let note = Some("Only open it if you know where it comes from.");
+            Act { tier: ActionTier::Dangerous, details, note, ..act }
         } else {
-            act
+            Act { details, ..act }
         })
     }
 
@@ -278,6 +282,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                         ResultCode::Timeout,
                         format!("{name} was asked to close, but it is still open.{}", so_far(closed)),
                     );
+                }
+                // With the first window, some programs end, and all their others are gone too.
+                Err(result) if closed > 0 && result.code == ResultCode::NotFound => closed += 1,
+                Err(result) if closed > 0 => {
+                    return not(ResultCode::Failed, format!("{}{}", result.summary, so_far(closed)));
                 }
                 Err(result) => return result,
             }

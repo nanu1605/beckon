@@ -7,72 +7,111 @@ import { WarningIcon } from "./icons.tsx";
 const HOLD_MS = 800;
 /** After the first of two presses, the second one has to come by then. */
 const AGAIN_MS = 6_000;
+/** But not as soon as this. Many people click twice by habit, and a hand can tremble. */
+const APART_MS = 500;
 const HINT_MS = 2_500;
 
 /**
  * A button that has to be held, so that nobody presses it by mistake: with the mouse, or with Space or Enter. Whoever can't do that
- * presses it twice, for example with a screen reader, or where nothing may move (13.12).
+ * presses it twice, for example with a screen reader, or where nothing may move (13.12). `to` is what it does: "allow once".
  */
-export const Hold = ({ children, class: name, onDone }: { children: string; class: string; onDone: () => void }) => {
-  const [holding, setHolding] = useState(false);
+export const Hold = ({ to, children, class: name, onDone }: { to: string; children: string; class: string; onDone: () => void }) => {
+  const [fills, setFills] = useState<"now" | "full">();
   const [says, setSays] = useState<"again" | "longer">();
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** What holds it: the mouse, or a key by its name. `full`: only the key has to be let go. */
+  const held = useRef<{ by: string; full: boolean; timer?: ReturnType<typeof setTimeout> }>(undefined);
+  const firstPress = useRef(0);
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   useEffect(() => {
     if (!says) return undefined;
     const back = setTimeout(() => setSays(undefined), says === "again" ? AGAIN_MS : HINT_MS);
     return () => clearTimeout(back);
   }, [says]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => clearTimeout(held.current?.timer), []);
 
-  const begin = (): void => {
-    if (timer.current !== undefined) return;
+  const stop = (): void => {
+    clearTimeout(held.current?.timer);
+    held.current = undefined;
+    setFills(undefined);
+  };
+  const begin = (by: string): void => {
+    stop();
     setSays(undefined);
-    setHolding(true);
-    timer.current = setTimeout(() => { stop(); onDone(); }, HOLD_MS);
+    setFills("now");
+    const timer = setTimeout(() => {
+      if (by === "mouse") { stop(); onDone(); return; }
+      // With the answer, this window goes. A key that is still down would then type into the window below, again and again.
+      held.current = { by, full: true };
+      setFills("full");
+    }, HOLD_MS);
+    held.current = { by, full: false, timer };
   };
-  const stop = (): boolean => {
-    const was = timer.current !== undefined;
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    setHolding(false);
-    return was;
+  /** One of two presses. The first one only asks. */
+  const press = (): void => {
+    const now = performance.now();
+    if (says !== "again") {
+      firstPress.current = now;
+      setSays("again");
+    } else if (now - firstPress.current > APART_MS) {
+      setSays(undefined);
+      onDone();
+    }
   };
-  const letGo = (): void => { if (stop()) setSays("longer"); };
+  const letGo = (by: string): void => {
+    if (held.current?.by !== by) return;
+    const { full } = held.current;
+    stop();
+    if (!full) setSays("longer");
+    else if (calm) press();
+    else onDone();
+  };
+  const label = fills === "full" ? `Let go to ${to}`
+    : says === "again" ? `Press again to ${to}`
+    : says === "longer" ? "Hold it a little longer"
+    : calm ? `Press to ${to}` : children;
   return (
     <button
       type="button"
-      class={`${name}${holding ? " holding" : ""}`}
+      class={`${name}${fills ? " holding" : ""}`}
       onPointerDown={(event) => {
         if (calm || event.button !== 0) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        begin();
+        // The browser ties a finger to what it has touched, also after it has slid off.
+        const touched = event.target as Element;
+        if (touched.hasPointerCapture(event.pointerId)) touched.releasePointerCapture(event.pointerId);
+        begin("mouse");
       }}
-      onPointerUp={letGo}
-      onPointerCancel={letGo}
-      onBlur={letGo}
+      onPointerUp={() => letGo("mouse")}
+      onPointerCancel={() => letGo("mouse")}
+      // Whoever has pressed the wrong button pulls the mouse away.
+      onPointerLeave={() => { if (held.current?.by === "mouse") stop(); }}
+      // Also when another window comes to the front.
+      onBlur={stop}
       onKeyDown={(event) => {
-        if (calm || (event.key !== "Enter" && event.key !== " ")) return;
+        if (event.key === "Escape") stop();
+        if (event.key !== "Enter" && event.key !== " ") return;
+        // The browser would take every repetition of a key for a press.
         event.preventDefault();
-        if (!event.repeat) begin();
+        if (event.repeat) return;
+        if (calm) held.current = { by: event.code, full: true };
+        else begin(event.code);
       }}
       onKeyUp={(event) => {
-        if (calm || (event.key !== "Enter" && event.key !== " ")) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        letGo();
+        letGo(event.code);
       }}
       onClick={(event) => {
-        // A click of the mouse has been held for too short a time. One without a mouse comes from a screen reader.
-        if (!calm && event.detail > 0) return;
-        if (says === "again") onDone();
-        else setSays("again");
+        // The mouse has to hold it, or to press it twice, and the second click of a double click is no second press. A click without a
+        // mouse comes from a screen reader.
+        if (event.detail > (calm ? 1 : 0)) return;
+        press();
       }}
     >
       <svg aria-hidden="true" class="ring" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
         <circle cx="12" cy="12" r="8.5" stroke-opacity="0.25" />
         <circle class="fills" cx="12" cy="12" r="8.5" pathLength={100} transform="rotate(-90 12 12)" />
       </svg>
-      <span aria-live="polite">{says === "again" ? `Press again: ${children.replace(/^Hold to /, "")}` : says === "longer" ? "Hold it a little longer" : children}</span>
+      <span aria-live="polite">{label}</span>
     </button>
   );
 };
@@ -85,26 +124,33 @@ const Amber = ({ title, children }: { title: string; children: ComponentChildren
 );
 
 /** A question for an approval. Nothing happens until the user has held the button, and a spoken yes does not count (10.4). */
-const Ask = ({ id, text, details, always, note, dangerous }: Question) => (
-  <Amber title={dangerous ? "This runs a program" : "This needs your approval"}>
-    <p class="asks">{text}</p>
-    {details.length > 1 && (
-      <details>
-        <summary>Show all {details.length}</summary>
-        <ul>{details.map((one, i) => <li key={i}>{one}</li>)}</ul>
-      </details>
-    )}
-    {note && <p class="aside">{note}</p>}
-    <div class="answers">
-      <Hold class="hold" onDone={() => void answerQuestion(id, "once")}>Hold to allow once</Hold>
-      <div>
-        {always && <Hold class="hold quiet" onDone={() => void answerQuestion(id, "always")}>Always allow</Hold>}
-        <button type="button" class="hold quiet" onClick={() => void answerQuestion(id, "cancel")}>Cancel</button>
+const Ask = ({ id, text, details, always, note, dangerous }: Question) => {
+  /** The question can't hold everything. Then all of it stands below, also if that is a single thing. */
+  const isCut = text.includes("…");
+  // A long text comes in pieces, because a message can't hold it either. Here it is one text again, and the question ends with its last letters.
+  const whole = details.join("");
+  const isOne = details.length === 1 || (isCut && text.includes(whole.slice(-20)));
+  return (
+    <Amber title={dangerous ? "This runs a program" : "This needs your approval"}>
+      <p class="asks">{text}</p>
+      {details.length > (isCut ? 0 : 1) && (
+        <details>
+          <summary>{isOne ? "Show all of it" : `Show all ${details.length}`}</summary>
+          {isOne ? <p class="all">{whole}</p> : <ul class="all">{details.map((one, i) => <li key={i}>{one}</li>)}</ul>}
+        </details>
+      )}
+      {note && <p class="aside">{note}</p>}
+      <div class="answers">
+        <Hold class="hold" to="allow once" onDone={() => void answerQuestion(id, "once")}>Hold to allow once</Hold>
+        <div>
+          {always && <Hold class="hold quiet" to="always allow" onDone={() => void answerQuestion(id, "always")}>Always allow</Hold>}
+          <button type="button" class="hold quiet" onClick={() => void answerQuestion(id, "cancel")}>Cancel</button>
+        </div>
       </div>
-    </div>
-    {always && <p class="aside">Always allow covers: {always.charAt(0).toLowerCase()}{always.slice(1)}. You can change this in the settings.</p>}
-  </Amber>
-);
+      {always && <p class="aside">Always allow covers: {always.charAt(0).toLowerCase()}{always.slice(1)}. You can change this in the settings.</p>}
+    </Amber>
+  );
+};
 
 /** Something that happens in a few seconds. Until then, it can be stopped (10.3, actions 10 and 11). */
 const Counts = ({ id, text, seconds }: Countdown) => {

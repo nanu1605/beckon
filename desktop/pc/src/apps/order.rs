@@ -81,6 +81,11 @@ pub fn listen() {
     let _ = thread::Builder::new().name("windows in use".to_owned()).spawn(listen);
 }
 
+/// Whether a window has been in front since this app runs.
+pub fn was_in_front(window: isize) -> bool {
+    used().contains(&window)
+}
+
 /// The window that was in front last and does not belong to this app. The taskbar, the Start menu and notifications only come in between, but
 /// whoever has gone to the desktop works in no window any more.
 pub fn last_of_others(own: &[isize]) -> Option<HWND> {
