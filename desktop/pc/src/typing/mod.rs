@@ -35,13 +35,8 @@ fn try_to_type(window: Option<Window>, text: &str, enter: bool, stop: &AtomicBoo
             "No window is in front that could take the text. The user has to click into one first.",
         ));
     };
-    let mut target = target::find(&window)?;
-    let seen = field::look(&target);
-    let field = may_type(seen, target.has_to_know).or_else(|why| {
-        // The keyboard can be with the tabs of Notepad right after its start. There is only one place in it for a text.
-        target.page = target.page_inside().filter(|_| seen.is_none_or(|field| !field.password));
-        target.page.map(field::of_a_page).filter(|page| page.takes_text == Some(true)).ok_or(why)
-    })?;
+    let target = target::find(&window)?;
+    let field = may_type(field::look(&target), target.has_to_know)?;
     let (letters, text) = keys::type_text(&target, text, line_break(target.program, field.new_lines), stop);
     let enter = (enter && text.is_ok()).then(|| keys::press_enter(&target, stop));
     Ok(typed(letters, text, enter))

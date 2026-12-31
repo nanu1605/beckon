@@ -12,7 +12,7 @@ use beckon_protocol::protocol::{
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM},
+        Foundation::{HANDLE, HWND},
         Security::{
             GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
             TokenIntegrityLevel,
@@ -22,17 +22,16 @@ use windows::{
             QueryFullProcessImageNameW,
         },
         UI::WindowsAndMessaging::{
-            EnumChildWindows, GA_ROOTOWNER, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO,
-            GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsChild,
-            IsHungAppWindow, IsWindowVisible,
+            GA_ROOTOWNER, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GetAncestor,
+            GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsChild, IsHungAppWindow,
         },
     },
-    core::{BOOL, Owned, PWSTR, Result},
+    core::{Owned, PWSTR, Result},
 };
 
 use crate::{
     apps,
-    letters::{Program, does_not_answer, is_web, program, takes_whole_texts},
+    letters::{Program, does_not_answer, is_web, program},
     shell::{handle, is_denied, own_desktop_is_in_front, until_zero, wait},
 };
 
@@ -49,8 +48,6 @@ pub struct Target {
     /// Whether only a clear answer about the field counts. A web page can give it, once it is ready for the question. And where
     /// Windows itself knows of nothing that has the keyboard, it would take the letters all the same, and nobody would get them.
     pub has_to_know: bool,
-    /// The page of the Notepad of Windows 11, which gets a text as a whole. Here if it has the keyboard.
-    pub page: Option<HWND>,
 }
 
 fn administrator() -> ActionResult {
@@ -98,29 +95,10 @@ pub fn find(wanted: &Window) -> Or<Target> {
         return Err(not(NotSupported, why));
     }
     let has_to_know = is_web(&class) || is_web(&class_of(focus)) || focus.is_invalid();
-    let page = takes_whole_texts(&class_of(focus)).then_some(focus);
-    Ok(Target { window, focus, program, has_to_know, page })
+    Ok(Target { window, focus, program, has_to_know })
 }
 
 impl Target {
-    /// The page that the window shows, although something else in it has the keyboard, such as its tabs.
-    pub fn page_inside(&self) -> Option<HWND> {
-        unsafe extern "system" fn look(window: HWND, pages: LPARAM) -> BOOL {
-            // SAFETY: the address is that of the list below, which nobody else uses until the search is over. Windows checks the handle.
-            unsafe {
-                if takes_whole_texts(&class_of(window)) && IsWindowVisible(window).as_bool() {
-                    (*(pages.0 as *mut Vec<HWND>)).push(window);
-                }
-            }
-            true.into()
-        }
-        let mut pages: Vec<HWND> = Vec::new();
-        // SAFETY: the list lives until the call returns. Windows checks the handle itself.
-        let _ = unsafe { EnumChildWindows(Some(self.window), Some(look), LPARAM(&raw mut pages as isize)) };
-        // With several of them, it is not clear which one the user sees.
-        <[HWND; 1]>::try_from(pages).ok().map(|[page]| page)
-    }
-
     /// Whether the letters still go where they began to go. The user can click elsewhere or open a menu in the middle of a text.
     /// A field may open another one inside itself with the first letter. Excel opens one beside itself, so there only the window
     /// counts.

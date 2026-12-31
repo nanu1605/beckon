@@ -4,6 +4,7 @@
 
 use std::{
     env, fmt, fs,
+    path::Path,
     process::{self, Child, Command, Stdio},
     sync::{
         Mutex, MutexGuard, OnceLock, PoisonError,
@@ -124,7 +125,7 @@ const ITSELF: [&str; 3] = ["--exact", "apps::tests::another_program", "--ignored
 const CLICK: u32 = WM_APP;
 const HANG: u32 = WM_APP + 1;
 
-pub fn click_on(window: HWND) {
+fn click_on(window: HWND) {
     let mut place = RECT::default();
     // SAFETY: Windows checks the handle itself and writes only into `place`.
     unsafe {
@@ -497,6 +498,16 @@ fn names(app: &App) -> Vec<&str> {
     [&app.name].into_iter().chain(&app.also).map(String::as_str).collect()
 }
 
+/// Ends Notepad. That of Windows 11 would show at its next start what was open in it, and a message in front of everything if the file is
+/// gone.
+pub fn forget_notepad() {
+    let _ = Command::new("taskkill").args(["/F", "/IM", "notepad.exe"]).output();
+    let package = r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState";
+    let state = env::var_os("LOCALAPPDATA").map(|folder| Path::new(&folder).join(package));
+    let is_gone = || state.as_ref().is_none_or(|state| !state.exists() || fs::remove_dir_all(state).is_ok());
+    println!("Notepad has forgotten what was open: {}", wait(SOON, is_gone));
+}
+
 /// Starts an app and waits for its new window. Writes down how long that took, and whether it has come to the front.
 pub fn opens(apps: &Apps, list: &[App], app: &App, target: Option<&str>) -> Option<Window> {
     let before = all(&[], None);
@@ -555,8 +566,13 @@ fn real_apps_come_to_the_front_and_go() {
     let letter = folder.join("A trial letter.txt");
     fs::write(&letter, "Hello").unwrap();
     for target in [None, letter.to_str()] {
-        assert!(other.is_clicked());
-        let window = opens(&apps, &list, &notepad, target).expect("it comes to the front");
+        // On a machine without a user, Windows now and then tells of the click so late that it seems to come after the start.
+        let window = (0..2).find_map(|_| {
+            forget_notepad();
+            assert!(other.is_clicked());
+            opens(&apps, &list, &notepad, target)
+        });
+        let window = window.expect("it comes to the front");
         // Whoever goes on elsewhere as soon as it is there is not called back. Nobody is quicker than this.
         thread::sleep(Duration::from_millis(250));
         assert!(other.is_clicked());
@@ -594,6 +610,7 @@ fn real_apps_come_to_the_front_and_go() {
         // Every Windows has this one.
         assert!(is_back || said != "edge");
     }
+    forget_notepad();
     // Whatever has not come yet would come in the middle of the next test.
     for browser in ["msedge.exe", "chrome.exe", "firefox.exe"] {
         let _ =

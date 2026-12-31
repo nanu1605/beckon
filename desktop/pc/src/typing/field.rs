@@ -7,7 +7,6 @@ use std::{thread::sleep, time::Duration};
 
 use windows::{
     Win32::{
-        Foundation::HWND,
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             Variant::VT_BOOL,
@@ -33,7 +32,7 @@ use windows::{
 
 use super::target::{Target, class_of};
 use crate::{
-    letters::{Field, Program, is_plain_field},
+    letters::{Field, Program, is_plain_field, takes_whole_texts},
     shell::with_com,
 };
 
@@ -82,17 +81,10 @@ const NO_FIELDS: [UIA_CONTROLTYPE_ID; 14] = [
 
 /// Looks at the field with the keyboard. Nothing if its program does not answer.
 pub fn look(target: &Target) -> Option<Field> {
-    target.page.map(of_a_page).or_else(|| by_its_class(target)).or_else(|| {
+    by_its_class(target).or_else(|| {
         let times = if target.has_to_know { TIMES_FOR_A_PAGE } else { TIMES };
         with_com(PATIENCE, move || ask(times).ok()).flatten()
     })
-}
-
-/// The page of the Notepad of Windows 11. It is for nothing but writing.
-pub fn of_a_page(page: HWND) -> Field {
-    // SAFETY: Windows checks the handle itself.
-    let style = unsafe { GetWindowLongPtrW(page, GWL_STYLE) };
-    Field { password: false, takes_text: Some(style & ES_READONLY as isize == 0), new_lines: Some(true) }
 }
 
 /// Fields that need not be asked, which is quicker, and works also if the program is busy.
@@ -103,12 +95,21 @@ fn by_its_class(target: &Target) -> Option<Field> {
         // The editor inside Notepad++ and others. It says nothing about itself.
         return Some(Field { password: false, takes_text: Some(true), new_lines: Some(for_writing) });
     }
-    if !is_plain_field(&class) {
-        return None;
-    }
     // SAFETY: Windows checks the handle itself.
     let style = unsafe { GetWindowLongPtrW(target.focus, GWL_STYLE) };
     let has = |flag: i32| style & flag as isize != 0;
+    if takes_whole_texts(&class) {
+        // The page of the Notepad of Windows 11. It is for nothing but writing, so nobody has to be asked. If Notepad shows a message in
+        // front of it, the message has the keyboard.
+        return Some(Field {
+            password: has(ES_PASSWORD),
+            takes_text: Some(!has(ES_READONLY)),
+            new_lines: Some(for_writing),
+        });
+    }
+    if !is_plain_field(&class) {
+        return None;
+    }
     // Where a window has buttons, Enter presses the main one, unless the field says that it wants Enter itself. Notepad has none,
     // and its field says nothing.
     let new_lines = has(ES_MULTILINE) && (has(ES_WANTRETURN) || for_writing);

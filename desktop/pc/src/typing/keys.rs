@@ -9,7 +9,7 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{LPARAM, WPARAM},
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -20,9 +20,9 @@ use windows::Win32::{
     },
 };
 
-use super::target::Target;
+use super::target::{Target, class_of};
 use crate::{
-    letters::{LineBreak, Piece, Stopped, pieces},
+    letters::{LineBreak, Piece, Stopped, pieces, takes_whole_texts},
     shell::wait,
 };
 
@@ -50,14 +50,14 @@ pub fn type_text(
     stop: &AtomicBool,
 ) -> (usize, Result<(), Stopped>) {
     let mut typed = 0;
-    if let Some(page) = target.page {
+    if takes_whole_texts(&class_of(target.focus)) {
         for piece in pieces(text, LETTERS_IN_ONE_MESSAGE) {
             let part = match (&piece, line_break) {
                 (Piece::Letters(letters), _) => letters.as_str(),
                 (Piece::LineBreak, LineBreak::Enter | LineBreak::ShiftEnter) => "\r\n",
                 (Piece::LineBreak, LineBreak::Space | LineBreak::AltEnter) => " ",
             };
-            if let Err(why) = insert(target, page, part, stop) {
+            if let Err(why) = insert(target, part, stop) {
                 return (typed, Err(why));
             }
             typed += if piece == Piece::LineBreak { 1 } else { part.chars().count() };
@@ -84,20 +84,20 @@ pub fn type_text(
 }
 
 /// Puts a text where the cursor is. The user can take it back with Ctrl + Z, as if they had typed it.
-fn insert(target: &Target, page: HWND, text: &str, stop: &AtomicBool) -> Result<(), Stopped> {
+fn insert(target: &Target, text: &str, stop: &AtomicBool) -> Result<(), Stopped> {
     wait_for(target, stop)?;
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let (undo, place) = (WPARAM(1), LPARAM(text.as_ptr() as isize));
     // SAFETY: the text ends with a zero and lives until the call returns. Windows only reads it.
-    let answer =
-        unsafe { SendMessageTimeoutW(page, EM_REPLACESEL, undo, place, SMTO_ABORTIFHUNG, LONGEST_MESSAGE, None) };
+    let answer = unsafe {
+        SendMessageTimeoutW(target.focus, EM_REPLACESEL, undo, place, SMTO_ABORTIFHUNG, LONGEST_MESSAGE, None)
+    };
     if answer.0 == 0 { Err(Stopped::Refused) } else { Ok(()) }
 }
 
 /// Only if the user has said so.
 pub fn press_enter(target: &Target, stop: &AtomicBool) -> Result<(), Stopped> {
-    // On its tabs, the key itself would do something else.
-    target.page.map_or_else(|| send(target, &enter(None), stop), |page| insert(target, page, "\r\n", stop))
+    send(target, &enter(None), stop)
 }
 
 fn send(target: &Target, events: &[INPUT], stop: &AtomicBool) -> Result<(), Stopped> {
