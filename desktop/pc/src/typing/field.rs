@@ -32,7 +32,7 @@ use windows::{
 
 use super::target::{Target, class_of};
 use crate::{
-    letters::{Field, Program, is_plain_field},
+    letters::{Field, Program, is_plain_field, takes_whole_texts},
     shell::with_com,
 };
 
@@ -95,12 +95,21 @@ fn by_its_class(target: &Target) -> Option<Field> {
         // The editor inside Notepad++ and others. It says nothing about itself.
         return Some(Field { password: false, takes_text: Some(true), new_lines: Some(for_writing) });
     }
-    if !is_plain_field(&class) {
-        return None;
-    }
     // SAFETY: Windows checks the handle itself.
     let style = unsafe { GetWindowLongPtrW(target.focus, GWL_STYLE) };
     let has = |flag: i32| style & flag as isize != 0;
+    if takes_whole_texts(&class) {
+        // The page of the Notepad of Windows 11. Windows itself says that it has the keyboard. Asked in another way, Notepad has once named
+        // something beside it.
+        return Some(Field {
+            password: has(ES_PASSWORD),
+            takes_text: Some(!has(ES_READONLY)),
+            new_lines: Some(for_writing),
+        });
+    }
+    if !is_plain_field(&class) {
+        return None;
+    }
     // Where a window has buttons, Enter presses the main one, unless the field says that it wants Enter itself. Notepad has none,
     // and its field says nothing.
     let new_lines = has(ES_MULTILINE) && (has(ES_WANTRETURN) || for_writing);

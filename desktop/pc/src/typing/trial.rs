@@ -11,7 +11,11 @@ use std::{
 use beckon_core::act::pc::Window;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_END};
 
-use super::type_text;
+use super::{
+    field::look,
+    target::{class_of, find},
+    type_text,
+};
 use crate::{
     apps::{
         Apps,
@@ -62,6 +66,8 @@ fn arrives(place: &str, window: &Window) -> bool {
             result.summary
         );
         if !is_right {
+            let has = find(window).map(|target| (class_of(target.window), class_of(target.focus), look(&target)));
+            println!("  the keyboard is here: {has:?}");
             println!("  this has come: {:?}", came.chars().take(200).collect::<String>());
         }
         good &= is_right && result.ok;
