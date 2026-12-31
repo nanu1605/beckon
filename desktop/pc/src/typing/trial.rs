@@ -23,8 +23,10 @@ use crate::{
 
 const TEXT: &str = "Hello Meera, नमस्ते 😀 (100% sure). kal ki meeting 11 baje hai!";
 
+const NOTHING: &str = "(nothing)";
+
 fn whole_field() -> String {
-    let _ = clipboard::write("(nothing)");
+    let _ = clipboard::write(NOTHING);
     press(&[VK_CONTROL, VK_A]);
     sleep(Duration::from_millis(150));
     press(&[VK_CONTROL, VK_C]);
@@ -36,20 +38,29 @@ fn whole_field() -> String {
 /// Whether each text stands there afterwards, letter by letter.
 fn arrives(place: &str, window: &Window) -> bool {
     let mut good = true;
-    for text in [TEXT.to_owned(), TEXT.repeat(20), format!("One\nTwo {TEXT}\n\nThree")] {
-        press(&[VK_CONTROL, VK_A]);
-        press(&[VK_DELETE]);
-        sleep(Duration::from_millis(200));
+    let long = [TEXT; 16].join("\n");
+    for text in [TEXT.to_owned(), long, format!("One\nTwo {TEXT}\n\nThree")] {
+        // Some apps are busy with a long text for a while, and take the keys only afterwards.
+        let is_empty = (0..10).any(|_| {
+            press(&[VK_CONTROL, VK_A]);
+            press(&[VK_DELETE]);
+            sleep(Duration::from_millis(300));
+            whole_field() == NOTHING
+        });
         let begin = Instant::now();
         let result = type_text(Some(window.clone()), &text, false, &AtomicBool::new(false));
         let took = begin.elapsed().as_millis();
         let mut came = String::new();
-        let is_right = (0..6).any(|_| {
-            sleep(Duration::from_millis(200));
+        let is_right = (0..15).any(|_| {
+            sleep(Duration::from_millis(400));
             came = whole_field();
             came.trim_end() == text
         });
-        println!("{place}: {} letters, {} after {took} ms, right: {is_right}", text.chars().count(), result.summary);
+        println!(
+            "{place}: {} letters, {} after {took} ms, right: {is_right}, empty before: {is_empty}",
+            text.chars().count(),
+            result.summary
+        );
         if !is_right {
             println!("  this has come: {:?}", came.chars().take(200).collect::<String>());
         }

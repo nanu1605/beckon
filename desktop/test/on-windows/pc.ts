@@ -178,12 +178,12 @@ export const startServer = async (more: Record<string, string> = {}): Promise<vo
   await new Promise<void>((resolve, reject) => { front.on("error", reject).listen(443, "127.0.0.1", resolve); });
 };
 
-/** After the first sign-in, the search of Windows 11 can be open, in front of everything. A person closes it. */
-const closeSearch = async (): Promise<void> => {
-  const isOpen = async (): Promise<boolean> => (await hands<Seen>("foreground")).process === "SearchHost";
+/** After the first sign-in, the Start menu of Windows 11 can be open, in front of everything. A person closes it. */
+const closeStart = async (): Promise<void> => {
+  const isOpen = async (): Promise<boolean> => ["SearchHost", "StartMenuExperienceHost"].includes((await hands<Seen>("foreground")).process);
   if (await isOpen()) await hands("press", { keys: [ESCAPE], hold: 30 });
   await sleep(500);
-  if (await isOpen()) spawnSync("taskkill", ["/F", "/IM", "SearchHost.exe"], { stdio: "ignore" });
+  if (await isOpen()) spawnSync("taskkill", ["/F", "/IM", "SearchHost.exe", "/IM", "StartMenuExperienceHost.exe"], { stdio: "ignore" });
   await sleep(500);
 };
 /** Clicks with the real mouse on something in the main window. */
@@ -201,7 +201,7 @@ export const signIn = async (email: string): Promise<void> => {
   await main.getByLabel("Email address").waitFor();
   // Windows 11 leaves the window of a program behind that nobody has started with a click. There, one clicks into it first.
   if (WINDOWS_11) {
-    await closeSearch();
+    await closeStart();
     await clickInto(main, main.getByLabel("Email address"));
   }
   await hands("type", { text: email });

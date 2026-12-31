@@ -560,7 +560,10 @@ fn real_apps_come_to_the_front_and_go() {
         // Whoever goes on elsewhere as soon as it is there is not called back. Nobody is quicker than this.
         thread::sleep(Duration::from_millis(250));
         assert!(other.is_clicked());
-        assert!(!wait(Duration::from_millis(900), || in_front() != other.handle()), "it stays behind now");
+        let comes_back = wait(Duration::from_millis(900), || in_front() != other.handle());
+        println!("  comes back in front of the user: {comes_back}");
+        // The Notepad of Windows 11 sometimes comes once more by itself, when it has read the file.
+        assert!(!comes_back || (target.is_some() && !notepad.package.is_empty()), "it stays behind now");
         if target.is_some() {
             assert!(wait(SOON, || all(&[], None).iter().any(|one| one.title.contains("A trial letter"))), "{window:?}");
         }
