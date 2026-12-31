@@ -179,7 +179,7 @@ if [ -f "$FOLDER/.env" ]; then
   echo "  - Beckon is already here. Its settings and its programs are brought up to date, and its database stays as it is."
 else
   echo "  - The folder $FOLDER with the settings. Only root can read them."
-  echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 5 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
+  echo "  - Two containers: Beckon's server and its database, with at most 3 processor cores and 1.2 GB of memory together. For the nightly copy there is a third one for a moment, with 1 core and 1 GB."
   echo "  - A network of their own, \"$NETWORK\". Your web server \"$PROXY\" joins it, and nobody else. Its other networks stay as they are."
 fi
 if connected; then

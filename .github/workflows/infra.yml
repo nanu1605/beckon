@@ -21,9 +21,29 @@ jobs:
           persist-credentials: false
       - name: The scripts have no known mistakes
         run: |
-          shellcheck infra/look-and-report.sh
+          shellcheck infra/look-and-report.sh infra/remove-voice-lab.sh
           cd infra/staging && shellcheck --external-sources *.sh && shellcheck --external-sources --source-path . test/try.sh
       - name: The program that opens a backup without Beckon
         run: sudo apt-get install --yes --quiet age
       - name: Set up, update, go back, back up and restore
         run: sudo bash infra/staging/test/try.sh
+
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # No package here needs to run a program of its own while it is installed, so none may.
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: server/node_modules/.bin/tsc -p infra/staging/test/tsconfig.json
+      - run: docker build --quiet --file server/Dockerfile --tag beckon-server .
+      # One that does not know the later changes of the database yet. So they are made while it is full.
+      - run: printf 'FROM beckon-server\nUSER root\nRUN ls migrations/*.sql | tail -n +4 | xargs rm\nUSER node\n' | docker build --quiet --tag beckon-before -
+      - name: The limits are large enough for many people at once
+        run: sudo IMAGE=beckon-server BEFORE=beckon-before "$(which node)" infra/staging/test/memory.mts

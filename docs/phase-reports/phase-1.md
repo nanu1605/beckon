@@ -78,7 +78,7 @@ Phase 1 has cost nothing: no AI service is used in it, and all accounts in your 
 
 1. **The shortcuts.** You left the default to me, and everybody can change it. Talk is **Alt + Shift + Space**, because the Claude app already uses the one of the specification ([decision 0007](../decisions/0007-shortcuts-and-small-windows.md)).
 2. **The small windows** stay nearly solid instead of frosted glass.
-3. **The limits on your server** are 3 processor cores and 5 GB of memory. For a few seconds each night, the copy may use 1 core and 1 GB more. You said yes to this in the set-up. At rest, Beckon needs about 0.2 GB.
+3. **The limits on your server** are 3 processor cores and 5 GB of memory. For a few seconds each night, the copy may use 1 core and 1 GB more. You said yes to this in the set-up. At rest, Beckon needs about 0.2 GB. *Since 31 December, the memory is limited to 1.2 GB ([decision 0014](../decisions/0014-memory-of-the-test-server.md)).*
 
 ## What I need from you
 

@@ -6,7 +6,7 @@ Nothing really happens on your PC. When a voice says "Chrome is open", the lab h
 
 **All of it is done.** I have measured all three models from a computer in a data centre, your server has measured the delay from Mumbai, and you have rated the voices. What came out is in the [report for Gate 0](../docs/phase-reports/phase-0.md), and what you decided is in [decision 0004](../docs/decisions/0004-gate-0-the-voice.md).
 
-**One thing is left on your server:** [step 9](#9-remove-everything) removes the lab. It takes about ten minutes and is not urgent. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more.
+**One thing is left on your server:** [step 9](#9-remove-everything) removes the lab. It takes about five minutes. If you want to see the speed of the improved C from Mumbai with your own eyes, paste the one line of [step 7](#7-run-the-test) once more before that.
 
 Steps 2, 5, 6 and 8 are only for the long test, if you want to talk to C yourself for an hour. Your server still has the first C, so give it the newest version first, with `git pull` and the last command of [step 4](#4-start-the-lab). Nobody gets into the lab without your password.
 
@@ -220,47 +220,23 @@ Save it in a private folder. It has your voice in it, so never put it on GitHub:
 
 ## 9. Remove everything
 
-Do this when the voice is chosen. After the long test, make the backup of step 8 first. Log in to the server and go into the folder:
+First look what there is. This changes nothing. Log in to the server and paste this line:
 
 ```
-cd ~/beckon/voice-lab
+d=$(mktemp -d) && git clone --quiet --depth 1 https://github.com/nanu1605/beckon.git "$d" && sudo bash "$d/infra/remove-voice-lab.sh"
 ```
 
-Remove the lab with everything it stored, and its address:
+It shows what belongs to the lab and what stays. **Send me what it says, and wait for my answer.** It holds no key and names none of your other programs.
+
+Then the same line with ` --remove` at its end:
 
 ```
-sudo docker compose --profile address down --volumes --rmi all
+d=$(mktemp -d) && git clone --quiet --depth 1 https://github.com/nanu1605/beckon.git "$d" && sudo bash "$d/infra/remove-voice-lab.sh" --remove
 ```
 
-The lines end with `Removed`. Your recordings and results are now gone from the server, and the address leads nowhere.
+It asks once more, and does nothing without a `yes`. Then it saves the results of the lab in a file on your server, removes the lab with its folder and its keys, and checks that everything else runs as before.
 
-Remove the older versions that updates may have left behind:
-
-```
-sudo docker image prune --force --filter label=com.docker.compose.project=beckon-voice-lab
-```
-
-Clear what Docker kept from building it:
-
-```
-sudo docker builder prune --all --force
-```
-
-This stops nothing and deletes no other program. If something else is built on this server, its next build takes longer.
-
-Leave the folder:
-
-```
-cd ~
-```
-
-Delete it, with your keys in it. Type this one exactly:
-
-```
-rm -rf ~/beckon
-```
-
-Last, switch off the two keys of this server, so that nobody can ever use them: delete the ones called `beckon server` at <https://openrouter.ai/keys> and at <https://aistudio.google.com/api-keys>. The keys of the test in the data centre are other ones. I tell you when to delete those.
+Last, switch off the two keys of the lab, so that nobody can ever use them: delete the ones called `beckon server` at <https://openrouter.ai/keys> and at <https://aistudio.google.com/api-keys>. **Keep the one called `Beckon test server`:** Beckon needs it.
 
 Docker itself stays on the server. Beckon needs it again later.
 

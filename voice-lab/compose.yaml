@@ -1,8 +1,5 @@
 # The voice test on the owner's server (spec 6.2 and 12.12). Everything it creates carries the name
-# "beckon-voice-lab", in a network of its own, and this takes all of it away again:
-#
-#   docker compose --profile address down --volumes --rmi all
-#   docker image prune --filter label=com.docker.compose.project=beckon-voice-lab
+# "beckon-voice-lab", in a network of its own, and infra/remove-voice-lab.sh takes all of it away again.
 name: beckon-voice-lab
 
 services:

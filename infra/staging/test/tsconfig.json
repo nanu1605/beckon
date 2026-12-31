@@ -1,0 +1,5 @@
+{
+  "extends": "../../../server/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["../../../server/node_modules/@types"] },
+  "include": ["memory.mts"]
+}

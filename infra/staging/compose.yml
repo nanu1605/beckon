@@ -16,6 +16,9 @@ services:
   beckon-staging-database:
     <<: *every-service
     container_name: beckon-staging-database
+    # PostgreSQL gets the signal to stop itself. A small program in front of it could not pass it on, because it has no right to,
+    # and the database would be cut off every time.
+    init: false
     image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     environment:
       POSTGRES_USER: beckon
@@ -25,10 +28,16 @@ services:
     networks: [inside]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    # Planned so that it fits into its limit, also if everything happens at once (docs/decisions/0014): 112 MB that all its
+    # connections share, 10 connections of the server with about 16 MB each, 3 clean-ups in the background with 16 MB each, and
+    # 32 MB for a new index. It has one processor core, so it gains nothing from sharing one question between several programs.
+    command: >-
+      postgres
+      -c shared_buffers=96MB -c max_connections=30 -c work_mem=4MB -c maintenance_work_mem=32MB -c autovacuum_work_mem=16MB
+      -c max_parallel_workers_per_gather=0 -c max_parallel_maintenance_workers=0 -c effective_cache_size=256MB
     cpus: 1
-    mem_limit: 2g
-    memswap_limit: 2g
-    shm_size: 256m
+    mem_limit: 448m
+    memswap_limit: 448m
     stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "pg_isready", "--username", "beckon", "--host", "127.0.0.1"]
@@ -59,8 +68,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     cpus: 2
-    mem_limit: 3g
-    memswap_limit: 3g
+    mem_limit: 768m
+    memswap_limit: 768m
     pids_limit: 200
     stop_grace_period: 25s
 

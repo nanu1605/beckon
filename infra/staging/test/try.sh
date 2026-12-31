@@ -210,8 +210,8 @@ has "$said" "AGE-SECRET-KEY-1" "the key for the backups is shown"
 web "$HOST" /v1/app/config | grep -F '"google_client_id":"123-abc' > /dev/null || bad "the server does not know Google"
 ok "it can be run again, and only adds what is missing"
 
-# The limits of the specification.
-for expected in "beckon-staging 2000000000 3221225472 true" "beckon-staging-database 1000000000 2147483648 false"; do
+# The limits of decision 0014.
+for expected in "beckon-staging 2000000000 805306368 true" "beckon-staging-database 1000000000 469762048 false"; do
   [ "$(docker inspect --format '{{slice .Name 1}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.ReadonlyRootfs}}' "${expected%% *}")" = "$expected" ] || bad "limits: $expected"
 done
 [ -z "$(docker port beckon-staging-database)$(docker port beckon-staging)" ] || bad "a port is open"
@@ -303,6 +303,9 @@ docker start try-registry > /dev/null
 sleep 1
 update > "$WORK/said"
 [ "$(version)" = second ] || bad "a version that was sent away came back"
+# Whoever stops the database lets it finish what it is doing.
+docker stop beckon-staging-database > /dev/null
+docker logs --tail 5 beckon-staging-database 2>&1 | grep "database system is shut down" > /dev/null || bad "the database was cut off"
 # Something was cut off, and the web server was made anew.
 docker stop beckon-staging > /dev/null
 docker network disconnect beckon-staging-web try-caddy
