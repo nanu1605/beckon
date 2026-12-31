@@ -141,6 +141,8 @@ With C, the ₹218 for Standard are about ₹133 for the voice minutes (10 a day
 
 ## What was not tested
 
+The first two points can't be done on the owner's server any more. The voice test was removed from it on 31 December 2026, and its results were saved first.
+
 - **You have not talked to C yourself yet.** If you want to, first give your server the newest version, with `git pull` and the last command of [step 4](../../voice-lab/README.md#4-start-the-lab) of the guide. Then do steps 5 and 6.
 - **The improved C on your server.** One line there would show its real speed from Mumbai ([step 7](../../voice-lab/README.md#7-run-the-test)). I don't need it for the decision.
 - **How many customers can talk to C at the same time.** The spec's first goal is 100 (12.12).

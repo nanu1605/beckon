@@ -48,7 +48,7 @@ The full layout is in section 5.2. What exists so far:
 | `shared/` | What the server and the apps have in common: the names of the product, the messages (`protocol/`) and the action list (`actions/`). The types in `generated/` are written by `npm run generate` |
 | `server/` | Accounts, devices and the connection to the apps. `src/voice/` asks the voice models of two companies, `src/conversation/` holds a conversation, `src/actions/` does what the model calls or sends it to the PC, `prompts/` says who the assistant is, `commands/` tries the real models with the command test set |
 | `desktop/` | The Windows app. `core/` needs no Windows: what happens in a conversation (`talk.rs`), the ears and the mouth, and in `act/` everything that decides about an action: folders, approvals, undo, the list of files, reminders. `pc/` does it on Windows with direct calls, `documents/` reads and writes files of Office and PDFs in a process of its own, `sound/` is the microphone and the loudspeaker, `src-tauri/` the windows and shortcuts, `src/` holds the pages |
-| `infra/` | `look-and-report.sh` looks at the owner's server and changes nothing (12.12). `staging/` sets up the test server, updates it and makes the nightly copies. `remove-voice-lab.sh` shows what the voice test has left there, and removes it only when asked |
+| `infra/` | `look-and-report.sh` looks at the owner's server and changes nothing (12.12). `staging/` sets up the test server, updates it and makes the nightly copies. `remove-voice-lab.sh` shows what the voice test has left on a server, and removes it only when asked. The owner did that on 31 December 2026 |
 | `voice-lab/` | The Phase 0 test tool and the command test set. Its `README.md` is the owner's guide |
 
 ## Tests
