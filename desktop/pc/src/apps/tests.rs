@@ -124,7 +124,7 @@ const ITSELF: [&str; 3] = ["--exact", "apps::tests::another_program", "--ignored
 const CLICK: u32 = WM_APP;
 const HANG: u32 = WM_APP + 1;
 
-fn click_on(window: HWND) {
+pub fn click_on(window: HWND) {
     let mut place = RECT::default();
     // SAFETY: Windows checks the handle itself and writes only into `place`.
     unsafe {

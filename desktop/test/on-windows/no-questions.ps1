@@ -15,6 +15,7 @@ if (-not $Stay) {
 }
 while ($true) {
   Stop-Process -Name WWAHost, SystemPropertiesPerformance -Force -ErrorAction SilentlyContinue
-  if (Get-Process wsl -ErrorAction SilentlyContinue) { Stop-Process -Name wsl, WindowsTerminal -Force -ErrorAction SilentlyContinue }
+  Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like '*wsl*' | Stop-Process -Force -ErrorAction SilentlyContinue
+  Stop-Process -Name wsl -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
 }

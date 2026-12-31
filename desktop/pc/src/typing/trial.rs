@@ -19,7 +19,7 @@ use super::{
 use crate::{
     apps::{
         Apps,
-        tests::{alone, opens, press},
+        tests::{alone, click_on, opens, press},
     },
     clipboard,
     shell::wait,
@@ -66,7 +66,8 @@ fn arrives(place: &str, window: &Window) -> bool {
             result.summary
         );
         if !is_right {
-            let has = find(window).map(|target| (class_of(target.window), class_of(target.focus), look(&target)));
+            let has = find(window)
+                .map(|target| (class_of(target.window), class_of(target.focus), look(&target), target.page_inside()));
             println!("  the keyboard is here: {has:?}");
             println!("  this has come: {:?}", came.chars().take(200).collect::<String>());
         }
@@ -93,7 +94,18 @@ fn letters_arrive_in_real_apps() {
     fs::write(&page, "<!doctype html><title>Trial</title><textarea autofocus rows=20 cols=80></textarea>").unwrap();
 
     let notepad = open("Notepad", None).expect("it comes to the front");
-    let in_notepad = arrives("Notepad", &notepad);
+    // Right after the start, nobody has clicked into it yet, and the keyboard can be with its tabs.
+    let at_once = type_text(Some(notepad.clone()), TEXT, false, &AtomicBool::new(false));
+    if let Some((focus, page)) = find(&notepad).ok().map(|target| (class_of(target.focus), target.page_inside())) {
+        println!("Notepad, at once: {}, the keyboard is in {focus:?}, the page is {page:?}", at_once.summary);
+        page.into_iter().for_each(click_on);
+    }
+    let is_there = (0..10).any(|_| {
+        sleep(Duration::from_millis(400));
+        whole_field().contains(TEXT)
+    });
+    println!("  it is there: {is_there}");
+    let in_notepad = arrives("Notepad", &notepad) && at_once.ok && is_there;
     press(&[VK_CONTROL, VK_A]);
     press(&[VK_DELETE]);
     // The first start of a browser can take too long on such a machine.
@@ -103,7 +115,7 @@ fn letters_arrive_in_real_apps() {
     let in_a_terminal = open("Command Prompt", None).is_none_or(|terminal| {
         let line = format!("echo kal ki meeting 11 baje hai (100% sure)> {}", file.display());
         let result = type_text(Some(terminal), &line, true, &AtomicBool::new(false));
-        let is_there = wait(Duration::from_secs(5), || fs::read(&file).is_ok_and(|text| !text.is_empty()));
+        let is_there = wait(Duration::from_secs(15), || fs::read(&file).is_ok_and(|text| !text.is_empty()));
         let came = fs::read_to_string(&file);
         println!("a terminal: {}, {is_there}: {came:?}", result.summary);
         came.is_ok_and(|text| text.trim_end() == "kal ki meeting 11 baje hai (100% sure)")

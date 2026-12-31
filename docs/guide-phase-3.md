@@ -13,6 +13,7 @@ Beckon can do things on your PC now. Your server has updated itself, so you only
 
 1. Download the new installer from the chat and start it. Windows warns, because the app is not signed before Phase 9: click **More info**, then **Run anyway**.
 2. The second page says that an older version is installed. Choose **Do not uninstall** there. Then click **Next** on every page, **OK** when it says that Beckon is running, and **Finish** at the end. You stay signed in.
+   Do you have version 0.3.0? Then please install 0.3.1 over it in the same way, before you go on. On Windows 11, 0.3.0 could not open Notepad, and it typed wrong letters there.
 3. Open the main window with a click on the icon beside the clock. Under **My city, for the weather**, enter your city. Under **Folders**, you see where Beckon may look for files and change them. You can switch folders off and add others. The first look through them takes a few minutes if there are many files.
 
 ## 2. Try it: Gate 3
@@ -27,7 +28,7 @@ Tap **Alt + Shift + Space** and say the sentence. Say it in your own words if yo
 | 2 | "Type: kal ki meeting 11 baje hai." | The words stand in Notepad |
 | 3 | "Make it full screen." Then: "Back to normal size." | Notepad gets large, and small again |
 | 4 | "Chrome khol do." Then: "Go back to Notepad." | Chrome opens, then Notepad is in front again |
-| 5 | "Close Notepad." | It goes. If your Notepad asks whether to save, Beckon tells you so: click **Don't save** |
+| 5 | "Close Notepad." | It goes. The Notepad of Windows 11 keeps your words for the next time and asks nothing. An older one asks whether to save, and Beckon tells you so: click **Don't save** |
 | 6 | "Volume thirty." Then: "Thoda aur badhao." | The sound gets quieter, then a little louder |
 | 7 | "Play Kesariya on YouTube." Then: "Pause." | The song plays in your browser, then it stops. If your browser wants a click on Play first, Beckon says so |
 

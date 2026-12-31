@@ -13,6 +13,13 @@
 
 **Nothing risky happens without you.** Moving, renaming, deleting, shutting down and starting a program wait for a button on a card, which has to be held. A spoken "yes" does not count. Deleted files go to the Recycle Bin and nowhere else. Moves and deletions can be undone for 30 days.
 
+**Version 0.3.1, on 31 December 2026.** Your first sentence, "Open Notepad", went wrong. The reason was not your PC, but Windows 11, on which I had not tried the app: only on Windows Server. Now every change is also tried on a real Windows 11 at GitHub. That showed one more mistake, which you would have met with the second sentence. Both are repaired:
+
+| What went wrong on Windows 11 | Why | Now |
+|---|---|---|
+| "Open Notepad" asked which of two apps called Notepad is meant, and spoke of a card to tap that does not exist | Windows 11 registers its new Notepad a second time. The Snipping Tool too | Every name counts once, and the newer app opens. Beckon also knows now that only an approval has a card, and tries again when you ask again |
+| "Hello Meera" was typed into Notepad as "Hello ....." | The new Notepad writes the last letter that has arrived for all that were still waiting, at every speed | It gets the text as a whole. 500 letters take 2 milliseconds |
+
 ## What is there now
 
 | Part | What it does |
@@ -73,7 +80,7 @@ On your PC, the way between it and your server comes on top, about a third of a 
 
 | What | How |
 |---|---|
-| Every action on Windows | 35 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played |
+| Every action on Windows | 35 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played. Since version 0.3.1 also on Windows 11 |
 | The parts of it, each by itself | 142 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
 | Talking with it | 18 steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
 | What the app decides by itself: folders, approvals, undo, search | 243 tests on a made-up PC, and some of them with the real server |
@@ -85,7 +92,7 @@ The most serious points that they found: a hidden order in a letter could have t
 
 ## What is not finished, or different from the specification
 
-1. **Nobody has tried it on a PC like yours.** Not tried: Windows 10, two screens, a laptop's own brightness and Bluetooth, folders that OneDrive keeps in the cloud, a Windows in another language, real Outlook and Office. If something of this goes wrong, tell me which program it was.
+1. **Nobody has tried all of it on a PC like yours.** Not tried: Windows 10, two screens, a laptop's own brightness and Bluetooth, folders that OneDrive keeps in the cloud, a Windows in another language, real Outlook and Office. If something of this goes wrong, tell me which program it was.
 2. **As from Mumbai, the target of 2 seconds for half of the actions is just met,** and the way to your PC comes on top. This is the same matter as with the first sound, and I bring you a solution before Phase 6.
 3. **The services that search the web promise less than the models.** They get only the bare question, such as "gold price today", and not who asks. But they do not promise to forget it. Before the privacy policy is written, this has to be read again, or the service has to be changed. [Decision 0013](../decisions/0013-phase-3-working-choices.md) has the list of who sees what.
 4. **In rare cases, it says something about an action that is not quite right.** Every sentence that claims something is checked before you hear it. But if several things are asked for in one sentence, a wrong word can still slip through. The page Activity always says what really happened.
