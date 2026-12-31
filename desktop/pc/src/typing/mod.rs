@@ -3,6 +3,8 @@
 mod field;
 mod keys;
 mod target;
+#[cfg(test)]
+mod trial;
 
 use std::sync::atomic::AtomicBool;
 

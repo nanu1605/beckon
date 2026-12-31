@@ -498,7 +498,7 @@ fn names(app: &App) -> Vec<&str> {
 }
 
 /// Starts an app and waits for its new window. Writes down how long that took, and whether it has come to the front.
-fn opens(apps: &Apps, list: &[App], app: &App, target: Option<&str>) -> Option<Window> {
+pub fn opens(apps: &Apps, list: &[App], app: &App, target: Option<&str>) -> Option<Window> {
     let before = all(&[], None);
     let begin = Instant::now();
     tried(&format!("{} is started", app.name), || apps.start(app, target)).ok()?;

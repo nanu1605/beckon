@@ -107,13 +107,13 @@ fn event(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 }
 
 /// A letter goes down and up at once. Of an emoji, each half does.
-fn letter(unit: u16) -> [INPUT; 2] {
+pub(super) fn letter(unit: u16) -> [INPUT; 2] {
     let none = VIRTUAL_KEY(0);
     [event(none, unit, KEYEVENTF_UNICODE), event(none, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
 }
 
 /// A real key, with the scan code that a keyboard would send: some programs look only at that.
-fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
+pub(super) fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
     // SAFETY: the call takes numbers and returns one.
     let scan = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) };
     event(key, u16::try_from(scan).unwrap_or_default(), if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) })

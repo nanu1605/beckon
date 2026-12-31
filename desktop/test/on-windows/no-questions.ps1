@@ -8,6 +8,9 @@ if (-not $Stay) {
   Set-ItemProperty $ask ScoobeSystemSettingEnabled 0 -Type DWord
   Start-Process pwsh -ArgumentList '-NoProfile', '-File', "`"$PSCommandPath`"", '-Stay' -WindowStyle Hidden
   Start-Sleep 5
+  # After the first sign-in, the search is open, in front of everything.
+  Stop-Process -Name SearchHost -Force -ErrorAction SilentlyContinue
+  Start-Sleep 3
   exit 0
 }
 while ($true) {

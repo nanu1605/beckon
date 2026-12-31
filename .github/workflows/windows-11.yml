@@ -1,6 +1,4 @@
-# Lets the app do everything on a real Windows 11 (desktop/test/on-windows/act.ts). Most people have it, and its Notepad, its Paint and its
-# Terminal are others than those of the Server, on which all other trials run. GitHub has it only for ARM, where it runs the programs of
-# other PCs as well. So this takes the installer that the workflow "desktop" has built.
+# An experiment: which way of typing arrives in the apps of Windows 11?
 name: windows-11
 
 on:
@@ -9,7 +7,6 @@ on:
     paths: [".github/workflows/windows-11.yml"]
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -17,14 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  actions:
-    runs-on: windows-11-arm
+  typing:
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        # The version 0.3.0 that the owner has tried, to see their mistake happen, and 0.3.1.
-        run: [52364990742, 52978958556]
+        on: [windows-11-arm, windows-2025]
     defaults:
       run:
         working-directory: desktop
@@ -32,27 +28,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          node-version: 26
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: installer
-          path: desktop/installer
-          run-id: ${{ matrix.run }}
-          github-token: ${{ github.token }}
-      - run: npm ci --ignore-scripts
-        working-directory: server
-      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
-      - run: ./test/on-windows/prepare.ps1
-      - name: Install it and let it do everything
-        run: node test/on-windows/act.ts (Get-Item installer/*-setup.exe).FullName pictures
-        env:
-          AS: self
-          TEST_DATABASE_URL: postgresql://postgres:root@127.0.0.1:5432/postgres
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pictures-of-the-actions-${{ matrix.run }}
-          path: desktop/pictures
+          workspaces: desktop
+          shared-key: typing
+      - run: |
+          $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+          New-Item -Force $edge | Out-Null
+          Set-ItemProperty $edge 'HideFirstRunExperience' 1 -Type DWord
+      - run: ./test/on-windows/no-questions.ps1
+        if: matrix.on == 'windows-11-arm'
+      - run: cargo test --package beckon-pc --lib -- typing --nocapture
