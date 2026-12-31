@@ -265,12 +265,15 @@ impl Other {
 
     /// As if the user had clicked on its window. The click comes from the other program, so this one here has done nothing for it.
     pub fn is_clicked(&self) -> bool {
-        self.tell(CLICK);
-        let is_in_front = wait(Duration::from_secs(2), || in_front() == self.handle());
-        if !is_in_front {
-            println!("A click has not helped. In front is {:?}", describe(in_front()));
-        }
-        is_in_front
+        // Now and then, Windows lets nobody be in front for a moment. A person clicks again then.
+        (0..2).any(|_| {
+            self.tell(CLICK);
+            let is_in_front = wait(Duration::from_secs(2), || in_front() == self.handle());
+            if !is_in_front {
+                println!("A click has not helped. In front is {:?}", describe(in_front()));
+            }
+            is_in_front
+        })
     }
 }
 

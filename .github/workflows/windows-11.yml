@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         # The version 0.3.0 that the owner has tried, to see their mistake happen, and 0.3.1.
-        run: [52972893943]
+        run: [52364990742, 52978958556]
     defaults:
       run:
         working-directory: desktop
@@ -45,14 +45,6 @@ jobs:
         working-directory: server
       - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
       - run: ./test/on-windows/prepare.ps1
-      - name: Say more
-        run: |
-          $file = 'test/on-windows/pc.ts'
-          $text = Get-Content -Raw $file
-          $look = 'say("        looks: " + JSON.stringify([await hands("foreground"), (await hands<Seen[]>("all_windows")).map((w) => [w.title.slice(0, 60), w.process, w.left, w.top, w.right, w.bottom].join(" ")), await main.evaluate("[document.hasFocus(), document.activeElement?.tagName, innerWidth, innerHeight, devicePixelRatio].join()"), await main.getByLabel("Email address").inputValue()]));'
-          $text = $text.Replace('  await hands("type", { text: email });', "  $look`n  await hands(""type"", { text: email });`n  await sleep(1500);`n  $look")
-          $text = $text.Replace('  if (WINDOWS_11) await clickInto', "  $look`n  if (WINDOWS_11) await clickInto")
-          Set-Content $file $text
       - name: Install it and let it do everything
         run: node test/on-windows/act.ts (Get-Item installer/*-setup.exe).FullName pictures
         env:

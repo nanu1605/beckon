@@ -154,6 +154,8 @@ export const step = async (name: string, work: () => Promise<void>): Promise<voi
     failed += 1;
     await hands("press", { keys: [ESCAPE], hold: 30 }).catch(() => undefined); // so that an open menu does not spoil the next step
     say(`FAILED  ${name}: ${(error as Error).stack}`);
+    const all = await Promise.all([hands<Seen>("foreground"), hands<Seen[]>("all_windows")]).catch(() => undefined);
+    if (all) say(`        in front: ${all[0].process}, "${all[0].title}". All windows: ${all[1].map(({ title, process, left, top, right, bottom }) => `${process} "${title}" ${left},${top} to ${right},${bottom}`).join(" | ")}`);
     say(readFileSync(join(DATA, "beckon.log"), { encoding: "utf8", flag: "a+" }).trimEnd().split("\n").slice(-6).map((line) => `        ${line}`).join("\n"));
     await picture(`failed-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`).catch((e: unknown) => say(`        no picture: ${String(e)}`));
     if (!existsSync(APP) && needed) process.exit(1);
@@ -176,6 +178,14 @@ export const startServer = async (more: Record<string, string> = {}): Promise<vo
   await new Promise<void>((resolve, reject) => { front.on("error", reject).listen(443, "127.0.0.1", resolve); });
 };
 
+/** After the first sign-in, the search of Windows 11 can be open, in front of everything. A person closes it. */
+const closeSearch = async (): Promise<void> => {
+  const isOpen = async (): Promise<boolean> => (await hands<Seen>("foreground")).process === "SearchHost";
+  if (await isOpen()) await hands("press", { keys: [ESCAPE], hold: 30 });
+  await sleep(500);
+  if (await isOpen()) spawnSync("taskkill", ["/F", "/IM", "SearchHost.exe"], { stdio: "ignore" });
+  await sleep(500);
+};
 /** Clicks with the real mouse on something in the main window. */
 const clickInto = async (main: Page, what: Page): Promise<void> => {
   const [window, box] = [(await mainWindow())!, await what.boundingBox()];
@@ -190,7 +200,10 @@ export const signIn = async (email: string): Promise<void> => {
   await main.getByRole("button", { name: "Continue with email" }).click();
   await main.getByLabel("Email address").waitFor();
   // Windows 11 leaves the window of a program behind that nobody has started with a click. There, one clicks into it first.
-  if (WINDOWS_11) await clickInto(main, main.getByLabel("Email address"));
+  if (WINDOWS_11) {
+    await closeSearch();
+    await clickInto(main, main.getByLabel("Email address"));
+  }
   await hands("type", { text: email });
   await until("the address in the field", async () => (await main.getByLabel("Email address").inputValue()) === email, 5);
   await main.getByRole("button", { name: "Send the code" }).click();
