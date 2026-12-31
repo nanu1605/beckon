@@ -122,18 +122,25 @@ jobs:
           $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
           New-Item -Force $edge | Out-Null
           Set-ItemProperty $edge 'HideFirstRunExperience' 1 -Type DWord
+      - run: ./test/on-windows/no-questions.ps1
+        if: matrix.on == 'windows-11-arm'
       - run: cargo test --package beckon-documents --package beckon-pc --no-fail-fast -- --nocapture --test-threads 2
 
   # Installs the app that was just built, and lets it do everything that it can do (test/on-windows/act.ts): once for a user without
-  # administrator rights, who has signed in with a desktop of their own, and once for the administrator of the machine.
+  # administrator rights, who has signed in with a desktop of their own, and once for the administrator of the machine. And once more on
+  # Windows 11, which nearly every user has, and whose Notepad, Paint and Terminal are others. GitHub has it only for ARM, where it runs the
+  # programs of other PCs too.
   actions:
     needs: windows
-    runs-on: windows-2025
-    timeout-minutes: 30
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        user: [normal, administrator]
+        include:
+          - { user: normal, on: windows-2025 }
+          - { user: administrator, on: windows-2025 }
+          - { user: administrator, on: windows-11-arm }
     defaults:
       run:
         working-directory: desktop
@@ -165,7 +172,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pictures-of-the-actions-${{ matrix.user }}
+          name: pictures-of-the-actions-${{ matrix.user }}-${{ matrix.on }}
           path: desktop/pictures
 
   # Installs the app that was just built, and uses it with real keys and a real mouse.

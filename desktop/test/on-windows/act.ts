@@ -13,7 +13,7 @@ import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  ALT, APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  ALT, APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
   stop, TALK, theAppIsNeeded, until, windows,
 } from "./pc.ts";
 
@@ -102,6 +102,7 @@ await step("the app is installed and somebody is signed in", async () => {
   await (await page("main")).getByRole("button", { name: "Done" }).click();
   await until("the main window to go", async () => !(await mainWindow()));
 });
+endIfFailed();
 
 /** Types one letter after the other from the moment on in which the bar is in front, and says from when on they arrive. Returns that time. */
 const firstLetters = async (): Promise<number> => {

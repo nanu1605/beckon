@@ -96,7 +96,8 @@ pub fn add_registered(apps: &mut Vec<App>, short: String, path: String) {
         all.next().filter(|_| all.next().is_none() && !shows_what_it_gets(&path)).map(|(at, _)| at)
     };
     let known = plain.or_else(only_one);
-    let is_taken = apps.iter().flat_map(names).any(|name| name.eq_ignore_ascii_case(&short));
+    let spoken = |name: &str| name.split_whitespace().collect::<String>().to_lowercase();
+    let is_taken = apps.iter().flat_map(names).any(|name| spoken(name) == spoken(&short));
     match known.and_then(|at| apps.get_mut(at)) {
         Some(app) if app.also.contains(&short) => {}
         Some(app) => app.also.push(short),
@@ -385,7 +386,11 @@ mod tests {
 
     #[test]
     fn a_registered_name_does_not_make_a_second_app() {
-        let mut apps = vec![package("Microsoft.WindowsNotepad", "App", "Editor"), app("Excel", "Excel", "")];
+        let mut apps = vec![
+            package("Microsoft.WindowsNotepad", "App", "Editor"),
+            app("Excel", "Excel", ""),
+            package("Microsoft.ScreenSketch", "App", "Snipping Tool"),
+        ];
         add_usual_names(&mut apps);
         for (short, path) in [
             (
@@ -393,11 +398,15 @@ mod tests {
                 r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11_x64__8wekyb3d8bbwe\Notepad\Notepad.exe",
             ),
             ("excel", r"C:\Office\EXCEL.EXE"),
+            ("SnippingTool", r"C:\Windows\SnippingTool.exe"),
             ("wordpad", r"C:\Accessories\wordpad.exe"),
         ] {
             add_registered(&mut apps, short.into(), path.into());
         }
-        assert_eq!(apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(), ["Editor", "Excel", "wordpad"]);
+        assert_eq!(
+            apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(),
+            ["Editor", "Excel", "Snipping Tool", "wordpad"]
+        );
     }
 
     #[test]

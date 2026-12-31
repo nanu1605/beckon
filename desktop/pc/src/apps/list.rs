@@ -260,8 +260,8 @@ fn app_paths(root: HKEY) -> Vec<(String, String)> {
         let short = file.rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem).to_owned();
         Some((short, long(path.trim_matches('"'))))
     };
-    // Packages register their short names here too, such as "wt", in the folder of the user or in that of all packages. The list has them
-    // already, with their real name.
+    // Packages register their short names here too, such as "wt" and on every Windows 11 "notepad": in the folder of the user or in that of
+    // all packages. The list has them already, with their real name.
     let is_new = |path: &str| Path::new(path).is_file() && !path.to_lowercase().contains(r"\windowsapps\");
     let programs = registry::keys(root, APP_PATHS, KEY_WOW64_64KEY).into_iter().filter_map(program);
     programs.filter(|(_, path)| is_new(path)).collect()

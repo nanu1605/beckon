@@ -4,7 +4,8 @@
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force C:\beckon-test | Out-Null
 
-Set-DisplayResolution -Width 1920 -Height 1080 -Force
+# On Windows 11 the screen has this size already, and there is no command for it.
+if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { & "$PSScriptRoot/windows-11.ps1" } else { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
 
 $database = Get-Service 'postgresql*' | Select-Object -First 1
 Set-Service $database.Name -StartupType Manual

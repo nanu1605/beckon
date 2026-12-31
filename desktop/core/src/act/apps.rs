@@ -49,6 +49,11 @@ fn names_of(app: &App) -> Vec<&str> {
     std::iter::once(&app.name).chain(&app.also).map(String::as_str).collect()
 }
 
+/// Names that sound the same are the same: "Snipping Tool" and "SnippingTool".
+fn spoken(name: &str) -> String {
+    name.split_whitespace().flat_map(str::chars).flat_map(char::to_lowercase).collect()
+}
+
 /// The apps, with every name once. On many PCs, Windows lists Notepad twice: as the app of today, and as the program that it has replaced.
 /// Nobody can say which one of them is meant, so this decides, and nobody is asked. What is open comes first, the one used last before the
 /// others. Then what starts without an administrator, what stands in the Start menu, and what comes as a package, because that is the newer
@@ -62,7 +67,7 @@ fn each_name_once(apps: &[App], windows: &[Window]) -> Vec<App> {
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut once: Vec<(&App, Vec<&String>)> = Vec::new();
     for app in apps {
-        let at = *places.entry(app.name.trim().to_lowercase()).or_insert(once.len());
+        let at = *places.entry(spoken(&app.name)).or_insert(once.len());
         match once.get_mut(at) {
             None => once.push((app, app.also.iter().collect())),
             Some((best, also)) => {
@@ -212,7 +217,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         for window in self.pc.windows() {
             let app = app_of(&window, &apps);
             let name = app.map_or_else(|| plain_name(&window), |app| app.name.clone());
-            match all.iter_mut().find(|one| one.name.to_lowercase() == name.to_lowercase()) {
+            match all.iter_mut().find(|one| spoken(&one.name) == spoken(&name)) {
                 Some(one) => one.windows.push(window),
                 None => all.push(Running {
                     name,

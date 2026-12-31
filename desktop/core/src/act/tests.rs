@@ -203,7 +203,7 @@ fn an_app_that_windows_lists_twice_is_opened_without_a_question() {
     assert!(desk.does("app.open", json!({ "name": "editor" })).ok);
     assert_eq!(which(&desk), r"{1AC1}\notepad.exe");
     // What only sounds alike is still asked about, but with each name once.
-    desk.pc.world().apps = vec![app("1", "Studio Code", ""), app("2", "Studio Code", ""), app("3", "Studio 2022", "")];
+    desk.pc.world().apps = vec![app("1", "Studio Code", ""), app("2", "StudioCode", ""), app("3", "Studio 2022", "")];
     let choice = desk.does("app.open", json!({ "name": "studio" }));
     assert_eq!((choice.code, choice.data["options"].as_array().unwrap().len()), (ResultCode::NeedsChoice, 2));
 }

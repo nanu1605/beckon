@@ -11,6 +11,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writ
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
+import { version } from "node:os";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer as createSecureServer } from "node:tls";
@@ -23,6 +24,8 @@ export const [setup, pictures] = [resolve(process.argv[2]!), resolve(process.arg
 export const HERE = import.meta.dirname;
 /** Most trials use the app as a user without administrator rights, who has never signed in at the screen. With AS=self, it is the user of the machine, to whom the taskbar and Windows' own services belong. */
 export const SELF = process.env["AS"] === "self";
+/** The Windows of most people, and not the Server. */
+export const WINDOWS_11 = !version().includes("Server");
 export const PROFILE = SELF ? process.env["USERPROFILE"]! : "C:\\Users\\asha";
 export const APP = `${PROFILE}\\AppData\\Local\\Beckon\\beckon.exe`;
 export const DATA = `${PROFILE}\\AppData\\Local\\in.jainavinfotech.beckon`;
@@ -140,6 +143,8 @@ let failed = 0;
 /** Without the app there is nothing to try. */
 let needed = false;
 export const theAppIsNeeded = (now: boolean): void => { needed = now; };
+/** For a step without which all others would only wait in vain. */
+export const endIfFailed = (): void => { if (failed) finish(); };
 export const step = async (name: string, work: () => Promise<void>): Promise<void> => {
   const began = performance.now();
   try {
@@ -171,11 +176,21 @@ export const startServer = async (more: Record<string, string> = {}): Promise<vo
   await new Promise<void>((resolve, reject) => { front.on("error", reject).listen(443, "127.0.0.1", resolve); });
 };
 
+/** Clicks with the real mouse on something in the main window. */
+const clickInto = async (main: Page, what: Page): Promise<void> => {
+  const [window, box] = [(await mainWindow())!, await what.boundingBox()];
+  const scale = (await main.evaluate("devicePixelRatio")) as number;
+  await hands("click", { x: Math.round(window.left + (box.x + box.width / 2) * scale), y: Math.round(window.top + (box.y + box.height / 2) * scale), times: 1 });
+  await sleep(300);
+};
+
 /** Signs in on the first page of the main window, with real keys, so that the test finds out whether the window has the focus. */
 export const signIn = async (email: string): Promise<void> => {
   const main = await page("main");
   await main.getByRole("button", { name: "Continue with email" }).click();
   await main.getByLabel("Email address").waitFor();
+  // Windows 11 leaves the window of a program behind that nobody has started with a click. There, one clicks into it first.
+  if (WINDOWS_11) await clickInto(main, main.getByLabel("Email address"));
   await hands("type", { text: email });
   await until("the address in the field", async () => (await main.getByLabel("Email address").inputValue()) === email, 5);
   await main.getByRole("button", { name: "Send the code" }).click();
