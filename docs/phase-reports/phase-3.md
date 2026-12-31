@@ -81,9 +81,9 @@ On your PC, the way between it and your server comes on top, about a third of a 
 | What | How |
 |---|---|
 | Every action on Windows | 35 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played. Since version 0.3.1 also on Windows 11 |
-| The parts of it, each by itself | 142 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
+| The parts of it, each by itself | 144 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
 | Talking with it | 18 steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
-| What the app decides by itself: folders, approvals, undo, search | 243 tests on a made-up PC, and some of them with the real server |
+| What the app decides by itself: folders, approvals, undo, search | 244 tests on a made-up PC, and some of them with the real server |
 | The server | 512 tests with a real database |
 | The pages: card, bar, Activity and settings | 63 tests in a browser |
 | Everything again by others | Four runs of Claude looked for errors in all of it, and four more in the repairs and in what had not been looked at yet. Others checked most of what they had found. Of about 150 points, nearly all were real. All of those are repaired, most with a test that failed before. No person from outside has looked at the code |
