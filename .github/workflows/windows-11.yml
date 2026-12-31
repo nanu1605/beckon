@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The version 0.3.0 that the owner has tried, to see their mistake happen.
-        run: [52364990742]
+        # The version 0.3.0 that the owner has tried, to see their mistake happen, and 0.3.1.
+        run: [52364990742, 52972893943]
     defaults:
       run:
         working-directory: desktop
@@ -82,6 +82,18 @@ jobs:
             "changed: $([Screen]::ChangeDisplaySettings([ref]$mode, 1))" | Out-Host
           }
           ./test/on-windows/prepare.ps1
+          # Nobody has ever signed in here, so Windows asks for a Microsoft account, in a window over the whole screen.
+          $ask = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+          New-Item -Force $ask | Out-Null
+          Set-ItemProperty $ask ScoobeSystemSettingEnabled 0 -Type DWord
+          Stop-Process -Name WWAHost -Force -ErrorAction SilentlyContinue
+          # A PC that came from Windows 10 has two entries called Notepad: the app of today, and the program of before.
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Accessories"
+          New-Item -ItemType Directory -Force $menu | Out-Null
+          $old = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Notepad.lnk")
+          $old.TargetPath = 'C:\Windows\notepad.exe'
+          $old.Save()
+          Start-Sleep 5
           Get-StartApps | Sort-Object Name | Format-Table -AutoSize | Out-String -Width 200
           'HKCU', 'HKLM' | ForEach-Object { Get-ChildItem "${_}:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.PSParentPath.Split('::')[1].Substring(0, 18)) $($_.PSChildName) = $($_.GetValue(''))" } }
       - name: Install it and let it do everything
