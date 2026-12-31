@@ -1,4 +1,5 @@
-//! Typing: letters as Unicode, in small pieces, and only as long as the same field has the keyboard.
+//! Typing: letters as Unicode, in small pieces, and only as long as the same field has the keyboard. Where that comes out wrong, the field
+//! gets the text as a whole.
 
 use std::{
     mem::size_of,
@@ -7,20 +8,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU,
-    VK_RETURN, VK_RWIN, VK_SHIFT,
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::{
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+            KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU,
+            VK_RETURN, VK_RWIN, VK_SHIFT,
+        },
+        WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW},
+    },
 };
 
-use super::target::Target;
+use super::target::{Target, class_of};
 use crate::{
-    letters::{LineBreak, Piece, Stopped, pieces},
+    letters::{LineBreak, Piece, Stopped, pieces, takes_whole_texts},
     shell::wait,
 };
 
 /// Windows drops what comes after about 5,000 letters in one go, and says nothing. Some programs lose letters long before.
 const LETTERS_IN_ONE_GO: usize = 32;
+/// A field that gets the text as a whole takes 500 letters in 2 milliseconds.
+const LETTERS_IN_ONE_MESSAGE: usize = 1_000;
+/// How long it may take for that, in milliseconds.
+const LONGEST_MESSAGE: u32 = 3_000;
+/// "Put this in the place of what is chosen", or where the cursor is. It is the same for every field that Windows brings, and Windows
+/// itself carries the text over to the other program.
+const EM_REPLACESEL: u32 = 0xC2;
 /// Between two pieces. So 5,000 letters take 2 to 3 seconds, "stop typing" works at once, and slow programs keep up.
 const PAUSE: Duration = Duration::from_millis(10);
 /// How long the user may still hold a key, such as that of the shortcut.
@@ -36,6 +50,20 @@ pub fn type_text(
     stop: &AtomicBool,
 ) -> (usize, Result<(), Stopped>) {
     let mut typed = 0;
+    if takes_whole_texts(&class_of(target.focus)) {
+        for piece in pieces(text, LETTERS_IN_ONE_MESSAGE) {
+            let part = match (&piece, line_break) {
+                (Piece::Letters(letters), _) => letters.as_str(),
+                (Piece::LineBreak, LineBreak::Enter | LineBreak::ShiftEnter) => "\r\n",
+                (Piece::LineBreak, LineBreak::Space | LineBreak::AltEnter) => " ",
+            };
+            if let Err(why) = insert(target, part, stop) {
+                return (typed, Err(why));
+            }
+            typed += if piece == Piece::LineBreak { 1 } else { part.chars().count() };
+        }
+        return (typed, Ok(()));
+    }
     for piece in pieces(text, LETTERS_IN_ONE_GO) {
         let (events, letters) = match (piece, line_break) {
             (Piece::Letters(letters), _) => {
@@ -53,6 +81,18 @@ pub fn type_text(
         typed += letters;
     }
     (typed, Ok(()))
+}
+
+/// Puts a text where the cursor is. The user can take it back with Ctrl + Z, as if they had typed it.
+fn insert(target: &Target, text: &str, stop: &AtomicBool) -> Result<(), Stopped> {
+    wait_for(target, stop)?;
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let (undo, place) = (WPARAM(1), LPARAM(text.as_ptr() as isize));
+    // SAFETY: the text ends with a zero and lives until the call returns. Windows only reads it.
+    let answer = unsafe {
+        SendMessageTimeoutW(target.focus, EM_REPLACESEL, undo, place, SMTO_ABORTIFHUNG, LONGEST_MESSAGE, None)
+    };
+    if answer.0 == 0 { Err(Stopped::Refused) } else { Ok(()) }
 }
 
 /// Only if the user has said so.
@@ -107,7 +147,7 @@ fn event(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 }
 
 /// A letter goes down and up at once. Of an emoji, each half does.
-pub(super) fn letter(unit: u16) -> [INPUT; 2] {
+fn letter(unit: u16) -> [INPUT; 2] {
     let none = VIRTUAL_KEY(0);
     [event(none, unit, KEYEVENTF_UNICODE), event(none, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
 }

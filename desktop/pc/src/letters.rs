@@ -121,6 +121,13 @@ pub fn is_plain_field(class: &str) -> bool {
     (class == "edit" || class.starts_with("edit.") || class.starts_with("richedit")) && !class.contains("d2d")
 }
 
+/// Whether a field gets a text as a whole, and not letter by letter. In the Notepad of Windows 11, letters from a program come out wrong,
+/// however slowly they come: it looks at the last one that has arrived, and writes that one for all that were still waiting.
+pub fn takes_whole_texts(class: &str) -> bool {
+    let class = class.to_lowercase();
+    class.starts_with("richedit") && class.contains("d2d")
+}
+
 /// What a program says about its field with the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Field {
@@ -436,6 +443,11 @@ mod tests {
             ["Edit", "RICHEDIT50W", "WindowsForms10.EDIT.app.0.141b42a_r9_ad1", "WindowsForms10.RichEdit20W.app.0"]
         {
             assert!(is_plain_field(class), "{class}");
+        }
+        for (class, whole) in
+            [("RichEditD2DPT", true), ("RichEdit20W", false), ("Edit", false), ("Chrome_WidgetWin_1", false)]
+        {
+            assert_eq!(takes_whole_texts(class), whole, "{class}");
         }
         for class in ["RichEditD2DPT", "TSynEdit", "Scintilla", "Chrome_WidgetWin_1", "WindowsForms10.Window.8.app"] {
             assert!(!is_plain_field(class), "{class}");

@@ -50,7 +50,7 @@ public static class Hands
     public static List<Window> Windows(string process)
     {
         List<Window> all = new List<Window>();
-        EnumWindows(delegate(IntPtr handle, IntPtr more) { Window window = Describe(handle); if (window.process == process) all.Add(window); return true; }, IntPtr.Zero);
+        EnumWindows(delegate(IntPtr handle, IntPtr more) { Window window = Describe(handle); if (string.Equals(window.process, process, StringComparison.OrdinalIgnoreCase)) all.Add(window); return true; }, IntPtr.Zero);
         return all;
     }
 

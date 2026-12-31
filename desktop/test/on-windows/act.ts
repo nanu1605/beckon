@@ -14,7 +14,7 @@ import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   ALT, APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
-  stop, TALK, theAppIsNeeded, until, windows,
+  stop, TALK, theAppIsNeeded, until, windows, WINDOWS_11,
 } from "./pc.ts";
 
 const EMAIL = "asha@example.com";
@@ -61,6 +61,11 @@ const closeBar = async (): Promise<void> => {
 };
 const windowsOf = async (process: string): Promise<Seen[]> => ((await hands<Seen[] | null>("windows", { process })) ?? []).filter((w) => w.visible && w.right - w.left > 150 && w.left > -20_000);
 const front = (): Promise<Seen> => hands<Seen>("foreground");
+/** Ends Notepad. That of Windows 11 would show at its next start what was open in it. */
+const endNotepad = (): void => {
+  spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
+  if (WINDOWS_11) rmSync(join(PROFILE, "AppData\\Local\\Packages\\Microsoft.WindowsNotepad_8wekyb3d8bbwe\\LocalState\\TabState"), { recursive: true, force: true });
+};
 const make = (path: string, content: string | Buffer = "x", daysAgo = 0): void => {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, content);
@@ -239,7 +244,7 @@ await step("an app with unsaved text is asked to close, and the truth is told", 
   else assert.equal(result.code, "waiting_for_user");
   await hands("press_named", { window: "Notepad", name: "Don't save" }).catch(() => undefined);
   await sleep(700);
-  spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
+  endNotepad();
   await act("app_close", { name: "Paint" });
   assert.equal((await act("app_close", { name: "Excel" })).code, "not_found");
   await closeBar();
@@ -257,7 +262,8 @@ await step("a browser that is open comes to the front, and no second one opens",
   assert.match(again.summary, /open already/);
   await until("the browser in front", async () => (await front()).process.toLowerCase() === "msedge", 5);
   assert.equal(await browsers(), first);
-  for (const program of ["msedge.exe", "notepad.exe"]) spawnSync("taskkill", ["/F", "/IM", program], { stdio: "ignore" });
+  spawnSync("taskkill", ["/F", "/IM", "msedge.exe"], { stdio: "ignore" });
+  endNotepad();
   await closeBar();
 });
 
@@ -274,7 +280,7 @@ await step("a file opens in its app, and shows itself in its folder", async () =
   await sleep(2_000);
   say(`        windows: ${(await hands<Seen[]>("all_windows")).map(({ title, process }) => `${process}: ${title}`).join(" | ")}`);
   await act("app_open", { name: "Notepad", target: notes.ref });
-  spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
+  endNotepad();
   await closeBar();
 });
 
@@ -377,7 +383,7 @@ await step("what was approved with the mouse is typed into the window below the 
   assert.equal(looked.ok, true, looked.summary);
   const [shown] = (await control("/shown")).pictures.slice(seen);
   writeFileSync(join(pictures, "the-window-that-was-looked-at.jpg"), Buffer.from(shown.bytes, "base64"));
-  spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
+  endNotepad();
   await closeBar();
 });
 
