@@ -151,6 +151,64 @@ fn an_app_is_opened_or_comes_to_the_front() {
 }
 
 #[test]
+fn an_app_that_windows_lists_twice_is_opened_without_a_question() {
+    let app = |id: &str, name: &str, target: &str| super::pc::App {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        target: target.to_owned(),
+        ..super::pc::App::default()
+    };
+    // Notepad on Windows 11: the program of before, what the registry knows, and the app of today.
+    let old = || app(r"{1AC1}\notepad.exe", "Notepad", r"C:\Windows\notepad.exe");
+    let registered = || app("", "notepad", r"C:\Tools\notepad.exe");
+    let new = || super::pc::App {
+        package: "Microsoft.WindowsNotepad_1_x64__8we".to_owned(),
+        ..app("New!App", "Notepad", "")
+    };
+    let window = |handle, id: &str, program: &str| super::pc::Window {
+        handle,
+        id: id.to_owned(),
+        program: program.to_owned(),
+        title: "Untitled".to_owned(),
+        ..super::pc::Window::default()
+    };
+    let which = |desk: &Desk| desk.pc.world().started.last().cloned().unwrap_or_default();
+
+    for apps in [[old(), registered(), new()], [new(), old(), registered()], [registered(), new(), old()]] {
+        let mut desk = Desk::new();
+        desk.pc.world().windows.clear();
+        desk.pc.world().apps.extend(apps);
+        desk.pc.world().apps.remove(3);
+        assert_eq!(desk.does("app.open", json!({ "name": "Notepad" })).summary, "Opened Notepad.");
+        assert_eq!(which(&desk), "New!App");
+        // Whichever of them is open is the one that is meant.
+        for (program, id) in [(r"C:\Windows\notepad.exe", ""), (r"C:\Package\Notepad.exe", "New!App")] {
+            desk.pc.world().windows = vec![window(7, id, program)];
+            let result = desk.does("app.open", json!({ "name": "notepad" }));
+            assert_eq!(result.summary, "Notepad was open already, and is in front now.");
+        }
+        desk.pc.world().windows =
+            vec![window(7, "", r"C:\Windows\notepad.exe"), window(8, "New!App", r"C:\P\Notepad.exe")];
+        assert!(desk.does("app.close", json!({ "name": "Notepad", "all_windows": true })).ok);
+        desk.pc.world().windows.clear();
+        for action in ["app.close", "app.switch"] {
+            assert_eq!(desk.does(action, json!({ "name": "Notepad" })).summary, "Notepad is not open.");
+        }
+    }
+
+    // One of the two wants an administrator, so the other one is opened. And a name that only one of them has counts too.
+    let mut desk = Desk::new();
+    let strict = super::pc::App { as_admin: true, also: vec!["editor".to_owned()], ..new() };
+    desk.pc.world().apps = vec![strict, old()];
+    assert!(desk.does("app.open", json!({ "name": "editor" })).ok);
+    assert_eq!(which(&desk), r"{1AC1}\notepad.exe");
+    // What only sounds alike is still asked about, but with each name once.
+    desk.pc.world().apps = vec![app("1", "Studio Code", ""), app("2", "Studio Code", ""), app("3", "Studio 2022", "")];
+    let choice = desk.does("app.open", json!({ "name": "studio" }));
+    assert_eq!((choice.code, choice.data["options"].as_array().unwrap().len()), (ResultCode::NeedsChoice, 2));
+}
+
+#[test]
 fn an_app_cannot_be_used_to_get_around_the_rules() {
     let mut desk = Desk::new();
     // A program needs the same approval as when it is opened by itself.

@@ -70,6 +70,8 @@ pub struct World {
     pub copied: String,
     /// Everything that was done, in short words.
     pub done: Vec<String>,
+    /// The ids of the apps that were started. Two can have the same name.
+    pub started: Vec<String>,
     pub sent: Vec<AppToServer>,
     pub card: Option<Card>,
     pub found: Vec<Shown>,
@@ -251,6 +253,7 @@ impl Pc for MadeUp {
         self.world().windows.first().cloned()
     }
     fn start(&self, app: &App, target: Option<&str>) -> Or<()> {
+        self.world().started.push(app.id.clone());
         self.note(format!("start {}{}", app.name, target.map(|target| format!(" with {target}")).unwrap_or_default()));
         if app.as_admin {
             Err(not(ResultCode::NeedsAdmin, format!("{} wants administrator rights.", app.name)))

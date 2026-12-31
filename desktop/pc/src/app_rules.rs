@@ -86,7 +86,8 @@ pub fn add_usual_names(apps: &mut [App]) {
 
 /// Adds a program that is registered under "App Paths", with the short name that one can type into "Run". Mostly it is in the list already, and
 /// then this is one more name for it: "winword" for Word. Today's browsers have an argument in the Start menu that only says where the
-/// click came from. So the only entry with this program counts too. Otherwise "open Chrome" would mean an app that is never open.
+/// click came from. So the only entry with this program counts too. Otherwise "open Chrome" would mean an app that is never open. If an app
+/// has this name already, nothing is added: Notepad comes as a package today, and the list does not say where its program is.
 pub fn add_registered(apps: &mut Vec<App>, short: String, path: String) {
     let is_it = |app: &App| app.target.eq_ignore_ascii_case(&path);
     let plain = apps.iter().position(|app| app.arguments.is_empty() && is_it(app));
@@ -94,9 +95,12 @@ pub fn add_registered(apps: &mut Vec<App>, short: String, path: String) {
         let mut all = apps.iter().enumerate().filter(|(_, app)| is_it(app));
         all.next().filter(|_| all.next().is_none() && !shows_what_it_gets(&path)).map(|(at, _)| at)
     };
-    match plain.or_else(only_one).and_then(|at| apps.get_mut(at)) {
+    let known = plain.or_else(only_one);
+    let is_taken = apps.iter().flat_map(names).any(|name| name.eq_ignore_ascii_case(&short));
+    match known.and_then(|at| apps.get_mut(at)) {
         Some(app) if app.also.contains(&short) => {}
         Some(app) => app.also.push(short),
+        None if is_taken => {}
         None => apps.extend(Some(App { name: short, target: path, ..App::default() }).filter(is_app)),
     }
 }
@@ -377,6 +381,23 @@ mod tests {
                 ("7zFM", none())
             ]
         );
+    }
+
+    #[test]
+    fn a_registered_name_does_not_make_a_second_app() {
+        let mut apps = vec![package("Microsoft.WindowsNotepad", "App", "Editor"), app("Excel", "Excel", "")];
+        add_usual_names(&mut apps);
+        for (short, path) in [
+            (
+                "notepad",
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11_x64__8wekyb3d8bbwe\Notepad\Notepad.exe",
+            ),
+            ("excel", r"C:\Office\EXCEL.EXE"),
+            ("wordpad", r"C:\Accessories\wordpad.exe"),
+        ] {
+            add_registered(&mut apps, short.into(), path.into());
+        }
+        assert_eq!(apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(), ["Editor", "Excel", "wordpad"]);
     }
 
     #[test]

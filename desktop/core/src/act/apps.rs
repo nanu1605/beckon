@@ -10,6 +10,7 @@ use beckon_protocol::{
     protocol::{ActionResult, ResultCode},
 };
 use serde_json::Value;
+use std::collections::HashMap;
 
 use super::{
     hands::{Act, Hands, Outside},
@@ -48,6 +49,42 @@ fn names_of(app: &App) -> Vec<&str> {
     std::iter::once(&app.name).chain(&app.also).map(String::as_str).collect()
 }
 
+/// The apps, with every name once. On many PCs, Windows lists Notepad twice: as the app of today, and as the program that it has replaced.
+/// Nobody can say which one of them is meant, so this decides, and nobody is asked. What is open comes first, the one used last before the
+/// others. Then what starts without an administrator, what stands in the Start menu, and what comes as a package, because that is the newer
+/// one of the two.
+fn each_name_once(apps: &[App], windows: &[Window]) -> Vec<App> {
+    let open: Vec<&App> = windows.iter().filter_map(|window| app_of(window, apps)).collect();
+    let rank = |app: &App| {
+        let used = open.iter().position(|one| std::ptr::eq(*one, app)).unwrap_or(usize::MAX);
+        (used, app.as_admin, app.id.is_empty(), app.package.is_empty(), !app.arguments.is_empty())
+    };
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut once: Vec<(&App, Vec<&String>)> = Vec::new();
+    for app in apps {
+        let at = *places.entry(app.name.trim().to_lowercase()).or_insert(once.len());
+        match once.get_mut(at) {
+            None => once.push((app, app.also.iter().collect())),
+            Some((best, also)) => {
+                also.extend(&app.also);
+                if rank(app) < rank(best) {
+                    *best = app;
+                }
+            }
+        }
+    }
+    let with_all_names = |(app, also): (&App, Vec<&String>)| {
+        let mut app = app.clone();
+        for name in also {
+            if !app.also.contains(name) {
+                app.also.push(name.clone());
+            }
+        }
+        app
+    };
+    once.into_iter().map(with_all_names).collect()
+}
+
 /// Whether a program shows web pages, several of them in one window.
 fn is_browser(program: &str) -> bool {
     const ALL: [&str; 9] = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "iexplore", "arc", "chromium"];
@@ -71,7 +108,7 @@ impl Running {
 impl<P: Pc, O: Outside> Hands<P, O> {
     /// The app that somebody means, or what to ask them.
     fn app_meant(&self, said: &str) -> Or<App> {
-        let apps = self.pc.apps();
+        let apps = each_name_once(&self.pc.apps(), &self.pc.windows());
         let query = Query::of_an_app(said);
         match pick(&query, &apps, names_of) {
             Meant::One(app) => Ok(app.clone()),
@@ -175,7 +212,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         for window in self.pc.windows() {
             let app = app_of(&window, &apps);
             let name = app.map_or_else(|| plain_name(&window), |app| app.name.clone());
-            match all.iter_mut().find(|one| one.name == name) {
+            match all.iter_mut().find(|one| one.name.to_lowercase() == name.to_lowercase()) {
                 Some(one) => one.windows.push(window),
                 None => all.push(Running {
                     name,
@@ -206,7 +243,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         // "Excel" is an app that is not open now, and not the page about Excel in the browser.
         let apps = self.pc.apps();
-        if let Meant::One(app) = pick(&query, &apps, names_of)
+        if let Meant::One(app) = pick(&query, &each_name_once(&apps, &self.pc.windows()), names_of)
             && found.is_empty()
         {
             let windows: Vec<Window> = self.pc.windows().into_iter().filter(|one| is_of(one, app, &apps)).collect();

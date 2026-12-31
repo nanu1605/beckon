@@ -136,10 +136,11 @@ fn read() -> Result<Vec<App>> {
     for shortcut in menus.iter().flat_map(|menu| shortcuts(menu)) {
         add_shortcut(&mut apps, &shortcut);
     }
+    // First what people call the apps, so that the registry does not add one of them again under such a name.
+    add_usual_names(&mut apps);
     for (short, path) in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().flat_map(app_paths) {
         add_registered(&mut apps, short, path);
     }
-    add_usual_names(&mut apps);
     Ok(apps)
 }
 
@@ -259,8 +260,9 @@ fn app_paths(root: HKEY) -> Vec<(String, String)> {
         let short = file.rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem).to_owned();
         Some((short, long(path.trim_matches('"'))))
     };
-    // Packages register their short names here too, such as "wt". The list has them already, with their real name.
-    let is_new = |path: &str| Path::new(path).is_file() && !path.to_lowercase().contains(r"\microsoft\windowsapps\");
+    // Packages register their short names here too, such as "wt", in the folder of the user or in that of all packages. The list has them
+    // already, with their real name.
+    let is_new = |path: &str| Path::new(path).is_file() && !path.to_lowercase().contains(r"\windowsapps\");
     let programs = registry::keys(root, APP_PATHS, KEY_WOW64_64KEY).into_iter().filter_map(program);
     programs.filter(|(_, path)| is_new(path)).collect()
 }
@@ -349,6 +351,12 @@ mod tests {
         println!("{} apps after {} ms", list.all().len(), begin.elapsed().as_millis());
         for app in list.all() {
             println!("  {app:?}, asks for an administrator: {}", wants_admin(&app));
+        }
+
+        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            for file in registry::keys(root, APP_PATHS, KEY_WOW64_64KEY) {
+                println!("  registered: {file} is {:?}", registry::text(root, &format!(r"{APP_PATHS}\{file}"), ""));
+            }
         }
 
         let menu = start_menus()[0].join("Programs");

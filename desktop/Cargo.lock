@@ -246,7 +246,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beckon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "beckon-core",
  "beckon-pc",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "beckon-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.23.1",
  "beckon-documents",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "beckon-documents"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calamine",
  "encoding_rs",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "beckon-pc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "beckon-core",
  "beckon-protocol",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "beckon-sound"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "beckon-core",
  "beckon-protocol",

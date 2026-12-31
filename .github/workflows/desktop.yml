@@ -95,10 +95,15 @@ jobs:
           path: desktop/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
-  # The parts of the actions, each by itself: files, windows, the clipboard, the reader for documents with its limits.
+  # The parts of the actions, each by itself: files, windows, the clipboard, the reader for documents with its limits. Windows 11 has other
+  # apps than the Server, such as a Notepad that comes from the Store. GitHub has it only for ARM.
   parts:
-    runs-on: windows-2025
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2025, windows-11-arm]
     defaults:
       run:
         working-directory: desktop
