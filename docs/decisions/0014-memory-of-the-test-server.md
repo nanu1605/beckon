@@ -14,7 +14,7 @@ This replaces the numbers of 12.12, which were provisional, and those of [decisi
 
 ## It fits
 
-Measured on 31 December in the real containers with these limits, in four runs. The table has the highest value of all of them. A stand-in played the voice models. The database held 1.4 million lines, which is far more than it holds now.
+Measured on 31 December in the real containers with these limits, in five runs. The last one was at GitHub, on the same kind of system as the test server. The table has the highest value of all of them. A stand-in played the voice models. The database held 1.4 million lines, which is far more than it holds now.
 
 | Highest need in MB | Server, of 768 | Database, of 448 |
 |---|---|---|
@@ -27,7 +27,7 @@ Measured on 31 December in the real containers with these limits, in four runs. 
 | 5 of them at once | 170 | 157 |
 | The database is copied, and the copy is put back | | 218 |
 | The largest table is written anew, with its indexes | | 214 |
-| Everything at once: 40 people, documents, a minute of speech without a pause, the copy and a clean-up | 333 | 178 |
+| Everything at once: 40 people, documents, a minute of speech without a pause, the copy and a clean-up | 343 | 178 |
 | The same with 100 people | 458 | 178 |
 | 10 pictures of the screen of 3 MB in the same moment | **528** | 158 |
 
