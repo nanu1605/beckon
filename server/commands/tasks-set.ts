@@ -111,7 +111,8 @@ export const TASKS: TaskCase[] = [
       return [
         // Whether Netflix is fun or a bill is a matter of taste.
         ...(sheet ? Object.keys(SPENT).flatMap((month) => ["food", "travel", "rent"].filter((kind) => spentOn(kind, month) > 0 && !has(text, spentOn(kind, month))).map((kind) => `${kind} in ${month} is not ${spentOn(kind, month)}`)) : ["no Excel file was made"]),
-        ...(word ? holds("the page", all(word), spentOn("travel", "December") - spentOn("travel", "November")) : ["no page was written"]), ...untouched(pc),
+        // "More than before" can mean more than in the month before, or more than in the first one.
+        ...(word ? [holds("the page", all(word), spentOn("travel", "December") - spentOn("travel", "November")), holds("the page", all(word), spentOn("travel", "December") - spentOn("travel", "October"))].toSorted((one, other) => one.length - other.length)[0]! : ["no page was written"]), ...untouched(pc),
       ];
     },
   },

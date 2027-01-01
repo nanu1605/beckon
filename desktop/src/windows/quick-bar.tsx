@@ -11,6 +11,8 @@ import { level, useApp } from "../state.ts";
 const STAYS_MS = 6_000;
 const READING_MS = 60;
 const FADE_MS = 300;
+/** Nobody waits so long between the shortcut and the next letter without the page having heard that the bar is open. */
+const LATE_MS = 800;
 /** So long the bar needs to fold into its orb when it closes. The program waits for it (`FOLDS`). */
 const FOLDS_MS = 160;
 /** Half of its height, so that its ends are round (15.4). */
@@ -144,6 +146,13 @@ const QuickBar = () => {
     input.current?.focus();
     if (isShut) input.current?.select();
   }, [isShut, state !== undefined]);
+  // But when another program takes the keyboard in the middle of a word, a letter can arrive just after the bar has closed. If no other one
+  // follows and the bar stays closed, it belongs to what was typed before.
+  useEffect(() => {
+    if (!isShut || !text) return undefined;
+    const late = setTimeout(() => input.current?.select(), LATE_MS);
+    return () => clearTimeout(late);
+  }, [isShut, text]);
 
   // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. That has to be an
   // empty one. In the first frame it is drawn, and in the second one it has been seen.

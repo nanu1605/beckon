@@ -17,7 +17,7 @@ import type { Step } from "./standins/voice.ts";
 let [acting, planner, postgres]: [Acting, PlayedPlanner, TestDatabase] = [undefined!, undefined!, undefined!];
 before(async () => {
   postgres = await startDatabase();
-  planner = playPlanner({ away_ms: 200, plan_ms: 1_500 });
+  planner = playPlanner({ away_ms: 200, plan_ms: 1_500, greets_first_ms: 300 });
   acting = await startActing(planner.planning, postgres);
   await openForTests(acting.server.database);
 });
@@ -506,4 +506,175 @@ test("a report that could not be saved because the PC was away is saved later, a
   assert.deepEqual((saved[0]!["blocks"] as object[]).slice(-2), [{ kind: "heading", text: "Sources" }, { kind: "sources", items: ["News: https://news.example.com/a"] }]);
   line.socket.close();
   await other.server.stop();
+});
+
+// -- What a second look at the repairs has found ----------------------------------------------------
+
+const DOCUMENT = (title: string, step: number): Calls[number] => ["create_spreadsheet", { title, sheets: [{ name: "One", columns: ["A"], rows: [["100"]] }], step }];
+
+test("a file that lies only in the cloud is asked for once, and not again and again", async () => {
+  const [me, pc] = await asks();
+  pc.answers["files.move_rename"] = (request) => { pc.asks(request, "Move?")("once"); return { code: "offline", summary: "The file is only in OneDrive, and the PC is offline." }; };
+  planner.next(does(PLAN(STEPS)), MOVE(2), END("The file is only in OneDrive.", false));
+  // So long it looks whether the PC goes away.
+  const from = performance.now();
+  await wait(1_900);
+  for (let waited = 0; waited < 300 && card(me)?.state !== "failed"; waited += 1) await wait(10);
+  await reaches(me, "failed");
+  assert.ok(performance.now() - from < 3_500, `it took ${Math.round(performance.now() - from)} ms`);
+  assert.equal(pc.asked.length, 1);
+  assert.match(planner.results().at(-1)!.summary, /only in OneDrive/);
+  me.close();
+});
+
+test("what has worked makes up for the same thing only, and never for another one", async () => {
+  const [me, pc] = await asks();
+  acting.helpers.extract = async () => "100";
+  pc.answers["files.read"] = ({ parameters }) => (parameters["ref"] === "f_1" ? { code: "failed", summary: "It is damaged." } : { summary: "Read it.", data: { text: "100" } });
+  planner.next(does(PLAN([["Reading the rent letter", "Read the rent letter"], ["Reading the power bill", "Read the power bill"]])), does(["files_read", { ref: "f_1", need: "All.", step: 1 }]), does(["files_read", { ref: "f_2", need: "All.", step: 2 }]), END("The rent letter is damaged."));
+  await reaches(me, "done");
+  assert.deepEqual(steps(me), ["failed: Reading the rent letter", "done: Read the power bill"]);
+  me.close();
+
+  const [other, his] = await asks();
+  his.answers["create.spreadsheet"] = ({ parameters }) => (parameters["title"] === "January" ? { code: "failed", summary: "It is open in Excel." } : { summary: "Made it.", data: { ref: "f_9", name: `${String(parameters["title"])}.xlsx` } });
+  planner.next(does(PLAN([["Making the January sheet", "Made the January sheet"], ["Making the February sheet", "Made the February sheet"]])), does(DOCUMENT("January", 1)), does(DOCUMENT("February", 2)), END("Both sheets are ready."), END("The January sheet could not be made.", false));
+  await reaches(other, "failed");
+  assert.match(planner.results().at(-1)!.summary, /was not made up for: create spreadsheet "january"/);
+  assert.deepEqual(steps(other), ["failed: Making the January sheet", "done: Made the February sheet"]);
+  other.close();
+
+  // Under a longer name it is still the same, and a move counts for each file.
+  const [third, late] = await asks();
+  late.answers["create.spreadsheet"] = ({ parameters }) => (parameters["title"] === "Rent" ? { code: "failed", summary: "There is one already." } : { summary: "Made it.", data: { ref: "f_9", name: "Rent 2027.xlsx" } });
+  late.answers["files.move_rename"] = ({ parameters }) => ((parameters["items"] as { from: string }[])[0]!.from === "f_2" ? { code: "failed", summary: "It is open." } : { summary: "Moved.", undo_id: "u_1" });
+  const moves = (from: string): Answer => does(["files_move_rename", { items: [{ from, to: "Rent", to_is: "folder" }], step: 2 }]);
+  planner.next(does(PLAN([["Making the sheet", "Made the sheet"], ["Moving both files", "Moved both files"]])), does(DOCUMENT("Rent", 1)), does(DOCUMENT("Rent 2027", 1)), moves("f_1"), moves("f_2"), END("One file is open.", false));
+  await reaches(third, "failed");
+  assert.deepEqual(steps(third), ["done: Made the sheet", "failed: Moving both files"]);
+  third.close();
+});
+
+test("the last word does not count when something that was called together with it was not done", async () => {
+  const { settings } = planner.planning;
+  const low = settings.low;
+  settings.low = { ...low, actions: 1 };
+  const [me, pc] = await asks();
+  planner.next(does(PLAN([["Making both sheets", "Made both sheets"]])), does(DOCUMENT("January", 1), DOCUMENT("February", 1), ["finish", { complete: true, say: "Both sheets are ready." }]), END("February is missing.", false));
+  await reaches(me, "paused");
+  assert.equal(pc.asked.length, 1);
+  settings.low = low;
+  press(me, "stop");
+  me.close();
+
+  const [other, his] = await asks();
+  planner.next(does(PLAN([["Building the sheet", "Built the sheet"]])), FIND(1), does(["create_spreadsheet", { title: "Sheet", sheets: [{ name: "One", columns: ["A"], rows: [["777"]] }], step: 1 }], ["finish", { complete: true, say: "The sheet is ready." }]), END("There is no sheet.", false));
+  await reaches(other, "failed");
+  assert.deepEqual([steps(other), his.asked.length], [["failed: Building the sheet"], 1]);
+  other.close();
+});
+
+test("a plan that comes again keeps what was done, whatever its place, and nothing found is no failure", async () => {
+  const [me, pc] = await asks();
+  pc.answers["files.find"] = () => ({ code: "not_found", summary: "There are none." });
+  const all: [string, string][] = [["Looking for doubles", "Found the doubles"], ["Comparing the names", "Compared the names"], ["Building the sheet", "Built the sheet"]];
+  planner.next(does(PLAN(all)), FIND(1), SHEET(3), does(PLAN([all[0]!, all[2]!])), END("There are no doubles, and the sheet is ready."));
+  await reaches(me, "done");
+  assert.deepEqual(steps(me), ["done: Looking for doubles", "done: Built the sheet"], "it does not say that doubles were found");
+  me.close();
+});
+
+test("one of several tasks is known by its title, also when its words stand in the other one as well", async () => {
+  const first = "Find the files from the bank and make a sheet of 100 rupees";
+  const [me] = await asks(first, [[starts("Make a list from the files that I find"), { say: "It comes next." }], [{ call: "task_control", args: { op: "stop", text: "Make a list from the files that I find" } }, { say: "Forgotten." }]]);
+  planner.next(does(PLAN(STEPS, { title: "Files from the bank" })), { hold: 5_000 });
+  await reaches(me, "running");
+  me.type("And then make a list");
+  await eventually(() => assert.equal(acting.results().length, 2));
+  me.type("Forget the list");
+  await eventually(() => assert.equal(acting.results().length, 3));
+  assert.deepEqual((await rows(me)).map(({ state }) => state), ["running", "stopped"]);
+  press(me, "stop");
+  me.close();
+});
+
+test("on a day whose money is used up, \"carry on\" asks nobody, and two presses take one task", async () => {
+  const [me] = await asks();
+  planner.next(does(PLAN(STEPS)), { ...FIND(1), hold: 40 }, END("Not yet.", false));
+  await reaches(me, "running");
+  await acting.server.database.query("UPDATE settings SET value = value || '{\"cap_a_user_a_day_inr\": 0}' WHERE key = 'money'");
+  await reaches(me, "paused");
+  assert.equal(card(me)!.text, "The limit for today is reached. It can go on tomorrow.");
+  const asked = planner.asked.length;
+  press(me, "resume");
+  await eventually(() => assert.match(card(me)!.text!, /The task stays paused: the limit for today is reached/));
+  assert.equal(planner.asked.length, asked);
+  await acting.server.database.query("UPDATE settings SET value = value - 'cap_a_user_a_day_inr' WHERE key = 'money'");
+  press(me, "stop");
+  me.close();
+
+  const { settings } = planner.planning;
+  const low = settings.low;
+  settings.low = { ...low, actions: 1 };
+  const [other] = await asks();
+  planner.next(does(PLAN(STEPS)), FIND(1), END("Not yet.", false));
+  await reaches(other, "paused");
+  settings.low = low;
+  planner.next({ hold: 5_000 });
+  press(other, "resume");
+  press(other, "resume");
+  await reaches(other, "running");
+  await wait(60);
+  assert.equal((await acting.server.database.query<{ n: number }>("SELECT complex_tasks AS n FROM usage_daily WHERE user_id = $1", [other.account.user.id])).rows[0]!.n, 2);
+  assert.equal(card(other)!.state, "running");
+  press(other, "stop");
+  await reaches(other, "stopped");
+  other.close();
+});
+
+test("what ends before the first words are said is heard once, and a task that waits on a new PC asks by itself", async () => {
+  const [me] = await acting.user({ turns: [[starts(), { say: "There is no such folder." }]] }, 3);
+  await me.ready();
+  planner.next(END("There is no such folder.", false));
+  me.say();
+  await me.replied();
+  await wait(100);
+  assert.ok(!me.line.received.some(({ type }) => type === "announce"));
+  await eventually(async () => assert.ok((await acting.activity(me)).items.some(({ summary }) => summary.includes("is not finished"))));
+  me.close();
+
+  // The PC changes in the middle of the work, and the break comes only after the new one has been connected for a while.
+  const [other, pc] = await acting.user({ turns: [[starts(), { say: "I'm on it." }]] }, 3);
+  await other.ready();
+  pc.answers["files.find"] = () => ({ summary: "Found 1 file.", data: { files: [{ ref: "f_1", name: "Letter.pdf" }] } });
+  planner.next(does(PLAN(STEPS)), FIND(1), { ...SHEET(2), hold: 900 });
+  other.say();
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  const { body } = await signInByMail(acting.server, other.account.user.email, device("New PC"));
+  assert.ok(body.type === "device_taken");
+  const { body: moved } = await call<SignedIn>(acting.server, "POST", "/v1/devices", { ticket: body.ticket });
+  other.close();
+  const line = await connect(acting.server, moved, undefined, 3);
+  await eventually(() => assert.equal((line.received.findLast((message) => message.type === "task.update") as Update | undefined)?.state, "paused"));
+  await eventually(() => assert.equal(line.received.filter(({ type }) => type === "announce").length, 1));
+  await wait(400);
+  assert.equal(line.received.filter(({ type }) => type === "announce").length, 1, "and only once");
+  line.socket.close();
+});
+
+test("only the user's own yes lets something out of a file go to the web", async () => {
+  for (const [words, goes] of [["No, never do that", false], ["Yes, you can look her up", true], ["हाँ, देख लीजिए", true]] as const) {
+    const [me, pc] = await asks("Read the letter and explain it in Word", [[{ call: "task_control", args: { op: "answer", text: "Yes" } }, { say: "All right." }]]);
+    reads(pc, "x");
+    acting.helpers.extract = async () => "Patient: Asha Rao\nasha@mail.example\n2 March 1979";
+    const sent: string[] = [];
+    acting.helpers.live = async ({ question }) => { sent.push(question); return { say: "So.", found: true, sources: [{ title: "A", url: "https://news.example.com/a" }] }; };
+    planner.next(does(PLAN(STEPS)), does(["files_read", { ref: "f_1", need: "All.", step: 1 }]), does(["ask_user", { question: "May I look up Asha Rao on the web?", step: 2 }]));
+    await reaches(me, "waiting_for_answer");
+    planner.next(does(["web_live_answer", { question: "Rao Asha, doctor", step: 2 }]), END("Done.", false));
+    me.type(words);
+    await reaches(me, "failed");
+    assert.deepEqual(sent.length, goes ? 1 : 0, words);
+    me.close();
+  }
 });

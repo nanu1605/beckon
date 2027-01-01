@@ -35,9 +35,13 @@ export interface Step {
   doing: string;
   done: string;
   state: "waiting" | "running" | "needs_approval" | "done" | "skipped" | "failed";
-  /** The tools that have worked in it, and those that have not. Only from this, it is known whether it is done (7.6). */
+  /** What has worked in it and what has not, as "create_spreadsheet:january". Only from this, it is known whether it is done (7.6). */
   worked?: string[];
   failed?: string[];
+  /** A search in it has found nothing. So it says what it has done, and not what it was to bring. */
+  empty?: true;
+  /** The planner has said in its own words what it has brought. */
+  said?: true;
 }
 export interface Made { created: { ref: string; name: string; is_folder: boolean }[]; undo: string[] }
 

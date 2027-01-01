@@ -1016,7 +1016,7 @@ impl std::fmt::Debug for StartTaskParameters {
     }
 }
 
-/// 'progress' says how far it has got. 'answer' hands on an answer or a change.
+/// 'pause' keeps it for later: 'take a break with it', 'abhi rok do, baad mein karna'. 'stop' ends it for good, and it can't be carried on: 'cancel the task', 'rehne do, nahi chahiye'. 'progress' says how far it has got. 'answer' hands on an answer or a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TaskControlParametersOp {
     #[serde(rename = "pause")]
@@ -1035,7 +1035,7 @@ pub enum TaskControlParametersOp {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskControlParameters {
-    /// 'progress' says how far it has got. 'answer' hands on an answer or a change.
+    /// 'pause' keeps it for later: 'take a break with it', 'abhi rok do, baad mein karna'. 'stop' ends it for good, and it can't be carried on: 'cancel the task', 'rehne do, nahi chahiye'. 'progress' says how far it has got. 'answer' hands on an answer or a change.
     pub op: TaskControlParametersOp,
     /// For 'answer': what the user has said, in their own words. For 'stop', if there are several tasks: the title of the one that is meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]

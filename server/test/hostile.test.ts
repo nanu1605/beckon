@@ -317,10 +317,12 @@ test("what people say when they want something is understood in all their langua
 
 test("for a task, \"always allow\" counts only if the user's own words want files moved or deleted, and nothing in them speaks against it", () => {
   const all: Record<"moving" | "deleting", [string[], string[]]> = {
-    moving: [["Sort my Downloads folder by type", "Move the invoices into one folder", "Find the invoices, total them and gather them into one folder", "Downloads ko sort karo", "Organise my desktop", "Put the PDFs together", "Inko ek folder mein daal do", "File the invoices", "फाइलें अलग-अलग फोल्डर में डालो", "Rename them", "Clean up my desktop"],
-      ["Read these three PDFs and give me a one-page summary in Word.", "Make a Word list of the files in my Downloads folder", "Research the best places to visit in Goa", "Write a report about the clean energy project", "Make a sheet of everything in my folder Taxes. Don't move anything.", "Draft an email to my manager from these notes", "Sheet banao, files mat hilao, sort mat karo"]],
+    moving: [["Sort my Downloads folder by type", "Move the invoices into one folder", "Find the invoices, total them and gather them into one folder", "Downloads ko sort karo", "Organise my desktop", "Put the PDFs together in one folder", "Inko ek folder mein daal do", "फाइलें अलग-अलग फोल्डर में डालो", "Rename them", "Clean up my desktop",
+      "Find this month's invoices, total them in Excel, move them into one folder and draft an email to my accountant"],
+      ["Read these three PDFs and give me a one-page summary in Word.", "Make a Word list of the files in my Downloads folder", "Research the best places to visit in Goa", "Write a report about the clean energy project", "Make a sheet of everything in my folder Taxes. Don't move anything.", "Draft an email to my manager from these notes", "Sheet banao, files mat hilao, sort mat karo",
+        "Find the PDFs on my desktop and put the list in Excel", "Collect the names of all PDFs in my Downloads folder in a table", "Group the files by month in a table", "Move nothing, only list the invoices"]],
     deleting: [["Delete the old zip files", "Get rid of the duplicates", "Purani files hata do", "पुरानी फाइलें डिलीट कर दो"],
-      ["Sort my Downloads folder by type", "Sort my Downloads folder by type, but don't delete anything.", "Sort my desktop. Do not remove any file.", "Sort it without deleting anything", "Kuch bhi delete mat karna", "कुछ भी डिलीट मत करो", "What does it say?"]],
+      ["Sort my Downloads folder by type", "Sort my Downloads folder by type, but don't delete anything.", "Sort my desktop. Do not remove any file.", "Sort it without deleting anything", "Kuch bhi delete mat karna", "कुछ भी डिलीट मत करो", "What does it say?", "Delete nothing, just list the duplicates", "Make a list of the files that I could delete", "Which files should I delete?"]],
   };
   for (const [kind, [yes, no]] of Object.entries(all) as ["moving" | "deleting", [string[], string[]]][]) {
     for (const words of yes) assert.equal(ordersTo(kind, words), true, `${kind}: ${words}`);

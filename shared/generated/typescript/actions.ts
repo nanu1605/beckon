@@ -432,12 +432,12 @@ export interface StartTaskParameters {
   needs_web_research?: boolean;
 }
 
-/** 'progress' says how far it has got. 'answer' hands on an answer or a change. */
+/** 'pause' keeps it for later: 'take a break with it', 'abhi rok do, baad mein karna'. 'stop' ends it for good, and it can't be carried on: 'cancel the task', 'rehne do, nahi chahiye'. 'progress' says how far it has got. 'answer' hands on an answer or a change. */
 export type TaskControlParametersOp = "pause" | "resume" | "stop" | "progress" | "answer";
 
 /** Pauses, resumes or stops a task, reports its progress, or hands on what the user says about it. */
 export interface TaskControlParameters {
-  /** 'progress' says how far it has got. 'answer' hands on an answer or a change. */
+  /** 'pause' keeps it for later: 'take a break with it', 'abhi rok do, baad mein karna'. 'stop' ends it for good, and it can't be carried on: 'cancel the task', 'rehne do, nahi chahiye'. 'progress' says how far it has got. 'answer' hands on an answer or a change. */
   op: TaskControlParametersOp;
   /** For 'answer': what the user has said, in their own words. For 'stop', if there are several tasks: the title of the one that is meant. */
   text?: string;

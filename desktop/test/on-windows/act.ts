@@ -197,6 +197,8 @@ await step("the bar stays open while one types, however quickly it is opened aga
       if (!(await cameToTheFront(began, was)).stranger) { lost.push(`in round ${i}, ${why}`); return true; }
       others += 1;
       await closeBar();
+      // What it has left in the bar is marked by then, and the next word replaces it.
+      await sleep(1_200);
       return false;
     };
     await hands("press", { keys: TALK, hold: 60 });
@@ -772,12 +774,17 @@ await step("before the PC sleeps or shuts down, it can be stopped", async () => 
   await closeBar();
 });
 
-/** Windows knows of a notification before it shows it, on a slow machine by some seconds. Whoever clicks too early clicks on what is below. */
-const notificationIsThere = async (): Promise<void> => {
-  await until("the notification on the screen", async () => ((await hands<Seen[] | null>("windows", { process: "ShellExperienceHost" })) ?? []).some((w) => w.visible && w.title === "New notification" && w.right > 0), 15);
+/**
+ * Windows knows of a notification before it shows it, on a slow machine by some seconds. Whoever clicks too early clicks on what is below. It
+ * is in no list of windows, so only its place on the screen tells: between its words and its right edge, where there is the desktop otherwise.
+ */
+const ON_THE_NOTIFICATION = { x: 1700, y: 900 };
+const notificationIsThere = async (before: number[]): Promise<void> => {
+  await until("the notification on the screen", async () => (await hands<number[]>("pixel", ON_THE_NOTIFICATION)).reduce((sum, one, i) => sum + Math.abs(one - before[i]!), 0) > 60, 15);
   await sleep(1_200);
 };
 await step("a timer rings by itself, and can be put off in the notification", async () => {
+  const before = await hands<number[]>("pixel", ON_THE_NOTIFICATION);
   assert.equal((await act("reminders", { op: "create", duration: 6, text: "tea" }, "Remind me of the tea in six seconds.")).ok, true);
   await closeBar();
   let toasts: string[] = [];
@@ -787,7 +794,7 @@ await step("a timer rings by itself, and can be put off in the notification", as
   say(`        notifications: ${toasts.join(" | ")}; the bubble: ${JSON.stringify(await nudge())}`);
   assert.ok(heard, "somebody hears of it");
   if (!toasts.length) return;
-  await notificationIsThere();
+  await notificationIsThere(before);
   // Windows shows it above the clock. This is the right one of its two buttons.
   await hands("click", { x: 1807, y: 987, times: 1 });
   const again = await until("ten more minutes", async () => {
@@ -800,7 +807,7 @@ await step("a timer rings by itself, and can be put off in the notification", as
   assert.equal((await act("reminders", { op: "create", duration: 6, text: "coffee" }, "Remind me of the coffee in six seconds.")).ok, true);
   await closeBar();
   await until("the notification", async () => ((await hands<string[] | null>("toasts", { app: basename(DATA) })) ?? []).some((text) => text.includes("coffee")), 14);
-  await notificationIsThere();
+  await notificationIsThere(before);
   await stop();
   await hands("click", { x: 1807, y: 987, times: 1 });
   await until("the app again", orb, 60);

@@ -393,12 +393,12 @@ test("no figure is passed on that stands in no result, and folders of the same n
   const sheet = { ...SHEET, sheets: [{ ...SHEET.sheets[0]!, rows: [["1", "11800"], ["2", "2360.50"]] }] };
   pc.answers["files.find"] = () => ({ summary: "Found 2 PDFs.", data: { files: [{ ref: "f_1", name: "Invoice 11800.pdf" }, { ref: "f_2", name: "Invoice 2360.50.pdf" }] } });
   planner.next(
-    { calls: [PLAN(STEPS)] }, { calls: [["files_find", { query: "invoice", step: 1 }]] }, { calls: [["create_email_draft", { subject: "Invoices", body: "In all 99999 rupees.", step: 2 }]] }, { calls: [["create_spreadsheet", { ...sheet, step: 2 }]] },
+    { calls: [PLAN(STEPS)] }, { calls: [["files_find", { query: "invoice", step: 1 }]] }, { calls: [["create_email_draft", { subject: "Invoices", body: "In all 99999 rupees.", step: 2 }]] }, { calls: [["create_spreadsheet", { ...sheet, step: 2 }]] }, { calls: [["create_email_draft", { subject: "Invoices of today", body: "In all 14160.5 rupees.", step: 2 }]] },
     { calls: [["files_new_folder", { parent: "Downloads", name: "Documents", step: 3 }]] }, { calls: [["files_move_rename", { items: [{ from: "f_1", to: "Documents", to_is: "folder" }, { from: "f_2", to: "Downloads/Documents", to_is: "folder" }], step: 3 }]] },
     { calls: [["finish", { complete: true, say: "It is done. In all 15200 rupees." }]] }, { calls: [["finish", { complete: true, say: "It is done. In all 15200 rupees." }]] },
   );
   await reaches(me, "done");
-  assert.ok(!pc.asked.some(({ action }) => action === "create.email_draft"));
+  assert.deepEqual(pc.asked.filter(({ action }) => action === "create.email_draft").map(({ parameters }) => parameters["body"]), ["In all 14160.5 rupees."]);
   assert.match(planner.results()[2]!.summary, /these figures stand in no result and not in the goal: 99999/);
   assert.deepEqual(planner.results()[3]!.data["totals"], { Total: "14160.5" });
   assert.deepEqual((pc.asked.at(-1)!.parameters["items"] as { to: string }[]).map(({ to }) => to), ["f_77", "f_77"]);

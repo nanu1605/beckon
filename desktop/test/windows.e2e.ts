@@ -414,6 +414,22 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   assert.equal(await input.inputValue(), "");
 });
 
+test("the quick bar: a letter that arrives just after the bar has closed does not stand before the next words", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  const input = fake.page.getByRole("textbox");
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.tell({ kind: "closed" });
+  // Another program has taken the keyboard in the middle of a word.
+  await input.evaluate((element: HTMLInputElement) => { element.focus(); document.execCommand("insertText", false, "g"); });
+  await fake.page.waitForTimeout(1_000);
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.page.keyboard.type("go");
+  assert.equal(await input.inputValue(), "go");
+  await input.press("End");
+  await fake.page.keyboard.type(" on");
+  assert.equal(await input.inputValue(), "go on", "while the bar is open, nothing is marked");
+});
+
 test("the quick bar: when the connection breaks, nobody waits for ever", async () => {
   const fake = await open("quick-bar", signedIn, BAR);
   await fake.tell({ kind: "opened", longest_answer: 220 });
@@ -2208,7 +2224,9 @@ test("the orb works as long as a task does, unless somebody talks, and draws les
     context.clearRect = (...area) => { w.drawn += 1; clear(...area); };
   });
   const drawn = async (): Promise<number> => { await page.evaluate(() => { (window as unknown as { drawn: number }).drawn = 0; }); await page.waitForTimeout(1_000); return page.evaluate(() => (window as unknown as { drawn: number }).drawn); };
-  const beside = await drawn();
+  // While it still changes, it draws every picture.
+  let beside = await drawn();
+  if (beside > 24) beside = await drawn();
   assert.ok(beside >= 6 && beside <= 24, `${beside} pictures a second`);
   for (const mode of ["listening", "speaking"] as const) {
     await fake.tell(withTask(taskAt(3), { talking: { ...QUIET, mode, live: true } }));

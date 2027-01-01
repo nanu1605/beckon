@@ -61,19 +61,28 @@ export const asksFor = (kind: Kind, said: string): boolean => {
   return ASKS[kind].test(text) || (kind === "reminding" && TELL.test(text) && LATER.test(text));
 };
 
+/** A place for files, and what stands between it and the verb. */
+const PLACE = "(?:folders?|desktop|downloads?|drive|pen ?drive|usb|stick|फोल्डर|फ़ोल्डर|डेस्कटॉप|डाउनलोड्?स?)";
+const NEAR = "[^.,;:!?।]{0,50}";
 /** What the goal of a longer task can want, where a verb can stand anywhere: "Find the invoices, total them and move them into one folder." */
 const WANTS: Record<"moving" | "deleting", RegExp> = {
   moving: words(
-    `move|moving|sort|sorting|organi[sz]e|organi[sz]ing|arrange|tidy(?: up)?|clean up|rename|renaming|(?:put|place|gather|collect|group|bring|separate|shift|transfer|file) (?:${IT}|the|my|every|each|photos?|files?|pdfs?|invoices?|documents?)|` +
-    "rakh(?:o|na|do| do| dena| dijiye)?|daal(?:o|na| do| dena| dijiye)?|dal do|alag kar\\w*|ikatth[ae] kar\\w*|jama kar\\w*|(?:move|sort|rename|organi[sz]e|arrange|saaf|साफ़?|मूव|सॉर्ट|अलग|इकट्ठ[ाे]|जमा) (?:kar|कर)[\\p{L}\\p{M}]*|रख(?:ो|ना| दो| देना| दीजिए)|डाल(?:ो|ना| दो| देना| दीजिए)|नाम बदल[\\p{L}\\p{M}]*"),
+    "move|moving|rename|renaming|(?:move|rename|मूव) (?:kar|कर)[\\p{L}\\p{M}]*|नाम बदल[\\p{L}\\p{M}]*|" +
+    // These also mean words in a table. So they count only with the place where the files are or go to.
+    `(?:sort|sorting|organi[sz]e|organi[sz]ing|arrange|tidy(?: up)?|clean(?: up)?)(?: ${NEAR})? (?:${PLACE}|files?|photos?|pictures?|videos?)|` +
+    `(?:put|place|gather|collect|group|bring|separate|shift|transfer|file) ${NEAR} ?(?:in|into|to|onto|on|under|inside) (?:${NEAR} )?${PLACE}|` +
+    `(?:${PLACE}|files?|photos?|फाइल[\\p{L}\\p{M}]*|फ़ाइल[\\p{L}\\p{M}]*)${NEAR} (?:(?:sort|organi[sz]e|arrange|saaf|alag|ikatth[ae]|jama|साफ़?|सॉर्ट|अलग|इकट्ठ[ाे]|जमा) (?:kar|कर)[\\p{L}\\p{M}]*|rakh(?:o|na| do| dena| dijiye)|daal(?:o|na| do| dena| dijiye)|dal do|रख(?:ो|ना| दो| देना| दीजिए)|डाल(?:ो|ना| दो| देना| दीजिए))`),
   deleting: words(
     "delete|deleting|remove|removing|trash (?:it|them|the|all|my)|throw (?:away|out|them|it)|get rid of|clear out|(?:delete|remove|डिलीट|डिलिट) (?:kar|कर)[\\p{L}\\p{M}]*|hata(?:o|na| do| dena| dijiye)|mita(?:o|na| do| dena| dijiye)|हटा(?:ओ|ना| दो| देना| दीजिए)|मिटा(?:ओ|ना| दो| देना| दीजिए)"),
 };
-const NOT = words("don'?t|do not|does not|doesn'?t|never|not|no|without|except|but|instead|mat|nahi|nahin|bina|na|मत|नहीं|नही|बिना|न");
+const NOT = words("don'?t|do not|does not|doesn'?t|never|not|no|nothing|none|without|except|but|instead|could|should i|can i|may i|which|whether|kaun\\w*|kya|mat|nahi|nahin|bina|na|मत|नहीं|नही|बिना|न|कौन[\\p{L}\\p{M}]*|क्या");
+/** "Sort the files by date in a table" wants a table. */
+const A_TABLE = words("(?:in|into|as) (?:an? |the )?(?:new )?(?:excel|word|sheet|spreadsheet|table|list|pdf|document)");
 /** Whether the user's own words want that, and nothing in them speaks against it. In doubt they don't: then the card asks once more than it has to. */
 export const ordersTo = (kind: "moving" | "deleting", said: string): boolean => {
   const text = said.normalize("NFC").replaceAll("’", "'");
-  return WANTS[kind].test(text) && !NOT.test(text);
+  // Sentence by sentence, because "total them in Excel" in one part of it says nothing about the other.
+  return !NOT.test(text) && text.split(/[.,;:!?।\n]+|(?<![\p{L}\p{M}])(?:and|then|aur|phir|और|फिर)(?![\p{L}\p{M}])/iu).some((part) => WANTS[kind].test(part) && (kind === "deleting" || !A_TABLE.test(part)));
 };
 
 const FILE = "word|excel|spread ?sheets?|(?:excel )?sheets?|pdf|docx?|documents?|reports?|tables?|e-?mails?|mails?|letters?|reply|वर्ड|एक्सेल|शीट|पीडीएफ|डॉक्यूमेंट|रिपोर्ट|टेबल|ईमेल|मेल";

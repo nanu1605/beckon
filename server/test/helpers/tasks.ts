@@ -28,6 +28,8 @@ export const PLAN = (labels: [label: string, done: string][], more: Record<strin
 export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Research = async () => undefined): PlayedPlanner => {
   const [script, asked]: [Script, PlannerAsked[]] = [[], []];
   const waiting: (() => void)[] = [];
+  /** The tasks of the tests before. Each of them tries again after a while, and would take an answer that is meant for another one. */
+  const old = new Set<string>();
   let age = 0;
   const planner: Planner = async (question) => {
     asked.push(structuredClone({ ...question, signal: undefined, spent: undefined }) as unknown as PlannerAsked);
@@ -36,6 +38,7 @@ export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Resea
     // It was asked about the steps that it has left out, and stays with it.
     const last = question.messages.findLast(({ role }) => role === "assistant");
     if (question.messages.at(-1)!.text?.includes("Nothing was done yet for") && last?.role === "assistant" && !(typeof script[0] === "object" && script[0].thinks)) script.unshift({ calls: [[last.calls![0]!.name, last.calls![0]!.arguments]] });
+    if (old.has(question.session)) await stopped;
     const born = age;
     while (script.length === 0 && born === age) await Promise.race([stopped, new Promise<void>((resolve) => waiting.push(resolve))]);
     if (born !== age) throw new Error("This belongs to another test");
@@ -49,7 +52,7 @@ export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Resea
   };
   return {
     planning: { planner, research, settings: { ...STANDARD_TASKS, ...changes } }, asked,
-    forget() { age += 1; script.length = 0; for (const goOn of waiting.splice(0)) goOn(); },
+    forget() { age += 1; script.length = 0; for (const { session } of asked) old.add(session); for (const goOn of waiting.splice(0)) goOn(); },
     next(...answers) { script.push(...answers); for (const goOn of waiting.splice(0)) goOn(); },
     results: () => asked.at(-1)!.messages.flatMap((message) => (message.role === "tool" ? [JSON.parse(message.text) as ReturnType<PlayedPlanner["results"]>[number]] : [])),
   };

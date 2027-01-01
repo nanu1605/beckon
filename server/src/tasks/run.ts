@@ -2,7 +2,6 @@ import type { ActionResult, Settings as UserSettings } from "../../../shared/gen
 import type { Desk, Outcome } from "../actions/desk.ts";
 import { onlyLooks, TOOLS } from "../actions/catalogue.ts";
 import { plainAddress } from "../actions/address.ts";
-import { isYes } from "../actions/outside.ts";
 import { tongue } from "../actions/helpers.ts";
 import { cut, done, needsApproval, not } from "../actions/results.ts";
 import type { Log } from "../lib/log.ts";
@@ -16,7 +15,7 @@ import { isHard } from "./router.ts";
 import type { Lane, TaskSettings } from "./settings.ts";
 import { isActive, isOver, type Step, type Task, type Why } from "./store.ts";
 import { notToAdd, plainly, totalsOf, unknownFigures, workOut } from "./sums.ts";
-import { privateIn } from "./private.ts";
+import { agrees, privateIn } from "./private.ts";
 import { OWN, toolsFor } from "./tools.ts";
 
 /** What the rest of the server does for a task. */
@@ -42,10 +41,12 @@ export interface RunParts {
   pay(task: Task, company: string, usage: ProviderUsage): Promise<number>;
   /** The PC of the user that is connected now. */
   pcOf(userId: string): string | undefined;
+  /** The PC is there, and the task has to ask whether to go on. */
+  isBack(userId: string): void;
   /** One line for the page "Activity". */
   wrote(userId: string, result: ActionResult): void;
-  /** Something that the user has to hear. */
-  tell(task: Task, what: Told, text: string): void;
+  /** Something that the user has to hear, unless `isHeard`: then it is only written down. */
+  tell(task: Task, what: Told, text: string, isHeard?: boolean): void;
 }
 export type Told = "begins" | "asks" | "approval" | "waits" | "over" | "late";
 
@@ -64,8 +65,8 @@ const MOST_TOKENS = 12_000;
 const LONGEST_RESULT = 26_000;
 /** These can be done again without any harm. */
 const HARMLESS = new Set(["files_find", "files_read", "files_new_folder", "web_live_answer", "web_research_report", "pc_status"]);
-/** So often in a row, half a second apart, a PC may say that it is about to go. */
-const GOES = 20;
+/** An app that is being closed is gone by then. */
+const GOES_MS = 2_000;
 const IS_OWN: ReadonlySet<string> = new Set(Object.values(OWN).map(({ name }) => name));
 /** What goes out to a search company. */
 const TO_THE_WEB: Record<string, string[]> = { web_live_answer: ["question"], web_research_report: ["topic"], web_open: ["site"], web_search_play: ["query"] };
@@ -149,7 +150,7 @@ export class Run {
   async add(text: string, words: string): Promise<void> {
     const { work } = this.task;
     work.words = `${work.words}\n${words}`.slice(-4_000);
-    if (this.task.state === "waiting_answer") return this.#answer(text);
+    if (this.task.state === "waiting_answer") return this.#answer(text, words);
     work.added = [...(work.added ?? []), cut(text, 1_000)];
     // What the card asks may not be wanted any more.
     if (this.task.state === "waiting_approval") this.#takeBack?.();
@@ -157,11 +158,12 @@ export class Run {
   }
 
   /** Written down at once. Whoever has handed it on lets the task go on. */
-  async #answer(text: string): Promise<void> {
+  async #answer(text: string, words: string): Promise<void> {
     const { work } = this.task;
     const open = this.#open()[0];
     if (!open) return;
-    if (work.question && isYes(text, work.question)) work.agreed = `${work.agreed ?? ""}\n${work.question}`;
+    // Their own yes, and not one that the model has made of it.
+    if (work.question && agrees(words)) work.agreed = `${work.agreed ?? ""}\n${work.question}`;
     work.messages.push({ role: "tool", callId: open.id, text: JSON.stringify(done("The user has answered.", { answer: cut(text, 1_000) })) });
     delete work.question;
     this.task.state = "running";
@@ -247,11 +249,13 @@ export class Run {
     const open = this.#open()[0];
     const { work } = this.task;
     const spent = open && IS_OWN.has(open.name) ? undefined : await this.#isSpent();
+    // The user has paused or stopped it while that was looked up.
+    if (this.#wants || isOver(this.task)) return;
     if (open) {
       // The user has just said that they want something differently. So nothing more is done before the planner has read it.
       const why = spent ? "the limit of this task is reached" : work.added?.length && !HARMLESS.has(open.name) ? "the user has just said something more. Read it first" : undefined;
       if (!why) return this.#do(open);
-      this.#result(open.id, not("cancelled", `Not done, because ${why}.`));
+      this.#result(open.id, not("failed", `Not done, because ${why}.`));
       return this.#parts.save(this.task);
     }
     if (spent) return this.#lastWord(spent);
@@ -283,6 +287,8 @@ export class Run {
     const before = work.messages.length;
     work.messages.push({ role: "user", text: "The limit of this task is reached, so no other tool can be called. If everything that the goal asks for is done, call finish with complete = true now. If something is missing, call finish with complete = false." });
     await this.#think();
+    // It has given up, or the user has stopped it meanwhile.
+    if (isOver(this.task)) return;
     const [last] = this.#open();
     const isDone = last?.name === OWN.finish.name && (JSON.parse(last.arguments) as { complete?: unknown }).complete === true && !this.#tools.wrongWith(last.name, JSON.parse(last.arguments));
     if (isDone && work.failed.length === 0 && this.#untouched().length === 0) return this.#do(last);
@@ -305,7 +311,7 @@ export class Run {
     if (named.length > 0 && !isCut) { this.#talks = 0; return; }
     if (isCut) {
       // Whatever of it was whole is not done either. Every call needs its answer before anything else may be said.
-      for (const { id } of this.#open()) this.#result(id, not("cancelled", "Not done, because the answer was cut off."));
+      for (const { id } of this.#open()) this.#result(id, not("failed", "Not done, because the answer was cut off."));
       work.beyond = true;
       const why = "Your last call was longer than an answer can be, so nothing of it was done. Do it in smaller parts.";
       work.messages.push({ role: "user", text: why });
@@ -333,12 +339,18 @@ export class Run {
     const { task, task: { work } } = this;
     const parameters = JSON.parse(call.arguments) as Record<string, unknown>;
     const back = (result: ActionResult): Promise<void> => { this.#result(call.id, result); return this.#parts.save(task); };
+    /** The server turns it down, so it is as little done as what the PC turns down. */
+    const refuse = (result: ActionResult): Promise<void> => {
+      // A tool that does not exist was no part of the plan either.
+      if (!IS_OWN.has(call.name) && this.#tools.tools.some(({ name }) => name === call.name)) { this.#keep(call.name, parameters, result); this.#mark(call.name, parameters, result); }
+      return back(result);
+    };
     const wrong = this.#tools.wrongWith(call.name, parameters);
     if (wrong) {
       if (work.size.failures > 0) work.beyond = true;
       work.size.failures += 1;
       await this.#mayRise();
-      return back(not("failed", `Nothing was done, because the parameters do not fit: ${wrong}.`));
+      return refuse(not("failed", `Nothing was done, because the parameters do not fit: ${wrong}.`));
     }
     if (call.name === OWN.plan.name) return this.#plan(call, parameters as unknown as PlanGiven);
     if (task.plan.length === 0 && call.name !== OWN.ask.name && call.name !== OWN.finish.name) return back(not("failed", "Nothing was done. Call plan first."));
@@ -346,7 +358,7 @@ export class Run {
     this.#goTo(step, before);
     if (call.name === OWN.sum.name) {
       const result = sums((rest as unknown as { sums: { what: string; expression: string }[] }).sums);
-      this.#mark(call.name, result);
+      this.#mark(call.name, rest, result);
       return back(result);
     }
     if (call.name === OWN.ask.name) return this.#ask(String((rest as { question: string }).question));
@@ -358,14 +370,14 @@ export class Run {
     }
     if (call.name === "files_read" && work.size.documents >= this.#parts.settings.documents) return back(not("not_supported", `A task reads at most ${this.#parts.settings.documents} documents, and that many were read. Go on with what you have, and say at the end which ones are missing.`));
     const secret = TO_THE_WEB[call.name]?.flatMap((name) => privateIn(String(rest[name] ?? ""), this.#fromFiles(), `${work.words}\n${work.before}\n${work.agreed ?? ""}`)) ?? [];
-    if (secret.length > 0) return back(not("denied", `Nothing was sent to the web, because this stands in a file of the user and is nobody else's business: ${secret.slice(0, 5).join(", ")}. Ask again in general words, without names, numbers and dates of people. If the goal needs exactly this, ask the user first with ask_user, and name in the question what would be sent.`));
+    if (secret.length > 0) return refuse(not("failed", `Nothing was sent to the web, because this stands in a file of the user and is nobody else's business: ${secret.slice(0, 5).join(", ")}. Ask again in general words, without names, numbers and dates of people. If the goal needs exactly this, ask the user first with ask_user, and name in the question what would be sent.`));
     const words = call.name === "create_spreadsheet" ? notToAdd(rest["sheets"] as Parameters<typeof notToAdd>[0]) : [];
-    if (words.length > 0) return back(not("failed", `Nothing was made: ${words.map((one) => `"${one}"`).join(", ")} can't be added up. totals_row names the headings of the columns with numbers, and each of them exactly as in columns.`));
+    if (words.length > 0) return refuse(not("failed", `Nothing was made: ${words.map((one) => `"${one}"`).join(", ")} can't be added up. totals_row names the headings of the columns with numbers, and each of them exactly as in columns.`));
     const unknown = WRITES.has(call.name) ? unknownFigures(JSON.stringify(rest), this.#known()) : [];
     // The second time it may stand: a price list from memory is the planner's own, and it was told.
     if (unknown.length > 0 && !this.#doubted.has(unknown.join())) {
       this.#doubted.add(unknown.join());
-      return back(not("failed", `Nothing was made, because these figures stand in no result and not in the goal: ${unknown.slice(0, 10).join(", ")}. Copy figures exactly, and work out sums with calculate. Then call it again.`));
+      return refuse(not("failed", `Nothing was made, because these figures stand in no result and not in the goal: ${unknown.slice(0, 10).join(", ")}. Copy figures exactly, and work out sums with calculate. Then call it again.`));
     }
     await this.#act(call, call.name === "files_move_rename" ? this.#intoOurFolders(rest) : rest, need);
   }
@@ -382,7 +394,7 @@ export class Run {
   #fromFiles(): string {
     const { messages } = this.task.work;
     const reads = new Set(messages.flatMap((message) => (message.role === "assistant" ? (message.calls ?? []).filter(({ name }) => name === "files_read" || name === "clipboard").map(({ id }) => id) : [])));
-    return messages.flatMap((message) => (message.role === "tool" && reads.has(message.callId) ? [message.text] : [])).join("\n");
+    return messages.flatMap((message) => (message.role === "tool" && reads.has(message.callId) ? [String((JSON.parse(message.text) as ActionResult).data["outside_text"] ?? "")] : [])).join("\n");
   }
 
   /** "Documents" is the folder that this task has made in Downloads, and not the one of Windows. */
@@ -409,11 +421,11 @@ export class Run {
   #goTo(step: number | undefined, before: string | undefined): void {
     const { plan, work } = this.task;
     const to = Math.min(Math.max(step ?? work.step, 1), plan.length);
-    if (plan.length === 0) return;
+    if (plan.length === 0 || isOver(this.task)) return;
     const last = plan[work.step - 1];
     // Some planners say the same once more at the next step.
     const isNew = before?.trim() && !plan.some(({ label, done: was }, i) => i !== work.step - 1 && (label === before.trim() || was === before.trim()));
-    if (last && last.state === "running" && isNew && (to > work.step || step === undefined)) last.done = cut(before!, 120);
+    if (last && last.state === "running" && isNew && (to > work.step || step === undefined)) Object.assign(last, { done: cut(before!, 120), said: true });
     for (const [i, one] of plan.entries()) if (i !== to - 1) leave(one);
     // What failed at the step before says nothing about this one (9.3).
     if (to > work.step) work.size.failures = 0;
@@ -429,16 +441,22 @@ export class Run {
     const isNew = task.plan.length === 0;
     // Later, a stranger's text could have a say in it, and the title stands in every conversation.
     if (isNew || !task.outside) task.title = cut(title, 60) || task.title;
-    // What is done stays done, also if the planner has written it anew.
-    task.plan = steps.slice(0, 20).map(({ label, done: was }, i): Step => {
-      const old = task.plan[i];
-      if (old && old.state !== "waiting" && i < work.step - 1) return old;
-      // What has worked in the step that it is at still counts when the plan comes once more.
-      const has = i === work.step - 1 ? { ...(old?.worked ? { worked: old.worked } : {}), ...(old?.failed ? { failed: old.failed } : {}) } : {};
-      return { label: cut(label, 120), doing: cut(label, 120), done: cut(was, 120), state: "waiting", ...has };
+    // What is done stays done when the plan comes once more. A step is known by its words, and only if they are new, by its place.
+    const before = task.plan;
+    const same = (one: Step, { label, done: was }: { label: string; done: string }): boolean => [one.doing, one.done, one.label].some((words) => words === cut(label, 120) || words === cut(was, 120));
+    const fresh = steps.slice(0, 20).map((one): [typeof one, Step | undefined] => [one, before.find((old) => same(old, one))]);
+    const taken = new Set(fresh.map(([, old]) => old));
+    task.plan = fresh.map(([{ label, done: was }, known], i): Step => {
+      const there = before[i];
+      const old = known ?? (there && !taken.has(there) && i <= work.step - 1 ? there : undefined);
+      return old && (old.state !== "waiting" || old.worked || old.failed) ? old : { label: cut(label, 120), doing: cut(label, 120), done: cut(was, 120), state: "waiting" };
     });
-    work.step = Math.min(Math.max(work.step, 1), task.plan.length);
-    become(task.plan[work.step - 1]!, "running");
+    const at = before[work.step - 1];
+    const open = task.plan.findIndex(({ state }) => state === "waiting" || state === "running");
+    work.step = at && task.plan.includes(at) ? task.plan.indexOf(at) + 1 : open >= 0 ? open + 1 : task.plan.length;
+    for (const [i, one] of task.plan.entries()) if (i !== work.step - 1) leave(one);
+    const now = task.plan[work.step - 1]!;
+    if (now.state !== "skipped") become(now, "running");
     Object.assign(work.size, { steps: steps.length, sources, writtenPages, documents: Math.max(work.size.documents, isNew ? documents : 0) });
     // From here on, only those that were really read count.
     const note = isHard(work.size, this.#parts.settings.hard) ? await this.#rise() : undefined;
@@ -490,7 +508,13 @@ export class Run {
     if (complete && work.failed.length > 0 && !this.#warned) {
       // It says that all is well, and something has not worked. Nobody may hear that (7.6).
       this.#warned = true;
-      this.#result(call.id, not("failed", `This has not worked and was not made up for: ${work.failed.join(", ")}. Do it now, or call finish with complete = false and say truthfully what was not done.`));
+      this.#result(call.id, not("failed", `This has not worked and was not made up for: ${[...new Set(work.failed.map(nameOf))].join(", ")}. Do it now, or call finish with complete = false and say truthfully what was not done.`));
+      return this.#parts.save(task);
+    }
+    // It was said before anybody knew what becomes of the other calls of the same answer.
+    const beside = complete ? this.#notDoneBeside() : [];
+    if (beside.length > 0) {
+      this.#result(call.id, not("failed", `It is not over yet. Something that you have called together with this was not done: ${beside.join("; ")}`));
       return this.#parts.save(task);
     }
     const unknown = unknownFigures(say, this.#known());
@@ -518,7 +542,19 @@ export class Run {
     const more = !ok && task.lane === 2 && work.beyond && none ? (hindi ? " ज़्यादा मुश्किल काम Premium plan में होते हैं।" : " Harder tasks are part of Premium.")
       : work.weaker && !none ? (hindi ? " इस महीने के मुश्किल काम पूरे हो चुके हैं, इसलिए इसमें कुछ छूट सकता है।" : " The hard tasks of this month are used up, so this may be less thorough.") : "";
     await this.#end(ok ? "done" : "failed", this.#onlyKnown(say) + more);
-    this.#parts.tell(task, "over", task.result!);
+    // Whoever still waits for the first words gets it as the answer.
+    this.#parts.tell(task, "over", task.result!, !this.#hasBegun);
+  }
+
+  /** What was not done of the calls in the last answer, without what the user did not want. */
+  #notDoneBeside(): string[] {
+    const { messages } = this.task.work;
+    const at = messages.findLastIndex(({ role }) => role === "assistant");
+    return messages.slice(at + 1).flatMap((message) => {
+      if (message.role !== "tool") return [];
+      const { ok, code, summary } = JSON.parse(message.text) as ActionResult;
+      return ok || code === "denied" || code === "cancelled" || code === "not_found" ? [] : [summary];
+    });
   }
 
   /** The steps in which nothing was done. */
@@ -530,22 +566,32 @@ export class Run {
   /** It can't go on, and nobody has planned this end. The user has to hear of it all the same (11.4). */
   async #fail(text: string): Promise<void> {
     await this.#end("failed", text);
-    if (this.#hasBegun) this.#parts.tell(this.task, "over", this.task.result!);
+    this.#parts.tell(this.task, "over", this.task.result!, !this.#hasBegun);
   }
 
-  /** What a tool has brought says whether its step is done. What has failed is made up for when the same tool works later. */
-  #mark(tool: string, { ok, code }: Pick<ActionResult, "ok" | "code">): void {
+  /** What a call has brought says whether its step is done. What has failed is made up for when the same thing works later, and not when another does. */
+  #mark(tool: string, parameters: Record<string, unknown>, { ok, code }: Pick<ActionResult, "ok" | "code">): void {
     const { plan, work } = this.task;
     const step = plan[work.step - 1];
-    if (!step) return;
-    if (ok) {
-      step.worked = [...new Set([...(step.worked ?? []), tool])];
+    if (!step || code === "needs_choice" || code === "denied" || code === "cancelled") return;
+    const things = about(tool, parameters);
+    // Nothing found is no failure. But nobody may read then that something was found.
+    const isEmpty = code === "not_found" && LOOKS_ONLY.has(tool);
+    if (isEmpty) { if (!step.worked?.length) step.empty = true; }
+    else if (ok && LOOKS_ONLY.has(tool)) delete step.empty;
+    if (ok || isEmpty) {
+      step.worked = [...new Set([...(step.worked ?? []), ...things])];
       for (const one of plan) {
-        if (one.state !== "failed" || !one.failed?.includes(tool)) continue;
-        one.worked = [...(one.worked ?? []), tool];
-        if (!hasFailed(one)) become(one, "done");
+        if (!one.failed) continue;
+        one.failed = one.failed.filter((failed) => !things.some((thing) => isSame(thing, failed)));
+        if (one.failed.length > 0) continue;
+        delete one.failed;
+        if (one.state === "failed") { one.worked ??= things; become(one, "done"); }
       }
-    } else if (code !== "needs_choice" && code !== "denied" && code !== "cancelled") step.failed = [...new Set([...(step.failed ?? []), tool])];
+    } else {
+      step.failed = [...new Set([...(step.failed ?? []), ...things])];
+      step.worked = (step.worked ?? []).filter((worked) => !things.some((thing) => isSame(thing, worked)));
+    }
   }
 
   /** A sentence with a figure that nobody knows is not said. */
@@ -565,6 +611,7 @@ export class Run {
     if (!(await this.#isHere())) return;
     work.begun = call.id;
     await this.#parts.save(task);
+    if (this.#wants || isOver(task)) { delete work.begun; return; }
     this.#isAtThePc = call.name !== "web_research_report";
     const outcome = call.name === "web_research_report" ? await this.#report(call.id, parameters as { topic: string; depth: string; format: string }) : await this.#onThePc(call.name, parameters, need);
     const ended = await this.#itsEnd(outcome);
@@ -572,15 +619,12 @@ export class Run {
     // The next server finds out what has come of it.
     if (!ended || this.#leaves) return;
     const { result, outside, sources = [] } = ended;
-    // The PC has gone in the middle of it, or is about to. It is done again when it is back, if that does no harm.
-    if (result.code === "offline" && (!this.#parts.pcOf(task.userId) || (this.#goes += 1) <= GOES)) {
-      if (HARMLESS.has(call.name)) return new Promise((resolve) => { setTimeout(resolve, LOOKS_MS); });
+    if (result.code === "offline") {
+      // The PC has gone in the middle of it. It is done again when it is back, if that does no harm.
       if (!this.#parts.pcOf(task.userId)) return;
-      // It has not even begun, because the app is being closed.
-      delete work.begun;
-      return new Promise((resolve) => { setTimeout(resolve, LOOKS_MS); });
+      // The app is being closed, and has not even begun with it. But a file that lies only in the cloud can't be reached either, and then the PC stays.
+      if (await this.#leavesSoon()) { delete work.begun; return; }
     }
-    this.#goes = 0;
     delete work.begun;
     task.actions += 1;
     if (outside) task.outside = true;
@@ -590,7 +634,7 @@ export class Run {
       work.size.pages = Math.max(work.size.pages, parseInt(String(result.data["length"] ?? ""), 10) || 0);
     }
     this.#keep(call.name, parameters, result);
-    this.#mark(call.name, result);
+    this.#mark(call.name, parameters, result);
     if (isOver(task)) return this.#late(result);
     // All others write their own.
     if (call.name === "web_research_report" && !result.ok) this.#parts.wrote(task.userId, result);
@@ -616,7 +660,7 @@ export class Run {
     task.result = this.soFar();
     await this.#parts.save(task);
     this.#parts.show(task);
-    this.#parts.tell(task, "late", result.summary);
+    if (result.ok) this.#parts.tell(task, "late", result.summary);
   }
 
   /** What has not worked and what was made up for it, and what the user can open or undo at the end. */
@@ -624,9 +668,10 @@ export class Run {
     const { made, work } = this.task;
     const looks = !MAKES.has(tool) && onlyLooks(TOOLS.find(({ name }) => name === tool) ?? { looks: true }, data);
     if (!looks) {
-      if (ok) work.failed = work.failed.filter((one) => one !== nameOf(tool));
+      const things = about(tool, parameters);
+      if (ok) work.failed = work.failed.filter((one) => !things.some((thing) => isSame(thing, one)));
       // What the user did not want is no failure, and a question is none either.
-      else if (code !== "denied" && code !== "cancelled" && code !== "needs_choice" && !work.failed.includes(nameOf(tool))) work.failed.push(nameOf(tool));
+      else if (code !== "denied" && code !== "cancelled" && code !== "needs_choice") work.failed = [...new Set([...work.failed, ...things])];
     }
     if (!ok) return;
     if (undo) made.undo.unshift(undo);
@@ -662,8 +707,8 @@ export class Run {
     task.state = "waiting_approval";
     if (step) step.state = "needs_approval";
     this.#takeBack = outcome.cancel;
-    // The break was wanted while the question was on its way.
-    if (this.#wants) outcome.cancel?.();
+    // The break was wanted, or something else, while the question was on its way.
+    if (this.#wants || task.work.added?.length) outcome.cancel?.();
     const said = setTimeout(() => this.#parts.tell(task, "approval", outcome.question ?? ""), SAID_AFTER_MS);
     await this.#parts.save(task);
     this.#parts.show(task);
@@ -699,12 +744,20 @@ export class Run {
     this.#awaySince = undefined;
     const pc = this.#parts.pcOf(userId)!;
     // The user has moved to another PC. Nobody wants a task to go on there by itself.
-    if (work.device !== undefined && work.device !== pc) { await this.#pauseNow("offline"); return false; }
+    if (work.device !== undefined && work.device !== pc) { await this.#pauseNow("offline"); this.#parts.isBack(userId); return false; }
     work.device = pc;
     return true;
   }
-  /** How often in a row the PC has said that it is about to go. */
-  #goes = 0;
+
+  /** Whether the PC goes within a moment. */
+  async #leavesSoon(): Promise<boolean> {
+    for (let waited = 0; waited < GOES_MS; waited += LOOKS_MS) {
+      await new Promise((resolve) => { setTimeout(resolve, LOOKS_MS); });
+      if (!this.#parts.pcOf(this.task.userId)) return true;
+      if (this.#wants) return false;
+    }
+    return false;
+  }
 
   async #report(callId: string, { topic, depth, format }: { topic: string; depth: string; format: string }): Promise<Outcome> {
     const { task, task: { work } } = this;
@@ -742,7 +795,7 @@ export class Run {
     if (step?.state === "needs_approval") step.state = "running";
     await this.#parts.save(task);
     this.#parts.show(task);
-    if (why !== "asked" && why !== "offline") this.#parts.tell(task, "waits", this.soFar(true));
+    if (why !== "asked" && why !== "offline" && this.#hasBegun) this.#parts.tell(task, "waits", this.soFar(true));
     this.begun.resolve({ waits: this.soFar() });
   }
 
@@ -770,13 +823,38 @@ interface PlanGiven { title: string; say: string; steps: { label: string; done: 
 const FAILURES: ReadonlySet<string> = new Set(["failed", "timeout", "not_supported"]);
 const REPORT_IN_HINDI = /\bin hindi\b|hindi (?:me|mein)\b|हिंदी में|हिन्दी में/iu;
 const isJson = (text: string): boolean => { try { const value: unknown = JSON.parse(text); return typeof value === "object" && value !== null; } catch { return false; } };
-/** As a person calls it: "create spreadsheet". */
-const nameOf = (tool: string): string => tool.replaceAll("_", " ");
+/** As a person calls it: "create_spreadsheet:january" is "create spreadsheet January". Short names of files say nothing to anybody. */
+const nameOf = (thing: string): string => {
+  const [tool = "", ...what] = thing.split(":");
+  return `${tool.replaceAll("_", " ")}${/^(?:|f_\d+)$/.test(what.join(":")) ? "" : ` "${what.join(":")}"`}`;
+};
+/** What a call is about. A sheet that was made does not make up for another one that was not. Of a search, any other words will do. */
+const about = (tool: string, parameters: Record<string, unknown>): string[] => {
+  const of = (one: unknown): string => `${tool}:${String(one ?? "").normalize("NFC").trim().toLowerCase().slice(0, 120)}`;
+  const items = Array.isArray(parameters["items"]) ? (parameters["items"] as unknown[]) : [];
+  switch (tool) {
+    case "files_read": return [of(parameters["ref"])];
+    case "files_move_rename": return items.map((item) => of((item as { from?: unknown } | null)?.from));
+    case "files_delete": return items.map(of);
+    case "files_new_folder": return [of(parameters["name"])];
+    case "create_spreadsheet": case "create_document": case "create_note": return [of(parameters["title"])];
+    case "create_email_draft": return [of(parameters["subject"])];
+    default: return [of("")];
+  }
+};
+/** The same, or the same file with a longer or shorter name: whoever tries it again often changes that. */
+const isSame = (one: string, other: string): boolean => {
+  if (one === other) return true;
+  const [[tool, ...a], [same, ...b]] = [one.split(/[^\p{L}\p{M}\p{N}_]+/u).filter(Boolean), other.split(/[^\p{L}\p{M}\p{N}_]+/u).filter(Boolean)];
+  if (tool !== same || !tool?.startsWith("create_") || a.length === 0 || b.length === 0) return false;
+  return a.every((word) => b.includes(word)) || b.every((word) => a.includes(word));
+};
+const LOOKS_ONLY: ReadonlySet<string> = new Set(["files_find", "web_live_answer", "pc_status"]);
 /** "Downloads/2026/ Invoices" and "downloads\\2026\\invoices" are the same. */
 const pathOf = (text: string): string => text.split(/[\\/]/).map((part) => part.trim().toLowerCase()).filter(Boolean).join("\\");
 /** Only a step that is done says what it has brought. */
-const become = (step: Step, state: Step["state"]): void => { Object.assign(step, { state, label: state === "done" ? step.done : step.doing }); };
-const hasFailed = ({ worked = [], failed = [] }: Step): boolean => failed.some((tool) => !worked.includes(tool));
+const become = (step: Step, state: Step["state"]): void => { Object.assign(step, { state, label: state === "done" && !(step.empty && !step.said) ? step.done : step.doing }); };
+const hasFailed = ({ failed = [] }: Step): boolean => failed.length > 0;
 /** The task goes to another step. This one is only done if something in it has worked, and it waits if nobody has touched it. */
 const leave = (step: Step): void => {
   if (step.state === "running" || step.state === "needs_approval") become(step, hasFailed(step) ? "failed" : step.worked?.length ? "done" : "waiting");

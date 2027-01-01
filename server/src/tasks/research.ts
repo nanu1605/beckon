@@ -70,7 +70,7 @@ const mapTexts = (all: Block[], change: (text: string) => string): Block[] =>
 const textsOf = (all: Block[]): string[] => all.flatMap(({ text, items = [], rows = [] }) => [...(text === undefined ? [] : [text]), ...items, ...rows.flat()]);
 const CITED = /\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\]/g;
 /** An address in the title of a page would become the link of the source, and lead somewhere else than it says. And a "[1]" in it would look like one of ours. */
-const withoutLinks = (text: string): string => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(?:https?|ftp|file):\/*\S*/giu, " ").replace(/ +/g, " ").trim();
+const withoutLinks = (text: string): string => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\b(?:https?|ftp|file):\/\/\S*/giu, " ").replace(/ +/g, " ").trim();
 const plainly = (text: string): string => withoutLinks(text).replace(/\[[\d\s,;]*\]/g, "").trim();
 const citedIn = (text: string): number[] => [...text.matchAll(CITED)].flatMap(([, numbers]) => numbers!.split(/[,;]/).map(Number));
 const withoutCited = (text: string): string => text.replace(CITED, " ");

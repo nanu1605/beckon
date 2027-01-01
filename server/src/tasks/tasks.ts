@@ -38,8 +38,6 @@ export interface TaskParts {
 
 /** More than this waits for nobody. */
 const MOST_WAITING = 5;
-/** The app greets the user when it has just started, and then the greeting asks whether to carry on. Otherwise the assistant asks by itself after this. */
-const GREETS_FIRST_MS = 12_000;
 const HOUR_MS = 60 * 60_000;
 
 const IN_WORDS: Record<State, string> = { planned: "waits for its turn", running: "is running", waiting_approval: "waits for the user's approval on the card", waiting_answer: "waits for the user's answer", paused: "is paused", done: "is done", failed: "has ended without being finished", stopped: "was stopped" };
@@ -113,7 +111,7 @@ export class Tasks {
       desk, planner, research, settings, log, about,
       save: (one) => store.save(one), did: (one, action, summary, state) => store.did(one, action, summary, state),
       show: (one, text) => this.#show(one, text), takeHard: (userId) => usage.takeHard(userId), hasNoHard: async (userId) => !hasStrong(await this.#parts.limits(userId)), capReached: (userId) => usage.capReached(userId), pay: (one, company, used) => usage.pay(one, company, used),
-      pcOf: (userId) => this.#parts.pcOf(userId), wrote: (userId, result) => this.#parts.wrote(userId, result), tell: (one, what, text) => this.#tell(one, what, text),
+      pcOf: (userId) => this.#parts.pcOf(userId), wrote: (userId, result) => this.#parts.wrote(userId, result), isBack: (userId) => this.#askLater(userId), tell: (one, what, text, isHeard) => this.#tell(one, what, text, isHeard),
     };
     return new Run(task, parts);
   }
@@ -223,8 +221,7 @@ export class Tasks {
       }
       case "resume": return paused ? this.#resume(paused) : active ? done(`The task "${active.task.title}" ${IN_WORDS[active.task.state]} already.`, { question: active.task.work.question }) : none;
       case "stop": {
-        const named = open.filter(({ task }) => isAbout(text, task));
-        const one = named.length === 1 ? named[0] : open.length === 1 ? open[0] : undefined;
+        const one = open.length === 1 ? open[0] : meant(text, open);
         if (open.length === 0) return none;
         // One that waits for its turn has no card. Whoever says "forget the desktop" does not mean the one that is running.
         if (!one) return not("needs_choice", `Nothing was stopped yet, because there are several: ${open.map(({ task }) => `"${task.title}" ${IN_WORDS[task.state]}`).join("; ")}. If the user has said which one, call it again with its title in text. Otherwise ask them.`);
@@ -245,10 +242,19 @@ export class Tasks {
 
   /** After a limit it counts as a new one: otherwise the limit would be none. */
   async #resume(run: Run): Promise<ActionResult> {
-    const { task, task: { userId, title, work } } = run;
+    const { task, task: { userId, title } } = run;
     if (!this.#parts.pcOf(userId)) return not("offline", "The PC is not connected, so the task can't go on yet.");
+    // Pressed twice, or on the card and by voice. Otherwise each of them would take a task of the day.
+    if (this.#resumes.has(task.id)) return done(`The task "${title}" goes on.`);
+    this.#resumes.add(task.id);
+    try { return await this.#goesOnNow(run); } finally { this.#resumes.delete(task.id); }
+  }
+  readonly #resumes = new Set<string>();
+
+  async #goesOnNow(run: Run): Promise<ActionResult> {
+    const { task, task: { userId, title, work } } = run;
+    if ((task.why === "limit" || task.why === "day") && (await this.#parts.usage.capReached(userId))) return not("not_supported", "The task stays paused: the limit for today is reached. It can go on tomorrow.");
     if (task.why === "limit") {
-      if (await this.#parts.usage.capReached(userId)) return not("not_supported", "The task stays paused: the limit for today is reached. It can go on tomorrow.");
       if (!(await this.#parts.usage.takeTask(userId))) return not("not_supported", `The task "${title}" stays paused: to go on, it would count as another task, and those of today are used up. They come back at midnight.`);
       work.from = { actions: task.actions, workedMs: task.workedMs, costInr: task.costInr };
       // The stronger planner has its own number in a month (0004).
@@ -268,6 +274,7 @@ export class Tasks {
       return done(`The task "${title}" goes on when the task "${active.task.title}" is over.`);
     }
     run.goesOnAlone();
+    Object.assign(task, { state: "running", why: null });
     void this.#go(run);
     return done(`The task "${title}" goes on.`);
   }
@@ -334,7 +341,11 @@ export class Tasks {
       this.#show(task);
       this.#say(task, "over", task.result ?? "", () => undefined);
     }
-    if (!this.#waitsForThePc(userId)) return;
+    if (this.#waitsForThePc(userId)) this.#askLater(userId);
+  }
+
+  /** Unless the greeting has done it by then, the user is asked whether to carry on. */
+  #askLater(userId: string): void {
     this.#asked.delete(userId);
     const timer = setTimeout(() => {
       this.#timers.delete(timer);
@@ -343,7 +354,7 @@ export class Tasks {
       if (!task || !device || this.#asked.has(userId)) return;
       this.#asked.add(userId);
       if (task.source === "voice") this.#parts.announce(userId, device, { kind: "task_resume", title: task.title }, false, () => undefined);
-    }, GREETS_FIRST_MS);
+    }, this.#parts.settings.greets_first_ms);
     timer.unref();
     this.#timers.add(timer);
   }
@@ -379,13 +390,13 @@ export class Tasks {
   }
 
   /** What was typed is answered in writing, and that stands on the card (8.9). */
-  #tell(task: Task, what: Told, text: string): void {
+  #tell(task: Task, what: Told, text: string, isHeard = false): void {
     const { userId, title, outside, state } = task;
     const over = what === "over";
     if (what === "late") return this.#parts.happened(userId, `After the task "${title}" was stopped, the PC has still finished what it had begun: ${text} What was moved or deleted in it can be undone.`, outside);
     const said = what === "begins" ? `The task "${title}" has begun. This is what it is going to do: ${text}` : over ? `The task "${title}" ${IN_WORDS[state]}: ${text}` : this.#inWords(task);
     if (over) this.#parts.wrote(userId, state === "done" ? done(`Finished the task "${title}".`) : not("failed", `The task "${title}" is not finished.`));
-    this.#say(task, what, text, () => this.#parts.happened(userId, said, outside));
+    if (!isHeard) this.#say(task, what, text, () => this.#parts.happened(userId, said, outside));
   }
 
   #say(task: Task, what: Told, text: string, later: () => void): void {
@@ -419,11 +430,15 @@ export class Tasks {
   }
 }
 
-/** Whether these words name this task. */
-const isAbout = (words: string, { title, goal }: Task): boolean => {
+/** The one that these words name: by its whole title, or by more of its words than any other. */
+const meant = (words: string, runs: Run[]): Run | undefined => {
   const letters = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]{4,}/gu) ?? [];
-  const all = new Set(letters(`${title} ${goal}`));
-  return letters(words).some((word) => word !== "task" && all.has(word));
+  const plain = (text: string): string => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  const named = runs.filter(({ task }) => plain(words) !== "" && plain(task.title) === plain(words));
+  if (named.length === 1) return named[0];
+  const said = letters(words).filter((word) => word !== "task");
+  const fits = runs.map((run) => { const all = new Set(letters(`${run.task.title} ${run.task.goal}`)); return { run, many: said.filter((word) => all.has(word)).length }; }).toSorted((a, b) => b.many - a.many);
+  return fits[0] && fits[0].many > (fits[1]?.many ?? 0) ? fits[0].run : undefined;
 };
 
 /** What the planner reads first. What the user has said itself stands beside what the assistant has made of it. */

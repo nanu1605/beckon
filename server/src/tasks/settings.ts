@@ -18,6 +18,8 @@ export interface TaskSettings {
   plan_ms: number;
   /** A PC that is away for a moment is waited for. After this, the task pauses. */
   away_ms: number;
+  /** An app that has just started greets the user, and the greeting asks whether to carry on. After this, the assistant asks by itself. */
+  greets_first_ms: number;
   /** So long a paused task can still be carried on (11.6). */
   keep_hours: number;
   research: {
@@ -58,7 +60,7 @@ export const STANDARD_TASKS: TaskSettings = {
   hard: { steps: 8, documents: 5, pages: 30, written_pages: 2, sources: 6, failures: 2 },
   low: { planners: DEEPSEEK, actions: 25, cost_inr: 3, minutes: 10 },
   strong: { planners: [{ company: "openrouter", model: "openai/gpt-6.1-terra", hosts: ["azure"], effort: "low" }, ...DEEPSEEK], actions: 40, cost_inr: 20, minutes: 15 },
-  documents: 20, silent_ms: 20_000, plan_ms: 9_000, away_ms: 60_000, keep_hours: 24,
+  documents: 20, silent_ms: 20_000, plan_ms: 9_000, away_ms: 60_000, greets_first_ms: 12_000, keep_hours: 24,
   research: {
     quick: 5, full: 12, searches: 3, results: 8, engines: [{ engine: "parallel", mode: "fast" }, { engine: "exa", mode: "fast" }], openers: ["parallel", "exa"], page_tokens: 8_000, readers: DEEPSEEK.slice(0, 2),
   },
@@ -72,7 +74,7 @@ const MODELS = list(parts({ company: { enum: ["openrouter", "together"] }, model
 const LANE = parts({ planners: MODELS, actions: whole(1, 200), cost_inr: { type: "number", minimum: 0.1, maximum: 500 }, minutes: whole(1, 120) });
 const check = new Ajv({ allErrors: true }).compile<TaskSettings>(parts({
   hard: parts({ steps: whole(1, 50), documents: whole(1, 100), pages: whole(1, 1_000), written_pages: whole(1, 100), sources: whole(1, 50), failures: whole(1, 10) }),
-  low: LANE, strong: LANE, documents: whole(1, 100), silent_ms: whole(1, 120_000), plan_ms: whole(0, 60_000), away_ms: whole(0, 3_600_000), keep_hours: whole(1, 24 * 14),
+  low: LANE, strong: LANE, documents: whole(1, 100), silent_ms: whole(1, 120_000), plan_ms: whole(0, 60_000), away_ms: whole(0, 3_600_000), greets_first_ms: whole(0, 120_000), keep_hours: whole(1, 24 * 14),
   research: parts({ quick: whole(1, 20), full: whole(1, 30), searches: whole(1, 8), results: whole(1, 10), engines: list(parts({ engine: TEXT, mode: TEXT })), openers: list(TEXT), page_tokens: whole(500, 50_000), readers: MODELS }),
 }));
 
