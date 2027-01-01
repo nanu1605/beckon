@@ -43,6 +43,15 @@ const act = async (tool: string, args: Record<string, unknown> = {}, words = "go
   measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
   await hands("type", { text: words });
   await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}`); throw error; });
+  // On GitHub's machine, another window takes the focus now and then, and the bar closes as it should. What was typed is still in it.
+  const other = await hands<Seen>("foreground");
+  if (other.title !== "Beckon quick bar") {
+    say(`        ${other.process} "${other.title}" has taken the focus from the bar`);
+    measures["focus_was_taken"] = Number(measures["focus_was_taken"] ?? 0) + 1;
+    await hands("press", { keys: TALK, hold: 60 });
+    await until("the bar in front again", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 8);
+    assert.equal(await field.inputValue(), words, "nothing that was typed is lost");
+  }
   const asked = performance.now();
   await hands("press", { keys: [ENTER], hold: 30 });
   const result = await until(`the result of ${tool}`, async () => ((await control("/results")) as Result[])[before], seconds);
@@ -373,10 +382,15 @@ await step("what was approved with the mouse is typed into the window below the 
   assert.equal(typed.ok, true, typed.summary);
   await closeBar();
   await until("Notepad in front", async () => (await front()).process.toLowerCase() === "notepad", 10);
-  await hands("press", { keys: [CTRL, A], hold: 30 });
-  await hands("press", { keys: [CTRL, C], hold: 30 });
-  await sleep(300);
-  assert.equal((await hands<string>("clipboard")).trim(), "Reference 4711");
+  // On a slow machine, Notepad needs a moment before it takes keys again.
+  let copied = "";
+  for (let tries = 0; tries < 8 && copied !== "Reference 4711"; tries += 1) {
+    await hands("press", { keys: [CTRL, A], hold: 30 });
+    await hands("press", { keys: [CTRL, C], hold: 30 });
+    await sleep(300 + tries * 200);
+    copied = (await hands<string>("clipboard")).trim();
+  }
+  assert.equal(copied, "Reference 4711");
   count = (await results()).length + 1;
   const seen = (await control("/shown")).pictures.length;
   assert.equal((await act("screen_explain", { area: "active_window", question: "What does he want?" }, "what does he want")).code, "waiting_for_user");
