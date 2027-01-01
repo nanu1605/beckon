@@ -130,7 +130,12 @@ export const page = (name: string): Promise<Page> => until(`the page ${name}`, a
 });
 
 export let server: { process: ChildProcess; url: string; control: string };
-export const control = async (path: string, body: unknown = {}): Promise<any> => (await fetch(server.control + path, { method: "POST", body: JSON.stringify(body) })).json();
+export const control = async (path: string, body: unknown = {}): Promise<any> => {
+  const ask = (): Promise<Response> => fetch(server.control + path, { method: "POST", body: JSON.stringify(body) });
+  // While the disk has a lot to do, a connection that was not used for a while can break off just when it is used again.
+  const answer = await ask().catch(async (error: unknown) => { say(`        once more, because of: ${String((error as Error).cause ?? error)}`); await sleep(500); return ask(); });
+  return answer.json();
+};
 export const codeFor = async (email: string): Promise<string> => {
   const mails = (await control("/mails")) as { to: string; subject: string }[];
   return mails.findLast((mail) => mail.to === email && /^\d{6}/.test(mail.subject))!.subject.slice(0, 6);
