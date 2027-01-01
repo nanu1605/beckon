@@ -457,6 +457,39 @@ await step("files go into the Recycle Bin and come back", async () => {
   await closeBar();
 });
 
+// The owner did this at the gate, and was told that nothing like it is in Downloads.
+await step("what was deleted and brought back in the window Activity is found again", async () => {
+  const names = ["Beckon_0.3.1_x64-setup.exe", "Electricity bill.pdf"];
+  copyFileSync("C:\\Users\\Public\\setup.exe", join(DOWNLOADS, names[0]!));
+  make(join(DOWNLOADS, names[1]!), "%PDF-1.4 made up");
+  // As a browser leaves a file from the web.
+  for (const name of names) writeFileSync(`${join(DOWNLOADS, name)}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n");
+  const newest = { where: "downloads", when: "today", sort: "newest", limit: 2 };
+  const files = await until("both downloads", async () => { const { data } = await act("files_find", newest); return (data["files"] ?? []).length === 2 && (data["files"] as { ref: string; name: string }[]); }, 20);
+  assert.deepEqual(files.map(({ name }) => name).sort(), names);
+  const count = ((await control("/results")) as Result[]).length + 1;
+  await act("files_delete", { items: files.map(({ ref }) => ref) });
+  await until("the card", card, 10);
+  await holdButton("Hold to allow once");
+  const deleted = await later(count);
+  assert.equal(deleted.ok, true, deleted.summary);
+  assert.equal((await act("files_find", { query: "setup", where: "downloads", when: "today" })).code, "not_found");
+  await closeBar();
+  const main = await openMain();
+  await main.getByRole("button", { name: "Activity" }).click();
+  await main.getByRole("button", { name: /^Undo/ }).first().click();
+  await until("both back", async () => names.every((name) => existsSync(join(DOWNLOADS, name))), 10);
+  await closeMain();
+  for (const pause of [0, 4_000]) {
+    await sleep(pause);
+    for (const wish of [{ query: "setup", where: "downloads" }, { query: "Beckon setup" }, { query: names[0]! }, { where: "downloads", sort: "newest", limit: 10 }, newest]) {
+      const result = await act("files_find", wish);
+      assert.ok(result.ok && (result.data["files"] as { name: string }[]).some(({ name }) => name === names[0]), `${JSON.stringify(wish)}: ${result.summary}`);
+    }
+  }
+  await closeBar();
+});
+
 await step("a film goes to another disk, and everything else goes on meanwhile", async () => {
   if (!FILMS) return say("        there is no second disk");
   const [here, there] = [join(DOWNLOADS, "long film.mkv"), join(FILMS, "long film.mkv")];

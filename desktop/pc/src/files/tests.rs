@@ -16,7 +16,7 @@ use std::{
 
 use beckon_core::{
     act::{
-        index::{Index, Wanted},
+        index::{Entry, Index, Wanted},
         paths::{self, join},
         pc::{Back, Move, NoBin, Opening},
         scope::{Folders, Known, Refused},
@@ -684,6 +684,43 @@ fn the_index_knows_everything_after_a_flood() {
     let is_whole = wait(Duration::from_secs(150), || followed.index.count() == 1 + 1 + 50 + 5_000);
     println!("{} of 5052 are known after {:?}", followed.index.count(), begin.elapsed());
     assert!(is_whole);
+    followed.end();
+}
+
+/// The owner has deleted two downloads, brought them back in the window "Activity", and was told that they are not there.
+#[test]
+fn what_comes_back_from_the_bin_is_found_again() {
+    let place = Place::new();
+    let names = ["Product_0.3.1_x64-setup.exe", "Electricity bill.pdf"];
+    for name in names {
+        // As a browser leaves a file from the web.
+        let path = place.write(name, "made up");
+        fs::write(format!("{path}:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    }
+    let followed = Followed::new(&place);
+    let knows =
+        |name: &str| followed.index.find(&Wanted::default(), 0).unwrap().iter().any(|hit| hit.entry.name == name);
+    assert!(wait(SOON, || names.into_iter().all(knows)));
+    for (pause, at_once) in [(0, true), (0, false), (100, true), (600, false), (1_500, true), (1_500, false)] {
+        let moved: Vec<_> = names.iter().map(|name| recycle(&place.allowed, &place.path(name)).unwrap()).collect();
+        moved.iter().for_each(|one| followed.index.gone(&one.from).unwrap());
+        assert!(!names.into_iter().any(knows), "it is in the bin");
+        thread::sleep(Duration::from_millis(pause));
+        for one in &moved {
+            assert_eq!(put_back(&place.allowed, one), Back::Done);
+            if at_once {
+                // The app writes down what it has done itself, before Windows tells of it.
+                let Item { folder, size, changed, created, cloud, .. } = item(&place.allowed, &one.from).unwrap();
+                let name = name_of(&one.from).to_owned();
+                followed.index.put(&place.folder, &Entry { name, folder, cloud, size, changed, created }).unwrap();
+            }
+        }
+        let begin = Instant::now();
+        assert!(wait(SOON, || names.into_iter().all(knows)), "back after {pause} ms, and not known");
+        println!("restored after {pause} ms, known after {:?}", begin.elapsed());
+        thread::sleep(Duration::from_millis(1_500));
+        assert!(names.into_iter().all(knows), "restored after {pause} ms, and forgotten again");
+    }
     followed.end();
 }
 
