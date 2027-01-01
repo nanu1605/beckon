@@ -13,7 +13,7 @@ import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  ALT, APP, asUser, bar, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  ALT, APP, asUser, BACKSPACE, bar, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
   stop, TALK, theAppIsNeeded, until, windows, WINDOWS_11,
 } from "./pc.ts";
 
@@ -149,6 +149,33 @@ await step("the first letters after the start arrive", async () => {
   // The Windows 11 of GitHub runs the app in the emulation for programs of other processors, which takes a moment longer.
   if (WINDOWS_11) await typesSoon();
   else assert.equal(await firstLetters(), 0, "no letter is lost");
+});
+
+await step("the bar stays open while one types, however quickly it is opened again", async () => {
+  const barPage = await page("quick-bar");
+  const field = barPage.getByRole("textbox");
+  const isInFront = async (): Promise<boolean> => (await front()).title === "Beckon quick bar";
+  const lost: string[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    await hands("press", { keys: TALK, hold: 60 });
+    await until("the bar in front", isInFront, 8);
+    await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
+    await hands("type", { text: "go" });
+    await sleep(200);
+    const [value, now] = [await field.inputValue(), await front()];
+    if (value !== "go" || now.title !== "Beckon quick bar") lost.push(`in round ${i}, the bar holds ${JSON.stringify(value)}, and in front is ${now.process} "${now.title}"`);
+    // Every third time the shortcut is pressed while the bar is still open, and else as soon as it has gone.
+    if (i % 3 === 0) for (const _ of "go") await hands("press", { keys: [BACKSPACE], hold: 20 });
+    else {
+      await hands("press", { keys: [ESCAPE], hold: 30 });
+      await until("the bar to give the keyboard back", async () => !(await isInFront()), 5);
+    }
+  }
+  await closeBar();
+  const back = readFileSync(join(DATA, "beckon.log"), "utf8").split("bar.keyboard_back").length - 1;
+  measures["keyboard_given_back_to_the_bar"] = back;
+  say(`        40 times opened, ${back} times its page had lost the keyboard for a moment\n${lost.map((one) => `        ${one}\n`).join("")}`);
+  assert.deepEqual(lost, []);
 });
 
 await step("files are found soon after the first start, also with the word of the day", async () => {

@@ -147,8 +147,7 @@ impl Surfaces {
             self.on_main_thread(Self::hide_bar);
             let app = self.app.clone();
             bar.on_window_event(move |event| match event {
-                // A click anywhere else closes the bar (13.2).
-                WindowEvent::Focused(false) => app.state::<App>().surfaces.close_quick_bar(),
+                WindowEvent::Focused(false) => app.state::<App>().surfaces.bar_has_lost_the_keyboard(),
                 // Alt + F4 does too. The window itself has to stay, or the shortcut would find none any more.
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
@@ -384,6 +383,19 @@ impl Surfaces {
         let height = (height.clamp(BAR, 2_000.0) * scale).round() as i32;
         if self.bar_is_open.load(SeqCst) {
             win::put(handle, Rect { bottom: now.top + height, ..now }, scale, Shape::Bar);
+        }
+    }
+
+    /// A click anywhere else closes the bar (13.2). But it is its page that says so, and the page also says so when it alone has lost
+    /// the keyboard for a moment, and it can say so late, when the bar is open again. While the bar is in front, nobody has clicked
+    /// anywhere else, so it stays, and its page gets the keyboard back. Without that, the page would not notice the next click either.
+    fn bar_has_lost_the_keyboard(&self) {
+        let Some((window, handle)) = self.window(QUICK_BAR) else { return };
+        if win::foreground() != handle {
+            self.close_quick_bar();
+        } else if self.bar_is_open() {
+            self.state().log.event("bar.keyboard_back");
+            let _ = window.as_ref().set_focus();
         }
     }
 
