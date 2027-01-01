@@ -129,6 +129,6 @@ My tests of this phase have cost about $2 of your OpenRouter credit. On your ser
 
 1. Install version 0.3.5, and tell me whether you like the new look of the bar and of the card.
 2. If you have not done it yet: the seven sentences with a normal Windows account (step 3 of [your guide](../guide-phase-3.md)).
-3. Your go-ahead for Phase 4.
+3. ~~Your go-ahead for Phase 4.~~ You gave it on 1 January 2027.
 
 Your answers to the four questions are in [decision 0015](../decisions/0015-gate-3.md).
