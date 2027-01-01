@@ -82,10 +82,10 @@ export const windowNamed = async (title: string, visible = true): Promise<Seen |
 /** The small windows and the main one have the same name for people. They differ in their size. */
 export const orb = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 92 && w.bottom - w.top === 92 && w.left > -20_000);
 export const mainWindow = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left >= 960);
-export const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top < 80 && w.left > -20_000 && w.right - w.left > 100);
+export const nudge = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top < 90 && w.left > -20_000 && w.right - w.left > 100);
 /** The card above the orb. */
-export const card = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 400 && w.left > -20_000);
-export const chip = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top === 40 && w.top === 22 && w.left > -20_000);
+export const card = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.right - w.left === 432 && w.left > -20_000);
+export const chip = async (): Promise<Seen | undefined> => (await windows()).find((w) => w.visible && w.title === "Beckon" && w.bottom - w.top === 56 && w.top === 14 && w.left > -20_000);
 export const bar = (visible = true): Promise<Seen | undefined> => windowNamed("Beckon quick bar", visible);
 export const middle = (window: Seen): { x: number; y: number } => ({ x: Math.round((window.left + window.right) / 2), y: Math.round((window.top + window.bottom) / 2) });
 

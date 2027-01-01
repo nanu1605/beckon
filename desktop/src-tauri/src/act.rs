@@ -222,7 +222,7 @@ impl Home for Here {
 
     fn step_aside(&self) {
         if self.app().surfaces.bar_is_open() {
-            self.app().surfaces.on_main_thread(Surfaces::close_quick_bar);
+            self.app().surfaces.on_main_thread(|surfaces| surfaces.close_quick_bar("action"));
             // The window needs a moment to get the keyboard.
             thread::sleep(Duration::from_millis(60));
         }

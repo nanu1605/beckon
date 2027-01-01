@@ -76,9 +76,14 @@ impl Screen {
     }
 }
 
-/// The circle of the floating orb, and the edge around it that the window needs for its soft shadow.
+/// The small windows are larger than what one sees in them, by this much on each side. Windows cuts a window along whole pixels, which would
+/// break a thin round line, so the page draws the edge, with a soft shadow. Around the bar and the card, there is also the light. The style
+/// of the pages has the same numbers (`--edge`, `--soft`). All places and sizes here are those of the windows.
+pub const EDGE: f64 = 16.0;
+pub const SOFT: f64 = 8.0;
+
+/// The circle of the floating orb.
 pub const ORB: f64 = 76.0;
-pub const ORB_EDGE: f64 = 8.0;
 const ORB_FROM_RIGHT: f64 = 28.0;
 const ORB_FROM_BOTTOM: f64 = 72.0;
 
@@ -105,8 +110,8 @@ const LONGEST_ANSWER: f64 = 0.4;
 
 /// The window of the orb: at the bottom right, but always above the taskbar.
 fn orb_at_home(screen: &Screen) -> Rect {
-    let size = screen.pixels(ORB + 2.0 * ORB_EDGE);
-    let edge = screen.pixels(ORB_EDGE);
+    let size = screen.pixels(ORB + 2.0 * SOFT);
+    let edge = screen.pixels(SOFT);
     let right = screen.all.right - screen.pixels(ORB_FROM_RIGHT);
     let bottom = (screen.all.bottom - screen.pixels(ORB_FROM_BOTTOM)).min(screen.work.bottom - screen.pixels(12.0));
     Rect::at(right.min(screen.work.right - edge) + edge - size, bottom + edge - size, size, size)
@@ -122,7 +127,7 @@ pub fn orb(saved: Option<Rect>, screens: &[Screen]) -> Option<Rect> {
         if let Some(screen) = on.or_else(|| screens.iter().find(|s| s.all.touches(&saved))) {
             let Rect { left, top, right, bottom } = screen.all;
             let (x, y) = (x.clamp(left, right - 1), y.clamp(top, bottom - 1));
-            let size = screen.pixels(ORB + 2.0 * ORB_EDGE);
+            let size = screen.pixels(ORB + 2.0 * SOFT);
             return Some(Rect::at(x - size / 2, y - size / 2, size, size));
         }
     }
@@ -134,23 +139,25 @@ pub fn bubble(orb: Rect, screens: &[Screen], size: (f64, f64)) -> Option<Rect> {
     let middle = (orb.left + orb.width() / 2, orb.top + orb.height() / 2);
     let screen = screens.iter().find(|s| s.all.contains(middle.0, middle.1)).or(screens.first())?;
     let (width, height) = (screen.pixels(size.0).min(screen.work.width()), screen.pixels(size.1));
-    // The window of the orb is a little wider than its circle, and the bubble keeps its distance from the circle.
-    let gap = screen.pixels(BUBBLE_GAP - ORB_EDGE);
+    // Both windows are a little larger than what one sees, and that is what keeps its distance.
+    let (gap, soft) = (screen.pixels(BUBBLE_GAP - 2.0 * SOFT), screen.pixels(SOFT));
     let left = orb.left - gap - width;
-    let left = if left >= screen.work.left { left } else { orb.right + gap };
+    let left = if left + soft >= screen.work.left { left } else { orb.right + gap };
     Some(Rect::at(left, middle.1 - height / 2, width, height))
 }
 
-/// Where the small card stands: above the orb, and in line with its right edge. Below the orb if there is more room. `height` is at
-/// 100%, and the card never gets higher than the room that it has.
+/// Where the window of the small card stands: the card is above the orb, and in line with its right edge. Below the orb if there is more
+/// room. `height` is that of the window at 100%, and the card never gets higher than the room that it has.
 pub fn card(orb: Rect, screens: &[Screen], height: f64) -> Option<Rect> {
     let middle = (orb.left + orb.width() / 2, orb.top + orb.height() / 2);
     let screen = screens.iter().find(|s| s.all.contains(middle.0, middle.1)).or(screens.first())?;
-    let (work, edge, gap) = (screen.work, screen.pixels(ORB_EDGE), screen.pixels(CARD_GAP));
-    let (width, height) = (screen.pixels(CARD).min(work.width()), screen.pixels(height));
-    let (above, below) = (orb.top + edge - gap, orb.bottom - edge + gap);
-    let (room_above, room_below) = (above - work.top, work.bottom - below);
-    let left = (orb.right - edge - width).clamp(work.left, work.right - width);
+    let (work, soft, edge, gap) = (screen.work, screen.pixels(SOFT), screen.pixels(EDGE), screen.pixels(CARD_GAP));
+    // Only the light may reach beyond the screen or over the taskbar.
+    let width = screen.pixels(CARD).min(work.width()) + 2 * edge;
+    let height = screen.pixels(height);
+    let (above, below) = (orb.top + soft - gap + edge, orb.bottom - soft + gap - edge);
+    let (room_above, room_below) = (above - work.top + edge, work.bottom + edge - below);
+    let left = (orb.right - soft + edge - width).clamp(work.left - edge, work.right + edge - width);
     Some(if height <= room_above || room_above >= room_below {
         let height = height.min(room_above.max(screen.pixels(100.0)));
         Rect::at(left, above - height, width, height)
@@ -163,7 +170,7 @@ pub fn card(orb: Rect, screens: &[Screen], height: f64) -> Option<Rect> {
 pub fn chip(screen: &Screen, size: (f64, f64)) -> Rect {
     let (width, height) = (screen.pixels(size.0).min(screen.all.width()), screen.pixels(size.1));
     let left = screen.all.left + (screen.all.width() - width) / 2;
-    Rect::at(left, screen.all.top + screen.pixels(CHIP_FROM_TOP), width, height)
+    Rect::at(left, screen.all.top + screen.pixels(CHIP_FROM_TOP - SOFT), width, height)
 }
 
 /// Names the arrangement of the screens. The place of the orb is remembered for each arrangement.
@@ -205,7 +212,7 @@ pub fn main_window(saved: Option<Rect>, screens: &[Screen]) -> Option<Main> {
     Some(Main { window, at_least })
 }
 
-/// Where the quick bar stands, and how high the answer under it may get.
+/// Where the window of the quick bar stands, and how high the answer under it may get.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
     pub window: Rect,
@@ -213,8 +220,8 @@ pub struct Bar {
     pub longest_answer: f64,
 }
 
-/// `height` is how high the bar and its answer are together, at 100%.
-pub fn quick_bar(screen: &Screen, pointer_y: i32, height: f64) -> Bar {
+/// Its window, as long as there is no answer.
+pub fn quick_bar(screen: &Screen, pointer_y: i32) -> Bar {
     let Screen { all, work, .. } = screen;
     let width = screen.pixels(BAR_WIDTH).min(work.width() - screen.pixels(32.0));
     // Who points at the top of the screen is reading there, so the bar stands lower.
@@ -222,8 +229,10 @@ pub fn quick_bar(screen: &Screen, pointer_y: i32, height: f64) -> Bar {
     let top = all.top + screen.pixels(f64::from(all.height()) * part / screen.scale);
     let below = work.bottom - top - screen.pixels(BAR + BAR_GAP + 16.0);
     let longest = (f64::from(all.height()) * LONGEST_ANSWER).min(f64::from(below)) / screen.scale;
+    let edge = screen.pixels(EDGE);
+    let (left, height) = (all.left + (all.width() - width) / 2, screen.pixels(BAR));
     Bar {
-        window: Rect::at(all.left + (all.width() - width) / 2, top, width, screen.pixels(height)),
+        window: Rect::at(left - edge, top - edge, width + 2 * edge, height + 2 * edge),
         longest_answer: longest.max(60.0).floor(),
     }
 }
@@ -239,6 +248,11 @@ mod tests {
             scale,
             primary: left == 0 && top == 0,
         }
+    }
+
+    /// What one sees of a window.
+    fn seen(window: Rect, edge: i32) -> Rect {
+        Rect::at(window.left + edge, window.top + edge, window.width() - 2 * edge, window.height() - 2 * edge)
     }
 
     #[test]
@@ -291,31 +305,41 @@ mod tests {
     fn a_bubble_stands_beside_the_orb() {
         let screens = [screen(0, 0, 1440, 900, 48, 1.0)];
         let window = orb(None, &screens).unwrap();
-        let left = bubble(window, &screens, (246.0, 42.0)).unwrap();
-        assert_eq!((left.right, left.top + 21), (1440 - 28 - 76 - 12, 900 - 72 - 38), "as in the design");
+        let left = seen(bubble(window, &screens, (262.0, 58.0)).unwrap(), 8);
+        assert_eq!(
+            (left.right, left.top + 21, left.width()),
+            (1440 - 28 - 76 - 12, 900 - 72 - 38, 246),
+            "as in the design"
+        );
         let moved = Rect::at(10, 300, 92, 92);
-        assert_eq!(bubble(moved, &screens, (246.0, 42.0)).unwrap().left, 10 + 92 + 4, "no room on the left");
+        let right = seen(bubble(moved, &screens, (262.0, 58.0)).unwrap(), 8);
+        assert_eq!(right.left, 10 + 92 - 8 + 12, "no room on the left");
     }
 
     #[test]
     fn the_card_stands_above_the_orb_and_never_leaves_the_screen() {
         let screens = [screen(0, 0, 1440, 900, 48, 1.0)];
         let window = orb(None, &screens).unwrap();
-        let first = card(window, &screens, 436.0).unwrap();
+        let first = seen(card(window, &screens, 436.0 + 32.0).unwrap(), 16);
         assert_eq!((first.right, first.bottom, first.width()), (1440 - 28, 900 - 164, 400), "as in the design");
-        let long = card(window, &screens, 2_000.0).unwrap();
+        assert_eq!(first.height(), 436);
+        let long = seen(card(window, &screens, 2_000.0).unwrap(), 16);
         assert_eq!((long.top, long.bottom), (0, 900 - 164), "it scrolls inside");
-        let at_the_top = card(Rect::at(700, 0, 92, 92), &screens, 300.0).unwrap();
+        let at_the_top = seen(card(Rect::at(700, 0, 92, 92), &screens, 332.0).unwrap(), 16);
         assert_eq!((at_the_top.top, at_the_top.height()), (92 - 8 + 16, 300), "no room above");
-        assert_eq!(card(Rect::at(-40, 600, 92, 92), &screens, 300.0).unwrap().left, 0);
+        assert_eq!(seen(card(Rect::at(-40, 600, 92, 92), &screens, 332.0).unwrap(), 16).left, 0);
+        let under = seen(card(Rect::at(700, 100, 92, 92), &screens, 2_000.0).unwrap(), 16);
+        assert_eq!((under.top, under.bottom), (200, 852), "down to the taskbar");
         let dense = [screen(0, 0, 1920, 1080, 72, 1.5)];
-        assert_eq!(card(orb(None, &dense).unwrap(), &dense, 200.0).unwrap().width(), 600);
+        assert_eq!(seen(card(orb(None, &dense).unwrap(), &dense, 232.0).unwrap(), 24).width(), 600);
     }
 
     #[test]
     fn the_chip_stands_in_the_middle_at_the_top() {
-        assert_eq!(chip(&screen(0, 0, 1440, 900, 48, 1.0), (262.0, 40.0)), Rect::at(589, 22, 262, 40));
-        assert_eq!(chip(&screen(1920, -200, 2560, 1440, 72, 2.0), (200.0, 40.0)), Rect::at(3000, -156, 400, 80));
+        let first = chip(&screen(0, 0, 1440, 900, 48, 1.0), (278.0, 56.0));
+        assert_eq!(seen(first, 8), Rect::at(589, 22, 262, 40));
+        let dense = chip(&screen(1920, -200, 2560, 1440, 72, 2.0), (216.0, 56.0));
+        assert_eq!(seen(dense, 16), Rect::at(3000, -156, 400, 80));
     }
 
     #[test]
@@ -349,19 +373,19 @@ mod tests {
 
     #[test]
     fn the_quick_bar_stands_in_the_middle_a_good_quarter_down() {
-        let bar = quick_bar(&screen(0, 0, 1440, 900, 48, 1.0), 600, BAR);
-        assert_eq!(bar.window, Rect::at(340, 252, 760, 76));
+        let bar = quick_bar(&screen(0, 0, 1440, 900, 48, 1.0), 600);
+        assert_eq!(seen(bar.window, 16), Rect::at(340, 252, 760, 76));
         assert!((bar.longest_answer - 360.0).abs() < 1.0);
-        let dense = quick_bar(&screen(1920, -200, 2560, 1440, 72, 1.5), 1000, 200.0);
-        assert_eq!((dense.window.width(), dense.window.height()), (1140, 300));
+        let dense = quick_bar(&screen(1920, -200, 2560, 1440, 72, 1.5), 1000);
+        assert_eq!((dense.window.width(), dense.window.height()), (1140 + 48, 114 + 48));
         assert_eq!(dense.window.left + dense.window.width() / 2, 1920 + 1280);
     }
 
     #[test]
     fn the_quick_bar_gives_way_to_what_is_read_at_the_top() {
         let screen = screen(0, 0, 1920, 1080, 48, 1.0);
-        let bar = quick_bar(&screen, 100, BAR);
-        assert_eq!(bar.window.top, 540);
+        let bar = quick_bar(&screen, 100);
+        assert_eq!(bar.window.top + 16, 540);
         assert!(
             f64::from(bar.window.bottom) + BAR_GAP + bar.longest_answer <= 1032.0,
             "the longest answer still ends above the taskbar"
@@ -370,8 +394,8 @@ mod tests {
 
     #[test]
     fn the_quick_bar_fits_on_a_small_screen() {
-        let bar = quick_bar(&screen(0, 0, 1366, 768, 60, 2.0), 700, BAR);
-        assert_eq!(bar.window.width(), 1366 - 64);
-        assert!(bar.window.left > 0 && bar.longest_answer >= 60.0);
+        let bar = quick_bar(&screen(0, 0, 1366, 768, 60, 2.0), 700);
+        assert_eq!(bar.window.width(), 1366);
+        assert!(bar.window.left >= 0 && bar.longest_answer >= 60.0);
     }
 }

@@ -28,6 +28,8 @@ const results = async (): Promise<Result[]> => (await control("/results")) as Re
 /** Changes a setting of Windows for this user, or takes it away. */
 const windowsSetting = (key: string, name: string, kind?: string, value?: string): void => { spawnSync("reg", value === undefined ? ["delete", `HKCU\\${key}`, "/v", name, "/f"] : ["add", `HKCU\\${key}`, "/v", name, "/t", kind!, "/d", value, "/f"], { stdio: "ignore" }); };
 
+/** What the app itself says about why its bar has closed. */
+const lastOfTheBar = (): string => `The log: ${readFileSync(join(DATA, "beckon.log"), "utf8").split("\n").filter((line) => line.includes(" bar.")).slice(-6).join(" | ")}`;
 /** Types a word into the bar, and the played model calls this. Returns what it is told at once. Whoever says "in Hindi" gets Hindi letters. */
 const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40): Promise<Result> => {
   const before = ((await control("/results")) as Result[]).length;
@@ -41,8 +43,8 @@ const act = async (tool: string, args: Record<string, unknown> = {}, words = "go
   // Nobody types faster after the shortcut than this takes.
   await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
   measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
-  await hands("type", { text: words });
-  await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}`); throw error; });
+  const inFront = await hands<string>("type", { text: words });
+  await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}. In front was ${inFront}. ${lastOfTheBar()}`); throw error; });
   // On GitHub's machine, another window takes the focus now and then, and the bar closes as it should. What was typed is still in it.
   const other = await hands<Seen>("foreground");
   if (other.title !== "Beckon quick bar") {
@@ -119,6 +121,7 @@ await step("the app is installed and somebody is signed in", async () => {
 });
 endIfFailed();
 
+const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789,.-;";
 /** Types one letter after the other from the moment on in which the bar is in front, and says from when on they arrive. Returns that time. */
 const firstLetters = async (): Promise<number> => {
   const field = (await page("quick-bar")).getByRole("textbox");
@@ -127,17 +130,21 @@ const firstLetters = async (): Promise<number> => {
   const since = (): number => Math.round(performance.now() - pressed);
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8);
-  const [inFront, typed] = [since(), [] as number[]];
+  const [inFront, typed, others] = [since(), [] as number[], [] as string[]];
   for (let i = 0; i < 40; i += 1) {
     typed.push(since());
-    await hands("type", { text: String.fromCharCode(97 + (i % 26)) });
+    // A letter says where in the alphabet it belongs, so that one sees whether the first or the last ones are missing.
+    const seen = await hands<string>("type", { text: LETTERS[i]! });
+    if (!seen.includes("Beckon quick bar")) others.push(`${i}: ${seen}`);
     await sleep(20);
   }
   await sleep(700);
   const arrived = await field.inputValue();
   const lost = typed.length - arrived.length;
-  say(`        in front after ${inFront} ms, ${lost} of ${typed.length} letters are lost: "${arrived}"${lost ? `, the first that arrived was typed after ${typed[lost]} ms` : ""}`);
+  say(`        in front after ${inFront} ms, ${lost} of ${typed.length} letters are lost: "${arrived}"${lost ? `, the first that arrived was typed after ${typed[LETTERS.indexOf(arrived[0]!)]} ms` : ""}`);
+  if (others.length) say(`        in front of the bar were ${others.slice(0, 5).join(", ")}. ${lastOfTheBar()}`);
   await closeBar();
+  assert.ok(LETTERS.endsWith(arrived), "once the first letter has arrived, all others do too");
   return lost ? typed[lost]! : 0;
 };
 /** Right after a start, the page of the bar is only just there, and the first letters can get lost. Nobody types as soon as this test does. */
@@ -372,7 +379,7 @@ await step("a program waits for the button that is held, and Cancel is a no", as
   await sleep(400);
   await picture("a-program-asks");
   assert.equal((await hands<Seen>("foreground")).title === "Beckon", false, "the card takes no focus by itself");
-  assert.ok(window.bottom < 1080 - 148 && window.right === 1920 - 28, JSON.stringify(window));
+  assert.ok(window.bottom - 16 < 1080 - 148 && window.right - 16 === 1920 - 28, JSON.stringify(window));
   const asks = await page("card");
   await asks.getByText("Open the program small tool.exe from Downloads?").waitFor();
   assert.equal(await asks.getByRole("button", { name: "Always allow" }).count(), 0);
@@ -781,12 +788,12 @@ await step("with larger text in Windows, the small windows grow and nothing is c
     await act("system_power", { mode: "restart" });
     const barNow = (await bar())!;
     const field = await inside("quick-bar");
-    const asks = await until("the card", async () => (await sized(600)) ?? (await sized(400)), 10);
+    const asks = await until("the card", async () => (await sized(648)) ?? (await sized(432)), 10);
     await sleep(700);
     const cardPage = await inside("card");
     await picture("larger-text");
     say(`        the bar is ${barNow.right - barNow.left} wide, its page ${JSON.stringify(field)}; the card ${asks.right - asks.left} x ${asks.bottom - asks.top}, its page ${JSON.stringify(cardPage)}`);
-    assert.ok(Math.abs(field.width - 760) <= 1 && Math.abs(cardPage.width - 400) <= 1 && field.cut <= 0 && cardPage.cut <= 0, "the pages have as much room as always");
+    assert.ok(Math.abs(field.width - 792) <= 1 && Math.abs(cardPage.width - 432) <= 1 && field.cut <= 0 && cardPage.cut <= 0, "the pages have as much room as always");
     await (await page("card")).getByRole("button", { name: "Cancel" }).click();
     await until("the card to go", async () => !(await sized(asks.right - asks.left)), 5);
     await closeBar();

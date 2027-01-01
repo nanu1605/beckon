@@ -99,7 +99,7 @@ impl Body for Talker {
     }
 
     fn close_bar(&mut self) {
-        self.app().surfaces.on_main_thread(Surfaces::close_quick_bar);
+        self.app().surfaces.on_main_thread(|surfaces| surfaces.close_quick_bar("stop"));
     }
 
     fn chime(&mut self, chime: Chime) {

@@ -114,7 +114,7 @@ await step("the shortcut opens the quick bar, and one can type at once", async (
   measures["shortcut_to_full_ms"] = times.map((time) => time.full);
   assert.equal(flickers, 0, "it never shows an old picture first");
   const open = (await bar())!;
-  assert.deepEqual([open.left, open.top, open.right, open.bottom], [580, 302, 1340, 378]);
+  assert.deepEqual([open.left, open.top, open.right, open.bottom], [580 - 16, 302 - 16, 1340 + 16, 378 + 16], "760 x 76, and the room for the light around it");
   assert.equal((await hands<Seen>("foreground")).title, "Beckon quick bar");
   await hands("type", { text: "Chrome kholo" });
   const quickBar = await page("quick-bar");
@@ -125,7 +125,7 @@ await step("the shortcut opens the quick bar, and one can type at once", async (
 await step("the answer of the server comes under the bar", async () => {
   await hands("press", { keys: [0x0d], hold: 30 });
   await (await page("quick-bar")).getByRole("status").getByText("can't answer yet").waitFor({ timeout: 10_000 });
-  await until("the window to grow", async () => { const now = await bar(); return now && now.bottom - now.top > 140; });
+  await until("the window to grow", async () => { const now = await bar(); return now && now.bottom - now.top > 172; });
   await picture("answer");
 });
 
@@ -174,7 +174,7 @@ await step("a click elsewhere closes the bar, and what was typed is kept", async
 await step("near the top of the screen, the bar gives way", async () => {
   await hands("point", { x: 960, y: 100 });
   await hands("press", { keys: TALK, hold: 60 });
-  assert.equal((await until("the bar", bar)).top, 540);
+  assert.equal((await until("the bar", bar)).top, 540 - 16);
   await hands("press", { keys: [ESCAPE], hold: 30 });
   await until("the bar to go", async () => !(await bar()));
 });
@@ -449,7 +449,7 @@ await step("after a restart the user is still signed in, and the orb is where it
 await step("a bubble says that another app has the shortcut", async () => {
   const bubble = await until("the bubble", nudge);
   const beside = (await orb())!;
-  assert.equal(bubble.left, beside.right + 4, "on the right, because there is no room on the left");
+  assert.equal(bubble.left + 8, beside.right - 8 + 12, "on the right, because there is no room on the left");
   await (await page("main")).getByText("Ctrl + Alt + J is used by another app").waitFor();
   await picture("shortcut-taken");
   assert.ok(await hands("give_back"));

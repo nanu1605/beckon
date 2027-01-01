@@ -12,7 +12,7 @@ use std::{
 };
 
 use beckon_core::{
-    place::{self, BAR, ORB, ORB_EDGE, Rect},
+    place::{self, BAR, EDGE, ORB, Rect, SOFT},
     talk::Event,
 };
 use beckon_protocol::{identity::SHORT_NAME, short_name};
@@ -57,6 +57,9 @@ pub struct Surfaces {
     /// The window of the card is on its way out, which takes a moment.
     card_goes: AtomicBool,
 }
+
+/// So often the bar looks again who has the keyboard.
+const LOOKS: u32 = 5;
 
 /// Where a window can be put again later: its corner, and its size without the invisible border that Windows adds.
 fn restorable(window: &WebviewWindow) -> Option<Rect> {
@@ -147,11 +150,11 @@ impl Surfaces {
             self.on_main_thread(Self::hide_bar);
             let app = self.app.clone();
             bar.on_window_event(move |event| match event {
-                WindowEvent::Focused(false) => app.state::<App>().surfaces.bar_has_lost_the_keyboard(),
+                WindowEvent::Focused(false) => app.state::<App>().surfaces.bar_has_lost_the_keyboard(0),
                 // Alt + F4 does too. The window itself has to stay, or the shortcut would find none any more.
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    app.state::<App>().surfaces.close_quick_bar();
+                    app.state::<App>().surfaces.close_quick_bar("window");
                     app.state::<App>().talk(Event::Escape);
                 }
                 _ => {}
@@ -189,7 +192,7 @@ impl Surfaces {
         let screens = win::screens();
         let saved = self.state().settings.get(&Self::orb_key()).and_then(|text| text.parse().ok());
         if let Some(place) = place::orb(saved, &screens) {
-            win::put(handle, place, f64::from(place.width()) / (ORB + 2.0 * ORB_EDGE), Shape::Circle);
+            win::put(handle, place, f64::from(place.width()) / (ORB + 2.0 * SOFT), Shape::Circle);
         }
         self.place_card();
     }
@@ -251,7 +254,7 @@ impl Surfaces {
     pub fn size_nudge(&self, width: f64, height: f64) {
         let (Some((_, bubble)), Some((_, orb))) = (self.window(NUDGE), self.window(ORB_WINDOW)) else { return };
         let (Some(orb), screens) = (win::place_of(orb), win::screens()) else { return };
-        let size = (width.clamp(20.0, 600.0), height.clamp(20.0, 200.0));
+        let size = (width.clamp(20.0, 620.0), height.clamp(20.0, 220.0));
         if let Some(place) = place::bubble(orb, &screens, size) {
             win::put(bubble, place, f64::from(place.height()) / size.1, Shape::Bubble);
         }
@@ -300,7 +303,7 @@ impl Surfaces {
         };
         let Some(orb) = win::place_of(orb) else { return };
         if let Some(place) = place::card(orb, &win::screens(), height) {
-            win::put(card, place, f64::from(place.width()) / place::CARD, Shape::Card);
+            win::put(card, place, f64::from(place.width()) / (place::CARD + 2.0 * EDGE), Shape::Card);
         }
     }
 
@@ -325,7 +328,7 @@ impl Surfaces {
         let Some((_, chip)) = self.window(CHIP) else { return };
         let looked_at = self.before().map_or_else(win::foreground, |window| HWND(window as *mut _));
         if let Some(screen) = win::screen_of(looked_at) {
-            let size = (width.clamp(20.0, 800.0), height.clamp(20.0, 100.0));
+            let size = (width.clamp(20.0, 820.0), height.clamp(20.0, 120.0));
             win::put(chip, place::chip(&screen, size), screen.scale, Shape::Chip);
         }
     }
@@ -350,7 +353,7 @@ impl Surfaces {
             self.state().nothing_found();
             self.before.store(win::foreground().0 as isize, SeqCst);
             if let Some((screen, pointer_y)) = win::screen_with_the_mouse() {
-                let bar = place::quick_bar(&screen, pointer_y, BAR);
+                let bar = place::quick_bar(&screen, pointer_y);
                 win::put(handle, bar.window, screen.scale, Shape::Bar);
                 *self.longest_answer.lock().expect("no other thread has failed here") = bar.longest_answer;
             }
@@ -374,35 +377,56 @@ impl Surfaces {
         }
     }
 
-    /// The page says how high the bar and the answer are together. The bar itself stays where it is.
+    /// The page says how high the bar and the answer are together, with the room around them. The bar itself stays where it is.
     pub fn size_quick_bar(&self, height: f64) {
         let Some((_, handle)) = self.window(QUICK_BAR) else { return };
         let (Some(now), Some(screen)) = (win::place_of(handle), win::screen_of(handle)) else { return };
         let scale = screen.scale;
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
-        let height = (height.clamp(BAR, 2_000.0) * scale).round() as i32;
+        let height = (height.clamp(BAR + 2.0 * EDGE, 2_000.0) * scale).round() as i32;
         if self.bar_is_open.load(SeqCst) {
             win::put(handle, Rect { bottom: now.top + height, ..now }, scale, Shape::Bar);
         }
     }
 
-    /// A click anywhere else closes the bar (13.2). But it is its page that says so, and the page also says so when it alone has lost
-    /// the keyboard for a moment, and it can say so late, when the bar is open again. While the bar is in front, nobody has clicked
-    /// anywhere else, so it stays, and its page gets the keyboard back. Without that, the page would not notice the next click either.
-    fn bar_has_lost_the_keyboard(&self) {
-        let Some((window, handle)) = self.window(QUICK_BAR) else { return };
-        if win::foreground() != handle {
-            self.close_quick_bar();
-        } else if self.bar_is_open() {
-            self.state().log.event("bar.keyboard_back");
-            let _ = window.as_ref().set_focus();
+    /// A click anywhere else closes the bar (13.2). But it is its page that says so, and it also says so when it alone has lost the
+    /// keyboard for a moment. As long as no other program is in front, nobody has clicked anywhere else. So the bar stays, and gets the
+    /// keyboard back. Without that, the page would not notice the next click either.
+    fn bar_has_lost_the_keyboard(&self, looked: u32) {
+        let Some((window, handle)) = self.window(QUICK_BAR).filter(|_| self.bar_is_open()) else { return };
+        let front = win::foreground();
+        // While one window goes and the next one comes, there is none in front.
+        if front.is_invalid() && looked < LOOKS {
+            let app = self.app.clone();
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                app.state::<App>()
+                    .surfaces
+                    .on_main_thread(move |surfaces| surfaces.bar_has_lost_the_keyboard(looked + 1));
+            });
+            return;
         }
+        // These never take the keyboard.
+        let is_ours = |label| self.window(label).is_some_and(|(_, one)| one == front);
+        let whose = if front == handle {
+            "bar"
+        } else if front.is_invalid() {
+            "nobody"
+        } else if [ORB_WINDOW, NUDGE, CHIP].into_iter().any(is_ours) {
+            "small"
+        } else {
+            return self.close_quick_bar("elsewhere");
+        };
+        self.state().log.event_with("bar.keyboard_back", whose);
+        let _ = if whose == "bar" { window.as_ref().set_focus() } else { window.set_focus() };
     }
 
-    pub fn close_quick_bar(&self) {
+    /// `why` is only for the log.
+    pub fn close_quick_bar(&self, why: &'static str) {
         if !self.bar_is_open.swap(false, SeqCst) {
             return;
         }
+        self.state().log.event_with("bar.closed", why);
         let Some((_, handle)) = self.window(QUICK_BAR) else { return };
         // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. So the page
         // empties itself first, and then it says that its window can go.
@@ -446,7 +470,7 @@ impl Surfaces {
     /// Opens the main window, or brings it to the front. It is made anew each time, because a hidden one would cost memory
     /// (13.10).
     pub fn open_main(&self) {
-        self.on_main_thread(Self::close_quick_bar);
+        self.on_main_thread(|surfaces| surfaces.close_quick_bar("main"));
         if let Some((window, _)) = self.window(MAIN) {
             let _ = window.unminimize();
             win::may_come_to_the_front();

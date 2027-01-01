@@ -65,7 +65,7 @@ const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", cha
 const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light"; hasTouch?: true } = {}): Promise<Fake> => {
   // The program always knows this, and the settings can't be drawn without it.
   answers = { sound_devices: { microphones: [], speakers: [] }, ...answers };
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, ...options });
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: PICTURES ? 2 : 1, ...options });
   const page = await context.newPage();
   const complaints: string[] = [];
   const calls: Fake["calls"] = [];
@@ -111,12 +111,17 @@ const picture = async ({ page }: Fake, name: string): Promise<void> => {
   await page.evaluate(() => { document.documentElement.style.background = ""; });
 };
 
+/** Waits until everything has come to its place. What goes round and round does not count. */
+const settled = ({ page }: Fake): Promise<void> => page.waitForFunction(() => document.getAnimations().every((one) => one.playState === "finished" || one.effect!.getComputedTiming().iterations! > 1));
 const MAIN = { width: 1120, height: 720 };
+/** The small windows are larger than what they show, by this much on each side (`place::EDGE` and `place::SOFT`). */
+const [EDGE, SOFT] = [16, 8];
+const BAR = { width: 760 + 2 * EDGE, height: 300 + 2 * EDGE };
 const commands = (fake: Fake): string[] => fake.calls.map((call) => call.command).filter((command) => command !== "watch");
 /** What the page tells the program takes a moment to come here, longer on a busy machine. */
-const soon = async (look: () => void): Promise<void> => {
+const soon = async (look: () => void, until = 3_000): Promise<void> => {
   for (let waited = 0; ; waited += 10) {
-    try { return look(); } catch (error) { if (waited >= 3_000) throw error; }
+    try { return look(); } catch (error) { if (waited >= until) throw error; }
     await new Promise((resolve) => { setTimeout(resolve, 10); });
   }
 };
@@ -311,7 +316,7 @@ test("Escape leaves the recorder, and a problem with the shortcut is shown", asy
 });
 
 test("the quick bar: one types, sees the answer, and the bar goes away by itself", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page, calls } = fake;
   const input = page.getByRole("textbox", { name: "Ask Sterling" });
   await input.waitFor();
@@ -319,7 +324,7 @@ test("the quick bar: one types, sees the answer, and the bar goes away by itself
   await page.waitForTimeout(30);
   assert.ok(await input.evaluate((element: Element) => element === document.activeElement));
   const heights = () => calls.filter((call) => call.command === "size_quick_bar").map((call) => call.given["height"]);
-  await soon(() => assert.equal(heights().at(-1), 76));
+  await soon(() => assert.equal(heights().at(-1), 76 + 2 * EDGE));
   await picture(fake, "10-quick-bar");
   await input.fill("Open Chrome");
   await page.keyboard.press("Enter");
@@ -331,22 +336,22 @@ test("the quick bar: one types, sees the answer, and the bar goes away by itself
   await picture(fake, "11-answer");
   assert.deepEqual(calls.find((call) => call.command === "ask")!.given, { text: "Open Chrome" });
   await fake.tell({ kind: "answer", text: "word ".repeat(400) });
-  await soon(() => assert.equal(heights().at(-1), 76 + 12 + 220, "a long answer scrolls"));
+  await soon(() => assert.equal(heights().at(-1), 76 + 12 + 220 + 2 * EDGE, "a long answer scrolls"));
 
   // It stays while the mouse is on it, and goes six seconds after it has been read.
   await fake.tell({ kind: "answer", text: "Done." });
-  await page.mouse.move(300, 105);
-  await page.mouse.move(300, 110);
+  await page.mouse.move(300, 125);
+  await page.mouse.move(300, 130);
   await page.waitForTimeout(7_100);
   assert.ok(!commands(fake).includes("close_quick_bar"));
-  await page.mouse.move(300, 290);
+  await page.mouse.move(300, 320);
   await page.waitForTimeout(7_100);
   await called(fake, "close_quick_bar");
   assert.deepEqual(fake.complaints, []);
 });
 
 test("the quick bar: Escape closes it, a problem is shown, and opening it again starts afresh", async () => {
-  const fake = await open("quick-bar", { ...signedIn, account: { email: "a@example.com", character: "vesper" } }, { width: 760, height: 300 }, { ask: new Error("I'm offline. I'll be back when the connection returns.") });
+  const fake = await open("quick-bar", { ...signedIn, account: { email: "a@example.com", character: "vesper" } }, BAR, { ask: new Error("I'm offline. I'll be back when the connection returns.") });
   const { page } = fake;
   const input = page.getByRole("textbox", { name: "Ask Vesper" });
   const shown = async (): Promise<boolean> => (await page.locator("main").evaluate((element: Element) => getComputedStyle(element).opacity)) === "1";
@@ -391,7 +396,7 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
 });
 
 test("the quick bar: when the connection breaks, nobody waits for ever", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await fake.page.getByRole("textbox").fill("Hello");
   await fake.page.keyboard.press("Enter");
@@ -407,7 +412,7 @@ test("the quick bar: when the connection breaks, nobody waits for ever", async (
 });
 
 test("the quick bar: keys count wherever one has clicked, and a very early question is answered too", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   const input = page.getByRole("textbox");
   // A page that was not ready when the bar opened hears of it as soon as it listens.
@@ -431,7 +436,7 @@ test("the quick bar: keys count wherever one has clicked, and a very early quest
 const talking = (more: Partial<AppState["talking"]>): AppEvent => ({ kind: "state", state: { ...signedIn, talking: { ...QUIET, live: true, ...more } } });
 
 test("the quick bar listens: the words of the user stand in it, and the reply under it, as long as it is spoken and a little longer", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page, calls } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await fake.tell(talking({ mode: "listening" }));
@@ -471,7 +476,7 @@ test("the quick bar listens: the words of the user stand in it, and the reply un
 });
 
 test("the quick bar: nobody has said anything, so it stays open for typing, and typing closes the microphone", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await page.clock.install();
   await fake.tell({ kind: "opened", longest_answer: 220 });
@@ -491,7 +496,7 @@ test("the quick bar: nobody has said anything, so it stays open for typing, and 
 });
 
 test("the quick bar: the microphone can be switched off, and everybody can see it", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   const button = page.getByRole("button", { name: "Mute microphone" });
@@ -510,7 +515,7 @@ test("the quick bar: the microphone can be switched off, and everybody can see i
 });
 
 test("the quick bar: what the user should know stands under it, with a button that helps", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await fake.tell({ kind: "answer", text: "I can't hear you. Windows does not let me use the microphone.", help: "privacy" });
@@ -528,7 +533,7 @@ test("the quick bar: what the user should know stands under it, with a button th
 });
 
 test("the quick bar: a microphone that fails at once says so, and the message stays", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   // All of it can come before the page is drawn once.
   await fake.page.evaluate(([live, over]: unknown[]) => {
     const { tell } = window as unknown as { tell(event: unknown): void };
@@ -540,7 +545,7 @@ test("the quick bar: a microphone that fails at once says so, and the message st
 });
 
 test("the quick bar: a remark fades, and the user can still type. With an answer the bar goes too", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await page.clock.install();
   await fake.tell({ kind: "opened", longest_answer: 220 });
@@ -558,7 +563,7 @@ test("the quick bar: a remark fades, and the user can still type. With an answer
 });
 
 test("the quick bar: whoever talks gives up what was typed before, and whoever types over it closes the microphone", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   const input = page.getByRole("textbox");
   const leaveSomething = async (): Promise<void> => {
@@ -591,7 +596,7 @@ test("the quick bar: whoever talks gives up what was typed before, and whoever t
 });
 
 test("the quick bar: whoever types something and then speaks does not wait for the typed answer any more", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page, calls } = fake;
   const input = page.getByRole("textbox", { name: "Ask Sterling" });
   await fake.tell({ kind: "opened", longest_answer: 220 });
@@ -613,7 +618,7 @@ test("the quick bar: whoever types something and then speaks does not wait for t
 });
 
 test("the quick bar: a key of the shortcut that is still held types nothing", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   const input = page.getByRole("textbox", { name: "Ask Sterling" });
   await input.waitFor();
@@ -639,7 +644,7 @@ test("the quick bar: a key of the shortcut that is still held types nothing", as
 });
 
 test("the quick bar: a mouse that nobody touches does not hold it open, and a reply that nobody can hear stays longer", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await page.getByRole("textbox", { name: "Ask Sterling" }).waitFor();
   await page.mouse.move(300, 110);
@@ -654,7 +659,7 @@ test("the quick bar: a mouse that nobody touches does not hold it open, and a re
 });
 
 test("the quick bar: where nothing may move, a word says what the assistant does", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 }, {}, { reducedMotion: "reduce" });
+  const fake = await open("quick-bar", signedIn, BAR, {}, { reducedMotion: "reduce" });
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await page.getByText("Esc to close").waitFor();
@@ -666,7 +671,7 @@ test("the quick bar: where nothing may move, a word says what the assistant does
 });
 
 test("the quick bar: its buttons can be pressed with the space bar", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await fake.tell({ kind: "answer", text: "I can't hear you. Windows does not let me use the microphone.", help: "privacy" });
@@ -759,7 +764,7 @@ test("the bubble beside the orb says how large it is, and a click opens the main
   await page.getByText("is used by another app").waitFor();
   await page.waitForTimeout(300);
   const { width, height } = calls.find((call) => call.command === "size_nudge")!.given as { width: number; height: number };
-  assert.ok(width > 400 && width <= 560 && height === 42, `${width} x ${height}, in one line`);
+  assert.ok(width > 400 && width <= 560 + 2 * SOFT && height === 42 + 2 * SOFT, `${width} x ${height}, in one line`);
   await page.setViewportSize({ width, height });
   await picture(fake, "15-nudge");
   await page.getByRole("button").click();
@@ -863,7 +868,7 @@ test("what is being typed or chosen stays, whatever else changes in the app", as
   await first.page.keyboard.type("asha@exam");
   await first.tell({ kind: "state", state: { ...STATE, online: false } });
   assert.equal(await first.page.getByLabel("Email address").inputValue(), "asha@exam");
-  const bar = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const bar = await open("quick-bar", signedIn, BAR);
   await bar.tell({ kind: "opened", longest_answer: 220 });
   await bar.page.keyboard.type("next");
   await bar.page.keyboard.press("Enter");
@@ -932,14 +937,14 @@ test("with high contrast, the logo and the lines can be seen", async () => {
 });
 
 test("the orb does not jump when an answer comes quickly", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 });
+  const fake = await open("quick-bar", signedIn, BAR);
   const { page } = fake;
   await page.getByRole("textbox").waitFor();
   // How high the middle bar of the orb is in each picture.
   await page.evaluate(() => {
     const heights: [at: number, height: number][] = [];
     (window as unknown as { heights: typeof heights }).heights = heights;
-    const context = document.querySelector("canvas")!.getContext("2d")!;
+    const context = document.querySelector<HTMLCanvasElement>(".orb")!.getContext("2d")!;
     const round = context.roundRect.bind(context);
     let count = 0;
     context.roundRect = ((x: number, y: number, width: number, height: number, radii: number) => { if (count % 3 === 1) heights.push([performance.now(), height]); count += 1; round(x, y, width, height, radii); }) as typeof context.roundRect;
@@ -982,11 +987,11 @@ test("the orb draws little at rest, and nothing while its window is hidden", asy
 });
 
 test("under reduced motion the orb stands still, and yet shows at once what happens", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 300 }, {}, { reducedMotion: "reduce" });
+  const fake = await open("quick-bar", signedIn, BAR, {}, { reducedMotion: "reduce" });
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await page.waitForTimeout(400);
-  const look = () => page.evaluate(() => document.querySelector("canvas")!.toDataURL()) as Promise<string>;
+  const look = () => page.evaluate(() => document.querySelector<HTMLCanvasElement>(".orb")!.toDataURL()) as Promise<string>;
   const before = await look();
   await page.waitForTimeout(1_200);
   assert.equal(await look(), before);
@@ -994,6 +999,95 @@ test("under reduced motion the orb stands still, and yet shows at once what happ
   await page.keyboard.press("Enter");
   await page.waitForTimeout(400);
   assert.notEqual(await look(), before, "it is working");
+});
+
+/** How much of the window's own edge is covered, from 0 to 255. Windows cuts there, along whole pixels. */
+const atTheEdge = async ({ page }: Fake): Promise<number> => {
+  const picture = (await page.screenshot({ omitBackground: true })) as Buffer;
+  return page.evaluate(async (data: string) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0))], { type: "image/png" }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { width, height } = image;
+    return Math.max(...[[0, 0, width, 1], [0, height - 1, width, 1], [0, 0, 1, height], [width - 1, 0, 1, height]].flatMap(([x, y, w, h]) => [...context.getImageData(x!, y!, w!, h!).data].filter((_, i) => i % 4 === 3)));
+  }, picture.toString("base64"));
+};
+
+test("what the small windows show ends before Windows cuts it off, so that no edge has steps", async () => {
+  const bar = await open("quick-bar", signedIn, { width: BAR.width, height: 76 + 2 * EDGE });
+  await bar.tell({ kind: "opened", longest_answer: 220 });
+  const card = await open("card", { ...signedIn, card: QUESTION }, { width: CARD.width, height: 407 });
+  const nudge = await open("nudge", { ...signedIn, nudge: "Reminder at 4:00 PM: call the bank" }, { width: 92, height: 92 });
+  const chip = await open("chip", { ...signedIn, looking: true }, { width: 92, height: 92 });
+  for (const [fake, command] of [[nudge, "size_nudge"], [chip, "size_chip"]] as const) {
+    await called(fake, command);
+    await fake.page.setViewportSize(given(fake, command).at(-1));
+  }
+  await bar.page.waitForTimeout(700);
+  for (const [name, fake] of Object.entries({ bar, card, nudge, chip })) assert.ok(await atTheEdge(fake) <= 12, `${name}: ${await atTheEdge(fake)}`);
+  // Also when the light is at its brightest.
+  await card.page.getByRole("button", { name: "Hold to allow once" }).focus();
+  await card.page.keyboard.down("Enter");
+  await card.page.getByRole("button", { name: "Let go to allow once" }).waitFor();
+  assert.ok(await atTheEdge(card) <= 12, `the card that is held: ${await atTheEdge(card)}`);
+});
+
+test("the light around the bar follows the sound, draws less at rest, and nothing once the bar is closed", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  const { page } = fake;
+  await page.evaluate(() => {
+    const context = document.querySelector<HTMLCanvasElement>(".light")!.getContext("2d")!;
+    const clear = context.clearRect.bind(context);
+    const w = window as unknown as { drawn: number };
+    w.drawn = 0;
+    context.clearRect = (...area) => { w.drawn += 1; clear(...area); };
+  });
+  const drawn = async (): Promise<number> => {
+    await page.evaluate(() => { (window as unknown as { drawn: number }).drawn = 0; });
+    await page.waitForTimeout(1_000);
+    return page.evaluate(() => (window as unknown as { drawn: number }).drawn);
+  };
+  /** How much light there is on the whole edge. */
+  const light = (): Promise<number> => page.evaluate(() => { const { width, height } = document.querySelector<HTMLCanvasElement>(".light")!; return document.querySelector<HTMLCanvasElement>(".light")!.getContext("2d")!.getImageData(0, 0, width, height).data.reduce((all, one, i) => all + (i % 4 === 3 ? one : 0), 0); });
+  assert.equal(await drawn(), 0, "the bar has never been open");
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.waitForTimeout(1_300);
+  const atRest = await drawn();
+  assert.ok(atRest >= 5 && atRest <= 34, `${atRest} pictures a second at rest`);
+  await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "listening", live: true, microphone: true } } });
+  await page.waitForTimeout(900);
+  const silent = await light();
+  await fake.tell({ kind: "level", level: 0.9 });
+  await page.waitForTimeout(900);
+  assert.ok(await light() > silent * 1.5, `${await light()} with a voice, and ${silent} without one`);
+  await fake.tell({ kind: "closed" });
+  await page.waitForTimeout(100);
+  assert.equal(await drawn(), 0);
+  assert.equal(await light(), 0, "the next time, it begins from nothing");
+  assert.deepEqual(fake.complaints.filter((text) => !text.includes("willReadFrequently")), []);
+});
+
+test("a click on the light beside the bar closes the bar, like one elsewhere", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await fake.page.waitForTimeout(500);
+  await fake.page.mouse.click(400, 50);
+  await fake.page.mouse.click(30, 54);
+  assert.ok(!commands(fake).includes("close_quick_bar"), "a click on the bar itself does not");
+  await fake.page.mouse.click(400, 6);
+  await called(fake, "close_quick_bar");
+});
+
+test("where nothing may move, the bar and the card stand still, and there is no light", async () => {
+  const bar = await open("quick-bar", signedIn, BAR, {}, { reducedMotion: "reduce" });
+  await bar.tell({ kind: "opened", longest_answer: 220 });
+  await bar.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "listening", live: true, microphone: true, says: "Yes." } } });
+  const card = await open("card", { ...signedIn, card: QUESTION }, CARD, {}, { reducedMotion: "reduce" });
+  for (const { page } of [bar, card]) {
+    await page.waitForTimeout(100);
+    assert.deepEqual(await page.evaluate(() => document.getAnimations().map((one) => (one as CSSAnimation).animationName ?? "a transition")), []);
+    assert.ok(await page.evaluate(() => { const light = document.querySelector<HTMLCanvasElement>(".light")!; return light.getContext("2d")!.getImageData(0, 0, light.width, light.height).data.every((one) => one === 0); }));
+  }
 });
 
 test("everything can be reached with the keyboard, and every control has a name", async () => {
@@ -1009,7 +1103,7 @@ test("everything can be reached with the keyboard, and every control has a name"
   assert.ok(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle !== "none"), "one sees where one is");
 });
 
-const CARD = { width: 400, height: 460 };
+const CARD = { width: 400 + 2 * EDGE, height: 460 + 2 * EDGE };
 const QUESTION: AppState["card"] = {
   kind: "question", id: "q1", text: "Move 6 files from Downloads into Documents\\Invoices?", details: Array.from({ length: 6 }, (_, i) => `Invoice 04${12 + i}.pdf`),
   always: "Moving and renaming files", note: null, dangerous: false,
@@ -1018,11 +1112,11 @@ test("the card says its whole height at once, although its window is still small
   const fake = await open("card", { ...signedIn, card: QUESTION }, { width: 92, height: 92 });
   await called(fake, "size_card");
   await fake.page.waitForTimeout(400);
-  const height = await fake.page.evaluate(() => document.querySelector<HTMLElement>(".small-card")!.offsetHeight + 2); // and the line around it
+  const height = await fake.page.evaluate(() => document.querySelector<HTMLElement>(".small-card")!.offsetHeight + 2) + 2 * EDGE; // and the line around it, and the room for the light
   assert.deepEqual([...new Set(given(fake, "size_card").map((one) => one["height"]))], [height]);
-  await fake.page.setViewportSize({ width: 400, height });
+  await fake.page.setViewportSize({ width: CARD.width, height });
   const box = (await fake.page.getByRole("button", { name: "Open in app" }).boundingBox())!;
-  assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= 400, JSON.stringify(box));
+  assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= CARD.width, JSON.stringify(box));
 });
 
 const answers = (fake: Fake): unknown[] => fake.calls.filter((call) => call.command === "answer_question").map((call) => call.given);
@@ -1082,6 +1176,43 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   assert.deepEqual(fake.complaints, []);
 });
 
+test("the card shows that it was allowed, and whoever presses Escape or Cancel in this moment is quicker", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  const once = page.getByRole("button", { name: "Hold to allow once" });
+  const allowed = page.getByRole("button", { name: "Allowed" });
+  await settled(fake);
+  for (const way of ["Escape", "Cancel"]) {
+    // In the very moment in which the button says so. From here, that would take too long on a busy machine.
+    await page.evaluate((by: string) => {
+      const watcher = new MutationObserver(() => {
+        if (!document.querySelector(".hold.done")) return;
+        watcher.disconnect();
+        if (by === "Escape") dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        else [...document.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click();
+      });
+      watcher.observe(document.body, { subtree: true, attributes: true });
+    }, way);
+    await once.hover();
+    await page.mouse.down();
+    await soon(() => assert.ok(answers(fake).length > 0), 8_000);
+    await page.mouse.up();
+    await page.waitForTimeout(1_200);
+    assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }], way);
+    fake.calls.length = 0;
+    await once.waitFor();
+  }
+  await once.hover();
+  await page.mouse.down();
+  await allowed.waitFor();
+  await soon(() => assert.deepEqual(answers(fake).at(-1), { id: "q1", answer: "once" }));
+  await page.mouse.up();
+  // If the question is still there, the card is too.
+  await once.waitFor();
+  await page.locator(".lit:not(.goes)").waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
 test("whoever leaves the button before the key is up has allowed nothing", async () => {
   const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
   const { page } = fake;
@@ -1100,6 +1231,7 @@ test("whoever leaves the button before the key is up has allowed nothing", async
 test("whoever slides off the button has stopped it, with the mouse and with a finger", async () => {
   const fake = await open("card", { ...signedIn, card: QUESTION }, CARD, {}, { hasTouch: true });
   const { page } = fake;
+  await settled(fake);
   const middle = async (name: string): Promise<[number, number]> => { const box = await page.getByRole("button", { name }).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
   for (const [name, x, y] of [["Hold to allow once", 200, 40], ["Always allow", -60, 200]] as const) {
     await page.mouse.move(...await middle(name));
@@ -1164,7 +1296,7 @@ test("a screen reader presses twice, because it can't hold a button", async () =
 /** As high as the page wants, but never higher than there is room: so the program makes the window of the card (`place::card`). */
 const openCard = async (card: AppState["card"], room: { high: number }): Promise<Fake> => {
   const fake = await open("card", { ...signedIn, card }, { width: 92, height: 92 });
-  const follow = ({ height }: Record<string, unknown>): Promise<void> => fake.page.setViewportSize({ width: 400, height: Math.min(height as number, Math.floor(room.high)) });
+  const follow = ({ height }: Record<string, unknown>): Promise<void> => fake.page.setViewportSize({ width: CARD.width, height: Math.min(height as number, Math.floor(room.high)) });
   fake.answers("size_card", follow);
   await called(fake, "size_card");
   await follow(given(fake, "size_card").at(-1)!);
@@ -1192,15 +1324,15 @@ test("however little room there is, the card begins with its question, and every
   const screens = [1080, 1080 / 1.25, 1080 / 1.5, 1080 / 2, 768, 768 / 1.25];
   const first = async (): Promise<boolean> => await inSight(page.getByRole("heading")) && await inSight(page.locator(".asks"));
   const asks = (id: string): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, card: { ...QUESTION, id } } });
-  for (const high of screens.flatMap((height) => [height - 164, height / 2 - 54])) {
+  for (const high of screens.flatMap((height) => [height - 164, height / 2 - 54]).map((height) => height + 2 * EDGE)) {
     room.high = high;
     await asks(`at-${high}`);
-    await soon(() => assert.equal(page.viewportSize().height, Math.min(371, Math.floor(high))));
+    await soon(() => assert.equal(page.viewportSize().height, Math.min(407, Math.floor(high))));
     assert.ok(await first(), `the question at ${high}`);
     await page.getByText("Show all 6").click();
-    await soon(() => assert.equal(page.viewportSize().height, Math.min(497, Math.floor(high))));
+    await soon(() => assert.equal(page.viewportSize().height, Math.min(533, Math.floor(high))));
     assert.ok(await first(), `the question with its list at ${high}`);
-    if (high < 497) await page.locator(".frame.cut").waitFor();
+    if (high < 533) await page.locator(".frame.cut").waitFor();
     await page.mouse.move(200, 60);
     await page.mouse.wheel(0, 2_000);
     await page.waitForFunction(() => { const box = document.querySelector(".frame")!; return box.scrollTop + box.clientHeight >= box.scrollHeight - 1; });
@@ -1216,7 +1348,7 @@ test("however little room there is, the card begins with its question, and every
 test("what the question shortens stands in full below it, also if it is a single thing", async () => {
   const name = "Agreement for the flat in Koregaon Park, 2025, Asha Patel and Rahul Sharma.pdf";
   const file = { ...QUESTION, id: "one", text: "Move Agreement for the flat in Koregaon Park,…nd Rahul Sharma.pdf from Downloads into Documents?", details: [`${name} → Documents`] };
-  const fake = await open("card", { ...signedIn, card: file }, { width: 400, height: 900 });
+  const fake = await open("card", { ...signedIn, card: file }, { ...CARD, height: 930 });
   const { page } = fake;
   await page.getByText("Show all of it").click();
   assert.ok(await page.getByText(name).isVisible());
@@ -1450,7 +1582,7 @@ test("in a low main window, a question with a long list keeps its buttons", asyn
 });
 
 test("the quick bar shows what was found and where an answer comes from, and a click opens it", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const fake = await open("quick-bar", signedIn, { ...BAR, height: 512 });
   const { page } = fake;
   await fake.tell({ kind: "opened", longest_answer: 380 });
   const found = [{ reference: "f_1", name: "Invoice 0412.pdf", folder: "Downloads", is_folder: false }, { reference: "f_2", name: "Invoices", folder: "Documents", is_folder: true }];
@@ -1469,7 +1601,7 @@ test("the quick bar shows what was found and where an answer comes from, and a c
 });
 
 test("the quick bar: whoever goes through the found files with the keyboard has all the time they need", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const fake = await open("quick-bar", signedIn, { ...BAR, height: 512 });
   const { page } = fake;
   const files = (word: string) => [0, 1].map((i) => ({ reference: `${word}_${i}`, name: `${word} ${i}.pdf`, folder: "Downloads", is_folder: false }));
   const finds = (word: string): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, found: files(word), talking: { ...QUIET, says: `Two of ${word}, sir.` } } });
@@ -1510,7 +1642,7 @@ test("the quick bar: whoever goes through the found files with the keyboard has 
 });
 
 test("the quick bar: a long name is cut in the middle, and everybody learns whether it is a file or a folder", async () => {
-  const fake = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const fake = await open("quick-bar", signedIn, { ...BAR, height: 512 });
   const { page } = fake;
   const long = "Agreement for the flat in Koregaon Park between Asha Patel and Rahul Sharma, signed 20";
   const found = [`${long}25.pdf`, `${long}26.docx`].map((name, i) => ({ reference: `f_${i}`, name, folder: "Documents\\Family\\Flat\\Agreements and receipts of the last years\\Old", is_folder: false }));
@@ -1532,13 +1664,14 @@ test("the quick bar: a long name is cut in the middle, and everybody learns whet
 
 test("what one can click on is large enough for a finger", async () => {
   const card = await open("card", { ...signedIn, card: QUESTION }, CARD);
-  await card.page.waitForTimeout(200); // it grows
+  await settled(card);
   assert.deepEqual(await tooSmall(card.page.locator("button, summary")), []);
-  const bar = await open("quick-bar", signedIn, { width: 760, height: 480 });
+  const bar = await open("quick-bar", signedIn, { ...BAR, height: 512 });
   await bar.tell({ kind: "opened", longest_answer: 380 });
   const sources = Array.from({ length: 9 }, (_, i) => ({ title: "A page", url: `https://page-${i}.example.com/` }));
   await bar.tell({ kind: "state", state: { ...signedIn, sources, found: [{ reference: "f", name: "a.pdf", folder: "Downloads", is_folder: false }] } });
-  await bar.page.waitForTimeout(200);
+  await bar.page.locator(".answer .found").waitFor();
+  await settled(bar);
   assert.deepEqual(await tooSmall(bar.page.locator(".answer button")), []);
   const rules = { always: [{ kind: "move" as const, covers: "Moving and renaming files" }], usual: signedIn.rules.usual, added: ["D:\\Work"] };
   const main = await open("main", { ...signedIn, rules, card: QUESTION }, MAIN, { activity: { items: [line(1, "Moved it.", { undo_id: "u", can_undo: true })], more: true, old: true } });
@@ -1551,18 +1684,18 @@ test("what one can click on is large enough for a finger", async () => {
 });
 
 test("while the assistant looks at the screen, a chip says so, with the name of the character", async () => {
-  const fake = await open("chip", { ...signedIn, account: { ...signedIn.account!, character: "vesper" }, looking: true }, { width: 400, height: 60 });
+  const fake = await open("chip", { ...signedIn, account: { ...signedIn.account!, character: "vesper" }, looking: true }, { width: 400, height: 76 });
   await fake.page.getByRole("status").getByText("Vesper is looking at your screen").waitFor();
   await called(fake, "size_chip");
   const { width, height } = fake.calls.find(({ command }) => command === "size_chip")!.given as { width: number; height: number };
-  assert.ok(width > 220 && width < 320 && height === 40, `${width} x ${height}`);
+  assert.ok(width > 220 && width < 336 && height === 40 + 2 * SOFT, `${width} x ${height}`);
   await picture(fake, "25-chip");
   await fake.tell({ kind: "state", state: signedIn });
   await fake.page.getByRole("status").waitFor({ state: "detached" });
 });
 
 test("before the PC sleeps, there are a few seconds to stop it", async () => {
-  const fake = await open("card", { ...signedIn, card: { kind: "countdown", id: "c1", text: "Sleeping", seconds: 5 } }, { width: 400, height: 90 });
+  const fake = await open("card", { ...signedIn, card: { kind: "countdown", id: "c1", text: "Sleeping", seconds: 5 } }, { width: 400 + 2 * EDGE, height: 90 + 2 * EDGE });
   const { page } = fake;
   await page.getByText("in 5 seconds").waitFor();
   await picture(fake, "35-countdown");

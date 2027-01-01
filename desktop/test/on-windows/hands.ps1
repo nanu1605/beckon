@@ -92,10 +92,15 @@ public static class Hands
         return (int)(GetKeyboardLayout(thread).ToInt64() & 0xffff);
     }
 
-    public static void Type(string text)
+    /// Types, and says which windows were in front while it did, each one with the number of the letter before which it came.
+    public static string Type(string text)
     {
+        string seen = ""; IntPtr last = new IntPtr(-1); int at = 0;
         foreach (char letter in text)
         {
+            IntPtr front = GetForegroundWindow();
+            if (front != last) { Window one = Describe(front); seen += at + ": " + (front == IntPtr.Zero ? "nothing" : one.process + " \"" + one.title + "\"") + "  "; last = front; }
+            at++;
             short how = VkKeyScan(letter);
             bool shift = (how & 0x100) != 0;
             if (shift) Key(16, false);
@@ -103,6 +108,7 @@ public static class Hands
             if (shift) Key(16, true);
             Thread.Sleep(15);
         }
+        return seen.Trim();
     }
 
     public static void Click(int x, int y, int times)
@@ -296,7 +302,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'press_and_release' { [Hands]::PressAndRelease([int[]]$ask.down, [int[]]$ask.up, $ask.hold); $true }
       'add_language' { [Hands]::AddLanguage($ask.layout) }
       'language' { [Hands]::Language() }
-      'type' { [Hands]::Type($ask.text); $true }
+      'type' { [Hands]::Type($ask.text) }
       'click' { [Hands]::Click($ask.x, $ask.y, $ask.times); $true }
       'right_click' { [Hands]::RightClick($ask.x, $ask.y); $true }
       'hold' { [Hands]::Hold($ask.x, $ask.y, $ask.time); $true }

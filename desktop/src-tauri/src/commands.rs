@@ -37,7 +37,7 @@ pub fn open_quick_bar(app: State<'_, App>) {
 
 #[tauri::command]
 pub fn close_quick_bar(app: State<'_, App>, by_escape: bool) {
-    app.surfaces.close_quick_bar();
+    app.surfaces.close_quick_bar(if by_escape { "escape" } else { "page" });
     if by_escape {
         app.talk(Event::Escape);
     }

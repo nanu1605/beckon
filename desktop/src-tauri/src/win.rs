@@ -2,7 +2,7 @@
 
 use std::{ffi::c_void, mem::size_of, sync::LazyLock};
 
-use beckon_core::place::{BAR, BAR_GAP, Rect, Screen};
+use beckon_core::place::{BAR, BAR_GAP, EDGE, Rect, SOFT, Screen};
 use beckon_protocol::protocol::{Battery, PcStatus};
 use windows::{
     UI::{
@@ -101,7 +101,8 @@ pub fn screen_with_the_mouse() -> Option<(Screen, i32)> {
     screens.iter().find(|s| s.all.contains(x, y)).or(screens.first()).map(|screen| (*screen, y))
 }
 
-/// The shape of a small window. What lies outside does not belong to it, so clicks there go to the window below.
+/// The shape of a small window. What lies outside does not belong to it, so clicks there go to the window below. Windows cuts along whole
+/// pixels, so each shape is larger than what the page draws in it, by the room that `place` gives it for its soft edge.
 #[derive(Clone, Copy)]
 pub enum Shape {
     Circle,
@@ -119,6 +120,8 @@ pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
     let (width, height) = (place.width(), place.height());
     #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
     let pixels = |size: f64| (size * scale).round() as i32;
+    // Windows wants to know how wide and how high the whole ellipse is that rounds a corner.
+    let round = |radius: f64| pixels(2.0 * radius);
     // SAFETY: all handles are made here. Windows takes over the one that it is given, and the others are freed.
     unsafe {
         // A window that comes to a screen with another scale is resized once by the system, so it is put there twice.
@@ -127,14 +130,17 @@ pub fn put(window: HWND, place: Rect, scale: f64, shape: Shape) {
         }
         let region = match shape {
             Shape::Circle => CreateEllipticRgn(0, 0, width + 1, height + 1),
-            Shape::Bubble => CreateRoundRectRgn(0, 0, width + 1, height + 1, pixels(24.0), pixels(24.0)),
-            Shape::Card => CreateRoundRectRgn(0, 0, width + 1, height + 1, pixels(40.0), pixels(40.0)),
+            Shape::Bubble => CreateRoundRectRgn(0, 0, width + 1, height + 1, round(12.0 + SOFT), round(12.0 + SOFT)),
+            Shape::Card => CreateRoundRectRgn(0, 0, width + 1, height + 1, round(20.0 + EDGE), round(20.0 + EDGE)),
             Shape::Chip => CreateRoundRectRgn(0, 0, width + 1, height + 1, height, height),
             Shape::Bar => {
-                let bar = CreateRoundRectRgn(0, 0, width + 1, pixels(BAR) + 1, pixels(BAR), pixels(BAR));
+                let high = pixels(BAR + 2.0 * EDGE);
+                let bar = CreateRoundRectRgn(0, 0, width + 1, high + 1, high, high);
+                // The light of the bar and that of the answer reach over the gap between them.
                 let answer_top = pixels(BAR + BAR_GAP);
-                if height > answer_top {
-                    let answer = CreateRoundRectRgn(0, answer_top, width + 1, height + 1, pixels(40.0), pixels(40.0));
+                if height > high {
+                    let corner = round(20.0 + EDGE);
+                    let answer = CreateRoundRectRgn(0, answer_top, width + 1, height + 1, corner, corner);
                     CombineRgn(Some(bar), Some(bar), Some(answer), RGN_OR);
                     let _ = DeleteObject(answer.into());
                 }

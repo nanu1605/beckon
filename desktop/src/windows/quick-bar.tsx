@@ -2,13 +2,18 @@ import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, openFound, openSource, sizeQuickBar, tellTyping } from "../bridge.ts";
 import { FileIcon, FolderIcon, MicIcon, MicOffIcon } from "../icons.tsx";
-import { NAME as STATE, OrbView } from "../orb/orb.tsx";
+import { Light } from "../light/light.tsx";
+import { colourOf } from "../light/shine.ts";
+import { ACCENT, NAME as STATE, OrbView } from "../orb/orb.tsx";
 import { level, useApp } from "../state.ts";
 
 /** An answer stays for six seconds after it was spoken, and then fades (13.2, 15.7). One to read stays as long as it would have taken to listen to it, too. */
 const STAYS_MS = 6_000;
 const READING_MS = 60;
 const FADE_MS = 300;
+/** Half of its height, so that its ends are round (15.4). */
+const ROUNDED = 38;
+const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.vesper) };
 const NAME = { sterling: "Sterling", vesper: "Vesper" };
 const OFFLINE = "I'm offline. I'll be back when the connection returns.";
 /** The site of an address, as people know it. */
@@ -192,6 +197,8 @@ const QuickBar = () => {
         if (last && (last.x !== x || last.y !== y)) setPointed(true);
       }}
       onMouseLeave={() => setPointed(false)}
+      // The window is a little larger than what one sees, for the light around it. A click there is one beside the bar, and closes it.
+      onMouseDown={(event) => { if (event.target === event.currentTarget) void closeQuickBar(); }}
     >
       <form
         class="bar"
@@ -208,6 +215,8 @@ const QuickBar = () => {
           ask(words).catch((error: unknown) => fail(messageOf(error)));
         }}
       >
+        <span class="glass" aria-hidden="true" />
+        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} home="left" level={level} />
         <OrbView character={character} mode={does} muted={muted} microphone={microphone} level={level} size={56} mini />
         <div class="said">
           <input
@@ -235,7 +244,7 @@ const QuickBar = () => {
         {does !== "idle" && <span class="hint does" aria-hidden="true">{STATE[does]}</span>}
         {state.can_talk && (
           // It must not take the focus away from the field.
-          <button type="button" class="mic" aria-label="Mute microphone" aria-pressed={muted} onMouseDown={(event) => event.preventDefault()} onClick={() => void mute()}>{muted ? <MicOffIcon /> : <MicIcon />}</button>
+          <button type="button" class={`mic${microphone && !muted ? " open" : ""}`} aria-label="Mute microphone" aria-pressed={muted} onMouseDown={(event) => event.preventDefault()} onClick={() => void mute()}>{muted ? <MicOffIcon /> : <MicIcon />}</button>
         )}
       </form>
       {answered && (

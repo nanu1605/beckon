@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { answerQuestion, type Card, type Countdown, type Question } from "./bridge.ts";
 import { WarningIcon } from "./icons.tsx";
+import { Charge, type Phase } from "./light/charge.tsx";
 
 /** So long a button has to be held (10.4, 15.7). */
 const HOLD_MS = 800;
@@ -10,13 +11,23 @@ const AGAIN_MS = 6_000;
 /** But not as soon as this. Many people click twice by habit, and a hand can tremble. */
 const APART_MS = 500;
 const HINT_MS = 2_500;
+/** So long the button and the card show that it has worked. Then the answer goes, and the window with it. */
+const FAREWELL_MS = 360;
+
+/** The answer that waits for that. Whoever presses Cancel or Escape in this moment is quicker. */
+let onItsWay: ReturnType<typeof setTimeout> | undefined;
+export const cancel = (id: string): void => {
+  clearTimeout(onItsWay);
+  void answerQuestion(id, "cancel");
+};
 
 /**
  * A button that has to be held, so that nobody presses it by mistake: with the mouse, or with Space or Enter. Whoever can't do that
- * presses it twice, for example with a screen reader, or where nothing may move (13.12). `to` is what it does: "allow once".
+ * presses it twice, for example with a screen reader, or where nothing may move (13.12). `to` is what it does: "allow once". `onSure` comes
+ * as soon as that is certain, and `onDone` when everybody has seen it.
  */
-export const Hold = ({ to, children, class: name, onDone }: { to: string; children: string; class: string; onDone: () => void }) => {
-  const [fills, setFills] = useState<"now" | "full">();
+export const Hold = ({ to, children, class: name, onSure, onDone }: { to: string; children: string; class: string; onSure?: () => void; onDone: () => void }) => {
+  const [fills, setFills] = useState<Phase>("rest");
   const [says, setSays] = useState<"again" | "longer">();
   /** What holds it: the mouse, or a key by its name. `full`: only the key has to be let go. */
   const held = useRef<{ by: string; full: boolean; timer?: ReturnType<typeof setTimeout> }>(undefined);
@@ -27,19 +38,36 @@ export const Hold = ({ to, children, class: name, onDone }: { to: string; childr
     const back = setTimeout(() => setSays(undefined), says === "again" ? AGAIN_MS : HINT_MS);
     return () => clearTimeout(back);
   }, [says]);
-  useEffect(() => () => clearTimeout(held.current?.timer), []);
+  const farewell = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // If the question is still there then, its button can be held again.
+  useEffect(() => {
+    if (fills !== "done") return undefined;
+    const back = setTimeout(() => setFills("rest"), 2 * FAREWELL_MS);
+    return () => clearTimeout(back);
+  }, [fills]);
+  useEffect(() => () => { clearTimeout(held.current?.timer); clearTimeout(farewell.current); }, []);
 
   const stop = (): void => {
     clearTimeout(held.current?.timer);
     held.current = undefined;
-    setFills(undefined);
+    setFills((now) => (now === "done" ? now : "rest"));
+  };
+  /** It was held long enough. */
+  const sure = (): void => {
+    stop();
+    if (calm) { onDone(); return; }
+    setFills("done");
+    onSure?.();
+    clearTimeout(onItsWay);
+    onItsWay = farewell.current = setTimeout(onDone, FAREWELL_MS);
   };
   const begin = (by: string): void => {
+    if (fills === "done") return;
     stop();
     setSays(undefined);
     setFills("now");
     const timer = setTimeout(() => {
-      if (by === "mouse") { stop(); onDone(); return; }
+      if (by === "mouse") { sure(); return; }
       // With the answer, this window goes. A key that is still down would then type into the window below, again and again.
       held.current = { by, full: true };
       setFills("full");
@@ -63,16 +91,17 @@ export const Hold = ({ to, children, class: name, onDone }: { to: string; childr
     stop();
     if (!full) setSays("longer");
     else if (calm) press();
-    else onDone();
+    else sure();
   };
-  const label = fills === "full" ? `Let go to ${to}`
+  const label = fills === "done" ? "Allowed"
+    : fills === "full" ? `Let go to ${to}`
     : says === "again" ? `Press again to ${to}`
     : says === "longer" ? "Hold it a little longer"
     : calm ? `Press to ${to}` : children;
   return (
     <button
       type="button"
-      class={`${name}${fills ? " holding" : ""}`}
+      class={`${name}${fills === "rest" ? "" : ` holding ${fills}`}${says === "again" ? " again" : ""}`}
       onPointerDown={(event) => {
         if (calm || event.button !== 0) return;
         // The browser ties a finger to what it has touched, also after it has slid off.
@@ -107,28 +136,34 @@ export const Hold = ({ to, children, class: name, onDone }: { to: string; childr
         press();
       }}
     >
-      <svg aria-hidden="true" class="ring" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-        <circle cx="12" cy="12" r="8.5" stroke-opacity="0.25" />
-        <circle class="fills" cx="12" cy="12" r="8.5" pathLength={100} transform="rotate(-90 12 12)" />
+      <span class="sheen" aria-hidden="true" />
+      <Charge phase={fills} lasts={HOLD_MS} />
+      <svg aria-hidden="true" class="port" width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-linecap="round">
+        <circle class="turns" cx="18" cy="18" r="16" stroke-width="1.5" pathLength={96} stroke-dasharray="5 7" />
+        <circle cx="18" cy="18" r="10.5" stroke-width="2.5" stroke-opacity="0.25" />
+        <circle class="fills" cx="18" cy="18" r="10.5" stroke-width="2.5" pathLength={100} transform="rotate(-90 18 18)" />
+        {fills === "done" ? <path class="tick" d="m13.5 18.5 3.2 3.2 6-6.8" stroke-width="2.5" stroke-linejoin="round" pathLength={100} /> : <circle class="core" cx="18" cy="18" r="4" fill="currentColor" stroke="none" />}
       </svg>
-      <span aria-live="polite">{label}</span>
+      <span class="says" aria-live="polite">{label}</span>
     </button>
   );
 };
 
 const Amber = ({ title, children }: { title: string; children: ComponentChildren }) => (
   <section class="approval" role="alertdialog" aria-label={title}>
+    <span class="corners" aria-hidden="true" />
     <h2><WarningIcon />{title}</h2>
     {children}
   </section>
 );
 
 /** A question for an approval. Nothing happens until the user has held the button, and a spoken yes does not count (10.4). */
-const Ask = ({ id, text, details, always, note, dangerous }: Question) => {
+const Ask = ({ id, text, details, always, note, dangerous, onSure }: Question & { onSure?: (() => void) | undefined }) => {
   /** The question can't hold everything. Then all of it stands below, also if that is a single thing. */
   const isCut = text.includes("…");
   // A long text comes in pieces, because a message can't hold it either. Here it is one text again, and the question ends with its last letters.
   const whole = details.join("");
+  const sure = onSure ? { onSure } : {};
   const isOne = details.length === 1 || (isCut && text.includes(whole.slice(-20)));
   return (
     <Amber title={dangerous ? "This runs a program" : "This needs your approval"}>
@@ -141,10 +176,10 @@ const Ask = ({ id, text, details, always, note, dangerous }: Question) => {
       )}
       {note && <p class="aside">{note}</p>}
       <div class="answers">
-        <Hold class="hold" to="allow once" onDone={() => void answerQuestion(id, "once")}>Hold to allow once</Hold>
+        <Hold class="hold" to="allow once" {...sure} onDone={() => void answerQuestion(id, "once")}>Hold to allow once</Hold>
         <div>
-          {always && <Hold class="hold quiet" to="always allow" onDone={() => void answerQuestion(id, "always")}>Always allow</Hold>}
-          <button type="button" class="hold quiet" onClick={() => void answerQuestion(id, "cancel")}>Cancel</button>
+          {always && <Hold class="hold quiet" to="always allow" {...sure} onDone={() => void answerQuestion(id, "always")}>Always allow</Hold>}
+          <button type="button" class="hold quiet" onClick={() => cancel(id)}>Cancel</button>
         </div>
       </div>
       {always && <p class="aside">Always allow covers: {always.charAt(0).toLowerCase()}{always.slice(1)}. You can change this in the settings.</p>}
@@ -169,4 +204,4 @@ const Counts = ({ id, text, seconds }: Countdown) => {
 };
 
 /** What waits for the user: in the small card beside the orb, and in the main window if it is open. */
-export const Waiting = ({ card }: { card: Card }) => (card.kind === "question" ? <Ask key={card.id} {...card} /> : <Counts key={card.id} {...card} />);
+export const Waiting = ({ card, onSure }: { card: Card; onSure?: () => void }) => (card.kind === "question" ? <Ask key={card.id} {...card} onSure={onSure} /> : <Counts key={card.id} {...card} />);
