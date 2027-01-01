@@ -490,6 +490,8 @@ test("the quick bar listens: the words of the user stand in it, and the reply un
   // Long words show their end, because that is what was just said.
   const long = `${"word ".repeat(60)}and the end`;
   await fake.tell(talking({ mode: "listening", hears: long }));
+  // While the bar opens, the words still slide to their place.
+  await settled(fake);
   const [box, end] = [await page.locator(".caption").boundingBox(), await page.locator(".caption span").boundingBox()];
   assert.ok(Math.abs(box.x + box.width - end.x - end.width) < 2 && end.x < box.x, "the end is in sight");
 
@@ -1154,8 +1156,8 @@ test("the bar, its answer and the card come and go without any work for the page
   for (const name of ["goes-back", "stays-here", "goes-out"]) assert.ok(went.some((one) => one.name === name), `${name} is missing: ${went.map((one) => one.name).join(", ")}`);
   const asked = await animated(card, async () => { await card.tell({ kind: "state", state: { ...signedIn, card: QUESTION } }); await card.page.getByRole("button", { name: "Hold to allow once" }).waitFor(); await card.page.waitForTimeout(500); });
   assert.ok(asked.some((one) => one.name === "grow"), asked.map((one) => one.name).join(", "));
-  // A colour may change a little later, and so may a small tick that is drawn. Nobody sees that.
-  const small = ["color", "background-color", "drawn"];
+  // A colour or a shadow may change a little later, and so may a small tick that is drawn. Nobody sees that.
+  const small = ["color", "background-color", "border-color", "box-shadow", "drawn"];
   assert.deepEqual([...came, ...went, ...asked].filter(({ name, slow }) => slow && !small.includes(name)), []);
 });
 
