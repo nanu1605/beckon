@@ -111,7 +111,8 @@ const SmallCard = () => {
   useEffect(() => {
     if (asks || !click.current.waits) return;
     click.current.waits = false;
-    void leaveCard();
+    // Without a task, the whole window goes now, and Windows itself hands the keyboard on.
+    if (task) void leaveCard();
   }, [asks]);
   const isQuestion = card?.kind === "question";
   const answered = goes !== undefined && goes === id;

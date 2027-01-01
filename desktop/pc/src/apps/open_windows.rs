@@ -220,8 +220,9 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
 /// held the button of the card with the mouse is in the card, and means the window that they came from. Nobody works on the desktop or in
 /// the taskbar, and the main window of this app is never touched.
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
-    // While one window hands over to the next, there is none for a moment.
-    wait(Duration::from_millis(200), || !in_front().is_invalid());
+    // While one window hands over to the next, there is none for a moment. When the card goes after an approval and the PC is busy, that can
+    // take a while.
+    wait(Duration::from_millis(1_500), || !in_front().is_invalid());
     let front = in_front();
     let window = match before {
         _ if !is_ours(front, own) => front,
