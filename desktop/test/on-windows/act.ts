@@ -13,7 +13,7 @@ import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  ALT, APP, asUser, BACKSPACE, bar, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  ALT, APP, asUser, BACKSPACE, bar, cameToTheFront, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
   stop, TALK, theAppIsNeeded, until, windows, WINDOWS_11,
 } from "./pc.ts";
 
@@ -28,6 +28,7 @@ const results = async (): Promise<Result[]> => (await control("/results")) as Re
 /** Changes a setting of Windows for this user, or takes it away. */
 const windowsSetting = (key: string, name: string, kind?: string, value?: string): void => { spawnSync("reg", value === undefined ? ["delete", `HKCU\\${key}`, "/v", name, "/f"] : ["add", `HKCU\\${key}`, "/v", name, "/t", kind!, "/d", value, "/f"], { stdio: "ignore" }); };
 
+const front = (): Promise<Seen> => hands<Seen>("foreground");
 /** What the app itself says about why its bar has closed. */
 const lastOfTheBar = (): string => `The log: ${readFileSync(join(DATA, "beckon.log"), "utf8").split("\n").filter((line) => line.includes(" bar.")).slice(-6).join(" | ")}`;
 /** Types a word into the bar, and the played model calls this. Returns what it is told at once. Whoever says "in Hindi" gets Hindi letters. */
@@ -37,14 +38,25 @@ const act = async (tool: string, args: Record<string, unknown> = {}, words = "go
   const barPage = await page("quick-bar");
   const field = barPage.getByRole("textbox");
   await field.waitFor({ state: "attached" });
-  const pressed = performance.now();
-  await hands("press", { keys: TALK, hold: 60 });
-  await until("the bar in front", async () => (await hands<Seen>("foreground")).title === "Beckon quick bar", 8);
-  // Nobody types faster after the shortcut than this takes.
-  await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
-  measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
-  const inFront = await hands<string>("type", { text: words });
-  await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5).catch(async (error: unknown) => { say(`        the bar holds ${JSON.stringify(await field.inputValue())}. In front was ${inFront}. ${lastOfTheBar()}`); throw error; });
+  for (let again = false; ; again = true) {
+    const [pressed, began, was] = [performance.now(), Date.now(), await front()];
+    await hands("press", { keys: TALK, hold: 60 });
+    await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8);
+    // Nobody types faster after the shortcut than this takes.
+    await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
+    measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
+    const inFront = await hands<string>("type", { text: words });
+    try {
+      await until(`"${words}" in the bar`, async () => (await field.inputValue()) === words, 5);
+      break;
+    } catch (error) {
+      const came = await cameToTheFront(began, was);
+      say(`        the bar holds ${JSON.stringify(await field.inputValue())}. In front was ${inFront}. To the front came: ${came.words}. ${lastOfTheBar()}`);
+      // If a program of this machine has taken the keyboard, the bar had to close. Opened again, what stands in it is marked, and typing replaces it.
+      if (again || !came.stranger) throw error;
+      measures["letters_went_elsewhere"] = Number(measures["letters_went_elsewhere"] ?? 0) + 1;
+    }
+  }
   // On GitHub's machine, another window takes the focus now and then, and the bar closes as it should. What was typed is still in it.
   const other = await hands<Seen>("foreground");
   if (other.title !== "Beckon quick bar") {
@@ -71,7 +83,6 @@ const closeBar = async (): Promise<void> => {
   await until("the bar to go", async () => !(await bar()), 5);
 };
 const windowsOf = async (process: string): Promise<Seen[]> => ((await hands<Seen[] | null>("windows", { process })) ?? []).filter((w) => w.visible && w.right - w.left > 150 && w.left > -20_000);
-const front = (): Promise<Seen> => hands<Seen>("foreground");
 /** Ends Notepad. That of Windows 11 would show at its next start what was open in it. */
 const endNotepad = (): void => {
   spawnSync("taskkill", ["/F", "/IM", "notepad.exe"], { stdio: "ignore" });
@@ -123,10 +134,10 @@ endIfFailed();
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789,.-;";
 /** Types one letter after the other from the moment on in which the bar is in front, and says from when on they arrive. Returns that time. */
-const firstLetters = async (): Promise<number> => {
+const firstLetters = async (again = false): Promise<number> => {
   const field = (await page("quick-bar")).getByRole("textbox");
   await field.waitFor({ state: "attached" });
-  const pressed = performance.now();
+  const [pressed, began, was] = [performance.now(), Date.now(), await front()];
   const since = (): number => Math.round(performance.now() - pressed);
   await hands("press", { keys: TALK, hold: 60 });
   await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8);
@@ -142,8 +153,11 @@ const firstLetters = async (): Promise<number> => {
   const arrived = await field.inputValue();
   const lost = typed.length - arrived.length;
   say(`        in front after ${inFront} ms, ${lost} of ${typed.length} letters are lost: "${arrived}"${lost ? `, the first that arrived was typed after ${typed[LETTERS.indexOf(arrived[0]!)]} ms` : ""}`);
-  if (others.length) say(`        in front of the bar were ${others.slice(0, 5).join(", ")}. ${lastOfTheBar()}`);
+  const came = await cameToTheFront(began, was);
+  if (others.length) say(`        in front of the bar were ${others.slice(0, 5).join(", ")}. To the front came: ${came.words}. ${lastOfTheBar()}`);
   await closeBar();
+  // A program of this machine has taken the keyboard in the middle of it. That says nothing about the app.
+  if (!LETTERS.endsWith(arrived) && came.stranger && !again) return firstLetters(true);
   assert.ok(LETTERS.endsWith(arrived), "once the first letter has arrived, all others do too");
   return lost ? typed[lost]! : 0;
 };
@@ -183,6 +197,43 @@ await step("the bar stays open while one types, however quickly it is opened aga
   measures["keyboard_given_back_to_the_bar"] = back;
   say(`        40 times opened, ${back} times its page had lost the keyboard for a moment\n${lost.map((one) => `        ${one}\n`).join("")}`);
   assert.deepEqual(lost, []);
+});
+
+await step("the bar stays open for a whole minute while somebody types slowly", async () => {
+  // Something on GitHub's machines comes to the front now and then, and then the bar closes as it should. But it may not close by itself.
+  const field = (await page("quick-bar")).getByRole("textbox");
+  const isInFront = async (): Promise<boolean> => (await front()).title === "Beckon quick bar";
+  const was = await front();
+  const end = Date.now() + 65_000;
+  let [typed, looked, strangers] = ["", Date.now(), 0];
+  const byItself: string[] = [];
+  const openBar = async (): Promise<void> => {
+    await hands("press", { keys: TALK, hold: 60 });
+    await until("the bar in front", isInFront, 8);
+    await sleep(700);
+    typed = "";
+    looked = Date.now();
+  };
+  await openBar();
+  while (Date.now() < end) {
+    if (typed.length >= 30) { for (const _ of typed) await hands("press", { keys: [BACKSPACE], hold: 5 }); typed = ""; }
+    await hands("type", { text: "a" });
+    typed += "a";
+    await sleep(170);
+    if ((await isInFront()) && (await field.inputValue()) === typed) { looked = Date.now(); continue; }
+    await sleep(300);
+    if ((await isInFront()) && (await field.inputValue()) === typed) { looked = Date.now(); continue; }
+    const came = await cameToTheFront(looked - 300, was);
+    const words = `the bar holds ${(await field.inputValue()).length} of ${typed.length} letters. To the front came: ${came.words}. ${lastOfTheBar()}`;
+    say(`        ${words}`);
+    if (came.stranger) strangers += 1; else byItself.push(words);
+    if (!(await isInFront())) await openBar();
+    for (const _ of await field.inputValue()) await hands("press", { keys: [BACKSPACE], hold: 5 });
+    typed = "";
+  }
+  await closeBar();
+  measures["taken_by_others_in_a_minute"] = strangers;
+  assert.deepEqual(byItself, []);
 });
 
 await step("files are found soon after the first start, also with the word of the day", async () => {

@@ -13,7 +13,7 @@ Beckon can do things on your PC now. Your server has updated itself, so you only
 
 1. Download the new installer from the chat and start it. Windows warns, because the app is not signed before Phase 9: click **More info**, then **Run anyway**.
 2. The second page says that an older version is installed. Choose **Do not uninstall** there. Then click **Next** on every page, **OK** when it says that Beckon is running, and **Finish** at the end. You stay signed in.
-   Do you have an older version than 0.3.2? Then please install the new one over it in the same way. The number stands in the name of the installer.
+   Do you have an older version than 0.3.5? Then please install the new one over it in the same way. The number stands in the name of the installer.
 3. Open the main window with a click on the icon beside the clock. Under **My city, for the weather**, enter your city. Under **Folders**, you see where Beckon may look for files and change them. You can switch folders off and add others. The first look through them takes a few minutes if there are many files.
 
 ## 2. Try it: Gate 3
@@ -38,7 +38,7 @@ Tap **Alt + Shift + Space** and say the sentence. Say it in your own words if yo
 |---|---|---|
 | 8 | "Find the files that I downloaded today." | They stand under the answer in the bar. A click opens one |
 | 9 | "Make a folder called Beckon Test on the Desktop." | It is there |
-| 10 | "Move the last two downloads into Beckon Test." | A card appears above the orb and asks. **Hold** the button until its ring is full. Then they are there |
+| 10 | "Move the last two downloads into Beckon Test." | A card appears above the orb and asks. **Hold** the button until it is full and says "Allowed". Then they are there |
 | 11 | "Undo that." | They are back in Downloads |
 | 12 | "Delete those two files." | The card asks again. After it, they are in the Recycle Bin |
 | 13 | In the main window, open **Activity**. The newest line is at the top. Click **Undo** beside the deleted files | They are back in Downloads |

@@ -2,7 +2,7 @@ import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { Activity } from "../activity.tsx";
-import { Waiting } from "../approval.tsx";
+import { sendNow, Waiting } from "../approval.tsx";
 import {
   addFolder, type AppState, askAgain, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, goTo, type Line, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut,
   removeFolder, reopenBrowser, saveShortcut, sendCode, setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices, switchFolder,
@@ -408,7 +408,7 @@ const MainWindow = () => {
         <div>
           <button type="button" aria-label="Minimise" onClick={() => void minimiseMain()}><MinimiseIcon /></button>
           <button type="button" aria-label="Maximise" onClick={() => void maximiseMain()}><MaximiseIcon /></button>
-          <button type="button" aria-label="Close to tray" onClick={() => void closeMain()}><CloseIcon /></button>
+          <button type="button" aria-label="Close to tray" onClick={() => { sendNow(); void closeMain(); }}><CloseIcon /></button>
         </div>
       </header>
       {state && !state.account && <SignIn signedOut={state.signed_out} />}

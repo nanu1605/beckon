@@ -13,20 +13,41 @@ const APART_MS = 500;
 const HINT_MS = 2_500;
 /** So long the button and the card show that it has worked. Then the answer goes, and the window with it. */
 const FAREWELL_MS = 360;
+/** If the question is still there so long after that, the PC is busy with something else, and the card says so. */
+const BUSY_MS = 500;
 
-/** The answer that waits for that. Whoever presses Cancel or Escape in this moment is quicker. */
-let onItsWay: ReturnType<typeof setTimeout> | undefined;
-export const cancel = (id: string): void => {
-  clearTimeout(onItsWay);
+/**
+ * The yes of the user. It waits for the farewell, and whoever presses Cancel or Escape in this moment is quicker. It belongs to the page
+ * and not to the button: a countdown can take the place of the question in between, and then it has to go all the same.
+ */
+let yes: { id: string; timer?: ReturnType<typeof setTimeout>; send?: () => void } | undefined;
+/** For whoever is about to close the page. */
+export const sendNow = (): void => yes?.send?.();
+const allow = (id: string, answer: "once" | "always", after: number): void => {
+  sendNow();
+  const send = (): void => {
+    clearTimeout(timer);
+    yes = { id };
+    void answerQuestion(id, answer);
+  };
+  const timer = setTimeout(send, after);
+  yes = { id, timer, send };
+  if (!after) send();
+};
+const refuse = (id: string): void => {
+  if (yes?.id === id) {
+    clearTimeout(yes.timer);
+    yes = undefined;
+  }
   void answerQuestion(id, "cancel");
 };
 
 /**
  * A button that has to be held, so that nobody presses it by mistake: with the mouse, or with Space or Enter. Whoever can't do that
  * presses it twice, for example with a screen reader, or where nothing may move (13.12). `to` is what it does: "allow once". `onSure` comes
- * as soon as that is certain, and `onDone` when everybody has seen it.
+ * as soon as that is certain, and says whether one sees it on the button.
  */
-export const Hold = ({ to, children, class: name, onSure, onDone }: { to: string; children: string; class: string; onSure?: () => void; onDone: () => void }) => {
+export const Hold = ({ to, children, class: name, onSure }: { to: string; children: string; class: string; onSure: (isSeen: boolean) => void }) => {
   const [fills, setFills] = useState<Phase>("rest");
   const [says, setSays] = useState<"again" | "longer">();
   /** What holds it: the mouse, or a key by its name. `full`: only the key has to be let go. */
@@ -38,14 +59,7 @@ export const Hold = ({ to, children, class: name, onSure, onDone }: { to: string
     const back = setTimeout(() => setSays(undefined), says === "again" ? AGAIN_MS : HINT_MS);
     return () => clearTimeout(back);
   }, [says]);
-  const farewell = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // If the question is still there then, its button can be held again.
-  useEffect(() => {
-    if (fills !== "done") return undefined;
-    const back = setTimeout(() => setFills("rest"), 2 * FAREWELL_MS);
-    return () => clearTimeout(back);
-  }, [fills]);
-  useEffect(() => () => { clearTimeout(held.current?.timer); clearTimeout(farewell.current); }, []);
+  useEffect(() => () => clearTimeout(held.current?.timer), []);
 
   const stop = (): void => {
     clearTimeout(held.current?.timer);
@@ -55,11 +69,8 @@ export const Hold = ({ to, children, class: name, onSure, onDone }: { to: string
   /** It was held long enough. */
   const sure = (): void => {
     stop();
-    if (calm) { onDone(); return; }
     setFills("done");
-    onSure?.();
-    clearTimeout(onItsWay);
-    onItsWay = farewell.current = setTimeout(onDone, FAREWELL_MS);
+    onSure(true);
   };
   const begin = (by: string): void => {
     if (fills === "done") return;
@@ -82,7 +93,7 @@ export const Hold = ({ to, children, class: name, onSure, onDone }: { to: string
       setSays("again");
     } else if (now - firstPress.current > APART_MS) {
       setSays(undefined);
-      onDone();
+      onSure(false);
     }
   };
   const letGo = (by: string): void => {
@@ -157,13 +168,41 @@ const Amber = ({ title, children }: { title: string; children: ComponentChildren
   </section>
 );
 
+interface Where {
+  /** It stands in the small card, where Escape always means no. In the main window it does only after a yes. */
+  isSmall?: boolean;
+  /** The user has allowed it, and the button shows it. */
+  onSure?: () => void;
+}
+
 /** A question for an approval. Nothing happens until the user has held the button, and a spoken yes does not count (10.4). */
-const Ask = ({ id, text, details, always, note, dangerous, onSure }: Question & { onSure?: (() => void) | undefined }) => {
+const Ask = ({ id, text, details, always, note, dangerous, isSmall, onSure }: Question & Where) => {
+  /** What the user has said. Until the PC has done it, the question is still there, and nobody is asked twice. */
+  const [said, setSaid] = useState(() => (yes?.id === id ? "yes" : undefined) as "yes" | "no" | undefined);
+  const [isBusy, setIsBusy] = useState(said !== undefined);
+  useEffect(() => {
+    if (!said) return undefined;
+    const timer = setTimeout(() => setIsBusy(true), FAREWELL_MS + BUSY_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
+  const say = (answer: "once" | "always") => (isSeen: boolean): void => {
+    setSaid("yes");
+    allow(id, answer, isSeen ? FAREWELL_MS : 0);
+    if (isSeen) onSure?.();
+  };
+  const no = (): void => {
+    setSaid("no");
+    refuse(id);
+  };
+  useEffect(() => {
+    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape" && (isSmall || yes?.id === id)) no(); };
+    addEventListener("keydown", escape);
+    return () => removeEventListener("keydown", escape);
+  }, [id, isSmall]);
   /** The question can't hold everything. Then all of it stands below, also if that is a single thing. */
   const isCut = text.includes("…");
   // A long text comes in pieces, because a message can't hold it either. Here it is one text again, and the question ends with its last letters.
   const whole = details.join("");
-  const sure = onSure ? { onSure } : {};
   const isOne = details.length === 1 || (isCut && text.includes(whole.slice(-20)));
   return (
     <Amber title={dangerous ? "This runs a program" : "This needs your approval"}>
@@ -175,33 +214,46 @@ const Ask = ({ id, text, details, always, note, dangerous, onSure }: Question & 
         </details>
       )}
       {note && <p class="aside">{note}</p>}
-      <div class="answers">
-        <Hold class="hold" to="allow once" {...sure} onDone={() => void answerQuestion(id, "once")}>Hold to allow once</Hold>
-        <div>
-          {always && <Hold class="hold quiet" to="always allow" {...sure} onDone={() => void answerQuestion(id, "always")}>Always allow</Hold>}
-          <button type="button" class="hold quiet" onClick={() => cancel(id)}>Cancel</button>
+      {isBusy ? (
+        <div class="answers">
+          <p class="said-so" role="status">{said === "yes" ? "Allowed. It begins as soon as the PC has finished something else." : "Cancelled. It will not be done."}</p>
+          {said === "yes" && <div><button type="button" class="hold quiet" onClick={no}>Cancel</button></div>}
         </div>
-      </div>
+      ) : (
+        <div class="answers">
+          <Hold class="hold" to="allow once" onSure={say("once")}>Hold to allow once</Hold>
+          <div>
+            {always && <Hold class="hold quiet" to="always allow" onSure={say("always")}>Always allow</Hold>}
+            <button type="button" class="hold quiet" onClick={no}>Cancel</button>
+          </div>
+        </div>
+      )}
       {always && <p class="aside">Always allow covers: {always.charAt(0).toLowerCase()}{always.slice(1)}. You can change this in the settings.</p>}
     </Amber>
   );
 };
 
 /** Something that happens in a few seconds. Until then, it can be stopped (10.3, actions 10 and 11). */
-const Counts = ({ id, text, seconds }: Countdown) => {
+const Counts = ({ id, text, seconds, isSmall }: Countdown & Where) => {
   const [left, setLeft] = useState(seconds);
   useEffect(() => {
     const from = performance.now();
     const timer = setInterval(() => setLeft(Math.max(0, Math.ceil(seconds - (performance.now() - from) / 1_000))), 100);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (!isSmall) return undefined;
+    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape") refuse(id); };
+    addEventListener("keydown", escape);
+    return () => removeEventListener("keydown", escape);
+  }, [id, isSmall]);
   return (
     <section class="counts" role="alertdialog" aria-label={text}>
       <p role="timer"><span>{text}</span> in {left} {left === 1 ? "second" : "seconds"}</p>
-      <button type="button" class="button" onClick={() => void answerQuestion(id, "cancel")}>Cancel</button>
+      <button type="button" class="button" onClick={() => refuse(id)}>Cancel</button>
     </section>
   );
 };
 
 /** What waits for the user: in the small card beside the orb, and in the main window if it is open. */
-export const Waiting = ({ card, onSure }: { card: Card; onSure?: () => void }) => (card.kind === "question" ? <Ask key={card.id} {...card} onSure={onSure} /> : <Counts key={card.id} {...card} />);
+export const Waiting = ({ card, ...where }: { card: Card } & Where) => (card.kind === "question" ? <Ask key={card.id} {...card} {...where} /> : <Counts key={card.id} {...card} {...where} />);

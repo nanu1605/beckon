@@ -12,10 +12,11 @@ After trying version 0.3.2, the owner wants two things to look more futuristic a
 | Where | The specification | Now |
 |---|---|---|
 | The bar opens (15.7) | It fades in and rises by 8 px, in 120 ms | It comes out of its orb and unfolds to the right in 400 ms, with a light at its end. It can be seen and typed into from the first moment |
-| Around the bar | Nothing | A thin light. At rest it goes around slowly. While the user speaks, the sound of the voice runs along the edge to the orb. While the assistant speaks, it comes out of the orb. While it works, two lights go around quickly |
+| The bar closes | Not described | It folds back into its orb in 160 ms. The window that the user came from has the keyboard again at once |
+| Around the bar | Nothing | A thin light. At rest it goes around slowly. While the microphone is open and nobody speaks yet, a faint light runs to the orb. While the user speaks, the sound of the voice runs along the edge to the orb. While the assistant speaks, it comes out of the orb. While it works, two lights go around quickly |
 | The small card opens (15.7) | It grows from the orb in 180 ms | It grows from the orb in 360 ms, and a light goes around it |
 | The button for an approval (15.4) | Filled with amber, 48 px high, with a ring that fills | A ring of amber light, 52 px high. While it is held, a bright wave fills it, sparks leave it, and the light climbs around the card |
-| After an approval | The card goes at once | For a third of a second, the button says "Allowed" and the card goes back into the orb. Then the action begins. Cancel and Esc still count in this moment |
+| After an approval | The card goes at once | For a third of a second, the button says "Allowed" and the card goes back into the orb. Then the action begins. Cancel and Esc still count in this moment. If the PC is still busy with something else, the card comes back and says "Allowed. It begins as soon as the PC has finished something else", and Cancel still works until it begins |
 
 ## What stays as it is
 
@@ -28,3 +29,8 @@ After trying version 0.3.2, the owner wants two things to look more futuristic a
 ## The broken pixels
 
 Windows cut the bar, the card, the bubble and the chip out along whole pixels, exactly on their thin round line. So parts of the line were missing. Now each of these windows is a little larger than what one sees in it, as the orb always was, and the page itself draws the soft edge. A click on the light beside the bar closes the bar, like every click elsewhere.
+
+## Known, and left as it is
+
+- A click on the faint light beside the card, up to 16 px from its edge, goes to the card and not to the window below. Esc would then mean Cancel, which is the safe side.
+- On a laptop screen with larger letters, the card can lie over the right end of the bar and of its answer. That was so before, and the review of all screens in Phase 5 has to look at it.

@@ -12,7 +12,7 @@ const ends = (piece: Piece): { x: number; y: number }[] => {
   piece.draw({ beginPath() {}, arc(x: number, y: number, r: number, from: number, to: number) { points.push(...[from, to].map((angle) => ({ x: x + r * Math.cos(angle), y: y + r * Math.sin(angle) }))); } } as unknown as CanvasRenderingContext2D);
   return [points[0]!, points.at(-1)!];
 };
-const AT_REST: Moment = { time: 3, open: 10, unfolds: true, awake: 1, share: { idle: 1, listening: 0, working: 0, speaking: 0 }, heard: () => 0, charge: 0, flash: 0 };
+const AT_REST: Moment = { time: 3, open: 10, unfolds: true, folds: 0, awake: 1, share: { idle: 1, listening: 0, working: 0, speaking: 0 }, heard: () => 0, still: 0, charge: 0, flash: 0 };
 
 test("the edge is one line: each piece goes on where the last one ends, and its places go around once", () => {
   for (const pieces of [BAR, CARD]) {
@@ -53,6 +53,16 @@ test("the light is never brighter than it may be, and a sound runs to the orb or
 test("a light that sleeps is the same everywhere, and at any time, so nobody has to draw it again", () => {
   const all = Array.from({ length: 50 }, (_, i) => brightness(i / 50, 0, { ...AT_REST, awake: 0, time: i, open: 30 + i }));
   assert.ok(Math.max(...all) - Math.min(...all) < 1e-6);
+});
+
+test("while nobody speaks yet, a light runs to the orb, and it is fainter than a voice", () => {
+  const all = Array.from({ length: 200 }, (_, i) => i / 200);
+  const away = (place: number): number => 2 * Math.min(place, 1 - place);
+  const silent = (time: number): Moment => ({ ...AT_REST, time, still: 1, share: { idle: 0, listening: 1, working: 0, speaking: 0 } });
+  const head = (time: number): number => away(all.reduce((best, place) => (brightness(place, 0, silent(time)) > brightness(best, 0, silent(time)) ? place : best)));
+  const way = [0.3, 0.6, 0.9, 1.2].map(head);
+  assert.ok(way.every((at, i) => i === 0 || at < way[i - 1]!), `it comes closer: ${way.join(", ")}`);
+  assert.ok(Math.max(...all.map((place) => brightness(place, 0, silent(0.7)))) < 0.65);
 });
 
 test("opening begins quickly, ends slowly, and stays open", () => {

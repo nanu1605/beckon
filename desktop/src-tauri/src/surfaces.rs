@@ -60,6 +60,8 @@ pub struct Surfaces {
 
 /// So often the bar looks again who has the keyboard.
 const LOOKS: u32 = 5;
+/// The page needs less than half of this to fold the bar into its orb. After this, its window goes in any case.
+const FOLDS: Duration = Duration::from_millis(450);
 
 /// Where a window can be put again later: its corner, and its size without the invisible border that Windows adds.
 fn restorable(window: &WebviewWindow) -> Option<Rect> {
@@ -415,9 +417,12 @@ impl Surfaces {
         } else if [ORB_WINDOW, NUDGE, CHIP].into_iter().any(is_ours) {
             "small"
         } else {
-            return self.close_quick_bar("elsewhere");
+            // Another app, or the one that the user has come from
+            let is_before = front.0 as isize == self.before.load(SeqCst);
+            return self.close_quick_bar(if is_before { "before" } else { "elsewhere" });
         };
         self.state().log.event_with("bar.keyboard_back", whose);
+        win::may_come_to_the_front();
         let _ = if whose == "bar" { window.as_ref().set_focus() } else { window.set_focus() };
     }
 
@@ -428,8 +433,9 @@ impl Surfaces {
         }
         self.state().log.event_with("bar.closed", why);
         let Some((_, handle)) = self.window(QUICK_BAR) else { return };
-        // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. So the page
-        // empties itself first, and then it says that its window can go.
+        // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. So the page folds
+        // the bar into its orb and empties itself first, and then it says that its window can go. The user's own window has the keyboard
+        // again at once.
         self.state().tell(QUICK_BAR, AppEvent::Closed);
         self.state().nothing_found();
         if win::foreground() == handle {
@@ -438,7 +444,7 @@ impl Surfaces {
         // It goes in any case, also if the page is stuck.
         let app = self.app.clone();
         spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(FOLDS).await;
             app.state::<App>().surfaces.on_main_thread(Self::hide_closed_bar);
         });
     }

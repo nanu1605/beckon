@@ -11,6 +11,8 @@ import { level, useApp } from "../state.ts";
 const STAYS_MS = 6_000;
 const READING_MS = 60;
 const FADE_MS = 300;
+/** So long the bar needs to fold into its orb when it closes. The program waits for it (`FOLDS`). */
+const FOLDS_MS = 160;
 /** Half of its height, so that its ends are round (15.4). */
 const ROUNDED = 38;
 const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.vesper) };
@@ -30,6 +32,14 @@ const Middle = ({ children }: { children: string }) => {
   return <span class="middle" dir="auto"><span>{all.slice(0, -END).join("")}</span><span>{all.slice(-END).join("")}</span></span>;
 };
 
+/** What the user is saying. If the words are too long for the field, they come out of a mist on the left. */
+const Caption = ({ children }: { children: string }) => {
+  const box = useRef<HTMLParagraphElement>(null);
+  const [isLong, setIsLong] = useState(false);
+  useLayoutEffect(() => setIsLong((box.current!.firstElementChild as HTMLElement).offsetWidth > box.current!.clientWidth + 1), [children]);
+  return <p ref={box} class={`caption${isLong ? " long" : ""}`} aria-live="polite"><span>{children}</span></p>;
+};
+
 /** The bar that the Talk shortcut opens (13.1, 16.3): it listens, and one can type in it. The answer stands under it. */
 const QuickBar = () => {
   const [text, setText] = useState("");
@@ -43,7 +53,10 @@ const QuickBar = () => {
   const [pointed, setPointed] = useState(false);
   const [inside, setInside] = useState(false);
   const held = pointed || inside;
-  const [away, setAway] = useState(true);
+  /** It folds into its orb for a moment when it closes, and then nothing of it can be seen. */
+  const [phase, setPhase] = useState<"open" | "folds" | "away">("away");
+  const [away, isShut] = [phase === "away", phase !== "open"];
+  const folding = useRef<ReturnType<typeof setTimeout>>(undefined);
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
@@ -79,15 +92,27 @@ const QuickBar = () => {
         answers.current = false;
         pressed.current.clear();
         pointer.current = undefined;
-        setAway(false);
+        // It was still folding, with its last answer.
+        if (folding.current) show(undefined);
+        clearTimeout(folding.current);
+        folding.current = undefined;
+        setPhase("open");
         break;
-      case "closed":
+      case "closed": {
         isOpen.current = false;
         left.current = typed.current;
-        setAway(true);
         setPointed(false);
-        show(undefined);
+        const go = (): void => {
+          folding.current = undefined;
+          show(undefined);
+          setPhase("away");
+        };
+        clearTimeout(folding.current);
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) { go(); break; }
+        setPhase("folds");
+        folding.current = setTimeout(go, FOLDS_MS);
         break;
+      }
       case "answer":
         // Who has closed the bar does not want to see the answer any more.
         if (isOpen.current) show(event.text, event.help);
@@ -117,8 +142,8 @@ const QuickBar = () => {
   // happens when the bar closes, because the first letters can come before the page hears that it is open again.
   useLayoutEffect(() => {
     input.current?.focus();
-    if (away) input.current?.select();
-  }, [away, state !== undefined]);
+    if (isShut) input.current?.select();
+  }, [isShut, state !== undefined]);
 
   // Windows keeps the last picture of a hidden page, and shows it for a moment when the window comes back. That has to be an
   // empty one. In the first frame it is drawn, and in the second one it has been seen.
@@ -163,7 +188,7 @@ const QuickBar = () => {
     const timers = [setTimeout(() => setLeaving(true), stays), setTimeout(() => setGone(true), stays + FADE_MS)];
     return () => { timers.forEach(clearTimeout); setLeaving(false); };
   }, [answered, note, says, busy, held, typing]);
-  useEffect(() => { if (gone && answers.current && !live && !busy && !held && !typing && !away) void closeQuickBar(); }, [gone, live, busy, held, typing]);
+  useEffect(() => { if (gone && answers.current && !live && !busy && !held && !typing && !isShut) void closeQuickBar(); }, [gone, live, busy, held, typing]);
 
   /** What could not be sent stands in the field again. */
   const fail = (words: string): void => {
@@ -189,7 +214,7 @@ const QuickBar = () => {
   return (
     <main
       ref={root}
-      class={`quick${away ? " away" : ""}`}
+      class={`quick${phase === "open" ? "" : ` ${phase}`}`}
       onMouseMove={({ screenX: x, screenY: y }) => {
         // The bar can open under a mouse that nobody touches. Only one that moves holds it.
         const last = pointer.current;
@@ -216,7 +241,7 @@ const QuickBar = () => {
         }}
       >
         <span class="glass" aria-hidden="true" />
-        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} home="left" level={level} />
+        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} folds={phase === "folds"} home="left" level={level} />
         <OrbView character={character} mode={does} muted={muted} microphone={microphone} level={level} size={56} mini />
         <div class="said">
           <input
@@ -237,7 +262,7 @@ const QuickBar = () => {
               setText(words);
             }}
           />
-          {caption && <p class="caption" aria-live="polite"><span>{caption}</span></p>}
+          {caption && <Caption>{caption}</Caption>}
         </div>
         <span class={`hint${does === "idle" ? "" : " busy"}`}>Esc to close</span>
         {/* Where nothing may move, a word says what the orb shows (15.6). */}

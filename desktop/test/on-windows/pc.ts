@@ -77,6 +77,16 @@ const asSelf = (program: string, given: string, wait: boolean): number | null =>
 export const asUser = (program: string, given = "", wait = true): number | null =>
   SELF ? asSelf(program, given, wait) : spawnSync("powershell", [...POWERSHELL, join(HERE, "as-user.ps1"), "-Program", program, ...(given ? ["-Arguments", given] : []), ...(wait ? [] : ["-NoWait"])], { stdio: "inherit", env }).status;
 
+/** A window that came to the front, also one that was gone again after a moment. */
+export interface Came { at: number; process: string; title: string; kind: string; age: number }
+/** Everything that has come to the front since then, in words, and whether it was something else than the app and the window that was there before. */
+export const cameToTheFront = async (since: number, before?: Seen): Promise<{ words: string; stranger: boolean }> => {
+  const all = (await hands<Came[] | null>("fronts", { since })) ?? [];
+  return {
+    words: all.map(({ at, process, title, kind, age }) => `${new Date(at).toISOString().slice(11, 23)} ${process || "a program that is gone"} "${title.slice(0, 60)}" (${kind}${age < 0 ? "" : `, its program ${age} ms old`})`).join(" | ") || "nothing",
+    stranger: all.some(({ process, title }) => process !== "beckon" && !(before && process === before.process && title === before.title)),
+  };
+};
 export const windows = async (): Promise<Seen[]> => (await hands<Seen[] | null>("windows", { process: "beckon" })) ?? [];
 export const windowNamed = async (title: string, visible = true): Promise<Seen | undefined> => (await windows()).find((window) => window.title === title && window.visible === visible);
 /** The small windows and the main one have the same name for people. They differ in their size. */
@@ -208,7 +218,12 @@ export const signIn = async (email: string): Promise<void> => {
   await until("the address in the field", async () => (await main.getByLabel("Email address").inputValue()) === email, 5);
   await main.getByRole("button", { name: "Send the code" }).click();
   await main.getByLabel("Code with six digits").waitFor();
-  await hands("type", { text: await codeFor(email) });
+  // Nobody reads a code from an email in less time than the field needs to get the keyboard. This test would, on a slow machine.
+  await until("the keyboard in the field", () => main.evaluate("document.hasFocus() && document.activeElement?.getAttribute('aria-label') === 'Code with six digits'"), 10);
+  const began = Date.now();
+  const code = await codeFor(email);
+  const inFront = await hands<string>("type", { text: code });
+  await until("the code in the field", async () => (await main.getByLabel("Code with six digits").inputValue()) === code, 5).catch(async (error: unknown) => { say(`        in front was ${inFront}. To the front came: ${(await cameToTheFront(began - 500)).words}`); throw error; });
   await main.getByRole("button", { name: "Sign in" }).click();
 };
 

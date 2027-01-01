@@ -1439,6 +1439,30 @@ fn a_yes_and_then_a_stop_before_its_turn_does_nothing() {
 }
 
 #[test]
+fn whoever_cancels_after_a_yes_is_in_time_as_long_as_the_pc_is_busy() {
+    let mut desk = Desk::new();
+    let (one, two) = (desk.find("invoice 0412"), desk.find("invoice 0418"));
+    let first = desk.give("files.delete", json!({ "items": [one] }));
+    desk.work_off();
+    let card = question(desk.pc.world().card.as_ref()).id.clone();
+    let second = desk.give("files.delete", json!({ "items": [two] }));
+    desk.work_off();
+    desk.give("pc.slow", json!({}));
+    meanwhile(&desk, move |orders| {
+        orders.give(Order::Answer { id: card.clone(), answer: Answer::Once });
+        orders.give(Order::Answer { id: card, answer: Answer::Cancel });
+    });
+    desk.work_off();
+    assert_eq!(desk.result(&first).unwrap().code, ResultCode::Denied);
+    assert!(desk.has(r"Downloads\Invoice 0412.pdf"));
+    // The next question has nothing to do with it.
+    assert!(desk.result(&second).is_none());
+    desk.answer(Answer::Once);
+    desk.work_off();
+    assert!(desk.result(&second).unwrap().ok);
+}
+
+#[test]
 fn only_what_is_meant_stops_in_the_middle() {
     let mut desk = Desk::new();
     let slow = desk.give("pc.slow", json!({}));

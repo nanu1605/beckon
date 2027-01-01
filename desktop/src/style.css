@@ -24,6 +24,8 @@
 /* How far a button is held, from 0 to 1. `Charge` sets it. */
 @property --filled { syntax: "<number>"; inherits: true; initial-value: 0; }
 /* How long the bar has been unfolding, from 0 to 1. Without the animation, it is open. */
+/* How much light falls on the answer, just after it has come out of the bar */
+@property --shines { syntax: "<number>"; inherits: false; initial-value: 0; }
 @property --open { syntax: "<number>"; inherits: true; initial-value: 1; }
 [data-character="vesper"] { --accent: #FFB48A; }
 
@@ -151,7 +153,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .chip svg { color: var(--accent); }
 
 /* What needs the user's yes. Amber is for this and for warnings only (15.2). */
-.approval { position: relative; padding: 16px; border-radius: 14px; background: linear-gradient(165deg, rgba(255, 209, 102, 0.15), rgba(255, 209, 102, 0.05) 60%); border: 1px solid rgba(255, 209, 102, 0.28); display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.approval { position: relative; padding: 17px; border-radius: 14px; background: linear-gradient(165deg, rgba(255, 209, 102, 0.15), rgba(255, 209, 102, 0.05) 60%); box-shadow: inset 0 0 0 1px rgba(255, 209, 102, 0.28); display: flex; flex-direction: column; gap: 8px; text-align: left; }
 .approval > * { position: relative; }
 .approval h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 23px; font-weight: 500; }
 .approval h2 svg { flex: none; color: var(--amber); filter: drop-shadow(0 0 5px rgba(255, 209, 102, 0.7)); }
@@ -159,10 +161,13 @@ button:disabled { cursor: default; opacity: 0.5; }
 .approval .asks { overflow-wrap: anywhere; white-space: pre-line; }
 .approval .aside { font-size: 13px; line-height: 18px; color: var(--muted); }
 .approval summary { width: max-content; min-height: 24px; font-size: 14px; line-height: 20px; color: var(--amber); cursor: pointer; }
-.approval .all { margin: 6px 0 0; padding: 0; max-height: 160px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; white-space: pre-line; }
+.approval .all { margin: 6px 0 0; padding: 0; max-height: 170px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; white-space: pre-line; }
+/* Half a line more than whole ones, so that one sees that it goes on. */
 .approval ul.all { padding-left: 18px; }
-/* Four bright corners. They come from outside and take hold of the question. */
-.approval > .corners { position: absolute; inset: -1px; border-radius: 14px; border: 2px solid var(--amber); pointer-events: none;
+.approval .said-so { padding: 4px 2px 6px; color: var(--amber); font-weight: 500; }
+/* Four bright corners. They come from outside and take hold of the question. The thin line is a shadow, so that both begin at the same
+   edge with every scale of Windows. */
+.approval > .corners { position: absolute; inset: 0; border-radius: 14px; border: 2px solid var(--amber); pointer-events: none;
   mask: conic-gradient(#000 0 0) 0 0 / 22px 22px, conic-gradient(#000 0 0) 100% 0 / 22px 22px, conic-gradient(#000 0 0) 0 100% / 22px 22px, conic-gradient(#000 0 0) 100% 100% / 22px 22px; mask-repeat: no-repeat; animation: takes-hold 0.5s 0.12s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
 @keyframes takes-hold { from { opacity: 0; transform: scale(1.06, 1.12); } }
 .approval > :not(.corners) { animation: arrives 0.34s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
@@ -179,16 +184,17 @@ button:disabled { cursor: default; opacity: 0.5; }
   background: linear-gradient(180deg, rgba(255, 209, 102, 0.24), rgba(255, 209, 102, 0.1)); box-shadow: inset 0 0 0 1.5px rgba(255, 209, 102, 0.9), inset 0 0 20px rgba(255, 209, 102, 0.2), 0 0 20px rgba(255, 209, 102, 0.22); transition: transform 0.14s ease-out, background-color 0.14s; }
 .hold:hover { background-color: rgba(255, 209, 102, 0.12); }
 .hold.holding { transform: scale(0.985); }
+/* It gives way a little. Whoever has pressed its outermost edge still holds it. */
+.hold.holding::after { content: ""; position: absolute; inset: -5px; border-radius: inherit; }
 .hold.done { transform: scale(1.015); }
 .hold > canvas { position: absolute; left: -40px; top: -40px; width: calc(100% + 80px); height: calc(100% + 80px); pointer-events: none; }
-/* The words take the other colour exactly where the wave has passed them. */
-.hold .says { position: relative; width: 100%; text-align: center; background: linear-gradient(90deg, var(--ink) calc(var(--filled) * 100%), currentColor calc(var(--filled) * 100%)) content-box; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-.hold .port { position: absolute; left: 8px; top: 8px; pointer-events: none; transition: color 0.1s; }
+/* The words take the other colour exactly where the wave has passed them, and so does the sign on the left. */
+.hold .says { position: relative; width: 100%; text-align: center; background: linear-gradient(90deg, var(--ink) var(--reached, calc(var(--filled) * 100%)), currentColor var(--reached, calc(var(--filled) * 100%))) content-box; background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.hold .port { position: absolute; left: 8px; top: 8px; pointer-events: none; color: color-mix(in srgb, var(--ink) clamp(0%, calc((var(--filled) - 0.02) * 1200%), 100%), var(--amber)); }
 .hold .turns { transform-origin: 18px 18px; animation: turns 9s linear 3; }
 .hold .core { transform-origin: 18px 18px; animation: beats 2.4s ease-in-out 9; }
 @keyframes turns { to { transform: rotate(360deg); } }
 @keyframes beats { 50% { transform: scale(0.6); opacity: 0.6; } }
-.hold.holding .port { color: var(--ink); }
 .hold.holding .turns { animation: turns 1.6s linear infinite; }
 .port .fills { stroke-dasharray: 100 200; stroke-dashoffset: calc(100 - 100 * var(--filled)); opacity: 0; }
 .holding .port .fills { opacity: 1; }
@@ -196,7 +202,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 @keyframes drawn { from { stroke-dashoffset: 100; } }
 /* Now and then, a light passes over it. All of this ends after a while, because a question can wait for minutes (13.10). */
 .hold .sheen { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
-.hold .sheen::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 90px; background: linear-gradient(100deg, transparent, rgba(255, 236, 190, 0.38), transparent); transform: translateX(-110px); animation: passes 3.4s 0.7s ease-in-out 6; }
+.hold .sheen::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 110px; background: linear-gradient(100deg, transparent 16%, rgba(255, 236, 190, 0.15) 50%, transparent 84%); transform: translateX(-120px); animation: passes 3.4s 0.7s ease-in-out 6; }
 @keyframes passes { 45%, 100% { transform: translateX(420px); } }
 .hold.holding .sheen, .hold.quiet .sheen, .hold.quiet .port { display: none; }
 /* "Press again to always allow" needs two lines here. */
@@ -209,7 +215,6 @@ button:disabled { cursor: default; opacity: 0.5; }
   .hold { transition: none; }
   /* After the first of two presses, the button is ready. */
   .hold.again { --filled: 1; background: var(--amber); }
-  .hold.again .port { color: var(--ink); }
 }
 .counts { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 16px; line-height: 23px; }
 
@@ -243,15 +248,25 @@ button:disabled { cursor: default; opacity: 0.5; }
 .bar > :not(.glass, .light) { position: relative; }
 /* It comes out of its orb, as quickly as `opening` says. One can type from the first moment on. */
 @media (prefers-reduced-motion: no-preference) {
-  .quick:not(.away) .bar { animation: unfolds 0.4s linear, fades-in 0.1s ease-out; }
+  .quick:not(.away, .folds) .bar { animation: unfolds 0.4s linear, fades-in 0.1s ease-out; }
   /* What stands in it appears as soon as the bar has got there. */
-  .quick:not(.away) .bar > .said { animation: appears 0.24s 0.06s ease-out backwards; }
-  .quick:not(.away) .bar > .hint { animation: appears 0.24s 0.2s ease-out backwards; }
-  .quick:not(.away) .bar > .mic { animation: appears 0.24s 0.3s ease-out backwards; }
+  .quick:not(.away, .folds) .bar > .said { animation: appears 0.24s 0.06s ease-out backwards; }
+  .quick:not(.away, .folds) .bar > .hint { animation: appears 0.24s 0.2s ease-out backwards; }
+  .quick:not(.away, .folds) .bar > .mic { animation: appears 0.24s 0.3s ease-out backwards; }
 }
+/* And it goes back into it (`FOLDS_MS`). What stands in it is gone before. */
+.quick.folds .bar { animation: folds 0.16s linear forwards; }
+.quick.folds .bar > :is(.said, .hint, .mic) { opacity: 0; transition: opacity 0.06s; }
+.quick.folds .answer { opacity: 0; transform: translateY(-12px); transition: opacity 0.1s, transform 0.14s ease-in; }
+.quick.folds input::selection { background: transparent; }
 @keyframes unfolds {
   from { --open: 0; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
   to { --open: 1; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
+}
+@keyframes folds {
+  from { --open: 1; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
+  70% { opacity: 1; }
+  to { --open: 0; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); opacity: 0; }
 }
 @keyframes fades-in { from { opacity: 0; } }
 @keyframes appears { from { opacity: 0; transform: translateX(-10px); } }
@@ -261,6 +276,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 /* The end of a long sentence matters more than its beginning, so that is what stays in sight. */
 .caption { position: absolute; inset: 0; pointer-events: none; display: flex; justify-content: flex-end; overflow: hidden; font-size: 22px; line-height: 30px; white-space: nowrap; }
 .caption span { flex: none; min-width: 100%; }
+.caption.long { mask-image: linear-gradient(90deg, transparent, #000 36px); }
+.said:has(.caption) input { caret-color: transparent; }
 .mic { width: 48px; height: 48px; flex: none; border: 0; border-radius: 50%; background: rgba(244, 241, 232, 0.1); display: grid; place-items: center; }
 .mic { position: relative; transition: color 0.2s, background 0.2s; }
 .mic:hover { background: rgba(244, 241, 232, 0.18); }
@@ -271,7 +288,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .bar .hint { font-size: 13px; line-height: 18px; color: var(--muted); padding: 4px 10px; border: 1px solid rgba(244, 241, 232, 0.24); border-radius: 8px; white-space: nowrap; }
 .bar .does { display: none; }
 @media (prefers-reduced-motion: reduce) { .bar .does { display: block; color: var(--ivory); } .bar .busy { display: none; } }
-.answer { padding: 20px 22px; border-radius: 20px; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70px), var(--glass-small); border: 1px solid var(--line); border-top-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); font-size: 19px; line-height: 28px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; max-height: var(--longest, 320px); user-select: text; -webkit-user-select: text; animation: drops 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); transition: opacity 0.3s; }
+.answer { padding: 20px 22px; border-radius: 20px; --shines: 0; background: linear-gradient(90deg, transparent 18px, color-mix(in srgb, var(--accent) calc(60% + 40% * var(--shines)), transparent) calc(50% - 12% - 30% * var(--shines)), color-mix(in srgb, var(--accent) calc(60% + 40% * var(--shines)), transparent) calc(50% + 12% + 30% * var(--shines)), transparent calc(100% - 18px)) 0 0 / 100% 1px no-repeat border-box, linear-gradient(180deg, color-mix(in srgb, var(--accent) calc(7% + 12% * var(--shines)), transparent), transparent 70px), var(--glass-small); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); font-size: 19px; line-height: 28px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; max-height: var(--longest, 320px); user-select: text; -webkit-user-select: text; animation: drops 0.28s cubic-bezier(0.2, 0.9, 0.3, 1), shines 0.7s ease-out; transition: opacity 0.3s; }
 .answer.leaving { opacity: 0; }
 .answer p + p { margin-top: 10px; }
 .answer .aside { font-size: 15px; line-height: 22px; color: var(--muted); }
@@ -298,12 +315,14 @@ button:disabled { cursor: default; opacity: 0.5; }
 .sources button::before { inset: -7px -5px; }
 
 /* The answer comes out of the bar. */
+@keyframes shines { from { --shines: 1; } }
 @keyframes drops { from { opacity: 0; transform: translateY(-14px) scaleY(0.9); transform-origin: top; } }
 @media (prefers-reduced-motion: reduce) { .answer, .mic.open::after { animation: none; } }
 /* With high contrast, everything is solid (13.3), and the lines and the grey text are as light as the rest. */
 @media (forced-colors: active) {
   :root { --muted: var(--ivory); --line: var(--ivory); --glass: var(--ink); --glass-small: var(--ink); }
   body { forced-color-adjust: none; }
-  .button, .key, .hint, .window, .choose, .switch, .pair, .approval, .lit.amber > .frame, .answer { border-color: var(--ivory); }
+  .button, .key, .hint, .window, .choose, .switch, .pair, .lit.amber > .frame, .answer { border-color: var(--ivory); }
+  .approval { box-shadow: inset 0 0 0 1px var(--ivory); }
   .hold.quiet { box-shadow: inset 0 0 0 1px var(--ivory); }
 }

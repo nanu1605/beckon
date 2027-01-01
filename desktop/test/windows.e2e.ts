@@ -367,10 +367,12 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
 
   // A click elsewhere closes the bar. What was typed is still there when it opens again, and what was shown is not.
   await input.fill("half a sentence");
+  let last: boolean | undefined;
+  fake.answers("hide_quick_bar", async () => { last = await shown(); });
   await fake.tell({ kind: "closed" });
-  assert.equal(await shown(), false, "the last picture of the window is an empty one");
-  await page.waitForFunction(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); }));
-  await lastCalled(fake, "hide_quick_bar"); // and then the window goes
+  await page.locator(".quick.folds").waitFor();
+  await lastCalled(fake, "hide_quick_bar"); // The window goes
+  await soon(() => assert.equal(last, false, "its last picture is an empty one"));
   await fake.tell({ kind: "answer", text: "Too late." });
   await fake.tell({ kind: "opened", longest_answer: 220 });
   assert.equal(await shown(), true);
@@ -385,6 +387,23 @@ test("the quick bar: Escape closes it, a problem is shown, and opening it again 
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await page.keyboard.type("en it");
   assert.equal(await input.inputValue(), "open it");
+
+  // The same after it has folded into its orb. What was typed then is not added to what stood there.
+  await fake.tell({ kind: "closed" });
+  await page.locator(".quick.away").waitFor();
+  await page.keyboard.type("no");
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.keyboard.type("w");
+  assert.equal(await input.inputValue(), "now");
+
+  // Whoever opens it while it still folds does not see the last answer again.
+  await fake.tell({ kind: "answer", text: "An old answer." });
+  await page.getByText("An old answer.").waitFor();
+  await fake.tell({ kind: "closed" });
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  assert.equal(await page.getByText("An old answer.").count(), 0);
+  await page.waitForTimeout(400);
+  assert.equal(await shown(), true, "and it stays open");
 
   // Escape throws it away. The bar can say its new size right after it.
   fake.calls.length = 0;
@@ -1057,10 +1076,13 @@ test("the light around the bar follows the sound, draws less at rest, and nothin
   await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "listening", live: true, microphone: true } } });
   await page.waitForTimeout(900);
   const silent = await light();
+  await page.waitForTimeout(250);
+  assert.ok(Math.abs(await light() - silent) > 0.002 * silent, "while nobody speaks yet, it does not stand still");
   await fake.tell({ kind: "level", level: 0.9 });
   await page.waitForTimeout(900);
   assert.ok(await light() > silent * 1.5, `${await light()} with a voice, and ${silent} without one`);
   await fake.tell({ kind: "closed" });
+  await page.locator(".quick.away").waitFor();
   await page.waitForTimeout(100);
   assert.equal(await drawn(), 0);
   assert.equal(await light(), 0, "the next time, it begins from nothing");
@@ -1182,7 +1204,10 @@ test("the card shows that it was allowed, and whoever presses Escape or Cancel i
   const once = page.getByRole("button", { name: "Hold to allow once" });
   const allowed = page.getByRole("button", { name: "Allowed" });
   await settled(fake);
-  for (const way of ["Escape", "Cancel"]) {
+  const asks = (id: string): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, card: { ...QUESTION, id } } });
+  for (const [id, way] of [["q1", "Escape"], ["q2", "Cancel"]] as const) {
+    await asks(id);
+    await settled(fake);
     // In the very moment in which the button says so. From here, that would take too long on a busy machine.
     await page.evaluate((by: string) => {
       const watcher = new MutationObserver(() => {
@@ -1198,19 +1223,98 @@ test("the card shows that it was allowed, and whoever presses Escape or Cancel i
     await soon(() => assert.ok(answers(fake).length > 0), 8_000);
     await page.mouse.up();
     await page.waitForTimeout(1_200);
-    assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }], way);
+    assert.deepEqual(answers(fake), [{ id, answer: "cancel" }], way);
     fake.calls.length = 0;
-    await once.waitFor();
   }
+  await asks("q3");
+  await settled(fake);
   await once.hover();
   await page.mouse.down();
   await allowed.waitFor();
-  await soon(() => assert.deepEqual(answers(fake).at(-1), { id: "q1", answer: "once" }));
+  await soon(() => assert.deepEqual(answers(fake).at(-1), { id: "q3", answer: "once" }));
   await page.mouse.up();
-  // If the question is still there, the card is too.
-  await once.waitFor();
-  await page.locator(".lit:not(.goes)").waitFor();
   assert.deepEqual(fake.complaints, []);
+});
+
+test("while the PC is busy with something else, the card says that it was allowed, asks nobody twice, and can still be cancelled", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  const once = page.getByRole("button", { name: "Hold to allow once" });
+  const begins = page.getByText("Allowed. It begins as soon as the PC has finished something else.");
+  await settled(fake);
+  await once.hover();
+  await page.mouse.down();
+  await begins.waitFor();
+  await page.mouse.up();
+  await page.locator(".lit:not(.goes)").waitFor();
+  assert.equal(await once.count(), 0);
+  assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]);
+  await settled(fake);
+  await picture(fake, "38-allowed-but-busy");
+  // A countdown takes its place for a moment, and the question does not begin from nothing after that.
+  const shows = (card: AppState["card"]): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, card } });
+  await shows({ kind: "countdown", id: "c1", text: "The PC goes to sleep", seconds: 5 });
+  await page.getByRole("timer").waitFor();
+  await shows(QUESTION);
+  await begins.waitFor();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByText("Cancelled. It will not be done.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
+  await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }]));
+  // The next question is a new one.
+  await shows({ ...QUESTION, id: "q2" } as AppState["card"]);
+  await once.waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("a yes that the button has confirmed is not lost, whatever takes its place in the next moment", async () => {
+  /** Does something in the very moment in which the button says "Allowed". */
+  const atThatMoment = async ({ page }: Fake, what: "note" | "close" | "Escape"): Promise<void> => {
+    await page.evaluate((does: string) => {
+      const watcher = new MutationObserver(() => {
+        if (!document.querySelector(".hold.done")) return;
+        watcher.disconnect();
+        if (does === "note") (window as unknown as { now: boolean }).now = true;
+        else if (does === "close") document.querySelector<HTMLElement>('[aria-label="Close to tray"]')!.click();
+        else dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      watcher.observe(document.body, { subtree: true, attributes: true });
+    }, what);
+    await page.getByRole("button", { name: "Hold to allow once" }).hover();
+    await page.mouse.down();
+  };
+  // A countdown takes the place of the question.
+  const card = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  await settled(card);
+  await atThatMoment(card, "note");
+  await card.page.waitForFunction(() => (window as unknown as { now?: boolean }).now);
+  await card.tell({ kind: "state", state: { ...signedIn, card: { kind: "countdown", id: "c1", text: "The PC goes to sleep", seconds: 5 } } });
+  await soon(() => assert.deepEqual(answers(card), [{ id: "q1", answer: "once" }]));
+  // The main window is closed.
+  const main = await open("main", { ...signedIn, card: QUESTION }, MAIN);
+  await settled(main);
+  await atThatMoment(main, "close");
+  await called(main, "close_main");
+  const order = commands(main).filter((command) => ["answer_question", "close_main"].includes(command));
+  assert.deepEqual([order, answers(main)], [["answer_question", "close_main"], [{ id: "q1", answer: "once" }]]);
+  // Escape stops it in the main window as well, but only then. Nobody cancels a question there by leaving something else.
+  const again = await open("main", { ...signedIn, card: QUESTION }, MAIN);
+  await settled(again);
+  await again.page.keyboard.press("Escape");
+  await atThatMoment(again, "Escape");
+  await soon(() => assert.equal(answers(again).length, 1), 8_000);
+  await again.page.waitForTimeout(600);
+  assert.deepEqual(answers(again), [{ id: "q1", answer: "cancel" }]);
+});
+
+test("a button that is held at its outermost edge stays held, although it gives way a little", async () => {
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  const { page } = fake;
+  await settled(fake);
+  const box = await page.getByRole("button", { name: "Hold to allow once" }).boundingBox();
+  await page.mouse.move(box.x + 0.5, box.y + box.height / 2);
+  await page.mouse.down();
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
 });
 
 test("whoever leaves the button before the key is up has allowed nothing", async () => {
@@ -1275,12 +1379,13 @@ test("where nothing may move, two presses take the place of holding", async () =
   await page.keyboard.press("Enter");
   await soon(() => assert.deepEqual(answers(fake), [{ id: "q2", answer: "once" }]));
   // Nor is a double click more than one press.
+  await fake.tell({ kind: "state", state: { ...signedIn, card: { ...QUESTION, id: "q3" } } });
   await page.getByRole("button", { name: "Press to always allow" }).click({ clickCount: 3, delay: 200 });
   await page.getByRole("button", { name: "Press again to always allow" }).waitFor();
   assert.equal(answers(fake).length, 1);
   await page.waitForTimeout(550);
   await page.getByRole("button", { name: "Press again to always allow" }).click();
-  await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q2", answer: "always" }]));
+  await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q3", answer: "always" }]));
 });
 
 test("a screen reader presses twice, because it can't hold a button", async () => {
@@ -1329,7 +1434,8 @@ test("however little room there is, the card begins with its question, and every
     await asks(`at-${high}`);
     await soon(() => assert.equal(page.viewportSize().height, Math.min(407, Math.floor(high))));
     assert.ok(await first(), `the question at ${high}`);
-    await page.getByText("Show all 6").click();
+    // Not with the mouse: on a busy machine, the browser of the test scrolls to what it can't reach at once, and the card did not do that.
+    await page.getByText("Show all 6").evaluate((summary: HTMLElement) => summary.click());
     await soon(() => assert.equal(page.viewportSize().height, Math.min(533, Math.floor(high))));
     assert.ok(await first(), `the question with its list at ${high}`);
     if (high < 533) await page.locator(".frame.cut").waitFor();

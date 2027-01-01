@@ -65,6 +65,50 @@ public static class Hands
     public static Window Foreground() { return Describe(GetForegroundWindow()); }
     public static bool Front(long handle) { return SetForegroundWindow(new IntPtr(handle)); }
 
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr Window; public uint What; public IntPtr W, L; public uint Time; public int X, Y; }
+    delegate void Told(IntPtr hook, uint what, IntPtr window, int part, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, Told told, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG message, IntPtr window, uint from, uint to);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int most);
+
+    /// A window that came to the front: when, in milliseconds since 1970, whose it is, what kind, and how old its program was then.
+    public class Came { public long at; public string process, title, kind; public long age; }
+    static readonly List<Came> fronts = new List<Came>();
+    /// Windows calls it as long as this runs, so nobody may clear it away.
+    static Told told;
+
+    /// Notes every window that comes to the front from now on, also one that is gone again after a moment.
+    public static void WatchTheFront()
+    {
+        Thread thread = new Thread(delegate()
+        {
+            told = delegate(IntPtr hook, uint what, IntPtr window, int part, int child, uint by, uint time)
+            {
+                long at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                StringBuilder kind = new StringBuilder(200); GetClassName(window, kind, 200);
+                StringBuilder title = new StringBuilder(200); GetWindowText(window, title, 200);
+                Came one = new Came { at = at, process = "", title = title.ToString(), kind = kind.ToString(), age = -1 };
+                try
+                {
+                    uint id; GetWindowThreadProcessId(window, out id);
+                    using (Process process = Process.GetProcessById((int)id)) { one.process = process.ProcessName; one.age = at - new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds(); }
+                }
+                catch (Exception) { /* It is gone already, or belongs to somebody else. */ }
+                lock (fronts) fronts.Add(one);
+            };
+            SetWinEventHook(3, 3, IntPtr.Zero, told, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, from every program
+            MSG message;
+            while (GetMessage(out message, IntPtr.Zero, 0, 0) > 0) { }
+        });
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    public static Came[] Fronts(long since)
+    {
+        lock (fronts) return fronts.FindAll(delegate(Came one) { return one.at >= since; }).ToArray();
+    }
+
     static void Key(byte key, bool up) { keybd_event(key, (byte)MapVirtualKey(key, 0), up ? 2u : 0u, UIntPtr.Zero); }
 
     public static void Press(int[] keys, int hold)
@@ -290,6 +334,7 @@ function Measure-App([string]$name) {
 # Whatever window this runs in, Hindi letters stay as they are.
 [Console]::OutputEncoding = [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
 
+[Hands]::WatchTheFront()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $ask = $line | ConvertFrom-Json
@@ -298,6 +343,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'all_windows' { , @([Hands]::All()) }
       'foreground' { [Hands]::Foreground() }
       'front' { [Hands]::Front($ask.handle) }
+      'fronts' { , @([Hands]::Fronts([long]$ask.since)) }
       'press' { [Hands]::Press([int[]]$ask.keys, $ask.hold); $true }
       'press_and_release' { [Hands]::PressAndRelease([int[]]$ask.down, [int[]]$ask.up, $ask.hold); $true }
       'add_language' { [Hands]::AddLanguage($ask.layout) }

@@ -210,6 +210,10 @@ impl Orders {
             if quick.now.as_ref().is_some_and(|now| order.ends(now)) {
                 self.lane.stop.store(true, SeqCst);
             }
+            // Whoever has allowed something and then thinks better of it, while the PC is still busy with something else, is in time.
+            if let Order::Answer { id, answer: Answer::Cancel } = &order {
+                quick.orders.retain(|one| !matches!(one, Order::Answer { id: before, .. } if before == id));
+            }
             quick.orders.push_back(order);
             Order::Look
         } else {

@@ -11,6 +11,9 @@ const MODES: Mode[] = ["idle", "listening", "working", "speaking"];
 /** How quickly one state goes over into the next (15.6), and how long a sound is remembered. */
 const CHANGE_S = 0.12;
 const REMEMBERED_S = 0.7;
+/** Quieter than this, nobody speaks. How quickly the light takes it for silence, so that it does not flicker between two words. */
+const SILENCE = 0.1;
+const SILENT_S = 0.35;
 /** At rest the light is slow, and where Windows draws without a graphics card, half of the pictures are enough. */
 const CALM_MS = 30;
 /** If nothing happens for so long, the light goes to sleep, because it would cost power for nobody (13.10). Then it only looks now and then. */
@@ -25,6 +28,8 @@ interface Props {
   mode?: Mode;
   /** It can be seen. */
   on: boolean;
+  /** The bar folds into its orb. */
+  folds?: boolean;
   /** Where the orb is, and the light begins. The bar, which has it on its left, unfolds from there. */
   home: "left" | "bottom right";
   level?: () => number;
@@ -34,10 +39,10 @@ interface Props {
  * A light that runs around the edge of the bar or of the card. It is drawn in code like the orb, because it follows the real sound. Its
  * canvas lies over the edge and reaches beyond it. Where nothing may move, there is only the thin line that the edge has anyway.
  */
-export const Light = ({ rounded, colour, mode = "idle", on, home, level }: Props) => {
+export const Light = ({ rounded, colour, mode = "idle", on, folds = false, home, level }: Props) => {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const now = useRef({ colour, mode, level });
-  now.current = { colour, mode, level };
+  const now = useRef({ colour, mode, level, folds });
+  now.current = { colour, mode, level, folds };
 
   useEffect(() => {
     const element = canvas.current!;
@@ -51,6 +56,7 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level }: Props
     let start = 0;
     let unfolded = 0;
     let asleep = false;
+    let still = 1;
     let frame = 0;
     let rest: ReturnType<typeof setTimeout> | undefined;
     /** When something happened last. */
@@ -92,26 +98,27 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level }: Props
     };
 
     const draw = (at: number): void => {
-      const { mode: to, level: loudness, colour: paint } = now.current;
-      if (to !== "idle" || held.charge || held.flash || paint !== painted) busy = at;
+      const { mode: to, level: loudness, colour: paint, folds: goes } = now.current;
+      if (to !== "idle" || goes || held.charge || held.flash || paint !== painted) busy = at;
       painted = paint;
       const awake = Math.min(1, Math.max(0, 1 - ((at - busy) / 1_000 - AWAKE_S) / FALLS_ASLEEP_S));
       // Its last picture, which has no moving light any more, stays.
       if (awake === 0 && asleep && element.clientWidth === size.width && element.clientHeight === size.height) { rest = setTimeout(() => { frame = requestAnimationFrame(draw); }, ASLEEP_MS); return; }
       asleep = awake === 0;
       frame = requestAnimationFrame(draw);
-      const calm = to === "idle" && share.idle > 0.99 && at - opened > 1_000 && !held.charge && !held.flash;
+      const calm = to === "idle" && !goes && share.idle > 0.99 && at - opened > 1_000 && !held.charge && !held.flash;
       if ((calm || document.documentElement.classList.contains("solid")) && at - last < CALM_MS) return;
       const passed = Math.min(0.1, Math.max(0, at - last) / 1_000);
       last = at;
       const step = 1 - Math.exp(-passed / CHANGE_S);
       for (const one of MODES) share[one] += ((one === to ? 1 : 0) - share[one]) * step;
       sounds = [{ at: at / 1_000, level: to === "listening" || to === "speaking" ? (loudness?.() ?? 0) : 0 }, ...sounds.filter((one) => one.at > at / 1_000 - REMEMBERED_S)];
+      still += ((sounds[0]!.level < SILENCE ? 1 : 0) - still) * (1 - Math.exp(-passed / SILENT_S));
       const open = (at - opened) / 1_000;
       measure();
       context.setTransform(size.dense, 0, 0, size.dense, 0, 0);
       context.clearRect(0, 0, size.width, size.height);
-      const moment: Moment = { time: open, open, unfolds, awake, share, heard, charge: held.charge, flash: held.flash };
+      const moment: Moment = { time: open, open, unfolds, folds: goes ? Math.min(1, (1 - unfolded) * 4) : 0, awake, share, heard, still, charge: held.charge, flash: held.flash };
       shine(context, { left: 0, top: 0, width: size.width, height: size.height }, pieces, paint, (place) => brightness(place, start, moment));
     };
     frame = requestAnimationFrame(draw);

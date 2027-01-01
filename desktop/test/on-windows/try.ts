@@ -93,25 +93,31 @@ await step("the shortcut opens the quick bar, and one can type at once", async (
   await hands("point", { x: 960, y: 700 });
   await letGo();
   let flickers = 0;
-  const times: { seen: number; full: number }[] = [];
-  for (let i = 0; i < 6; i += 1) {
-    // Under this place there is the white Notepad. The bar fades in, so it only ever gets darker there.
-    const looks = await hands<number[][]>("watch", { keys: TALK, x: 960, y: 310 });
-    say(`        ${looks.map(([time, ...color]) => `${time} ms: ${color}`).join("   ")}`);
+  const [seen, full]: [number[], number[]] = [[], []];
+  for (let i = 0; i < 8; i += 1) {
+    // The bar unfolds from its orb on the left, over the white Notepad. So it can be seen there first, and in its middle one sees how it
+    // gets there: a light, and then the dark glass.
+    const atOrb = i % 2 === 0;
+    const looks = await hands<number[][]>("watch", { keys: TALK, x: atOrb ? 618 : 960, y: atOrb ? 308 : 340 });
+    say(`        ${atOrb ? "at the orb" : "in the middle"}: ${looks.map(([time, ...color]) => `${time} ms: ${color}`).join("   ")}`);
     const light = looks.map(([, red, green, blue]) => red! + green! + blue!);
-    assert.ok(light.length > 1 && light.at(-1)! < 120, "the bar is there");
-    times.push({ seen: looks[1]![0]!, full: looks.at(-1)![0]! });
-    if (!light.every((now, n) => n === 0 || now < light[n - 1]! + 9)) flickers += 1;
+    assert.ok(light.length > 1 && light.at(-1)! < 230, "the bar is there");
+    if (atOrb) seen.push(looks[1]![0]!);
+    else {
+      full.push(looks.at(-1)![0]!);
+      // Windows could show the last picture of the bar for a moment: a dark one before the light.
+      if (!light.every((now, n) => n === 0 || now < light[n - 1]! + 9)) flickers += 1;
+    }
     await sleep(300);
-    if (i < 5) {
+    if (i < 7) {
       await hands("press", { keys: [ESCAPE], hold: 30 });
       await until("the bar to go", async () => !(await bar()));
       await until("Notepad in front again", inNotepad);
       await sleep(300);
     }
   }
-  measures["shortcut_to_first_sight_ms"] = times.map((time) => time.seen);
-  measures["shortcut_to_full_ms"] = times.map((time) => time.full);
+  measures["shortcut_to_first_sight_ms"] = seen;
+  measures["shortcut_to_full_ms"] = full;
   assert.equal(flickers, 0, "it never shows an old picture first");
   const open = (await bar())!;
   assert.deepEqual([open.left, open.top, open.right, open.bottom], [580 - 16, 302 - 16, 1340 + 16, 378 + 16], "760 x 76, and the room for the light around it");

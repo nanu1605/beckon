@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { cancel, Waiting } from "../approval.tsx";
+import { Waiting } from "../approval.tsx";
 import { openMain, sizeCard } from "../bridge.ts";
 import { Light } from "../light/light.tsx";
 import { colourOf, REACH } from "../light/shine.ts";
@@ -13,7 +13,7 @@ const EDGE = 2 * (1 + REACH);
 const ROUNDED = 20;
 const AMBER = colourOf("#FFD166");
 const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.vesper) };
-/** If the card is still there so long after the user has allowed something, it is needed. */
+/** If the card is still there so long after the user has allowed something, it comes back and says why. */
 const GONE_MS = 1_000;
 /** So long the page waits until its window has followed. Only then does it know whether there is room for all of it. */
 const FOLLOWS_MS = 150;
@@ -54,18 +54,13 @@ const SmallCard = () => {
     addEventListener("resize", look);
     return () => { clearTimeout(timer); watcher.disconnect(); removeEventListener("resize", look); };
   }, [id]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape" && id) cancel(id); };
-    addEventListener("keydown", escape);
-    return () => removeEventListener("keydown", escape);
-  }, [id]);
   const isQuestion = card?.kind === "question";
   return card ? (
     <div key={card.id} class={`lit${isQuestion ? " amber" : ""}${goes === card.id ? " goes" : ""}`}>
       <main ref={frame} class={`frame${isCut ? " cut" : ""}`}>
         <div ref={box} class="small-card">
           {isQuestion && <button type="button" class="link" onClick={() => void openMain()}>Open in app</button>}
-          <Waiting card={card} onSure={() => setGoes(card.id)} />
+          <Waiting card={card} isSmall onSure={() => setGoes(card.id)} />
         </div>
       </main>
       <Light rounded={ROUNDED} colour={isQuestion ? AMBER : COLOUR[state?.account?.character ?? "sterling"]} on home="bottom right" />

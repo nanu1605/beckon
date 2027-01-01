@@ -30,6 +30,7 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
   useEffect(() => {
     const element = canvas.current!;
     const button = element.parentElement!;
+    const words = button.querySelector<HTMLElement>(".says")!;
     const context = element.getContext("2d");
     if (!context || matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
     const shine = shiner();
@@ -57,9 +58,12 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
       flash = Math.max(0, flash - (passed * 1_000) / FLASH_MS);
       held.charge = filled;
       held.flash = flash ** 2;
-      button.style.setProperty("--filled", filled.toFixed(4));
 
-      const [width, height, dense] = [button.offsetWidth, button.offsetHeight, devicePixelRatio];
+      const [width, height, dense, begins] = [button.offsetWidth, button.offsetHeight, devicePixelRatio, words.offsetLeft];
+      const edge = filled * (width + 8) - 4;
+      button.style.setProperty("--filled", filled.toFixed(4));
+      // The words take the other colour exactly where the wave is.
+      button.style.setProperty("--reached", `${(edge - begins).toFixed(1)}px`);
       if (size.width !== width || size.height !== height || size.dense !== dense) {
         size = { width, height, dense };
         element.width = Math.round((width + 2 * AROUND) * dense);
@@ -70,8 +74,9 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
       context.clearRect(-AROUND, -AROUND, width + 2 * AROUND, height + 2 * AROUND);
 
       const time = at / 1_000;
-      const edge = filled * (width + 8) - 4;
-      const wave = (y: number): number => edge + (does === "now" ? 3.4 * Math.sin(y * 0.14 + time * 13) + 1.6 * Math.sin(y * 0.27 - time * 9) : 0);
+      // Also when it flows back, it is a wave.
+      const lively = does === "now" ? 1 : does === "rest" ? 0.6 : 0;
+      const wave = (y: number): number => edge + lively * (3.4 * Math.sin(y * 0.14 + time * 13) + 1.6 * Math.sin(y * 0.27 - time * 9));
       if (filled > 0) {
         context.save();
         context.beginPath();
@@ -85,7 +90,7 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
         const body = context.createLinearGradient(Math.min(0, edge - width), 0, edge, 0);
         body.addColorStop(0, "#F2B33D");
         body.addColorStop(0.72, "#FFD166");
-        body.addColorStop(1, does === "now" ? "#FFE7AE" : "#FFDE8C");
+        body.addColorStop(1, lively ? "#FFE7AE" : "#FFDE8C");
         context.fillStyle = body;
         context.fill();
         context.clip();
@@ -102,15 +107,15 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
         }
         context.restore();
 
-        // The edge glows ahead of itself.
-        if (does === "now") {
+        // The edge glows ahead of itself, but one has to be able to read the words there.
+        if (lively) {
           context.save();
           context.beginPath();
           context.roundRect(0, 0, width, height, height / 2);
           context.clip();
           context.globalCompositeOperation = "lighter";
           const ahead = context.createLinearGradient(edge, 0, edge + 46, 0);
-          ahead.addColorStop(0, rgba(AMBER, 0.5));
+          ahead.addColorStop(0, rgba(AMBER, 0.26 * lively));
           ahead.addColorStop(1, rgba(AMBER, 0));
           context.fillStyle = ahead;
           context.fillRect(edge, 0, 46, height);
@@ -119,7 +124,7 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
           for (let y = 0; y <= height; y += 1) context.lineTo(wave(y), y);
           for (const [wide, strong] of [[9, 0.25], [4, 0.45], [1.6, 0.9]] as const) {
             context.lineWidth = wide;
-            context.strokeStyle = rgba(hot(AMBER, 0.75), strong);
+            context.strokeStyle = rgba(hot(AMBER, 0.75), strong * lively);
             context.stroke();
           }
           context.restore();

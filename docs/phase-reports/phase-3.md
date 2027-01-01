@@ -127,7 +127,7 @@ My tests of this phase have cost about $2 of your OpenRouter credit. On your ser
 
 ## What I need from you
 
-1. Install version 0.3.2, and try once more what went wrong: delete a file, bring it back in the window Activity, and ask for your recently downloaded files.
+1. Install version 0.3.5, and tell me whether you like the new look of the bar and of the card.
 2. If you have not done it yet: the seven sentences with a normal Windows account (step 3 of [your guide](../guide-phase-3.md)).
 3. Your go-ahead for Phase 4.
 
