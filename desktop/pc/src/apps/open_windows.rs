@@ -43,7 +43,7 @@ use windows::{
     core::{BOOL, GUID, HSTRING, Owned, PWSTR, Result, w},
 };
 
-use super::order::last_of_others;
+use super::{front::bring_to_front, order::last_of_others};
 use crate::{
     app_rules::is_part_of_windows,
     shell::{handle, is_denied, number, size, until_zero, wait},
@@ -221,8 +221,14 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
 /// the taskbar, and the main window of this app is never touched.
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     // While one window hands over to the next, there is none for a moment. When the card goes after an approval and the PC is busy, that can
-    // take a while.
-    wait(Duration::from_millis(1_500), || !in_front().is_invalid());
+    // take a while, and now and then Windows gives the keyboard to nobody. Then the window that was in front before gets it from here.
+    let somebody = || !in_front().is_invalid();
+    if !wait(Duration::from_millis(600), somebody) {
+        if let Some(last) = last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last)) {
+            bring_to_front(last);
+        }
+        wait(Duration::from_millis(900), somebody);
+    }
     let front = in_front();
     let window = match before {
         _ if !is_ours(front, own) => front,
@@ -230,9 +236,11 @@ pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
         None if is_in_alt_tab(front, None) => return None,
         None => last_of_others(own)?,
     };
-    let is_nothing =
-        ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class(window).as_str());
-    (exists(window) && !is_nothing).then(|| describe(window))
+    (exists(window) && !is_desktop_or_taskbar(window)).then(|| describe(window))
+}
+
+fn is_desktop_or_taskbar(window: HWND) -> bool {
+    ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class(window).as_str())
 }
 
 // Whose they are.
