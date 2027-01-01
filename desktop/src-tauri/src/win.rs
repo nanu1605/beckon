@@ -508,6 +508,12 @@ static DRAWN_BY_THE_PROCESSOR: LazyLock<bool> = LazyLock::new(|| {
     card.map_or(true, |card| card.VendorId == 0x1414)
 });
 
+/// Whether a graphics card of this PC draws. Seen from another PC, every picture has to go through the network.
+pub fn has_graphics() -> bool {
+    // SAFETY: only reads a number.
+    !*DRAWN_BY_THE_PROCESSOR && unsafe { GetSystemMetrics(SM_REMOTESESSION) } == 0
+}
+
 /// Whether the main window has to be solid, because Windows shows no glass at the moment (13.3).
 pub fn no_glass() -> bool {
     let mut contrast =

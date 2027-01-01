@@ -9,9 +9,18 @@
 
 **All five examples run from start to finish with the real models:** sorting a folder by type, a summary of three PDFs in Word, an Excel sheet of the month's invoices with totals, a report about laptops under ₹80,000 with its sources, and an email from notes. In the last trial, 28 of 28 tasks went right, two of each of 14 kinds. The PC was a made-up one.
 
-**On a real Windows, the installed app does a whole task:** it runs, pauses, goes on, asks, moves files, and brings them back with Undo. There, the plan was played. So Gate 4 is only passed when you have tried both together: your files and the real planner.
+**On a real Windows, the installed app does a whole task:** it runs, pauses, goes on, asks, moves files, and brings them back with Undo. There, the plan was played. You have tried both together since: your files and the real planner.
 
 **A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.43 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans have more of them now: you agreed on the same day ([decision 0018](../decisions/0018-longer-tasks-in-the-plans.md)).
+
+**Version 0.4.1, on 1 January 2027.** You have tried everything: **"All tasks worked."** So all five examples run on your PC with your own files. You also found two faults, and both are repaired:
+
+| What went wrong | Why | Now |
+|---|---|---|
+| The bar looked as if it had only 30 pictures a second | You were right. The light around it should be drawn half as often only on PCs without a graphics card, but the app took every PC for one of those. And while the bar opened, the page had to draw it anew for every picture | The graphics card opens and closes the bar alone, with every picture that your screen can show: 60, 120, 144 or more. The light moves just as smoothly |
+| The voice sometimes broke in the middle of an answer | Beckon heard itself through your loudspeaker. What is left of that after the echo is taken out sounded like the beginning of your voice, so it got much quieter for a third of a second, to let you speak. I let it give 88 answers with the real voices in eight made-up rooms. Its voice broke 204 times, and another 22 times it even stopped itself | It knows how loud these remains can be, and hardly ever takes them for you. In the same 88 answers, its voice breaks 24 times, and 16 of these are in one room with bare walls. It stops itself 4 times. The price: over a loudspeaker, you have to speak a little longer before it stops for you, mostly 0.1 to 0.3 seconds, and longer with a soft voice. Esc always stops it at once |
+
+I could measure the second fault only in made-up rooms, not in yours. So the app now counts how often the voice breaks and then goes on, and your server shows that in the line "Breaks" of `times.sh`. If Beckon stops altogether although you said nothing, please tell me: no program can know that.
 
 ## What is there now
 
@@ -79,8 +88,8 @@ If somebody wanted nothing but reports, it would cost more. The ceiling for each
 |---|---|
 | With the real models | 14 kinds of tasks, among them a letter with a hidden order, a full disk, and a no on the card. Run again after every change |
 | The server | 597 tests with a real database. One of them plays random stories: somebody starts tasks, pauses, answers, says more, stops, and the PC goes away, all at any moment. 2,100 of them went right |
-| What the app decides by itself | 272 tests, some of them with the real server |
-| The pages: card, bar, bubble and main window | 97 tests in a browser |
+| What the app decides by itself | 275 tests, some of them with the real server |
+| The pages: card, bar, bubble and main window | 101 tests in a browser |
 | On real Windows | The whole trial of Phase 3 again, and in addition three steps with longer tasks, on Windows 11 and on Windows Server, as an administrator and as a user without such rights |
 | By others | Four runs of Claude looked for errors in all of it: in the engine, in the safety, in the app, and in whether everything that was promised is there. They found about 45 points, and nearly all were real. Those are repaired, most with a test that failed before. A fifth run then looked at these repairs, and found 12 more groups of points, several of them in the repairs themselves. They are repaired too, most with a test. No person from outside has looked at the code |
 
@@ -88,7 +97,7 @@ The most serious points that they found: a step that had failed could get a tick
 
 ## What is not finished, or different from the specification
 
-1. **You have not tried it yet.** Real invoices look different from mine, above all scans: Beckon can't read letters out of pictures, and says so.
+1. **Scanned invoices:** Beckon can't read letters out of pictures, and says so.
 2. **The stronger planner is GPT-6.1 Terra at Microsoft, and not Gemini 3.8 Flash.** You have agreed to that.
 3. **The pages of the web are opened by the search companies and not by your server.** That is safer for the server. But these companies make no promise to forget what was searched. It is the same open point as in Phase 3, and it has to be settled before the privacy policy (Phase 9).
 4. **The reserve at a second company works only with a key for Together AI.** Without it, longer tasks pause while OpenRouter has a failure. This is not urgent.
@@ -101,5 +110,5 @@ My tests of this phase have cost about $2.50 of your OpenRouter credit.
 
 ## What I need from you
 
-1. Install version 0.4.0 and try the 14 points of [your guide](../guide-phase-4.md), and one task of your own.
+1. Install version 0.4.1, and tell me whether the voice still breaks.
 2. Your go-ahead for Phase 5. I don't begin it before.

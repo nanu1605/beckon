@@ -1,4 +1,4 @@
-import type { Plan, Usage } from "../../../shared/generated/typescript/protocol.ts";
+import type { Plan, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
 import type { Client, Database } from "../db/database.ts";
 import type { Way } from "../gateway/gateway.ts";
 import type { Log } from "../lib/log.ts";
@@ -58,6 +58,8 @@ export interface TurnRow {
   actedMs: number | undefined;
   heardActedMs: number | undefined;
 }
+
+export type Heard = Pick<TurnHeardMessage, "first_sound_ms" | "answer_ms" | "lowered" | "paused" | "gaps">;
 
 /** The day of a user, in their own time zone. It is what the allowance of a day is counted by (8.9). */
 const TODAY = "(now() AT TIME ZONE u.time_zone)::date";
@@ -154,9 +156,9 @@ export class UsageBook {
     if (voice > 0) await client.query(`INSERT INTO usage_daily (user_id, day, voice_ms) SELECT u.id, ${TODAY}, $2 FROM users u WHERE u.id = $1 ON CONFLICT (user_id, day) DO UPDATE SET voice_ms = usage_daily.voice_ms + excluded.voice_ms`, [turn.userId, voice]);
   }
 
-  /** What the app says about a turn: how long the user really waited (8.8). */
-  async writeHeard(turnId: string, userId: string, firstSoundMs: number, answerMs: number | undefined, client: Client | Database = this.#database): Promise<void> {
-    await client.query("UPDATE turns SET heard_first_ms = $3, heard_answer_ms = $4 WHERE id = $1 AND user_id = $2", [turnId, userId, firstSoundMs, answerMs ?? null]);
+  /** What the app says about a turn: how long the user really waited (8.8), and how often its voice broke and then went on. */
+  async writeHeard(turnId: string, userId: string, { first_sound_ms: first, answer_ms: answer, lowered, paused, gaps }: Heard, client: Client | Database = this.#database): Promise<void> {
+    await client.query("UPDATE turns SET heard_first_ms = $3, heard_answer_ms = $4, lowered = $5, paused = $6, gaps = $7 WHERE id = $1 AND user_id = $2", [turnId, userId, ...[first, answer, lowered, paused, gaps].map(whole)]);
   }
 
   /** Writes down one paid request, and returns what it has cost. Without a user, it was for nobody in particular, such as a health check. */

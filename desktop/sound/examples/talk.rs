@@ -146,7 +146,11 @@ mod windows {
                     LinkEvent::Online(welcome) => {
                         say(start, "online", json!(welcome.features));
                         let can_talk = welcome.listening.is_some() && welcome.features.get("voice") == Some(&true);
-                        Event::Online { listening: welcome.listening, can_talk }
+                        Event::Online {
+                            listening: welcome.listening,
+                            can_talk,
+                            adds_up_breaks: welcome.features.get("breaks") == Some(&true),
+                        }
                     }
                     LinkEvent::Offline => {
                         say(start, "offline", Value::Null);

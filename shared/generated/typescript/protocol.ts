@@ -409,6 +409,12 @@ export interface TurnHeardMessage {
   answer_ms?: number;
   /** How much of the reply was heard. */
   heard_ms: number;
+  /** How often the reply got quieter for a moment because somebody seemed to speak, and nobody did. */
+  lowered?: number;
+  /** How often it fell silent for that, and then went on. */
+  paused?: number;
+  /** How often there was nothing to hear in the middle of it, because its sound did not come in time. */
+  gaps?: number;
 }
 
 /** The user has closed the conversation. */

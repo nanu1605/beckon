@@ -333,6 +333,21 @@
           "type": "integer",
           "description": "How much of the reply was heard.",
           "minimum": 0
+        },
+        "lowered": {
+          "type": "integer",
+          "description": "How often the reply got quieter for a moment because somebody seemed to speak, and nobody did.",
+          "minimum": 0
+        },
+        "paused": {
+          "type": "integer",
+          "description": "How often it fell silent for that, and then went on.",
+          "minimum": 0
+        },
+        "gaps": {
+          "type": "integer",
+          "description": "How often there was nothing to hear in the middle of it, because its sound did not come in time.",
+          "minimum": 0
         }
       },
       "required": [

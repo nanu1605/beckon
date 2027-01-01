@@ -12,7 +12,7 @@ const ends = (piece: Piece): { x: number; y: number }[] => {
   piece.draw({ beginPath() {}, arc(x: number, y: number, r: number, from: number, to: number) { points.push(...[from, to].map((angle) => ({ x: x + r * Math.cos(angle), y: y + r * Math.sin(angle) }))); } } as unknown as CanvasRenderingContext2D);
   return [points[0]!, points.at(-1)!];
 };
-const AT_REST: Moment = { time: 3, open: 10, unfolds: true, folds: 0, awake: 1, share: { idle: 1, listening: 0, working: 0, speaking: 0 }, heard: () => 0, still: 0, charge: 0, flash: 0 };
+const AT_REST: Moment = { time: 3, open: 10, awake: 1, share: { idle: 1, listening: 0, working: 0, speaking: 0 }, heard: () => 0, still: 0, charge: 0, flash: 0 };
 
 test("the edge is one line: each piece goes on where the last one ends, and its places go around once", () => {
   for (const pieces of [BAR, CARD]) {

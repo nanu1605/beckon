@@ -13,9 +13,10 @@ const A_SECOND: u64 = 10_000_000;
 const CUSHION_MS: usize = 80;
 /// Sound that begins in the middle would click, so it takes 5 ms.
 const FADE_MS: usize = 5;
-/// While somebody may be starting to speak, the assistant is this loud, 15 decibels less than usual. It stays so for 300 ms,
-/// and then takes 150 ms to come back.
+/// While somebody may be starting to speak, the assistant is this loud, 15 decibels less than usual. It gets there within 20 ms, so that it
+/// does not sound like a break, stays so for 300 ms, and then takes 150 ms to come back.
 const LOW: f32 = 0.178;
+const GETS_LOW_MS: usize = 20;
 const LOW_MS: usize = 300;
 const COMES_BACK_MS: usize = 150;
 
@@ -87,10 +88,10 @@ impl Inside {
     }
 
     /// How loud the next sample is. It goes from one volume to another in small steps, so that nothing clicks.
-    fn next_volume(&mut self, fade: f32, back: f32) -> f32 {
+    fn next_volume(&mut self, fade: f32, down: f32, back: f32) -> f32 {
         let (to, step) = if self.low > 0 {
             self.low -= 1;
-            (LOW, fade)
+            (LOW, down)
         } else {
             (1.0, if self.comes_back && self.volume >= LOW { back } else { fade })
         };
@@ -253,7 +254,8 @@ impl Mouth {
     /// Fills what the sound card takes next, and says where in its count that begins.
     pub fn fill(&self, out: &mut [i16]) -> u64 {
         let step = |way: f32, ms: usize| way / ((self.rate * ms / 1000).max(1) as f32);
-        let (fade, back, cushion) = (step(1.0, FADE_MS), step(1.0 - LOW, COMES_BACK_MS), self.cushion());
+        let (fade, down) = (step(1.0, FADE_MS), step(1.0 - LOW, GETS_LOW_MS));
+        let (back, cushion) = (step(1.0 - LOW, COMES_BACK_MS), self.cushion());
         self.inside(|inside| {
             let at = inside.given;
             let mut done = 0;
@@ -270,7 +272,7 @@ impl Mouth {
                     for slot in &mut rest[..samples] {
                         let sample = inside.waiting.pop_front().unwrap_or(0);
                         inside.speech.push_back(sample);
-                        *slot = scaled(sample, inside.next_volume(fade, back));
+                        *slot = scaled(sample, inside.next_volume(fade, down, back));
                     }
                     (samples, Some(part))
                 } else {
@@ -521,9 +523,9 @@ mod tests {
         card.mouth.lower();
         card.run(1_000);
         let quiet = card.got.iter().filter(|sample| (170..180).contains(*sample)).count();
-        assert!((395..=460).contains(&quiet), "{quiet} ms");
+        assert!((375..=460).contains(&quiet), "{quiet} ms");
         let coming_back = card.got.iter().filter(|sample| (180..1_000).contains(*sample)).count();
-        assert!((145..=160).contains(&coming_back), "{coming_back} ms, with the way down");
+        assert!((160..=180).contains(&coming_back), "{coming_back} ms, with the 20 on the way down");
         assert_eq!(card.got[1_000], 1_000);
         card.mouth.finish();
         card.run(1_000);

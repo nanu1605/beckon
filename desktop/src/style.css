@@ -23,10 +23,6 @@
 }
 /* How far a button is held, from 0 to 1. `Charge` sets it. */
 @property --filled { syntax: "<number>"; inherits: true; initial-value: 0; }
-/* How long the bar has been unfolding, from 0 to 1. Without the animation, it is open. */
-/* How much light falls on the answer, just after it has come out of the bar */
-@property --shines { syntax: "<number>"; inherits: false; initial-value: 0; }
-@property --open { syntax: "<number>"; inherits: true; initial-value: 1; }
 [data-character="vesper"] { --accent: #FFB48A; }
 
 * { box-sizing: border-box; }
@@ -374,33 +370,60 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 .quick { padding: var(--edge); display: flex; flex-direction: column; gap: 12px; }
 /* Not "hidden", so that the field keeps the focus and no key gets lost */
 .quick.away { opacity: 0; }
-.bar { --folded: calc((1 - var(--open)) * (1 - var(--open)) * (1 - var(--open))); position: relative; height: 76px; display: flex; align-items: center; gap: 16px; padding: 0 15px 0 13px; }
-.bar > .glass { position: absolute; inset: 0 calc((100% - 76px) * var(--folded)) 0 0; border-radius: 38px; border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  background: radial-gradient(150px 90px at 40px 50%, color-mix(in srgb, var(--accent) 20%, transparent), transparent), linear-gradient(180deg, rgba(244, 241, 232, 0.07), transparent 45%), var(--glass-small); }
+.bar { position: relative; height: 76px; }
+/* The glass lies in a frame that stays, and comes out of its left end. Two things move by the same way in opposite directions: the frame around the glass, and the glass in it. So the glass and what stands on it stay where they are, and only the end of the bar moves. The graphics card can do that alone, with every picture that the screen can show. Whoever animates anything else here makes it slow again: `npm test` and the tests in the browser look at it. */
+.bar > .shade, .glass, .slides, .pane { position: absolute; inset: 0; border-radius: 38px; }
+/* What cuts lies one pixel further out. Each cut makes the soft edge of a round end weaker, and only the glass itself may draw it. */
+.glass { inset: -1px; }
+.glass, .glass > .slides { border-radius: 39px; }
+.pane { inset: 1px; }
+.bar > .shade { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }
+/* Not "hidden", or the field that gets the keyboard would be scrolled into sight while the bar still opens. */
+.glass, .glass > .slides, .rim { overflow: clip; }
+.slides, .pane { will-change: transform; }
+.slides { --closed: calc(76px - 100%); }
+.glass > .slides { --closed: calc(78px - 100%); }
+.pane { display: flex; align-items: center; gap: 16px; padding: 0 14px 0 84px; border: 1px solid var(--line);
+  background: radial-gradient(150px 90px at 39px 50%, color-mix(in srgb, var(--accent) 20%, transparent), transparent), linear-gradient(180deg, rgba(244, 241, 232, 0.07), transparent 45%), var(--glass-small); }
+/* The round end of the glass while it moves. Afterwards, it is that of the glass itself. */
+.glass > .slides::after { content: ""; position: absolute; inset: 1px 1px 1px auto; width: 38px; border: 1px solid var(--line); border-left: 0; border-radius: 0 38px 38px 0; opacity: 0; pointer-events: none; }
+.bar > .orb { position: absolute; left: 13px; top: 10px; }
 .bar > .light { inset: calc(-1 * var(--edge)); width: calc(100% + 2 * var(--edge)); height: calc(100% + 2 * var(--edge)); }
-.bar > :not(.glass, .light) { position: relative; }
-/* It comes out of its orb, as quickly as `opening` says. One can type from the first moment on. */
+/* The light at its end (`Tip`). Left of the bar, nothing of it can be seen. */
+.rim { position: absolute; inset: calc(-1 * var(--edge)); border-radius: 54px; pointer-events: none; }
+.rim > .slides { inset: var(--edge); opacity: 0; }
+.tip { position: absolute; top: calc(-1 * var(--edge)); right: calc(-1 * var(--edge)); width: 320px; height: calc(100% + 2 * var(--edge)); }
+/* It comes out of its orb in 0.4 seconds, quickly at first. One can type from the first moment on. */
 @media (prefers-reduced-motion: no-preference) {
-  .quick:not(.away, .folds) .bar { animation: unfolds 0.4s linear, fades-in 0.1s ease-out; }
+  .quick:not(.away, .folds) .bar { animation: fades-in 0.1s ease-out; }
+  .quick:not(.away, .folds) .slides { animation: comes-out 0.4s cubic-bezier(0.3333, 1, 0.6667, 1); }
+  .quick:not(.away, .folds) .rim > .slides { animation: comes-out 0.4s cubic-bezier(0.3333, 1, 0.6667, 1), shines-ahead 0.75s linear; }
+  .quick:not(.away, .folds) .pane { animation: stays-there 0.4s cubic-bezier(0.3333, 1, 0.6667, 1); }
+  .quick:not(.away, .folds) .glass > .slides::after { animation: ends-there 0.4s linear; }
+  .quick:not(.away, .folds) .shade { animation: fades-in 0.2s 0.26s ease-out backwards; }
+  .quick:not(.away, .folds) .light { animation: fades-in 0.3s 0.24s ease-out backwards; }
   /* What stands in it appears as soon as the bar has got there. */
-  .quick:not(.away, .folds) .bar > .said { animation: appears 0.24s 0.06s ease-out backwards; }
-  .quick:not(.away, .folds) .bar > .hint { animation: appears 0.24s 0.2s ease-out backwards; }
-  .quick:not(.away, .folds) .bar > .mic { animation: appears 0.24s 0.3s ease-out backwards; }
+  .quick:not(.away, .folds) .said { animation: appears 0.24s 0.06s ease-out backwards; }
+  .quick:not(.away, .folds) .hint { animation: appears 0.24s 0.2s ease-out backwards; }
+  .quick:not(.away, .folds) .mic { animation: appears 0.24s 0.3s ease-out backwards; }
 }
-/* And it goes back into it (`FOLDS_MS`). What stands in it is gone before. */
-.quick.folds .bar { animation: folds 0.16s linear forwards; }
-.quick.folds .bar > :is(.said, .hint, .mic) { opacity: 0; transition: opacity 0.06s; }
-.quick.folds .answer { opacity: 0; transform: translateY(-12px); transition: opacity 0.1s, transform 0.14s ease-in; }
+/* And it goes back into it (`FOLDS_MS`), slowly at first. What stands in it is gone before. */
+.quick.folds .bar { animation: goes-out 0.16s linear forwards; }
+.quick.folds .slides { animation: goes-back 0.16s cubic-bezier(0.3333, 0, 0.6667, 0) forwards; }
+.quick.folds .rim > .slides { opacity: 1; transition: opacity 0.05s; }
+.quick.folds .pane { animation: stays-here 0.16s cubic-bezier(0.3333, 0, 0.6667, 0) forwards; }
+.quick.folds .glass > .slides::after { opacity: 1; }
+.quick.folds :is(.said, .hint, .mic, .shade, .light) { opacity: 0; transition: opacity 0.06s; }
+.quick.folds .answer { animation: goes-up 0.14s ease-in forwards; }
 .quick.folds input::selection { background: transparent; }
-@keyframes unfolds {
-  from { --open: 0; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
-  to { --open: 1; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
-}
-@keyframes folds {
-  from { --open: 1; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); }
-  70% { opacity: 1; }
-  to { --open: 0; clip-path: inset(-17px calc((100% - 76px) * var(--folded) - 17px) -17px -17px); opacity: 0; }
-}
+@keyframes comes-out { from { transform: translateX(var(--closed)); } to { transform: translateX(0); } }
+@keyframes stays-there { from { transform: translateX(calc(100% - 76px)); } to { transform: translateX(0); } }
+@keyframes goes-back { from { transform: translateX(0); } to { transform: translateX(var(--closed)); } }
+@keyframes stays-here { from { transform: translateX(0); } to { transform: translateX(calc(100% - 76px)); } }
+@keyframes ends-there { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes shines-ahead { 0% { opacity: 0; } 8%, 53% { opacity: 1; } 75% { opacity: 0.35; } 100% { opacity: 0; } }
+@keyframes goes-up { 75%, 100% { opacity: 0; } 100% { transform: translateY(-12px); } }
+@keyframes goes-out { 70% { opacity: 1; } to { opacity: 0; } }
 @keyframes fades-in { from { opacity: 0; } }
 @keyframes appears { from { opacity: 0; transform: translateX(-10px); } }
 .bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 22px; line-height: 30px; user-select: text; -webkit-user-select: text; }
@@ -421,7 +444,9 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 .bar .hint { font-size: 13px; line-height: 18px; color: var(--muted); padding: 4px 10px; border: 1px solid rgba(244, 241, 232, 0.24); border-radius: 8px; white-space: nowrap; }
 .bar .does { display: none; }
 @media (prefers-reduced-motion: reduce) { .bar .does { display: block; color: var(--ivory); } .bar .busy { display: none; } }
-.answer { padding: 20px 22px; border-radius: 20px; --shines: 0; background: linear-gradient(90deg, transparent 18px, color-mix(in srgb, var(--accent) calc(60% + 40% * var(--shines)), transparent) calc(50% - 12% - 30% * var(--shines)), color-mix(in srgb, var(--accent) calc(60% + 40% * var(--shines)), transparent) calc(50% + 12% + 30% * var(--shines)), transparent calc(100% - 18px)) 0 0 / 100% 1px no-repeat border-box, linear-gradient(180deg, color-mix(in srgb, var(--accent) calc(7% + 12% * var(--shines)), transparent), transparent 70px), var(--glass-small); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); font-size: 19px; line-height: 28px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; max-height: var(--longest, 320px); user-select: text; -webkit-user-select: text; animation: drops 0.28s cubic-bezier(0.2, 0.9, 0.3, 1), shines 0.7s ease-out; transition: opacity 0.3s; }
+.answer { position: relative; transform-origin: top; will-change: transform, opacity; padding: 20px 22px; border-radius: 20px; background: linear-gradient(90deg, transparent 18px, color-mix(in srgb, var(--accent) 60%, transparent) 38%, color-mix(in srgb, var(--accent) 60%, transparent) 62%, transparent calc(100% - 18px)) 0 0 / 100% 1px no-repeat border-box, linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70px), var(--glass-small); border: 1px solid var(--line); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); font-size: 19px; line-height: 28px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(244, 241, 232, 0.3) transparent; max-height: var(--longest, 320px); user-select: text; -webkit-user-select: text; animation: drops 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); transition: opacity 0.3s; }
+/* The light that falls on it just after it has come out of the bar. Never higher than the answer, or that could be scrolled. */
+.answer::before { content: ""; position: absolute; inset: 0 0 auto; height: min(70px, 100%); border-radius: 19px 19px 0 0; opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent 18px, var(--accent) 8%, var(--accent) 92%, transparent calc(100% - 18px)) 0 0 / 100% 1px no-repeat, linear-gradient(180deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent); animation: shines 0.7s ease-out; }
 .answer.leaving { opacity: 0; }
 .answer p + p { margin-top: 10px; }
 .answer .aside { font-size: 15px; line-height: 22px; color: var(--muted); }
@@ -448,9 +473,9 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 .sources button::before { inset: -7px -5px; }
 
 /* The answer comes out of the bar. */
-@keyframes shines { from { --shines: 1; } }
-@keyframes drops { from { opacity: 0; transform: translateY(-14px) scaleY(0.9); transform-origin: top; } }
-@media (prefers-reduced-motion: reduce) { .answer, .mic.open::after { animation: none; } }
+@keyframes shines { from { opacity: 1; } }
+@keyframes drops { from { opacity: 0; transform: translateY(-14px) scaleY(0.9); } }
+@media (prefers-reduced-motion: reduce) { .answer, .answer::before, .mic.open::after { animation: none; } }
 /* With high contrast, everything is solid (13.3), and the lines and the grey text are as light as the rest. */
 @media (forced-colors: active) {
   :root { --muted: var(--ivory); --line: var(--ivory); --glass: var(--ink); --glass-small: var(--ink); }

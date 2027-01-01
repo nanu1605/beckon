@@ -139,7 +139,11 @@ impl Room {
                 let event = match event {
                     LinkEvent::Online(welcome) => {
                         let can_talk = welcome.features.get("voice") == Some(&true);
-                        Event::Online { listening: welcome.listening, can_talk }
+                        Event::Online {
+                            listening: welcome.listening,
+                            can_talk,
+                            adds_up_breaks: welcome.features.get("breaks") == Some(&true),
+                        }
                     }
                     LinkEvent::Offline => Event::Offline,
                     LinkEvent::Sound(frame) => Event::Sound(frame),

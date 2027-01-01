@@ -290,6 +290,10 @@ impl Sound {
                     inside.rest_if_nothing_is_said(&mut used);
                 }
                 FromSpeaker::News(news) => news.into_iter().for_each(|one| inside.tell(one.into())),
+                FromSpeaker::Dry(ahead) => {
+                    (inside.note)("speaker.dry", &ahead.to_string());
+                    inside.tell(Event::Gap);
+                }
                 FromSpeaker::Problem(problem) => {
                     if !inside.voiceless.swap(true, SeqCst) {
                         (inside.note)("speaker.problem", &problem.code());

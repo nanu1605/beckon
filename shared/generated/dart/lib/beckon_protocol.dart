@@ -1121,7 +1121,7 @@ final class InterruptMessage implements AppToServer {
 
 /// A reply has been heard, and how long the user waited for it (8.8).
 final class TurnHeardMessage implements AppToServer {
-  const TurnHeardMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.firstSoundMs, this.answerMs, required this.heardMs});
+  const TurnHeardMessage({required this.id, required this.v, required this.ts, required this.sessionId, required this.turn, required this.firstSoundMs, this.answerMs, required this.heardMs, this.lowered, this.paused, this.gaps});
 
   factory TurnHeardMessage.fromJson(Map<String, Object?> json) => TurnHeardMessage(
         id: json['id'] as String,
@@ -1132,6 +1132,9 @@ final class TurnHeardMessage implements AppToServer {
         firstSoundMs: json['first_sound_ms'] as int,
         answerMs: json['answer_ms'] == null ? null : json['answer_ms'] as int,
         heardMs: json['heard_ms'] as int,
+        lowered: json['lowered'] == null ? null : json['lowered'] as int,
+        paused: json['paused'] == null ? null : json['paused'] as int,
+        gaps: json['gaps'] == null ? null : json['gaps'] as int,
       );
 
   final String id;
@@ -1145,6 +1148,12 @@ final class TurnHeardMessage implements AppToServer {
   final int? answerMs;
   /// How much of the reply was heard.
   final int heardMs;
+  /// How often the reply got quieter for a moment because somebody seemed to speak, and nobody did.
+  final int? lowered;
+  /// How often it fell silent for that, and then went on.
+  final int? paused;
+  /// How often there was nothing to hear in the middle of it, because its sound did not come in time.
+  final int? gaps;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1157,6 +1166,9 @@ final class TurnHeardMessage implements AppToServer {
         'first_sound_ms': firstSoundMs,
         if (answerMs != null) 'answer_ms': answerMs,
         'heard_ms': heardMs,
+        if (lowered != null) 'lowered': lowered,
+        if (paused != null) 'paused': paused,
+        if (gaps != null) 'gaps': gaps,
       };
 }
 

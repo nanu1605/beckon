@@ -128,6 +128,8 @@ export interface AppState {
   minutes: { left: number; of: number } | null;
   /** Whether the main window may let the desktop shine through. */
   glass: boolean;
+  /** Whether a graphics card draws. Without one, half of the pictures have to be enough. */
+  graphics: boolean;
   /** Why the user has to sign in again. */
   signed_out: string | null;
   /** A few words beside the orb. */

@@ -143,6 +143,8 @@ pub enum Event {
         /// Missing from a server that knows nothing of a voice yet.
         listening: Option<Listening>,
         can_talk: bool,
+        /// One from before version 0.4.1 would refuse the whole message with these numbers.
+        adds_up_breaks: bool,
     },
     Offline,
     /// The user has started the app, and is greeted if a connection comes soon (7.4).
@@ -162,6 +164,8 @@ pub enum Event {
     },
     /// Everything that has come so far has been heard, and more is to come.
     Waiting,
+    /// The loudspeaker has run dry, because the PC was busy.
+    Gap,
     /// The reply has been heard to its end.
     Spoken,
     Server(Box<ServerToApp>),
@@ -235,6 +239,7 @@ struct Reply {
     audible: bool,
     /// Nothing more comes.
     complete: bool,
+    breaks: Breaks,
 }
 
 impl Reply {
@@ -249,6 +254,7 @@ impl Reply {
             sound: false,
             audible: false,
             complete: false,
+            breaks: Breaks::default(),
         }
     }
 
@@ -256,6 +262,44 @@ impl Reply {
     fn limit(&self) -> Duration {
         let plays = if self.audible || self.complete { self.given } else { Duration::ZERO };
         self.since + plays + if self.complete { STANDS_STILL } else { NO_REPLY }
+    }
+}
+
+/// What the user hears as a voice that breaks, and what then goes on. The server adds it up, so that one sees how often that happens
+/// (`times.sh`). If the assistant takes its own voice for the user's and stops altogether, that counts as interrupted: nobody but the user knows better.
+#[derive(Default)]
+struct Breaks {
+    /// How often the assistant got quieter, or fell silent, because somebody seemed to speak.
+    lowered: u32,
+    paused: u32,
+    /// How often its sound did not come in time.
+    gaps: u32,
+    /// The last hint of a voice. If somebody really begins to speak after it, it was none of these.
+    hint: Option<Duration>,
+    /// When everything that had come was heard, in the middle of the answer.
+    dry: Option<Duration>,
+}
+
+impl Breaks {
+    /// Hints that follow each other so closely are one.
+    const ONE: Duration = Duration::from_millis(450);
+    /// Between two sentences, the assistant can also do something. Then the next one comes later than any sound that is only late.
+    const WORKS: Duration = Duration::from_millis(1_500);
+
+    fn hint(&mut self, now: Duration) {
+        self.begins(now);
+        self.hint = Some(now);
+    }
+
+    /// Somebody seems to begin to speak. A hint just before belongs to it, and an older one was a mistake.
+    fn begins(&mut self, now: Duration) {
+        let last = self.hint.take();
+        self.lowered += u32::from(last.is_some_and(|last| now.saturating_sub(last) > Self::ONE));
+    }
+
+    /// The reply is over.
+    fn close(&mut self) {
+        self.lowered += u32::from(self.hint.take().is_some());
     }
 }
 
@@ -304,6 +348,8 @@ pub struct Talk<B> {
     body: B,
     online: bool,
     can_talk: bool,
+    /// The server takes the numbers of [`Breaks`].
+    adds_up_breaks: bool,
     listening: Listening,
     follow_up: bool,
     locked: bool,
@@ -336,6 +382,7 @@ impl<B: Body> Talk<B> {
             body,
             online: false,
             can_talk: false,
+            adds_up_breaks: false,
             // The server names its own as soon as it is there.
             listening: Listening { silence_ms: 600, follow_up_ms: 8_000 },
             follow_up,
@@ -394,11 +441,11 @@ impl<B: Body> Talk<B> {
                     self.stop();
                 }
             }
-            Event::Online { listening, can_talk } => {
+            Event::Online { listening, can_talk, adds_up_breaks } => {
                 self.drop_session();
                 // Whoever was signed out while they held the key has let it go since.
                 self.key = None;
-                (self.online, self.can_talk) = (true, can_talk);
+                (self.online, self.can_talk, self.adds_up_breaks) = (true, can_talk, adds_up_breaks);
                 self.listening = listening.unwrap_or_else(|| self.listening.clone());
                 self.greet(now);
             }
@@ -428,6 +475,13 @@ impl<B: Body> Talk<B> {
                 if let Some(Session { phase: Phase::Reply(reply), .. }) = &mut self.session {
                     // How long nothing comes counts from now on, or a pause in a long story would be the end of it.
                     (reply.audible, reply.since) = (false, now);
+                    // After the first words, the answer itself takes its time. That is no break.
+                    reply.breaks.dry = reply.answer.map(|_| now);
+                }
+            }
+            Event::Gap => {
+                if let Some(Session { phase: Phase::Reply(reply), .. }) = &mut self.session {
+                    reply.breaks.gaps += 1;
                 }
             }
             Event::Spoken => self.reply_is_over(now),
@@ -605,7 +659,7 @@ impl<B: Body> Talk<B> {
 
     fn react(&mut self, now: Duration, piece: Piece, at: Duration) {
         let Some(session) = &mut self.session else { return };
-        let found = session.finder.hear(piece.voice, piece.new, piece.over);
+        let found = session.finder.hear(piece.voice, piece.new, piece.over, piece.whose);
         if let Phase::Hearing { last_word, voiced, .. } = &mut session.phase {
             if piece.voice >= VOICE {
                 *last_word = at;
@@ -629,12 +683,16 @@ impl<B: Body> Talk<B> {
             return;
         }
         if !session.doubt {
-            match (&session.phase, found) {
+            match (&mut session.phase, found) {
                 (Phase::Quiet, Some(Found::Begun)) => self.begin_turn(now),
                 // Before it is certain that somebody speaks, the assistant gets quieter already. So the user is heard better, and
                 // does not have to wait until it stops.
-                (Phase::Reply(Reply { audible: true, .. }), Some(Found::Hint)) => self.body.lower(),
-                (Phase::Reply(_), Some(Found::Begun)) => {
+                (Phase::Reply(reply), Some(Found::Hint)) if reply.audible => {
+                    reply.breaks.hint(now);
+                    self.body.lower();
+                }
+                (Phase::Reply(reply), Some(Found::Begun)) => {
+                    reply.breaks.begins(now);
                     session.doubt = true;
                     self.body.pause();
                 }
@@ -648,6 +706,7 @@ impl<B: Body> Talk<B> {
             session.finder.forget();
             if let Phase::Reply(reply) = &mut session.phase {
                 reply.since = now;
+                reply.breaks.paused += 1;
             }
             self.body.go_on();
         }
@@ -761,6 +820,9 @@ impl<B: Body> Talk<B> {
         let Some(Session { phase: Phase::Reply(reply), .. }) = &mut self.session else { return };
         (reply.audible, reply.since) = (true, now);
         reply.first.get_or_insert(now);
+        if reply.breaks.dry.take().is_some_and(|dry| now.saturating_sub(dry) < Breaks::WORKS) {
+            reply.breaks.gaps += 1;
+        }
         if !ready {
             reply.answer.get_or_insert(now);
         }
@@ -768,10 +830,14 @@ impl<B: Body> Talk<B> {
 
     /// Tells the server how long the user has waited (8.8).
     fn report(&mut self, heard_ms: u32) {
-        let Some(Session { id: session_id, phase: Phase::Reply(reply), .. }) = &self.session else { return };
+        let Some(Session { id: session_id, phase: Phase::Reply(reply), .. }) = &mut self.session else { return };
         let Some(first) = reply.first.filter(|_| reply.turn > 0) else { return };
         let (id, v, ts) = envelope();
-        let waited = |until: Duration| ms(until.saturating_sub(reply.last_word));
+        reply.breaks.close();
+        let adds_up = self.adds_up_breaks;
+        let count = |breaks: u32| adds_up.then_some(breaks.into());
+        let last_word = reply.last_word;
+        let waited = |until: Duration| ms(until.saturating_sub(last_word));
         let message = AppToServer::TurnHeard(TurnHeardMessage {
             id,
             v,
@@ -781,6 +847,9 @@ impl<B: Body> Talk<B> {
             first_sound_ms: waited(first),
             answer_ms: reply.answer.filter(|answer| *answer != first).map(waited),
             heard_ms: heard_ms.into(),
+            lowered: count(reply.breaks.lowered),
+            paused: count(reply.breaks.paused),
+            gaps: count(reply.breaks.gaps),
         });
         self.body.send(message);
     }
@@ -1152,7 +1221,12 @@ mod tests {
                 AppToServer::SpeechEnd(m) => format!("end of {} after {}", m.turn, m.silence_ms),
                 AppToServer::Interrupt(m) => format!("interrupt {} at {}", m.turn, m.heard_ms),
                 AppToServer::TurnHeard(m) => {
-                    format!("heard {}: {} {:?} {}", m.turn, m.first_sound_ms, m.answer_ms, m.heard_ms)
+                    let breaks = match [m.lowered, m.paused, m.gaps] {
+                        [None, None, None] => ", and no word of breaks".to_owned(),
+                        breaks if breaks == [Some(0); 3] => String::new(),
+                        breaks => format!(", breaks {:?}", breaks.map(Option::unwrap)),
+                    };
+                    format!("heard {}: {} {:?} {}{breaks}", m.turn, m.first_sound_ms, m.answer_ms, m.heard_ms)
                 }
                 AppToServer::SessionEnd(_) => "leave".to_owned(),
                 AppToServer::TextInput(m) => format!("type {}", m.text),
@@ -1210,7 +1284,11 @@ mod tests {
         }
 
         fn online(&mut self, can_talk: bool) {
-            self.on(Event::Online { listening: Some(Listening { silence_ms: 600, follow_up_ms: 8_000 }), can_talk });
+            self.on(Event::Online {
+                listening: Some(Listening { silence_ms: 600, follow_up_ms: 8_000 }),
+                can_talk,
+                adds_up_breaks: true,
+            });
         }
 
         fn on(&mut self, event: Event) {
@@ -1367,7 +1445,11 @@ mod tests {
 
         // The server can want the microphone closed after every reply. A tap still opens it.
         let mut pc = Pc::new();
-        pc.on(Event::Online { listening: Some(Listening { silence_ms: 600, follow_up_ms: 0 }), can_talk: true });
+        pc.on(Event::Online {
+            listening: Some(Listening { silence_ms: 600, follow_up_ms: 0 }),
+            can_talk: true,
+            adds_up_breaks: true,
+        });
         pc.until_the_assistant_speaks();
         pc.state("listening", 1);
         pc.on(Event::Spoken);
@@ -1426,10 +1508,13 @@ mod tests {
         pc.hear(0.3, 2_000);
         assert_eq!(pc.notes(), Vec::<String>::new());
         pc.hear(0.45, 20);
+        pc.hear(0.1, 200);
+        assert_eq!(pc.notes(), Vec::<String>::new(), "a single hint is none");
+        pc.hear(0.45, 40);
         assert_eq!(pc.notes(), ["lower"], "a hint of a voice");
         pc.hear(0.1, 200);
         pc.hear(0.9, 100);
-        assert_eq!(pc.notes(), ["lower", "pause", "Listening"], "within 150 ms (8.8)");
+        assert_eq!(pc.notes(), ["pause", "Listening"], "within 150 ms (8.8)");
         pc.talk.body().heard_ms = 2_100;
         pc.talk.body().sent.clear();
         // The numbers go on, so the notes have to as well.
@@ -1453,12 +1538,49 @@ mod tests {
     }
 
     #[test]
+    fn what_sounds_like_a_voice_that_breaks_is_counted() {
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        // Three hints in a row are one. After a while, the next one is another.
+        pc.hear(0.45, 80);
+        pc.hear(0.1, 1_000);
+        pc.hear(0.45, 40);
+        pc.hear(0.1, 1_000);
+        // A cough
+        pc.hear(0.9, 140);
+        pc.hear(0.05, 1_000);
+        // Its sound comes too late, and the PC is busy. And once it does something between two sentences.
+        pc.on(Event::Waiting);
+        pc.pass(400);
+        pc.on(Event::Audible { ready: false });
+        pc.on(Event::Gap);
+        pc.on(Event::Waiting);
+        pc.pass(3_000);
+        pc.on(Event::Audible { ready: false });
+        pc.state("listening", 1);
+        pc.talk.body().heard_ms = 4_000;
+        pc.on(Event::Spoken);
+        let notes = pc.notes();
+        assert!(notes.iter().any(|note| note.ends_with("4000, breaks [2, 1, 2]")), "{notes:?}");
+
+        // An older server would refuse the whole message.
+        let mut pc = Pc::new();
+        pc.on(Event::Online { listening: None, can_talk: true, adds_up_breaks: false });
+        pc.until_the_assistant_speaks();
+        pc.on(Event::Gap);
+        pc.state("listening", 1);
+        pc.on(Event::Spoken);
+        let notes = pc.notes();
+        assert!(notes.iter().any(|note| note.ends_with("0, and no word of breaks")), "{notes:?}");
+    }
+
+    #[test]
     fn a_cough_only_makes_the_assistant_wait_for_a_moment() {
         let mut pc = Pc::new();
         pc.until_the_assistant_speaks();
         pc.hear(0.9, 140);
         pc.hear(0.05, 280);
-        assert_eq!(pc.notes(), ["lower", "pause", "Listening"]);
+        assert_eq!(pc.notes(), ["pause", "Listening"]);
         // Meanwhile more of the reply comes.
         pc.sound(1, false);
         pc.state("listening", 1);

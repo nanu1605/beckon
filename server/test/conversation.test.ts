@@ -75,11 +75,16 @@ test("a spoken turn goes all the way: words, first words, answer, what it took, 
   // What the owner can look up about it.
   await server.database.query("INSERT INTO usage_events (kind, lane, provider, model, used, cost_inr, estimated) VALUES ('service', 1, 'main', 'mock', '{}', 0.25, false)");
   const report = (await timesOf(server.database, 24)).join("\n");
+  assert.match(report, /^Breaks {10}not counted yet$/m, "this app says nothing of them");
   for (const line of [/^Answers {9}1 spoken, 0 typed, 0 greetings, 0 interrupted$/m, /^First sound {5}0\.94 s for half of them, 0\.94 s for 19 of 20/m, /^The answer {6}1\.10 s for half/m, /^The way {9}0\.\d\d s to the app and back$/m, /^Cost {12}₹371\.78 in all, ₹0\.25 for checks and ready-made words$/m, /^Voices {10}main 1$/m, /^Failed {10}none$/m]) assert.match(report, line);
   assert.ok(!report.includes("time") && !report.includes("Tea"), "no content");
   // Behind Cloudflare, it says where. And what is paid for nobody in particular does not make talking look dearer than it is.
   await server.database.query("UPDATE turns SET way_ms = 340, way_through = 'FRA', voice_out_ms = 120000 - voice_in_ms");
+  me.line.send({ type: "turn.heard", session_id: me.session, turn: 1, first_sound_ms: 940, answer_ms: 1_100, heard_ms: 700, lowered: 2, paused: 0, gaps: 1 });
+  await eventually(async () => assert.match((await timesOf(server.database, 24)).join("\n"), /^Breaks {10}in 1 of 1 answers: 2 x quieter, 0 x silent for a moment, 1 x no sound$/m));
+  await server.database.query("UPDATE turns SET lowered = 0, gaps = 0");
   const later = (await timesOf(server.database, 24)).join("\n");
+  assert.match(later, /^Breaks {10}none in 1 answers$/m);
   assert.match(later, /^The way {9}0\.34 s to the app and back, through Cloudflare in FRA$/m);
   assert.match(later, /^Cost {12}₹371\.78 in all, ₹185\.77 for a voice minute, ₹0\.25 for checks and ready-made words$/m);
   await server.database.query("DELETE FROM usage_events");

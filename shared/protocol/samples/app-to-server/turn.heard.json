@@ -7,5 +7,8 @@
   "turn": 1,
   "first_sound_ms": 940,
   "answer_ms": 2870,
-  "heard_ms": 3120
+  "heard_ms": 3120,
+  "lowered": 1,
+  "paused": 0,
+  "gaps": 0
 }

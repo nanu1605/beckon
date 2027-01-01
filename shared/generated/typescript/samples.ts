@@ -22,7 +22,7 @@ export const APP_TO_SERVER_SAMPLES: AppToServer[] = [
   {"id":"msg-0012-sample","type":"task.control","v":1,"ts":"2026-12-26T09:30:00.000Z","task_id":"task-0001","command":"pause"} satisfies AppToServer,
   {"id":"msg-0004-sample","type":"text.input","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","text":"Kal ke liye reminder laga do, शाम 5 बजे."} satisfies AppToServer,
   {"id":"msg-0015-sample","type":"transfer.offer","v":1,"ts":"2026-12-26T09:30:00.000Z","transfer":{"transfer_id":"tran-0001","kind":"screenshot","size_bytes":482133,"expires_at":"2026-12-27T09:30:00.000Z"}} satisfies AppToServer,
-  {"id":"msg-0045-sample","type":"turn.heard","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","turn":1,"first_sound_ms":940,"answer_ms":2870,"heard_ms":3120} satisfies AppToServer,
+  {"id":"msg-0045-sample","type":"turn.heard","v":1,"ts":"2026-12-26T09:30:00.000Z","session_id":"0b7e1f0a-3c5d-4e2f-8a9b-6c1d2e3f4a5b","turn":1,"first_sound_ms":940,"answer_ms":2870,"heard_ms":3120,"lowered":1,"paused":0,"gaps":0} satisfies AppToServer,
 ];
 
 export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [

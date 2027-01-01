@@ -12,7 +12,7 @@ use std::{
 };
 
 use beckon_core::{
-    place::{self, BAR, EDGE, ORB, Rect, SOFT},
+    place::{self, EDGE, ORB, Rect, SOFT},
     talk::Event,
 };
 use beckon_protocol::{identity::SHORT_NAME, short_name};
@@ -404,10 +404,9 @@ impl Surfaces {
     pub fn size_quick_bar(&self, height: f64) {
         let Some((_, handle)) = self.window(QUICK_BAR) else { return };
         let (Some(now), Some(screen)) = (win::place_of(handle), win::screen_of(handle)) else { return };
-        let scale = screen.scale;
-        #[expect(clippy::cast_possible_truncation, reason = "a window has a few hundred pixels")]
-        let height = (height.clamp(BAR + 2.0 * EDGE, 2_000.0) * scale).round() as i32;
-        if self.bar_is_open.load(SeqCst) {
+        let (scale, height) = (screen.scale, place::bar_height(&screen, height));
+        // When the bar opens, its window has the right size already. To change it would only disturb the pictures of the opening.
+        if self.bar_is_open.load(SeqCst) && now.height() != height {
             win::put(handle, Rect { bottom: now.top + height, ..now }, scale, Shape::Bar);
         }
     }

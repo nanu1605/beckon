@@ -839,6 +839,15 @@ pub struct TurnHeardMessage {
     pub answer_ms: Option<i64>,
     /// How much of the reply was heard.
     pub heard_ms: i64,
+    /// How often the reply got quieter for a moment because somebody seemed to speak, and nobody did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lowered: Option<i64>,
+    /// How often it fell silent for that, and then went on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<i64>,
+    /// How often there was nothing to hear in the middle of it, because its sound did not come in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaps: Option<i64>,
 }
 
 impl std::fmt::Debug for TurnHeardMessage {

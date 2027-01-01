@@ -58,7 +58,7 @@ const STATE: AppState = {
   preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", city: "", follow_up: true, sounds: true, microphone: null, speaker: null, email: "program" },
   rules: { always: [], usual: (["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] as const).map((name) => ({ which: name.toLowerCase() as "desktop", name, on: true })), added: [] },
   page: "home", looking: false, found: [], sources: [],
-  minutes: { left: 9, of: 10 }, glass: true, signed_out: null, nudge: null, outcome: null, card: null, task: null, version: "Beckon 0.3.0, protocol 1, specification 1.1",
+  minutes: { left: 9, of: 10 }, glass: true, graphics: true, signed_out: null, nudge: null, outcome: null, card: null, task: null, version: "Beckon 0.3.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
 
@@ -1069,8 +1069,9 @@ test("what the small windows show ends before Windows cuts it off, so that no ed
   assert.ok(await atTheEdge(card) <= 12, `the card that is held: ${await atTheEdge(card)}`);
 });
 
-test("the light around the bar follows the sound, draws less at rest, and nothing once the bar is closed", async () => {
-  const fake = await open("quick-bar", signedIn, BAR);
+test("the light around the bar follows the sound, draws less without a graphics card, and nothing once the bar is closed", async () => {
+  // This is what the program says on every PC until the main window gets real glass (`win::GLASS`).
+  const fake = await open("quick-bar", { ...signedIn, glass: false }, BAR);
   const { page } = fake;
   await page.evaluate(() => {
     const context = document.querySelector<HTMLCanvasElement>(".light")!.getContext("2d")!;
@@ -1089,8 +1090,13 @@ test("the light around the bar follows the sound, draws less at rest, and nothin
   assert.equal(await drawn(), 0, "the bar has never been open");
   await fake.tell({ kind: "opened", longest_answer: 220 });
   await page.waitForTimeout(1_300);
-  const atRest = await drawn();
-  assert.ok(atRest >= 5 && atRest <= 34, `${atRest} pictures a second at rest`);
+  // A busy machine shows fewer pictures, and the light can't have more of them than the screen.
+  const shown = page.evaluate(() => new Promise<number>((resolve) => { let many = 0; const next = (): void => { many += 1; requestAnimationFrame(next); }; requestAnimationFrame(next); setTimeout(() => resolve(many), 1_000); }));
+  const [atRest, ofTheScreen] = [await drawn(), await shown];
+  assert.ok(atRest >= ofTheScreen * 0.8, `with every picture of the screen, also at rest and without real glass: ${atRest} of ${ofTheScreen} a second`);
+  await fake.tell({ kind: "state", state: { ...signedIn, graphics: false } });
+  const withoutACard = await drawn();
+  assert.ok(withoutACard >= 5 && withoutACard <= 34, `half as often where no graphics card draws: ${withoutACard}`);
   await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "listening", live: true, microphone: true } } });
   await page.waitForTimeout(900);
   // The light wanders. How much there is of it in all can be the same at several moments, and where it is can't.
@@ -1111,6 +1117,121 @@ test("the light around the bar follows the sound, draws less at rest, and nothin
   assert.equal(await drawn(), 0);
   assert.equal(await light(), 0, "the next time, it begins from nothing");
   assert.deepEqual(fake.complaints.filter((text) => !text.includes("willReadFrequently")), []);
+});
+
+/** Every animation that begins while `work` runs, and why the graphics card can't do it alone, if it can't. */
+const animated = async ({ page }: Fake, work: () => Promise<void>): Promise<{ name: string; slow: string | undefined }[]> => {
+  const session = await page.context().newCDPSession(page);
+  interface Traced { name: string; ph: string; ts: number; id2?: { local?: string }; args?: { data?: { name?: string; displayName?: string; compositeFailed?: number; unsupportedProperties?: string[] } } }
+  const all: Traced[] = [];
+  session.on("Tracing.dataCollected", ({ value }: { value: Traced[] }) => all.push(...value));
+  await session.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline", "blink.animations"] } });
+  await work();
+  const over = new Promise((resolve) => { session.once("Tracing.tracingComplete", resolve); });
+  await session.send("Tracing.end");
+  await over;
+  // The browser uses the number of one that is over again.
+  const [animations, now] = [[] as { name: string; slow: string | undefined }[], new Map<string, { name: string; slow: string | undefined }>()];
+  for (const { ph, id2, args } of all.filter(({ name }) => name === "Animation").sort((a, b) => a.ts - b.ts)) {
+    const [id, data] = [id2?.local ?? "", args?.data];
+    if (ph === "b") animations.push(now.set(id, { name: data?.displayName ?? "", slow: undefined }).get(id)!);
+    else if (data?.compositeFailed) now.get(id)!.slow = `${data.compositeFailed} ${data.unsupportedProperties?.join(" ") ?? ""}`;
+  }
+  return animations;
+};
+
+test("the bar, its answer and the card come and go without any work for the page, so that it is smooth on every screen", async () => {
+  const bar = await open("quick-bar", signedIn, BAR);
+  const card = await open("card", signedIn, CARD);
+  const came = await animated(bar, async () => {
+    await bar.tell({ kind: "opened", longest_answer: 220 });
+    await bar.page.waitForTimeout(500);
+    await bar.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "speaking", live: true, microphone: true, says: "Yes." } } });
+    await bar.page.waitForTimeout(500);
+  });
+  for (const name of ["comes-out", "stays-there", "shines-ahead", "appears", "drops", "shines"]) assert.ok(came.some((one) => one.name === name), `${name} is missing: ${came.map((one) => one.name).join(", ")}`);
+  const went = await animated(bar, async () => { await bar.tell({ kind: "closed" }); await bar.page.locator(".quick.away").waitFor(); });
+  for (const name of ["goes-back", "stays-here", "goes-out"]) assert.ok(went.some((one) => one.name === name), `${name} is missing: ${went.map((one) => one.name).join(", ")}`);
+  const asked = await animated(card, async () => { await card.tell({ kind: "state", state: { ...signedIn, card: QUESTION } }); await card.page.getByRole("button", { name: "Hold to allow once" }).waitFor(); await card.page.waitForTimeout(500); });
+  assert.ok(asked.some((one) => one.name === "grow"), asked.map((one) => one.name).join(", "));
+  // A colour may change a little later, and so may a small tick that is drawn. Nobody sees that.
+  const small = ["color", "background-color", "drawn"];
+  assert.deepEqual([...came, ...went, ...asked].filter(({ name, slow }) => slow && !small.includes(name)), []);
+});
+
+test("while the bar opens, its end moves, and what stands in it does not", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  const at = (ms: number) => fake.page.evaluate((time: number) => {
+    for (const one of document.getAnimations()) { one.pause(); one.currentTime = time; }
+    const box = (selector: string): { left: number; right: number } => { const { left, right } = document.querySelector(selector)!.getBoundingClientRect(); return { left: Math.round(left), right: Math.round(right) }; };
+    // What cuts the glass lies one pixel further out than its edge.
+    const cut = box(".glass > .slides");
+    return { glass: { left: cut.left + 1, right: cut.right - 1 }, field: box("input"), light: box(".tip"), pane: box(".pane"), scrolled: [".glass", ".glass > .slides"].map((one) => document.querySelector(one)!.scrollLeft) };
+  }, ms);
+  /** How much light there is in so many columns of the light at the end, from its left and from its right. */
+  const light = (): Promise<[number, number]> => fake.page.evaluate(() => {
+    const tip = document.querySelector<HTMLCanvasElement>(".tip")!;
+    const sum = (from: number, wide: number): number => tip.getContext("2d")!.getImageData(from, 0, wide, tip.height).data.reduce((all, one, i) => all + (i % 4 === 3 ? one : 0), 0);
+    return [sum(0, 20), sum(tip.width - 60, 60)];
+  });
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  const [begins, half, open_] = [await at(0), await at(200), await at(10_000)];
+  assert.deepEqual(begins.pane, open_.pane);
+  assert.deepEqual(half.pane, open_.pane);
+  assert.equal(half.field.right - open_.field.right, half.field.left - open_.field.left);
+  assert.equal(begins.glass.right, EDGE + 76, "only its orb can be seen");
+  assert.ok(half.glass.right > EDGE + 600 && half.glass.right < open_.glass.right, `${half.glass.right}`);
+  assert.equal(open_.glass.right, EDGE + 760);
+  for (const moment of [begins, half, open_]) assert.equal(moment.light.right - moment.glass.right, EDGE, "the light is at its end");
+  assert.deepEqual(open_.scrolled, [0, 0], "the field has the keyboard, and nothing was scrolled for that");
+  const [nothing, bright] = await light();
+  assert.ok(bright > 50_000 && nothing < bright / 100, `it shines at the end, ${bright}, and not before it, ${nothing}`);
+  // Its window has another size until it opens for the first time, and the page can hear of that later than of the opening.
+  const first = await open("quick-bar", signedIn, { width: 92, height: 92 });
+  await first.tell({ kind: "opened", longest_answer: 220 });
+  await first.page.setViewportSize(BAR);
+  const whole = (): Promise<number> => first.page.evaluate(() => { const tip = document.querySelector<HTMLCanvasElement>(".tip")!; return tip.getContext("2d")!.getImageData(0, 0, tip.width, tip.height).data.reduce((all, one, i) => all + (i % 4 === 3 ? one : 0), 0); });
+  const usual = await fake.page.evaluate(() => { const tip = document.querySelector<HTMLCanvasElement>(".tip")!; return tip.getContext("2d")!.getImageData(0, 0, tip.width, tip.height).data.reduce((all, one, i) => all + (i % 4 === 3 ? one : 0), 0); });
+  let now = 0;
+  for (let i = 0; i < 100 && now !== usual; i += 1) { now = await whole(); await first.page.waitForTimeout(10); }
+  assert.equal(now, usual);
+  // With high contrast, there is no light at all.
+  const plain = await open("quick-bar", signedIn, BAR, {}, { forcedColors: "active" });
+  await plain.tell({ kind: "opened", longest_answer: 220 });
+  assert.ok(await plain.page.evaluate(() => [".tip", ".light"].every((one) => { const canvas = document.querySelector<HTMLCanvasElement>(one)!; return canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data.every((part) => part === 0); })));
+});
+
+test("an answer of one line can't be scrolled, and is no stop for the Tab key", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  for (const text of ["Yes.", "One line, and then another one.\n".repeat(3)]) {
+    await fake.tell({ kind: "answer", text });
+    const [all, seen] = await fake.page.locator(".answer").evaluate((element: Element) => [element.scrollHeight, element.clientHeight]);
+    assert.equal(all, seen, text);
+  }
+});
+
+test("a light that sleeps wakes up when the bar opens again while it still folds", async () => {
+  const fake = await open("quick-bar", signedIn, BAR);
+  const { page } = fake;
+  const moves = (): Promise<boolean> => page.evaluate(async () => {
+    const light = document.querySelector<HTMLCanvasElement>(".light")!;
+    const before = light.toDataURL();
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    return light.toDataURL() !== before;
+  });
+  // The clock of the page runs ahead, so that nobody has to wait for 20 seconds.
+  await page.evaluate(() => { const draw = requestAnimationFrame.bind(window); let ahead = 0; (window as unknown as { skip(ms: number): void }).skip = (ms) => { ahead += ms; }; window.requestAnimationFrame = (work) => draw((at) => work(at + ahead)); const time = performance.now.bind(performance); performance.now = () => time() + ahead; });
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.waitForTimeout(500);
+  assert.equal(await moves(), true);
+  await page.evaluate(() => (window as unknown as { skip(ms: number): void }).skip(25_000));
+  await page.waitForTimeout(300);
+  assert.equal(await moves(), false, "after 20 seconds, it sleeps");
+  await fake.tell({ kind: "closed" });
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await page.waitForTimeout(500);
+  assert.equal(await moves(), true);
 });
 
 test("a click on the light beside the bar closes the bar, like one elsewhere", async () => {

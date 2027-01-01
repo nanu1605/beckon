@@ -107,7 +107,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
     ...(limits.silentMs ? { silentMs: limits.silentMs } : {}),
     async welcome({ userId }) {
       const [{ user, settings: mine }, left, features, { min_app_version, acting, conversation: { silence_ms, follow_up_ms } }] = await Promise.all([readUser(database, userId), usage.left(userId), featuresNow(), settings()]);
-      return { user, settings: mine, ...left, listening: { silence_ms, follow_up_ms }, acting, features, min_app_version };
+      // `breaks` is no switch: a server from before 0.4.1 refuses `turn.heard` with the numbers of these, so the app waits until it is told.
+      return { user, settings: mine, ...left, listening: { silence_ms, follow_up_ms }, acting, features: { ...features, breaks: true }, min_app_version };
     },
     // The device may have been signed out while it was connecting, and the token was checked before.
     async onHello({ deviceId, sessionId }, { app_version }) {

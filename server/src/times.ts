@@ -18,9 +18,10 @@ export const timesOf = async (database: Database, hours: number): Promise<string
   const [{ rows: [voice] }, { rows: [all] }, { rows: [paid] }, { rows: speakers }, { rows: failures }, { rows: places }, { rows: actions }] = await Promise.all([
     database.query<Record<string, number | null>>(
       `SELECT count(*)::int AS turns, ${["heard_first_ms", "heard_answer_ms", "words_ms", "first_sound_ms", "answer_ms", "way_ms", "acted_ms", "heard_acted_ms"].map(among).join(", ")} FROM turns WHERE how = 'voice' AND failed IS NULL AND ${since}`, [hours]),
-    database.query<{ voice: number; typed: number; greetings: number; interrupted: number; minutes: number }>(
+    database.query<{ voice: number; typed: number; greetings: number; interrupted: number; minutes: number; counted: number; broke: number; lowered: number; paused: number; gaps: number }>(
       `SELECT count(*) FILTER (WHERE how = 'voice')::int AS voice, count(*) FILTER (WHERE how = 'typed')::int AS typed, count(*) FILTER (WHERE how = 'greeting')::int AS greetings,
-         count(*) FILTER (WHERE interrupted)::int AS interrupted, coalesce(sum(voice_in_ms + voice_out_ms), 0)::float / 60000 AS minutes FROM turns WHERE ${since}`, [hours]),
+         count(*) FILTER (WHERE interrupted)::int AS interrupted, count(gaps)::int AS counted, count(*) FILTER (WHERE lowered + paused + gaps > 0)::int AS broke,
+         coalesce(sum(lowered), 0)::int AS lowered, coalesce(sum(paused), 0)::int AS paused, coalesce(sum(gaps), 0)::int AS gaps, coalesce(sum(voice_in_ms + voice_out_ms), 0)::float / 60000 AS minutes FROM turns WHERE ${since}`, [hours]),
     // What is paid for without a user is no part of the price of talking: health checks, and words that are spoken once for everybody.
     database.query<{ all: number; talking: number; others: number }>(
       `SELECT coalesce(sum(cost_inr), 0)::float AS all, coalesce(sum(cost_inr) FILTER (WHERE kind IN ('voice', 'greeting', 'summary')), 0)::float AS talking,
@@ -31,13 +32,14 @@ export const timesOf = async (database: Database, hours: number): Promise<string
     database.query<{ action: string; done: number; all: number }>(`SELECT action, count(*) FILTER (WHERE code = 'done')::int AS done, count(*)::int AS all FROM activity WHERE ${since} GROUP BY action ORDER BY count(*) DESC, action`, [hours]),
   ]);
   const of = (name: string): string => both(voice![`${name}_half`]!, voice![`${name}_most`]!);
-  const { voice: spoken, typed, greetings, interrupted, minutes } = all!;
+  const { voice: spoken, typed, greetings, interrupted, minutes, counted, broke, lowered, paused, gaps } = all!;
   return [
     `Answers         ${spoken} spoken, ${typed} typed, ${greetings} greetings, ${interrupted} interrupted`,
     `First sound     ${of("heard_first_ms")} (the goal is 1.00 s for half)`,
     `The answer      ${of("heard_answer_ms")} (the goal is 4.00 s for half)`,
     `An action       ${of(voice!["heard_acted_ms_half"] === null ? "acted_ms" : "heard_acted_ms")} (the goal is 2.00 s for half)`,
     `At the server   words known after ${seconds(voice!["words_ms_half"]!)}, first sound after ${seconds(voice!["first_sound_ms_half"]!)}, answer after ${seconds(voice!["answer_ms_half"]!)}`,
+    `Breaks          ${counted === 0 ? "not counted yet" : broke === 0 ? `none in ${counted} answers` : `in ${broke} of ${counted} answers: ${lowered} x quieter, ${paused} x silent for a moment, ${gaps} x no sound`}`,
     `Actions         ${actions.map(({ action, done, all: every }) => `${action} ${done === every ? done : `${done} of ${every}`}`).join(", ") || "none"}`,
     `The way         ${voice!["way_ms_half"] === null ? "not measured yet" : `${seconds(voice!["way_ms_half"]!)} to the app and back${places.length ? `, through Cloudflare in ${places.map(({ through }) => through).join(", ")}` : ""}`}`,
     `Voice minutes   ${minutes.toFixed(1)}`,

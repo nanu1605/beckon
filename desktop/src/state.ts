@@ -24,6 +24,7 @@ export const useApp = (onEvent?: (event: AppEvent) => void): AppState | undefine
     if (event.kind === "state") {
       document.documentElement.dataset["character"] = event.state.account?.character ?? "sterling";
       document.documentElement.classList.toggle("solid", !event.state.glass);
+      document.documentElement.classList.toggle("no-graphics", !event.state.graphics);
       setState(event.state);
     }
     onEvent?.(event);

@@ -10,7 +10,7 @@ Beckon can do longer tasks now: it makes a plan, works through it in the backgro
 
 ## 1. The app
 
-Download the new installer from the chat and start it: **More info**, **Run anyway**, **Do not uninstall**, then **Next** on every page, as the last time. You stay signed in. The name of the installer says 0.4.0.
+Download the new installer from the chat and start it: **More info**, **Run anyway**, **Do not uninstall**, then **Next** on every page, as the last time. You stay signed in. The name of the installer says 0.4.1.
 
 ## 2. Three things for the trial
 

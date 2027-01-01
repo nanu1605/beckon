@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use crate::echo::Whose;
+
 /// Sound goes through the app in pieces of this length (8.2).
 pub const PIECE: Duration = Duration::from_millis(20);
 /// Samples in one of them, at 16 kHz.
@@ -16,8 +18,10 @@ const SILENCE: f32 = 0.35;
 /// recorded sentences, no beginning was missed this way, and only one came too early.
 const BEGIN: usize = 3;
 /// While the assistant speaks, it has to be quicker, but the assistant's own voice can leave a trace in the microphone. So
-/// already a hint of a voice counts for something, and two judgements in a row are enough if the voice is clear.
+/// already a hint of a voice counts for something, and two judgements in a row are enough if it is clearly the user's. A single hint is
+/// none: with every one, the assistant gets quieter for a moment, and the user hears that.
 const HINT: f32 = 0.4;
+const HINTS: usize = 2;
 const CLEAR: f32 = 0.8;
 const BEGIN_OVER_THE_ASSISTANT: usize = 2;
 
@@ -38,8 +42,10 @@ pub struct SpeechFinder {
     /// So many quiet pieces end what somebody says.
     ends_after: usize,
     speaking: bool,
-    /// Judgements in a row with a voice.
+    /// Judgements in a row with a voice, with one that is surely the user's, and with a hint of one.
     in_a_row: usize,
+    surely: usize,
+    hints: usize,
     quiet: usize,
     /// Pieces with a voice since the last beginning.
     voiced: usize,
@@ -47,12 +53,20 @@ pub struct SpeechFinder {
 
 impl SpeechFinder {
     pub fn new(silence: Duration) -> Self {
-        Self { ends_after: pieces(silence).max(1), speaking: false, in_a_row: 0, quiet: 0, voiced: 0 }
+        Self {
+            ends_after: pieces(silence).max(1),
+            speaking: false,
+            in_a_row: 0,
+            surely: 0,
+            hints: 0,
+            quiet: 0,
+            voiced: 0,
+        }
     }
 
-    /// Takes the next piece: how probable a voice is in it by the last judgement, whether that judgement is a new one, and
-    /// whether the assistant's voice can be in it.
-    pub fn hear(&mut self, voice: f32, new: bool, over_the_assistant: bool) -> Option<Found> {
+    /// Takes the next piece: how probable a voice is in it by the last judgement, whether that judgement is a new one,
+    /// whether something is played meanwhile, and whose voice it can be.
+    pub fn hear(&mut self, voice: f32, new: bool, over_the_assistant: bool, whose: Whose) -> Option<Found> {
         if self.speaking {
             if voice >= VOICE {
                 self.voiced += 1;
@@ -61,16 +75,20 @@ impl SpeechFinder {
             if self.quiet < self.ends_after {
                 return None;
             }
-            (self.speaking, self.in_a_row) = (false, 0);
+            (self.speaking, self.in_a_row, self.surely, self.hints) = (false, 0, 0, 0);
             return Some(Found::Ended);
         }
         if !new {
             return None;
         }
-        let (sure, begin) = if over_the_assistant { (CLEAR, BEGIN_OVER_THE_ASSISTANT) } else { (VOICE, BEGIN) };
-        self.in_a_row = if voice >= sure { self.in_a_row + 1 } else { 0 };
-        if self.in_a_row < begin {
-            return (over_the_assistant && voice >= HINT).then_some(Found::Hint);
+        let sure = if over_the_assistant { CLEAR } else { VOICE };
+        // The assistant must neither stop itself nor get quieter because of itself.
+        let user = whose == Whose::TheUsers;
+        self.in_a_row = if voice >= sure && whose != Whose::Its { self.in_a_row + 1 } else { 0 };
+        self.surely = if voice >= sure && user { self.surely + 1 } else { 0 };
+        self.hints = if over_the_assistant && voice >= HINT && user { self.hints + 1 } else { 0 };
+        if self.in_a_row < BEGIN && !(over_the_assistant && self.surely >= BEGIN_OVER_THE_ASSISTANT) {
+            return (self.hints >= HINTS).then_some(Found::Hint);
         }
         (self.speaking, self.quiet, self.voiced) = (true, 0, self.in_a_row);
         Some(Found::Begun)
@@ -92,7 +110,15 @@ impl SpeechFinder {
 
     /// Begins anew, for example when the microphone has been opened again.
     pub fn forget(&mut self) {
-        *self = Self { ends_after: self.ends_after, speaking: false, in_a_row: 0, quiet: 0, voiced: 0 };
+        *self = Self {
+            ends_after: self.ends_after,
+            speaking: false,
+            in_a_row: 0,
+            surely: 0,
+            hints: 0,
+            quiet: 0,
+            voiced: 0,
+        };
     }
 
     /// Whether a piece with this judgement is quiet, for the server (8.3).
@@ -112,7 +138,7 @@ mod tests {
         for (voice, ms) in sound {
             for _ in 0..ms / 20 {
                 at += 20;
-                found.extend(finder.hear(*voice, true, over).map(|what| (at, what)));
+                found.extend(finder.hear(*voice, true, over, Whose::TheUsers).map(|what| (at, what)));
             }
         }
         found
@@ -146,12 +172,16 @@ mod tests {
         let mut finder = SpeechFinder::new(Duration::from_millis(600));
         // What the assistant's voice can leave behind.
         assert_eq!(run(&mut finder, true, &[(0.3, 2_000)]), []);
-        assert_eq!(
-            run(&mut finder, true, &[(0.6, 40), (0.9, 20), (0.2, 200)]),
-            [20, 40, 60].map(|at| (at, Found::Hint))
-        );
+        assert_eq!(run(&mut finder, true, &[(0.6, 40), (0.9, 20), (0.2, 200)]), [40, 60].map(|at| (at, Found::Hint)));
         assert!(!finder.speaking());
-        assert_eq!(run(&mut finder, true, &[(0.9, 300)]), [(20, Found::Hint), (40, Found::Begun)]);
+        assert_eq!(run(&mut finder, true, &[(0.9, 300)]), [(40, Found::Begun)]);
+        finder.forget();
+        // A single one is none, and so is everything that can be its own voice.
+        assert_eq!(run(&mut finder, true, &[(0.6, 20), (0.2, 100), (0.9, 20), (0.2, 100)]), []);
+        assert!((0..50).all(|_| finder.hear(0.95, true, true, Whose::Its).is_none()) && !finder.speaking());
+        // If it is not clear, it takes one more.
+        let found: Vec<_> = (0..3).map(|_| finder.hear(0.95, true, true, Whose::Unclear)).collect();
+        assert_eq!(found, [None, None, Some(Found::Begun)]);
     }
 
     #[test]
@@ -161,7 +191,7 @@ mod tests {
         let mut found = Vec::new();
         for piece in 1..=10 {
             let new = piece * 20 / 32 > (piece - 1) * 20 / 32;
-            found.extend(finder.hear(0.9, new, false).map(|_| piece * 20));
+            found.extend(finder.hear(0.9, new, false, Whose::TheUsers).map(|_| piece * 20));
         }
         assert_eq!(found, [100], "the third one comes after 96 ms");
     }

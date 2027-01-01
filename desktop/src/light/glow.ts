@@ -4,12 +4,8 @@ import type { Mode } from "../orb/geometry.ts";
 export interface Moment {
   /** Seconds. */
   time: number;
-  /** Seconds since the bar or the card has opened. */
+  /** Seconds since the card has opened. The light runs around it then. The bar opens by itself, with a light of its own at its end (`Tip`). */
   open: number;
-  /** The bar unfolds with the light at its end, so the light is there all the time. Around the card it runs (`opening`). */
-  unfolds: boolean;
-  /** The bar folds into its orb again, and the light at its end comes back: from 0 to 1. */
-  folds: number;
   /** At rest, the light goes out after a while: how much of it is left, from 1 to 0. */
   awake: number;
   /** How much of each state can be seen. One goes over into the next. */
@@ -24,9 +20,9 @@ export interface Moment {
   flash: number;
 }
 
-/** So long the bar takes to unfold (`unfolds` in the style), and the light to get around the card. */
+/** So long the light takes to get around the card. */
 const OPENS_S = 0.4;
-/** It begins quickly and ends slowly: how far it is at a part of that time, both from 0 to 1. The style does the same sum (`--folded`). */
+/** It begins quickly and ends slowly: how far it is at a part of that time, both from 0 to 1. */
 export const opening = (part: number): number => 1 - (1 - Math.min(1, Math.max(0, part))) ** 3;
 /** And so quickly it goes out there. */
 const FADES_S = 0.16;
@@ -42,13 +38,13 @@ const comet = (behind: number, tail: number, nose = 0.004): number => Math.max(M
 const turn = (x: number): number => x - Math.floor(x);
 
 /** `place` is on the line of `outline`, and `home` is where the orb is: everything begins there and goes both ways. */
-export const brightness = (place: number, home: number, { time, open, unfolds, folds, awake, share, heard, still, charge, flash }: Moment): number => {
+export const brightness = (place: number, home: number, { time, open, awake, share, heard, still, charge, flash }: Moment): number => {
   const from = turn(place - home);
   /** How far away from the orb, from 0 to 1. */
   const away = 2 * Math.min(from, 1 - from);
-  // When it opens, a light leaves the orb in both directions, and the two meet at the other end.
-  const front = unfolds ? 1 : opening(open / OPENS_S);
-  const opens = 1.15 * Math.exp(-(((away - front) / (unfolds ? 0.16 : 0.07)) ** 2)) * Math.max(folds, Math.exp(-Math.max(0, open - OPENS_S) / FADES_S));
+  // When the card opens, a light leaves the orb in both directions, and the two meet at the other end.
+  const front = opening(open / OPENS_S);
+  const opens = 1.15 * Math.exp(-(((away - front) / 0.07) ** 2)) * Math.exp(-Math.max(0, open - OPENS_S) / FADES_S);
   const lit = Math.min(1, Math.max(0, (front * 1.15 - away) * 7));
   // At rest it has a soft front too, so that it drifts like a reflection and does not creep like a bar that loads.
   const rests = 0.16 + 0.55 * awake * comet(turn(time / REST_LAP_S - from), 0.09, 0.03);
@@ -60,3 +56,6 @@ export const brightness = (place: number, home: number, { time, open, unfolds, f
   const climbs = charge > 0 ? Math.min(1, Math.max(0, (charge - away) * 12)) * (0.55 + 0.35 * charge) + 0.5 * Math.exp(-(((away - charge) / 0.05) ** 2)) : 0;
   return Math.min(1.25, lit * state + opens + climbs + flash);
 };
+
+/** The light at the end of the bar while it opens and closes: how bright a place is that is so far away from the orb, from 0 to 1. */
+export const atTheTip = (away: number): number => 1.2 * Math.exp(-(((away - 1) / 0.16) ** 2));

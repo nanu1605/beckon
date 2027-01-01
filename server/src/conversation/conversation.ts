@@ -12,7 +12,7 @@ import type { Outgoing } from "../gateway/outbox.ts";
 import type { Log } from "../lib/log.ts";
 import { romanise } from "../lib/romanise.ts";
 import type { Settings } from "../lib/settings.ts";
-import type { Kind, UsageBook } from "../usage/usage.ts";
+import type { Heard, Kind, UsageBook } from "../usage/usage.ts";
 import { readUser } from "../users/users.ts";
 import { heardPart } from "../voice/heard.ts";
 import { type ErrorKind, INPUT_RATE, OUTPUT_RATE, type ProviderError, type ProviderUsage, SPEAKS_ON_MS, type ToolCall, VoiceFailure, type VoiceProvider, type VoiceSession } from "../voice/provider.ts";
@@ -155,8 +155,8 @@ interface Turn {
   session: VoiceSession | undefined;
   /** All sound of the reply, also the first words that were spoken beforehand. */
   soundMs: number;
-  /** How long the user has really waited, if the app has said so before the turn was over. */
-  waited?: [firstSoundMs: number, answerMs: number | undefined];
+  /** What the user has really heard, if the app has said so before the turn was over. */
+  waited?: Heard;
   /** The way to the app and back while the user waited: they waited so much longer than the server knows. */
   way?: Way;
   /** When the first action of this turn was done: here, and as the PC has measured it (8.8). */
@@ -346,12 +346,12 @@ export class Conversation {
     if (this.#place?.deviceId === deviceId) this.leave(this.#place.sessionId);
   }
 
-  heard({ session_id, turn, first_sound_ms, answer_ms }: TurnHeardMessage): void {
+  heard({ session_id, turn, ...heard }: TurnHeardMessage): void {
     const id = this.#place?.sessionId === session_id ? this.#recent.get(turn) : undefined;
     if (!id) return;
     // Its row is not there yet.
-    if (this.#turn?.id === id && !this.#turn.over) this.#turn.waited = [first_sound_ms, answer_ms];
-    else this.#write(() => this.#parts.usage.writeHeard(id, this.#userId, first_sound_ms, answer_ms));
+    if (this.#turn?.id === id && !this.#turn.over) this.#turn.waited = heard;
+    else this.#write(() => this.#parts.usage.writeHeard(id, this.#userId, heard));
   }
 
   /** Something typed. It is answered in writing (8.9). */
@@ -566,7 +566,7 @@ export class Conversation {
           id: turn.id, userId: this.#userId, how, provider, backup, voiceInMs: turn.voiceInMs, voiceOutMs: turn.voiceOutMs, wordsMs: turn.wordsMs, firstSoundMs: turn.firstSoundMs,
           answerMs: turn.answerMs, doneMs, interrupted: turn.interrupted !== undefined, failed: failure && `${failure.kind}.${failure.code}`, way: turn.way, actedMs: turn.actedMs, heardActedMs: turn.heardActedMs,
         }, client);
-        if (turn.waited) await usage.writeHeard(turn.id, this.#userId, ...turn.waited, client);
+        if (turn.waited) await usage.writeHeard(turn.id, this.#userId, turn.waited, client);
       }));
     }
 

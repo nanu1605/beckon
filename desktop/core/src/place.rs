@@ -220,6 +220,13 @@ pub struct Bar {
     pub longest_answer: f64,
 }
 
+/// How high the window of the bar is when its page needs this height, with the room around it. Rounded in the same way as by [`quick_bar`],
+/// so that a bar without an answer keeps exactly the size with which it has opened.
+pub fn bar_height(screen: &Screen, height: f64) -> i32 {
+    let answer = (height.min(2_000.0) - BAR - 2.0 * EDGE).max(0.0);
+    screen.pixels(BAR) + 2 * screen.pixels(EDGE) + screen.pixels(answer)
+}
+
 /// Its window, as long as there is no answer.
 pub fn quick_bar(screen: &Screen, pointer_y: i32) -> Bar {
     let Screen { all, work, .. } = screen;
@@ -394,6 +401,12 @@ mod tests {
 
     #[test]
     fn the_quick_bar_fits_on_a_small_screen() {
+        // Its page asks for the same height as soon as it opens, and then nothing may change.
+        for percent in 100..=300 {
+            let screen = screen(0, 0, 3840, 2160, 72, f64::from(percent) / 100.0);
+            assert_eq!(bar_height(&screen, BAR + 2.0 * EDGE), quick_bar(&screen, 700).window.height(), "{percent}%");
+            assert!(bar_height(&screen, 400.0) > bar_height(&screen, 300.0));
+        }
         let bar = quick_bar(&screen(0, 0, 1366, 768, 60, 2.0), 700);
         assert_eq!(bar.window.width(), 1366);
         assert!(bar.window.left >= 0 && bar.longest_answer >= 60.0);

@@ -2,7 +2,7 @@ import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, openFound, openSource, sizeQuickBar, tellTyping } from "../bridge.ts";
 import { FileIcon, FolderIcon, MicIcon, MicOffIcon } from "../icons.tsx";
-import { Light } from "../light/light.tsx";
+import { Light, Tip } from "../light/light.tsx";
 import { colourOf } from "../light/shine.ts";
 import { ACCENT, NAME as STATE, OrbView } from "../orb/orb.tsx";
 import { level, useApp } from "../state.ts";
@@ -58,6 +58,8 @@ const QuickBar = () => {
   /** It folds into its orb for a moment when it closes, and then nothing of it can be seen. */
   const [phase, setPhase] = useState<"open" | "folds" | "away">("away");
   const [away, isShut] = [phase === "away", phase !== "open"];
+  /** How often it has opened. It can open again while it still folds. */
+  const [openings, setOpenings] = useState(0);
   const folding = useRef<ReturnType<typeof setTimeout>>(undefined);
   const isOpen = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -99,6 +101,7 @@ const QuickBar = () => {
         clearTimeout(folding.current);
         folding.current = undefined;
         setPhase("open");
+        setOpenings((many) => many + 1);
         break;
       case "closed": {
         isOpen.current = false;
@@ -249,37 +252,42 @@ const QuickBar = () => {
           ask(words).catch((error: unknown) => fail(messageOf(error)));
         }}
       >
-        <span class="glass" aria-hidden="true" />
-        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} folds={phase === "folds"} home="left" level={level} />
+        {/* All of this only slides while the bar opens and closes, so that the graphics card can do it alone. The glass comes out of its left
+            end, and what stands on it stays where it is. */}
+        <span class="shade" aria-hidden="true" />
+        <div class="glass"><div class="slides"><div class="pane">
+          <div class="said">
+            <input
+              ref={input}
+              aria-label={`Ask ${NAME[character]}`}
+              placeholder={caption ? "" : waiting ? "Working" : `Ask ${NAME[character]}, or type`}
+              value={text}
+              maxLength={4000}
+              autocomplete="off"
+              spellcheck={false}
+              onInput={(event) => {
+                const words = event.currentTarget.value;
+                isBack.current = false;
+                if (words && live && !told.current) {
+                  told.current = true;
+                  void tellTyping();
+                }
+                setText(words);
+              }}
+            />
+            {caption && <Caption>{caption}</Caption>}
+          </div>
+          <span class={`hint${does === "idle" ? "" : " busy"}`}>Esc to close</span>
+          {/* Where nothing may move, a word says what the orb shows (15.6). */}
+          {does !== "idle" && <span class="hint does" aria-hidden="true">{STATE[does]}</span>}
+          {state.can_talk && (
+            // It must not take the focus away from the field.
+            <button type="button" class={`mic${microphone && !muted ? " open" : ""}`} aria-label="Mute microphone" aria-pressed={muted} onMouseDown={(event) => event.preventDefault()} onClick={() => void mute()}>{muted ? <MicOffIcon /> : <MicIcon />}</button>
+          )}
+        </div></div></div>
+        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} home="left" level={level} round={`${openings}`} />
+        <span class="rim" aria-hidden="true"><span class="slides"><Tip rounded={ROUNDED} colour={COLOUR[character]} on={!away} /></span></span>
         <OrbView character={character} mode={does} muted={muted} microphone={microphone} level={level} size={56} mini />
-        <div class="said">
-          <input
-            ref={input}
-            aria-label={`Ask ${NAME[character]}`}
-            placeholder={caption ? "" : waiting ? "Working" : `Ask ${NAME[character]}, or type`}
-            value={text}
-            maxLength={4000}
-            autocomplete="off"
-            spellcheck={false}
-            onInput={(event) => {
-              const words = event.currentTarget.value;
-              isBack.current = false;
-              if (words && live && !told.current) {
-                told.current = true;
-                void tellTyping();
-              }
-              setText(words);
-            }}
-          />
-          {caption && <Caption>{caption}</Caption>}
-        </div>
-        <span class={`hint${does === "idle" ? "" : " busy"}`}>Esc to close</span>
-        {/* Where nothing may move, a word says what the orb shows (15.6). */}
-        {does !== "idle" && <span class="hint does" aria-hidden="true">{STATE[does]}</span>}
-        {state.can_talk && (
-          // It must not take the focus away from the field.
-          <button type="button" class={`mic${microphone && !muted ? " open" : ""}`} aria-label="Mute microphone" aria-pressed={muted} onMouseDown={(event) => event.preventDefault()} onClick={() => void mute()}>{muted ? <MicOffIcon /> : <MicIcon />}</button>
-        )}
       </form>
       {answered && (
         <section

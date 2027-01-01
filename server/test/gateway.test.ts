@@ -25,7 +25,7 @@ test("hello is answered with who is signed in, the plan and the settings", async
   assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });
   assert.deepEqual(listening, { silence_ms: 600, follow_up_ms: 8_000 });
   assert.deepEqual(acting, { delete_at_most: 200, read_megabytes: 20, read_pages: 50, read_words: 30_000, picture_side: 1_568, large_picture_side: 2_560 });
-  assert.deepEqual([features, min_app_version, resumed, v], [{ typed_chat: false, voice: false, actions: false, tasks: false }, "0.1.0", false, 1]);
+  assert.deepEqual([features, min_app_version, resumed, v], [{ typed_chat: false, voice: false, actions: false, tasks: false, breaks: true }, "0.1.0", false, 1]);
   assert.match(id, /^[0-9a-f]{12}-1$/);
   assert.ok(Math.abs(Date.parse(ts) - Date.now()) < 5_000);
   const { body } = await call<{ devices: { app_version: string }[] }>(server, "GET", "/v1/devices", undefined, me.tokens.access_token);

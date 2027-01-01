@@ -166,6 +166,8 @@ pub struct View {
     minutes: Option<Minutes>,
     /// Whether the main window may let the desktop shine through (13.3).
     glass: bool,
+    /// Whether a graphics card draws. Without one, half of the pictures have to be enough (13.10).
+    graphics: bool,
     /// Why the user has to sign in again.
     signed_out: Option<&'static str>,
     /// A few words beside the orb.
@@ -350,6 +352,7 @@ impl App {
             sources: Vec::new(),
             minutes: None,
             glass: !win::no_glass(),
+            graphics: win::has_graphics(),
             signed_out: None,
             nudge: None,
             outcome: None,
@@ -698,7 +701,8 @@ impl App {
                 // The server has to know it before it greets the user, and forgets it with every connection.
                 self.send_status();
                 self.with_tasks(Tasks::online);
-                self.talk(Event::Online { listening, can_talk });
+                let adds_up_breaks = features.get("breaks").copied().unwrap_or(false);
+                self.talk(Event::Online { listening, can_talk, adds_up_breaks });
                 self.refresh_tray();
                 self.log.event("link.online");
             }
@@ -1041,7 +1045,7 @@ impl App {
     pub fn desktop_has_changed(&self) {
         self.surfaces.place_orb();
         self.refresh_tray();
-        self.change(|view| view.glass = !win::no_glass());
+        self.change(|view| (view.glass, view.graphics) = (!win::no_glass(), win::has_graphics()));
     }
 
     pub fn open_main(&self) {

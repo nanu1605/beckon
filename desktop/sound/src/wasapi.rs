@@ -11,7 +11,7 @@ use std::{
     slice,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
     thread,
     time::{Duration, Instant},
@@ -69,8 +69,9 @@ const BUFFER: i64 = 100 * 10_000;
 /// How much the loudspeaker has in advance while the assistant speaks, and while there is only silence, in rounds of the
 /// sound engine of Windows. A round is 10 ms almost everywhere. The first one is also how long it takes until the assistant
 /// gets quieter, and the second one how long a new answer has to wait. On a PC that is so busy that the loudspeaker has run
-/// dry, it is one more each time.
-const SPEECH_AHEAD: u32 = 3;
+/// dry, it is one more each time, and stays so until the app ends: the loudspeaker is opened anew for almost every conversation.
+const SPEECH_AHEAD: u32 = 4;
+static AHEAD: AtomicU32 = AtomicU32::new(SPEECH_AHEAD);
 const SILENCE_AHEAD: u32 = 2;
 const MOST_AHEAD: u32 = 8;
 /// What all programs play has to come in time, because the echo can only be taken away by who knows it before the microphone
@@ -205,6 +206,8 @@ pub enum FromSpeaker<'a> {
     },
     /// What the user has just heard of the reply.
     News(Vec<News>),
+    /// It has run dry in the middle of what the assistant says. So many rounds it gets in advance from now on.
+    Dry(u32),
     Problem(Problem),
 }
 
@@ -1090,7 +1093,7 @@ impl Playing {
             let (render, clock): (_, IAudioClock) = (stream.client.GetService()?, stream.client.GetService()?);
             let pace = clock.GetFrequency()?.max(1);
             let (part, untold) = (Vec::new(), Vec::new());
-            let (ahead, speaks, late, deaf, told, anew) = (SPEECH_AHEAD, false, 0, 0, 0, true);
+            let (ahead, speaks, late, deaf, told, anew) = (AHEAD.load(SeqCst), false, 0, 0, 0, true);
             let all = everything;
             Ok(Self { render, clock, stream, rate, pace, ahead, speaks, part, all, late, deaf, untold, told, anew })
         }
@@ -1122,6 +1125,8 @@ impl Playing {
         if waiting == 0 && position > 0 {
             if self.speaks {
                 self.ahead = (self.ahead + 1).min(MOST_AHEAD);
+                AHEAD.store(self.ahead, SeqCst);
+                tell(FromSpeaker::Dry(self.ahead));
             }
             // There was a gap, and what comes now is heard later than what has come before would say.
             self.anew = self.all.is_none();
