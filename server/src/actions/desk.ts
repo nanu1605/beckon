@@ -11,7 +11,7 @@ import type { Activity } from "./activity.ts";
 import { type Action, actionOf, TOOLS, TOOLS_WITHOUT_TASKS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
-import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isAboutMany, isHarmlessOnce, wantsAFile } from "./asked.ts";
+import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isAboutMany, isHarmlessOnce, onlyChooses, ordersTo, wantsAFile } from "./asked.ts";
 import { asAddress, plainAddress, siteOf } from "./address.ts";
 import { fromOutside, hasSaid, hasSpoken, isNamedBy, isSaidBy, isYes, wantsEnter } from "./outside.ts";
 import type { Tasks } from "../tasks/tasks.ts";
@@ -49,6 +49,8 @@ export interface Wish {
   alone?: true;
   /** The user dictates, and these are their words. */
   dictated?: true;
+  /** The voice was told of longer tasks, and can begin one. */
+  longer?: boolean;
   /** The task that does this, and what it needs of a document. */
   taskId?: string;
   need?: string;
@@ -126,8 +128,6 @@ const LONGEST_QUESTION = 700;
 const ASKED_MS = 3 * 60_000;
 /** If the user wants something done with a document or a copied text, it goes into the conversation as it is, up to this many letters. */
 const SHORT_TEXT = 6_000;
-/** A task reads up to twenty documents, so only the smallest go into it as a whole. */
-const SMALL_TEXT = 1_500;
 
 /** Runs what the model has called: here, or on the user's PC. Everything goes into the page "Activity" (10.4, 12.1). */
 export class Desk {
@@ -169,12 +169,12 @@ export class Desk {
   /** It never fails: whatever goes wrong is a result, from which the assistant speaks. */
   async run(wish: Wish): Promise<Outcome> {
     const action = actionOf(wish.tool);
-    if (!action || (ABOUT_TASKS.has(action.id) && !this.tasksOf(wish.userId))) return { result: not("not_supported", "There is no such action, so nothing was done.") };
+    if (!action || (ABOUT_TASKS.has(action.id) && !wish.longer)) return { result: not("not_supported", "There is no such action, so nothing was done.") };
     // Nothing has happened, so this is nobody's activity. The model gets another chance.
     const wrong = wish.unreadable ? "they are no JSON" : wrongWith(action, wish.parameters);
     if (wrong) return { result: not("failed", `Nothing was done, because the parameters do not fit: ${wrong}.`) };
     // Some models begin to read by themselves. Then a stranger's text would stand beside everything that is said later, and every word of it would be paid for again and again.
-    if (action.id === "files.read" && (wish.source === "voice" || wish.source === "typed") && this.tasksOf(wish.userId) && wantsAFile(wish.words)) return { result: again("Nothing was read. To make a file or an email out of documents is a longer task. Call start_task now, with the whole request of the user.") };
+    if (action.id === "files.read" && wish.longer && (wantsAFile(wish.words) || (onlyChooses(wish.words) && wantsAFile(wish.before.trim().split("\n").at(-1) ?? "")))) return { result: again("Nothing was read. To make a file or an email out of documents is a longer task. Call start_task now, with the whole request of the user.") };
     if (!this.#wishes.allows(wish.userId)) return { result: not("failed", "Nothing was done, because these were too many actions in a short time.") };
     let outcome: Outcome;
     try {
@@ -217,10 +217,10 @@ export class Desk {
       case "start_task": case "task.control": {
         const tasks = this.tasksOf(userId);
         // A task never begins another one, and no routine does.
-        if (!tasks || wish.source === "task" || wish.source === "routine") return { result: not("not_supported", "Longer tasks do not work here.") };
+        if (!tasks || !wish.longer || wish.source === "task" || wish.source === "routine") return { result: not("not_supported", "Longer tasks do not work here.") };
         if (id === "start_task") return tasks.start(wish, String(parameters["goal"]));
         const { op, text } = parameters as unknown as TaskControlParameters;
-        return { result: await tasks.control(userId, op, text) };
+        return tasks.control(userId, op, text, wish.words);
       }
       default: return { result: not("not_supported", "This does not work yet.") };
     }
@@ -253,7 +253,9 @@ export class Desk {
     if (!("say" in answer)) return { result: answer };
     const { say, sources, found } = answer;
     const data = { ...fromOutside(say, "the web"), sources: sources.map(({ title, url }) => ({ name: title, link: url })) };
-    return { result: found ? done(`Found an answer from ${count(sources.length, "source")}.`, data) : not("not_found", "The web did not give an answer.", data), ...finished(words, say), outside: true, sources };
+    // In a task, the user has not said the question themselves. So "Activity" shows what has gone out.
+    const asked = source === "task" ? ` It asked the web: "${cut(question, 160)}"` : "";
+    return { result: found ? done(`Found an answer from ${count(sources.length, "source")}.${asked}`, data) : not("not_found", "The web did not give an answer.", data), ...finished(words, say), outside: true, sources };
   }
 
   // -- Routines ---------------------------------------------------------------------------------
@@ -380,8 +382,9 @@ export class Desk {
     return source === "routine" || asksFor(asks, words) ? undefined : "You have not asked for this in your last sentence.";
   }
 
-  #notInTheGoal(kind: Asked, { source, words, before }: Wish): string | undefined {
-    return source === "task" && !asksFor(kind, `${words}\n${before}`) ? "You have not asked for this yourself. The task wants to do it on the way." : undefined;
+  /** What was said earlier in the conversation was about something else. */
+  #notInTheGoal(kind: "moving" | "deleting", { source, words }: Wish): string | undefined {
+    return source === "task" && !ordersTo(kind, words) ? "You have not asked for this yourself. The task wants to do it on the way." : undefined;
   }
 
   /** An address can carry away what was read before. So the user has to have named it, or a search has brought it, or they are asked (17.2). */
@@ -488,7 +491,8 @@ export class Desk {
     const { need } = wish;
     if (need !== undefined) {
       const { extract } = this.#parts.helpers;
-      if (text.length <= SMALL_TEXT || !extract) return answer(fromOutside(text.slice(0, SHORT_TEXT), where));
+      // Also a short one: what the planner gets is written down, and the whole text of a document never is (12.5). Nor does it hold the tools.
+      if (!extract) return { result: not("not_supported", "Documents can't be read in a task here.") };
       const facts = await extract({ text, need, isPart, spent: (provider, usage) => wish.spent("read", provider, usage) }).catch((err: unknown) => void this.#parts.log.warn({ err }, "read.failed"));
       if (facts) return answer({ ...fromOutside(facts, where), extract: "This is only what was asked for. For anything else in it, read it again." });
       return { result: not("failed", "The document was opened, but it could not be read just now. Try once more.") };

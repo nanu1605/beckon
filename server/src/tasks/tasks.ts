@@ -24,7 +24,7 @@ export interface TaskParts {
   log: Log;
   about(userId: string): Promise<{ settings: UserSettings; facts: string[] }>;
   limits(userId: string): Promise<Limits>;
-  usage: { takeTask(userId: string): Promise<boolean>; returnTask(userId: string): Promise<void>; takeHard(userId: string): Promise<boolean>; capReached(userId: string): Promise<boolean>; pay(task: Task, company: string, usage: ProviderUsage): Promise<number> };
+  usage: { tasksLeft(userId: string): Promise<number>; takeTask(userId: string): Promise<boolean>; returnTask(userId: string): Promise<void>; takeHard(userId: string): Promise<boolean>; capReached(userId: string): Promise<boolean>; pay(task: Task, company: string, usage: ProviderUsage): Promise<number> };
   /** The PC of a user that is connected now, and knows what a task is. */
   pcOf(userId: string): string | undefined;
   send(deviceId: string, message: Outgoing): void;
@@ -44,8 +44,15 @@ const HOUR_MS = 60 * 60_000;
 
 const IN_WORDS: Record<State, string> = { planned: "waits for its turn", running: "is running", waiting_approval: "waits for the user's approval on the card", waiting_answer: "waits for the user's answer", paused: "is paused", done: "is done", failed: "has ended without being finished", stopped: "was stopped" };
 const WHY: Record<NonNullable<Task["why"]>, string> = {
-  asked: "The user has paused it", offline: "The PC was away", limit: "It has reached the limit of work for one task", no_answer: "The question on the card had no answer for two minutes", outage: "The service that plans it does not answer at the moment",
+  asked: "The user has paused it", offline: "The PC was away", limit: "It has reached the limit of work for one task", day: "The limit for today is reached", no_answer: "The question on the card had no answer for two minutes", outage: "The service that plans it does not answer at the moment",
 };
+/** What the card says beside it. */
+const AND_THEN: Partial<Record<NonNullable<Task["why"]>, string>> = { limit: " Going on counts as another task of today.", day: " It can go on tomorrow." };
+/** The greeting asks about these (7.4). The others can't go on before tomorrow, or only as another task of the day. */
+const OFFERED: ReadonlySet<Task["why"]> = new Set(["offline", "asked", "no_answer", "outage"]);
+/** So long the result of a task is kept for a PC that was away when it ended. */
+const UNSEEN_MS = 12 * 60 * 60_000;
+
 /** How the card names them, which has fewer of them. */
 const ON_THE_CARD: Record<State, Extract<Outgoing, { type: "task.update" }>["state"] | undefined> = {
   planned: undefined, running: "running", waiting_approval: "needs_approval", waiting_answer: "waiting_for_answer", paused: "paused", done: "done", failed: "failed", stopped: "stopped",
@@ -61,6 +68,10 @@ export class Tasks {
   /** Tasks of which it was said that a "stop" does not end them. */
   readonly #saidToGoOn = new Set<string>();
   readonly #timers = new Set<NodeJS.Timeout>();
+  /** Those that have a card. It may not go on showing a question that was answered. */
+  readonly #shown = new Set<string>();
+  /** What has ended while the PC was away, by user. */
+  readonly #unseen = new Map<string, { task: Task; at: number }[]>();
   #shows: Promise<void> = Promise.resolve();
   #stopped = false;
 
@@ -73,21 +84,26 @@ export class Tasks {
       for (const run of runs) {
         run.goesOnAlone();
         // It was in the middle of something. What waited for an answer on the card asks again.
-        if (run.task.state === "running" || run.task.state === "waiting_approval") void run.go().then(() => this.#next(run.task.userId));
+        if (run.task.state === "running" || run.task.state === "waiting_approval") void this.#go(run);
       }
       if (runs[0]) this.#next(runs[0].task.userId);
     }
-    const hourly = setInterval(() => void this.#expire().catch((err: unknown) => this.#parts.log.error({ err }, "tasks.failed")), HOUR_MS);
+    const hourly = setInterval(() => void this.expire().catch((err: unknown) => this.#parts.log.error({ err }, "tasks.failed")), HOUR_MS);
     hourly.unref();
     this.#timers.add(hourly);
-    await this.#expire();
+    await this.expire();
   }
 
-  async #expire(): Promise<void> {
-    const over = new Set(await this.#parts.store.expire(this.#parts.settings.keep_hours));
-    for (const [userId, runs] of this.#open) {
-      for (const { task } of runs) if (over.has(task.id)) { task.state = "stopped"; task.result = "It has waited for too long."; this.#show(task); }
-      this.#open.set(userId, runs.filter(({ task }) => !over.has(task.id)));
+  /** What has waited for a day is over (11.6). The user hears of it, and the next one begins. */
+  async expire(): Promise<void> {
+    const over = new Set(await this.#parts.store.waitedFor(this.#parts.settings.keep_hours));
+    for (const run of [...this.#open.values()].flat()) {
+      const { task } = run;
+      // It can have gone on in this very moment.
+      if (!over.has(task.id) || isOver(task) || task.state === "running" || task.state === "waiting_approval") continue;
+      await run.stop(`It had waited for too long, so it has ended. ${run.soFar()}`);
+      this.#tell(task, "over", task.result!);
+      this.#next(task.userId);
     }
   }
 
@@ -96,8 +112,8 @@ export class Tasks {
     const parts: RunParts = {
       desk, planner, research, settings, log, about,
       save: (one) => store.save(one), did: (one, action, summary, state) => store.did(one, action, summary, state),
-      show: (one, text) => this.#show(one, text), takeHard: (userId) => usage.takeHard(userId), capReached: (userId) => usage.capReached(userId), pay: (one, company, used) => usage.pay(one, company, used),
-      isHere: (userId) => this.#parts.pcOf(userId) !== undefined, tell: (one, what, text) => this.#tell(one, what, text),
+      show: (one, text) => this.#show(one, text), takeHard: (userId) => usage.takeHard(userId), hasNoHard: async (userId) => !hasStrong(await this.#parts.limits(userId)), capReached: (userId) => usage.capReached(userId), pay: (one, company, used) => usage.pay(one, company, used),
+      pcOf: (userId) => this.#parts.pcOf(userId), wrote: (userId, result) => this.#parts.wrote(userId, result), tell: (one, what, text) => this.#tell(one, what, text),
     };
     return new Run(task, parts);
   }
@@ -146,6 +162,7 @@ export class Tasks {
       actions: 0, workedMs: 0, costInr: 0,
     };
     const run = this.#runOf(task);
+    run.at(this.#parts.pcOf(userId)!);
     this.#add(run);
     await store.add(task);
     log.info({ user: userId, task: task.id }, "tasks.begun");
@@ -173,8 +190,16 @@ export class Tasks {
     return { result: done(`The task "${task.title}" has begun and works in the background.`, { task: task.title, steps, tell_the_user: `${begun.say}${weaker}` }), ...(weaker ? {} : { say: begun.say }) };
   }
 
-  /** "Pause", "carry on", "cancel the task", "how is it going?" (11.4), and the answer to what a task has asked. */
-  async control(userId: string, op: "pause" | "resume" | "stop" | "progress" | "answer", text = ""): Promise<ActionResult> {
+  /**
+   * "Pause", "carry on", "cancel the task", "how is it going?" (11.4), and what the user says about a task: the answer to its question, or what
+   * they want differently (11.2). `words` are their own. What a task says of itself can come from a text that it has read, so that is marked.
+   */
+  async control(userId: string, op: "pause" | "resume" | "stop" | "progress" | "answer", text = "", words = text): Promise<{ result: ActionResult; outside?: true }> {
+    const outside = this.#of(userId).some(({ task }) => task.outside);
+    return { result: await this.#control(userId, op, text, words), ...(outside ? { outside } : {}) };
+  }
+
+  async #control(userId: string, op: "pause" | "resume" | "stop" | "progress" | "answer", text: string, words: string): Promise<ActionResult> {
     const open = this.#of(userId);
     const active = this.#active(userId);
     const waiting = open.find(({ task }) => task.state === "waiting_answer");
@@ -182,20 +207,27 @@ export class Tasks {
     const none = not("not_found", "There is no task that is running or paused.");
     switch (op) {
       case "answer": {
-        if (!waiting) return not("not_found", "No task waits for an answer. Answer the user yourself.");
-        if (!text.trim()) return not("failed", "Nothing was handed on, because the answer of the user is missing. Call it again with their words in text.");
-        waiting.answer(text);
-        return done(`The task "${waiting.task.title}" has the answer and goes on.`);
+        const one = waiting ?? active ?? paused;
+        if (!one) return not("not_found", "There is no task that this could be handed on to. Answer the user yourself.");
+        if (!text.trim()) return not("failed", "Nothing was handed on, because the words of the user are missing. Call it again with them in text.");
+        await one.add(text, words);
+        if (one === paused) return this.#resume(one);
+        if (one === waiting) void this.#go(one);
+        return done(one === waiting ? `The task "${one.task.title}" has the answer and goes on.` : `The task "${one.task.title}" takes this into account and goes on.`);
       }
       case "pause": {
         if (!active) return paused ? done(`The task "${paused.task.title}" is paused already.`) : none;
         await active.pause();
-        return done(`The task "${active.task.title}" is paused. ${active.soFar()} It can be carried on for ${this.#parts.settings.keep_hours} hours.`);
+        this.#next(userId);
+        return done(`The task "${active.task.title}" is paused. ${active.soFar(true)} It can be carried on for ${this.#parts.settings.keep_hours} hours.`);
       }
       case "resume": return paused ? this.#resume(paused) : active ? done(`The task "${active.task.title}" ${IN_WORDS[active.task.state]} already.`, { question: active.task.work.question }) : none;
       case "stop": {
-        const one = active ?? paused ?? open[0];
-        if (!one) return none;
+        const named = open.filter(({ task }) => isAbout(text, task));
+        const one = named.length === 1 ? named[0] : open.length === 1 ? open[0] : undefined;
+        if (open.length === 0) return none;
+        // One that waits for its turn has no card. Whoever says "forget the desktop" does not mean the one that is running.
+        if (!one) return not("needs_choice", `Nothing was stopped yet, because there are several: ${open.map(({ task }) => `"${task.title}" ${IN_WORDS[task.state]}`).join("; ")}. If the user has said which one, call it again with its title in text. Otherwise ask them.`);
         await this.#end(one);
         return done(`The task "${one.task.title}" is stopped and will not go on. ${one.soFar()}${one.task.made.undo.length ? " What was moved can be brought back with undo_last, if the user wants that." : ""}`);
       }
@@ -219,9 +251,16 @@ export class Tasks {
       if (await this.#parts.usage.capReached(userId)) return not("not_supported", "The task stays paused: the limit for today is reached. It can go on tomorrow.");
       if (!(await this.#parts.usage.takeTask(userId))) return not("not_supported", `The task "${title}" stays paused: to go on, it would count as another task, and those of today are used up. They come back at midnight.`);
       work.from = { actions: task.actions, workedMs: task.workedMs, costInr: task.costInr };
+      // The stronger planner has its own number in a month (0004).
+      if (task.lane === 3 && !(await this.#parts.usage.takeHard(userId))) { task.lane = 2; work.weaker = true; }
     }
+    const isNew = work.device !== this.#parts.pcOf(userId);
+    run.at(this.#parts.pcOf(userId)!);
     // The PC forgets its short names for files when its app starts anew.
-    if (task.why === "offline") work.messages.push({ role: "user", text: "There was a break, and the PC was away. References such as f_12 from before it may not be known any more. Look for the files again before you use them." });
+    if (task.why === "offline" || isNew) {
+      work.folders = {};
+      work.note = `There was a break, and the PC was away.${isNew ? " The user has another PC now, and the files of the old one are not there." : ""} References such as f_12 from before it may not be known any more. Look for the files and folders again before you use them.`;
+    }
     const active = this.#active(userId);
     if (active) {
       task.state = "planned";
@@ -233,17 +272,21 @@ export class Tasks {
     return done(`The task "${title}" goes on.`);
   }
 
-  /** For the model: where a task is. */
-  #inWords(task: Task): string {
+  /** For the model: where a task is. `short`: nothing that a text from outside could have had a say in. */
+  #inWords(task: Task, short = false): string {
     const { title, state, plan, work, why } = task;
     const at = plan[work.step - 1];
-    const where = at && (state === "running" || state === "waiting_approval" || state === "paused") ? `, at step ${work.step} of ${plan.length}: ${at.label}` : "";
+    const where = at && (state === "running" || state === "waiting_approval" || state === "paused") ? `, at step ${work.step} of ${plan.length}${short ? "" : `: ${at.label}`}` : "";
+    if (short) return `The task "${title}" ${IN_WORDS[state]}${where}.${state === "paused" && why ? ` ${WHY[why]}.` : ""} task_control with op = progress says more.`;
     const was = plan.filter(({ state: one }) => one === "done").map(({ label }) => label);
     return `The task "${title}" ${IN_WORDS[state]}${where}.${work.question ? ` It wants to know: ${work.question}` : ""}${state === "paused" && why ? ` ${WHY[why]}.` : ""}${was.length ? ` Done so far: ${was.join("; ")}.` : ""}`;
   }
 
-  /** What the assistant has to know of them in every conversation (A.4). */
-  known(userId: string): string[] { return this.#of(userId).map(({ task }) => this.#inWords(task)); }
+  /** What the assistant has to know of them in every conversation (A.4). It goes there without a mark, so a task that has read something only says where it is. */
+  known(userId: string): string[] { return this.#of(userId).map(({ task }) => this.#inWords(task, task.outside)); }
+
+  /** Whether there is a task that is not over. */
+  has(userId: string): boolean { return this.#of(userId).length > 0; }
 
   // -- What the user does in the app, and what they say without the model -------------------------
 
@@ -251,13 +294,16 @@ export class Tasks {
   async press(userId: string, taskId: string, command: "pause" | "resume" | "stop"): Promise<void> {
     const run = this.#of(userId).find(({ task }) => task.id === taskId);
     if (!run) return;
-    if (command === "pause") await run.pause();
+    const before = run.task.state;
+    if (command === "pause") { await run.pause(); this.#next(userId); }
     else if (command === "stop") await this.#end(run);
     else if (run.task.state === "paused") {
       const result = await this.#resume(run);
       if (!result.ok) return this.#show(run.task, result.summary);
     }
     const { title, state } = run.task;
+    // The app sends it once more when it doesn't know whether it has arrived.
+    if (state === before) return;
     // The assistant would go on believing what was so before.
     this.#parts.happened(userId, `You have pressed a button on the card: the task "${title}" ${IN_WORDS[state]} now.`, false);
   }
@@ -281,6 +327,13 @@ export class Tasks {
   ready(userId: string): void {
     const open = this.#of(userId);
     for (const { task } of open) this.#show(task);
+    const unseen = this.#unseen.get(userId) ?? [];
+    this.#unseen.delete(userId);
+    for (const { task, at } of unseen) {
+      if (performance.now() - at > UNSEEN_MS) continue;
+      this.#show(task);
+      this.#say(task, "over", task.result ?? "", () => undefined);
+    }
     if (!this.#waitsForThePc(userId)) return;
     this.#asked.delete(userId);
     const timer = setTimeout(() => {
@@ -299,7 +352,7 @@ export class Tasks {
 
   /** The title of the task that the greeting asks about (7.4). */
   forTheGreeting(userId: string): string | undefined {
-    const task = this.#waitsForThePc(userId);
+    const task = this.#active(userId) ? undefined : this.#of(userId).findLast(({ task: { state, why } }) => state === "paused" && OFFERED.has(why))?.task;
     if (task) this.#asked.add(userId);
     return task?.title;
   }
@@ -308,8 +361,11 @@ export class Tasks {
 
   #show(task: Task, text?: string): void {
     const [device, state] = [this.#parts.pcOf(task.userId), ON_THE_CARD[task.state]];
-    if (!device || !state || task.plan.length + (task.work.question ? 1 : 0) === 0) return;
-    const about = text ?? (task.state === "waiting_answer" ? task.work.question : task.state === "paused" ? `${WHY[task.why ?? "asked"]}.`.replace("The user has", "You have") : isOver(task) ? (task.result ?? "") : "");
+    if (!device && isOver(task) && !this.#unseen.get(task.userId)?.some((one) => one.task === task)) this.#unseen.set(task.userId, [...(this.#unseen.get(task.userId) ?? []).slice(-4), { task, at: performance.now() }]);
+    if (!device || !state || (task.plan.length === 0 && !task.work.question && !this.#shown.has(task.id))) return;
+    this.#shown.add(task.id);
+    if (isOver(task)) this.#shown.delete(task.id);
+    const about = text ?? (task.state === "waiting_answer" ? task.work.question : task.state === "paused" ? `${WHY[task.why ?? "asked"]}.${AND_THEN[task.why ?? "asked"] ?? ""}`.replace("The user has", "You have") : isOver(task) ? (task.result ?? "") : "");
     const now: Extract<Outgoing, { type: "task.update" }> = {
       type: "task.update", task_id: task.id, title: task.title, steps: task.plan.map(({ label, state: one }, i) => ({ number: i + 1, label, state: one })), ...(task.plan.length ? { current_step: task.work.step } : {}), state,
       ...(about ? { text: cut(about, 900) } : {}), ...(isOver(task) && task.made.created.length ? { created: task.made.created.slice(0, 10) } : {}), ...(isOver(task) && task.made.undo.length ? { undo_ids: task.made.undo.slice(0, 40) } : {}),
@@ -324,16 +380,35 @@ export class Tasks {
 
   /** What was typed is answered in writing, and that stands on the card (8.9). */
   #tell(task: Task, what: Told, text: string): void {
-    const { userId, title, outside, source, state, why } = task;
+    const { userId, title, outside, state } = task;
     const over = what === "over";
-    const said = over ? `The task "${title}" ${IN_WORDS[state]}: ${text}` : this.#inWords(task);
+    if (what === "late") return this.#parts.happened(userId, `After the task "${title}" was stopped, the PC has still finished what it had begun: ${text} What was moved or deleted in it can be undone.`, outside);
+    const said = what === "begins" ? `The task "${title}" has begun. This is what it is going to do: ${text}` : over ? `The task "${title}" ${IN_WORDS[state]}: ${text}` : this.#inWords(task);
     if (over) this.#parts.wrote(userId, state === "done" ? done(`Finished the task "${title}".`) : not("failed", `The task "${title}" is not finished.`));
+    this.#say(task, what, text, () => this.#parts.happened(userId, said, outside));
+  }
+
+  #say(task: Task, what: Told, text: string, later: () => void): void {
+    const { userId, title, outside, source, why } = task;
     const device = this.#parts.pcOf(userId);
-    const later = (): void => this.#parts.happened(userId, said, outside);
-    if (source === "typed" || !device) return later();
-    const news: Announcement = what === "over" ? { kind: "task_over", title, result: text } : what === "asks" ? { kind: "task_asks", title, question: text } : what === "approval" ? { kind: "task_approval", title, question: text }
-      : { kind: "task_waits", title, why: WHY[why ?? "asked"], result: text };
-    this.#parts.announce(userId, device, news, outside, later);
+    // Without a plan there is no card on which it could stand.
+    if ((source === "typed" && !(what === "over" && task.plan.length === 0)) || !device) return later();
+    const say = (news: Announcement): void => this.#parts.announce(userId, device, news, outside, later);
+    switch (what) {
+      case "over": return say({ kind: "task_over", title, result: text });
+      case "begins": return say({ kind: "task_begins", title, result: text });
+      case "asks": return say({ kind: "task_asks", title, question: text });
+      case "approval": return say({ kind: "task_approval", title, question: text });
+      case "late": return later();
+      case "waits": void this.#howItGoesOn(userId, why).then((next) => say({ kind: "task_waits", title, why: WHY[why ?? "asked"], result: text, next }), later);
+    }
+  }
+
+  /** Nobody may hear that "carry on" works if it does not. */
+  async #howItGoesOn(userId: string, why: Task["why"]): Promise<string> {
+    if (why === "day") return "that it can go on tomorrow";
+    if (why !== "limit") return 'that it goes on when they say "carry on"';
+    return (await this.#parts.usage.tasksLeft(userId)) > 0 ? 'that it goes on when they say "carry on", and that this counts as another longer task of today' : "that it can go on tomorrow, because this counts as another longer task, and those of today are used up";
   }
 
   /** The server stops. What is running goes on with the next one. */
@@ -343,6 +418,13 @@ export class Tasks {
     await Promise.all([...this.#open.values()].flat().filter(({ task }) => isActive(task) && task.state !== "waiting_answer").map((run) => run.leave()));
   }
 }
+
+/** Whether these words name this task. */
+const isAbout = (words: string, { title, goal }: Task): boolean => {
+  const letters = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]{4,}/gu) ?? [];
+  const all = new Set(letters(`${title} ${goal}`));
+  return letters(words).some((word) => word !== "task" && all.has(word));
+};
 
 /** What the planner reads first. What the user has said itself stands beside what the assistant has made of it. */
 const goalOf = (goal: string, words: string, before: string, outside: boolean): string => {

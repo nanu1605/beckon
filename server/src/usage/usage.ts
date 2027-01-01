@@ -105,6 +105,12 @@ export class UsageBook {
   /** Counts a longer task (9.4, 12.7). */
   async takeTask(userId: string): Promise<boolean> { return this.#take("complex_tasks", userId, (await planOf(this.#database, userId)).limits.complex_tasks_a_day); }
 
+  /** How many longer tasks a user can still begin today. */
+  async tasksLeft(userId: string): Promise<number> {
+    const [{ limits }, { rows }] = await Promise.all([planOf(this.#database, userId), this.#database.query<{ many: number }>(`SELECT d.complex_tasks AS many FROM usage_daily d JOIN users u ON u.id = d.user_id WHERE u.id = $1 AND d.day = ${TODAY}`, [userId])]);
+    return Math.max(0, limits.complex_tasks_a_day - (rows[0]?.many ?? 0));
+  }
+
   /** Counts a task for the stronger planner, if the plan has one left this month. */
   async takeHard(userId: string): Promise<boolean> {
     const limit = (await planOf(this.#database, userId)).limits.hard_tasks_a_month;

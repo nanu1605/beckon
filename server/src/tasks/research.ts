@@ -69,6 +69,9 @@ const mapTexts = (all: Block[], change: (text: string) => string): Block[] =>
   all.map(({ text, items, rows, ...rest }) => ({ ...rest, ...(text === undefined ? {} : { text: change(text) }), ...(items ? { items: items.map(change) } : {}), ...(rows ? { rows: rows.map((row) => row.map(change)) } : {}) }));
 const textsOf = (all: Block[]): string[] => all.flatMap(({ text, items = [], rows = [] }) => [...(text === undefined ? [] : [text]), ...items, ...rows.flat()]);
 const CITED = /\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\]/g;
+/** An address in the title of a page would become the link of the source, and lead somewhere else than it says. And a "[1]" in it would look like one of ours. */
+const withoutLinks = (text: string): string => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(?:https?|ftp|file):\/*\S*/giu, " ").replace(/ +/g, " ").trim();
+const plainly = (text: string): string => withoutLinks(text).replace(/\[[\d\s,;]*\]/g, "").trim();
 const citedIn = (text: string): number[] => [...text.matchAll(CITED)].flatMap(([, numbers]) => numbers!.split(/[,;]/).map(Number));
 const withoutCited = (text: string): string => text.replace(CITED, " ");
 
@@ -84,18 +87,20 @@ const numbered = (all: Block[], pages: Page[]): { blocks: Block[]; sources: WebS
 };
 
 /** A sentence, a point or a row with a number that stands in none of the facts is left out. */
-const onlyKnown = (all: Block[], facts: string[]): { blocks: Block[]; unknown: number } => {
+const onlyKnown = (all: Block[], always: string[], pages: string[]): { blocks: Block[]; unknown: number } => {
   let unknown = 0;
-  const isKnown = (text: string): boolean => {
-    const known = unknownNumbers(withoutCited(text), facts).length === 0;
+  /** A figure has to stand in a page that is named for it, or the figure of one would pass for that of another. */
+  const isKnown = (text: string, beside = text): boolean => {
+    const cited = citedIn(beside).flatMap((number) => pages[number - 1] ?? []);
+    const known = unknownNumbers(withoutCited(text), [...always, ...(cited.length ? cited : pages)]).length === 0;
     if (!known) unknown += 1;
     return known;
   };
   const kept = all.flatMap((block): Block[] => {
     if (block.kind === "heading") return [block];
-    if (block.rows) { const rows = block.rows.filter((row, i) => i === 0 || row.every(isKnown)); return rows.length > 1 ? [{ ...block, rows }] : []; }
-    if (block.items) { const items = block.items.filter(isKnown); return items.length ? [{ ...block, items }] : []; }
-    const text = (block.text ?? "").split(/(?<=[.!?।](?:\s*\[[\d,; ]+\])*)\s+/).filter(isKnown).join(" ");
+    if (block.rows) { const rows = block.rows.filter((row, i) => i === 0 || row.every((cell) => isKnown(cell, row.join(" ")))); return rows.length > 1 ? [{ ...block, rows }] : []; }
+    if (block.items) { const items = block.items.filter((item) => isKnown(item)); return items.length ? [{ ...block, items }] : []; }
+    const text = (block.text ?? "").split(/(?<=[.!?।](?:\s*\[[\d,; ]+\])*)\s+/).filter((sentence) => isKnown(sentence)).join(" ");
     return text.trim() ? [{ ...block, text }] : [];
   });
   // A heading without anything below it.
@@ -128,7 +133,7 @@ export const createResearch = ({ ask, planner, settings: { research }, log }: { 
   const open = async ({ url, title, text }: Found, asked: ReportAsked): Promise<Page | undefined> => {
     const { topic, now, signal, spent } = asked;
     const { model, hosts = [], effort } = readers[0]!;
-    const page = (facts: string): Page | undefined => (facts && !/^NOTHING\b/.test(facts) ? { url, title: cut(title, 160), site: domainOf(url)!, facts } : undefined);
+    const page = (facts: string): Page | undefined => (facts && !/^NOTHING\b/.test(facts) ? { url, title: cut(plainly(title), 160), site: domainOf(url)!, facts: facts.split("\n").map(plainly).join("\n") } : undefined);
     const question = `Topic of the report: ${topic}\nToday: ${now}`;
     for (const engine of research.openers) {
       try {
@@ -190,11 +195,11 @@ export const createResearch = ({ ask, planner, settings: { research }, log }: { 
     onProgress("Writing the report");
     const written = await write(pages, asked);
     if (!written) return undefined;
-    const { blocks: known, unknown } = onlyKnown(written.blocks.filter(({ kind: one }) => one !== "sources"), [topic, now, ...pages.map(({ title, facts }) => `${title} ${facts}`)]);
+    const { blocks: known, unknown } = onlyKnown(mapTexts(written.blocks.filter(({ kind: one }) => one !== "sources"), withoutLinks), [topic, now], pages.map(({ title, facts }) => `${title} ${facts}`));
     if (unknown > 0) log.warn({ count: unknown }, "research.unknown_number");
     const report = numbered(known, pages);
     // Nobody can check a report without sources.
     if (report.blocks.length === 0 || report.sources.length === 0) return undefined;
-    return { title: cut(written.title, 100), ...report };
+    return { title: cut(withoutLinks(written.title), 100), ...report };
   };
 };

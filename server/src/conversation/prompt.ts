@@ -110,9 +110,10 @@ export type Announcement =
   | { kind: "timer_missed"; when: string; text: string }
   | { kind: "timer_for"; text: string }
   | { kind: "routine"; name: string; result: string }
-  | { kind: "task_over"; title: string; result: string }
+  | { kind: "task_over" | "task_begins"; title: string; result: string }
   | { kind: "task_asks" | "task_approval"; title: string; question: string }
-  | { kind: "task_waits"; title: string; why: string; result: string }
+  /** `next`: how it goes on, as "that it goes on when they say so". */
+  | { kind: "task_waits"; title: string; why: string; result: string; next: string }
   | { kind: "task_goes_on" | "task_resume"; title: string };
 
 /** The order for it. The user's own words stand in it as one line in quotes, so that they can't be taken for a part of the order. */

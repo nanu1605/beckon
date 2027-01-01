@@ -783,7 +783,7 @@ export class Conversation {
     const { desk } = this.#parts;
     const waits = desk?.waits(this.#userId);
     const tasks = desk?.tasksOf(this.#userId);
-    if (tasks && stopsAll(words)) {
+    if (tasks?.has(this.#userId) && stopsAll(words)) {
       this.#dictatesUntil = 0;
       this.#cancel(typed !== undefined, typed, true);
       void tasks.stopAll(this.#userId).catch((err: unknown) => this.#parts.log.error({ err }, "tasks.failed"));
@@ -837,7 +837,7 @@ export class Conversation {
     const last = said.at(-1);
     return this.#parts.desk!.run({
       userId: this.#userId, timeZone, city, conversationId: this.#memory!.conversationId, source: turn.how === "typed" ? "typed" : "voice", tool, parameters, ...more,
-      words: turn.heard, before: earlier.join("\n"), replied: last?.who === "assistant" ? last.text : "", roman: hindi_script === "roman", outside: this.#memory!.outside, links: this.#links,
+      words: turn.heard, before: earlier.join("\n"), replied: last?.who === "assistant" ? last.text : "", roman: hindi_script === "roman", outside: this.#memory!.outside, links: this.#links, longer: this.#tasks,
       spent: (kind, provider, usage) => this.#write(() => this.#parts.usage.writeCost(this.#userId, turn.id, kind, provider, usage)),
     });
   }

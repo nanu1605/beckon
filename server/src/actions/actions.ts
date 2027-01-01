@@ -68,6 +68,8 @@ export interface Actions {
   look(): Promise<void>;
   /** Goes on with the longer tasks that the last server has left. */
   begin(): Promise<void>;
+  /** Ends the longer tasks that have waited for a day. It happens by itself once an hour. */
+  endOldTasks(): Promise<void>;
   /** Returns when it is written down how far everything is. */
   stop(): Promise<void>;
 }
@@ -127,7 +129,7 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
     about: async (userId) => { const [{ settings }, known] = await Promise.all([readUser(database, userId), facts.forContext(userId)]); return { settings, facts: known }; },
     limits: async (userId) => (await planOf(database, userId)).limits,
     usage: {
-      takeTask: (userId) => usage.takeTask(userId), returnTask: (userId) => usage.returnTask(userId), takeHard: (userId) => usage.takeHard(userId), capReached: (userId) => usage.capReached(userId),
+      tasksLeft: (userId) => usage.tasksLeft(userId), takeTask: (userId) => usage.takeTask(userId), returnTask: (userId) => usage.returnTask(userId), takeHard: (userId) => usage.takeHard(userId), capReached: (userId) => usage.capReached(userId),
       pay: ({ id, userId, lane }, company, used) => usage.writeCost(userId, undefined, lane === 3 ? "hard_task" : "task", company, used, id),
     },
     announce: (...told) => announcements.offer(...told),
@@ -186,6 +188,7 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
     async moved(userId, timeZone) { await Promise.all([all.moved(userId, timeZone), routines.moved(userId, timeZone)]); },
     look: () => clock.look(),
     begin: async () => tasks?.begin(),
+    endOldTasks: async () => tasks?.expire(),
     async stop() {
       // The questions on the cards close, and what is going on is written down as it is now.
       const left = tasks?.stop();

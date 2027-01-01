@@ -262,7 +262,7 @@ test("the PC goes away: the task waits for it, and the assistant asks whether to
   planner.next({ calls: [["finish", { complete: false, say: "The PC was away." }]] });
   line.send({ type: "task.control", task_id: again()!.task_id, command: "resume" });
   await eventually(() => assert.equal(again()?.state, "failed"));
-  assert.ok(planner.asked.at(-1)!.messages.some(({ role, text }) => role === "user" && text?.includes("Look for the files again")));
+  assert.ok(planner.asked.at(-1)!.messages.some(({ role, text }) => role === "user" && text?.includes("Look for the files and folders again")));
   line.socket.close();
 });
 
@@ -292,12 +292,16 @@ test("the money for one task is limited as well", async () => {
   planner.next({ calls: [PLAN(STEPS)], cost: 0.01 }, { calls: [["files_find", { query: "invoice", step: 1 }]], cost: 0.03 }, { calls: [["create_spreadsheet", { ...SHEET, step: 2 }]] });
   await reaches(me, "paused");
   assert.match(card(me)!.text!, /limit of work/);
-  assert.deepEqual(pc.asked.map(({ action }) => action), ["files.find"], "what it wanted to do at the limit is not done");
+  assert.deepEqual(pc.asked, [], "what it wanted to do at the limit is not done");
   me.close();
   // If everything is done by then, nobody has to hear of a limit.
+  const { settings } = planner.planning;
+  const usual = settings.low;
+  settings.low = { ...usual, actions: 1 };
   const [other] = await asks();
-  planner.next({ calls: [PLAN(STEPS)] }, { calls: [["create_spreadsheet", { ...SHEET, step: 2 }]], cost: 0.04 }, { calls: [["finish", { complete: true, say: "The sheet is ready." }]] });
+  planner.next({ calls: [PLAN(STEPS.slice(1, 2))] }, { calls: [["create_spreadsheet", { ...SHEET, step: 1 }]] }, { calls: [["finish", { complete: true, say: "The sheet is ready." }]] });
   await reaches(other, "done");
+  settings.low = usual;
   other.close();
 });
 
@@ -327,8 +331,29 @@ test("a hard task goes to the stronger planner if the plan has one, and a step t
   planner.next({ calls: [PLAN(many)] }, { calls: [["finish", { complete: true, say: "Done." }]] });
   await reaches(third, "done");
   assert.deepEqual([(await row(third))["lane"], (await row(third))["hard"]], [2, true]);
-  await openForTests(acting.server.database);
+  assert.equal(card(third)!.text, "Done.");
   third.close();
+  // If such a one fails, the user hears once where there is more. For a full disk they don't.
+  const [fourth, full] = await asks();
+  full.answers["create.spreadsheet"] = () => ({ code: "failed", summary: "The disk is full, so nothing was made." });
+  planner.next({ calls: [PLAN(many)] }, { calls: [["finish", { complete: false, say: "Two parts are missing." }]] });
+  await reaches(fourth, "failed");
+  assert.equal(card(fourth)!.text, "Two parts are missing. Harder tasks are part of Premium.");
+  fourth.close();
+  const [fifth, disk] = await asks();
+  disk.answers["create.spreadsheet"] = () => ({ code: "failed", summary: "The disk is full, so nothing was made." });
+  planner.next({ calls: [PLAN(STEPS)] }, make, make, { calls: [["finish", { complete: false, say: "The disk is full." }]] });
+  await reaches(fifth, "failed");
+  assert.equal(card(fifth)!.text, "The disk is full.");
+  // What has failed at one step does not count at the next.
+  const [sixth, twice] = await asks();
+  twice.answers["create.spreadsheet"] = () => ({ code: "failed", summary: "The disk is full, so nothing was made." });
+  planner.next({ calls: [PLAN(STEPS)] }, make, { calls: [["create_spreadsheet", { ...SHEET, step: 3 }]] }, { calls: [["finish", { complete: false, say: "The disk is full." }]] });
+  await reaches(sixth, "failed");
+  assert.equal((await row(sixth))["hard"], false);
+  fifth.close();
+  sixth.close();
+  await openForTests(acting.server.database);
 });
 
 test("wrong calls of the planner do nothing, and it hears why", async () => {
@@ -383,12 +408,16 @@ test("no figure is passed on that stands in no result, and folders of the same n
 });
 
 test("the assistant reads no document for a file that it is to make: that is a task", async () => {
-  const [me, pc] = await acting.user({ turns: [[{ call: "files_read", args: { ref: "f_1" } }, { say: "I'll do that." }], [{ call: "files_read", args: { ref: "f_1" } }, { say: "It says hello." }]] }, 3);
+  const [me, pc] = await acting.user({ turns: [[{ call: "files_read", args: { ref: "f_1" } }, { say: "I'll do that." }], [{ call: "files_read", args: { ref: "f_2" } }, { say: "I'll do that." }], [{ call: "files_read", args: { ref: "f_1" } }, { say: "It says hello." }]] }, 3);
   acting.helpers.reader = async () => ({ say: "It says hello.", facts: undefined });
   pc.answers["files.read"] = () => ({ summary: "Read it.", data: { text: "hello" } });
   me.type("Read the letter and draft an email to Meera about it");
   await eventually(() => assert.match(acting.results().at(-1)!.summary, /Call start_task now/));
   assert.equal(pc.asked.length, 0);
+  // "The second one" still means the email.
+  me.type("The second one");
+  await eventually(() => assert.equal(acting.results().length, 2));
+  assert.match(acting.results().at(-1)!.summary, /Call start_task now/);
   me.type("Read the letter to me");
   await eventually(() => assert.equal(pc.asked.length, 1));
   me.close();

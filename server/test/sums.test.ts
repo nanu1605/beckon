@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wantsAFile } from "../src/actions/asked.ts";
+import { onlyChooses, wantsAFile } from "../src/actions/asked.ts";
 import { notToAdd, plainly, totalsOf, unknownFigures, workOut } from "../src/tasks/sums.ts";
 
 test("sums are worked out as in school, and nothing else is", () => {
@@ -29,4 +29,6 @@ test("a figure that stands nowhere is found, and dates and small numbers are non
 test("whoever wants a file or an email made is understood in all their languages", () => {
   for (const words of ["Read these three PDFs and give me a one-page summary in Word.", "Make an Excel sheet of this month's invoices with totals.", "Draft an email to my manager from my notes about the launch.", "Compare the two quotations and make a table in Word.", "Write a reply to this letter", "Is mahine ke invoices ki Excel sheet bana do", "In notes se ek mail draft karo", "इन इनवॉइस की एक्सेल शीट बना दो", "Turn it into a PDF"]) assert.equal(wantsAFile(words), true, words);
   for (const words of ["Read the PDF from Sharma.", "Is PDF ka summary batao", "What does this letter say?", "Sum up the report for me", "Read this letter and make a note of the date", "Open the Excel sheet", "Is there a mail from Meera in it?", "What do I owe according to this document?"]) assert.equal(wantsAFile(words), false, words);
+  for (const words of ["The one for the shop.", "Dukaan wala", "दुकान वाला", "The second one, please", "Contract Verma shop"]) assert.equal(onlyChooses(words), true, words);
+  for (const words of ["Read me the one for the shop", "Dukaan wala padho", "दुकान वाला पढ़ो", "दुकान वाला पढ़ो", "What does the shop one say?", "Open the second one"]) assert.equal(onlyChooses(words), false, words);
 });

@@ -1016,7 +1016,7 @@ impl std::fmt::Debug for StartTaskParameters {
     }
 }
 
-/// 'progress' says how far it has got. 'answer' only when the task waits for an answer.
+/// 'progress' says how far it has got. 'answer' hands on an answer or a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TaskControlParametersOp {
     #[serde(rename = "pause")]
@@ -1031,13 +1031,13 @@ pub enum TaskControlParametersOp {
     Answer,
 }
 
-/// Pauses, resumes or stops the running task, reports its progress, or answers its question.
+/// Pauses, resumes or stops a task, reports its progress, or hands on what the user says about it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskControlParameters {
-    /// 'progress' says how far it has got. 'answer' only when the task waits for an answer.
+    /// 'progress' says how far it has got. 'answer' hands on an answer or a change.
     pub op: TaskControlParametersOp,
-    /// For 'answer': what the user has said, in their own words.
+    /// For 'answer': what the user has said, in their own words. For 'stop', if there are several tasks: the title of the one that is meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

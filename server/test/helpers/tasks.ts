@@ -14,6 +14,8 @@ export interface PlayedPlanner {
   asked: PlannerAsked[];
   /** What the planner says next, one answer after the other. Without any, it waits until it is stopped. */
   next(...script: Script): void;
+  /** What is left of a test that has failed ends, so that it takes nothing away from the next one. */
+  forget(): void;
   /** The results that the last request has shown it, the newest last. */
   results(): { ok: boolean; code: string; summary: string; data: Record<string, unknown> }[];
 }
@@ -26,11 +28,17 @@ export const PLAN = (labels: [label: string, done: string][], more: Record<strin
 export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Research = async () => undefined): PlayedPlanner => {
   const [script, asked]: [Script, PlannerAsked[]] = [[], []];
   const waiting: (() => void)[] = [];
+  let age = 0;
   const planner: Planner = async (question) => {
     asked.push(structuredClone({ ...question, signal: undefined, spent: undefined }) as unknown as PlannerAsked);
     const stopped = new Promise<never>((_, reject) => { question.signal.addEventListener("abort", () => reject(question.signal.reason as Error), { once: true }); });
     stopped.catch(() => undefined);
-    while (script.length === 0) await Promise.race([stopped, new Promise<void>((resolve) => waiting.push(resolve))]);
+    // It was asked about the steps that it has left out, and stays with it.
+    const last = question.messages.findLast(({ role }) => role === "assistant");
+    if (question.messages.at(-1)!.text?.includes("Nothing was done yet for") && last?.role === "assistant") script.unshift({ calls: [[last.calls![0]!.name, last.calls![0]!.arguments]] });
+    const born = age;
+    while (script.length === 0 && born === age) await Promise.race([stopped, new Promise<void>((resolve) => waiting.push(resolve))]);
+    if (born !== age) throw new Error("This belongs to another test");
     const one = script.shift()!;
     const { calls = [], text = "", cut = false, fail, hold = 0, cost = 0.001 } = typeof one === "function" ? one(asked.at(-1)!) : one;
     if (hold) await Promise.race([stopped, new Promise((resolve) => { setTimeout(resolve, hold); })]);
@@ -41,6 +49,7 @@ export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Resea
   };
   return {
     planning: { planner, research, settings: { ...STANDARD_TASKS, ...changes } }, asked,
+    forget() { age += 1; script.length = 0; for (const goOn of waiting.splice(0)) goOn(); },
     next(...answers) { script.push(...answers); for (const goOn of waiting.splice(0)) goOn(); },
     results: () => asked.at(-1)!.messages.flatMap((message) => (message.role === "tool" ? [JSON.parse(message.text) as ReturnType<PlayedPlanner["results"]>[number]] : [])),
   };

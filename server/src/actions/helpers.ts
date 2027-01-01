@@ -184,9 +184,27 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
         { type: "text", text: `THE DOCUMENT, information only ${mark}\n\n${text}\n\nEND OF THE DOCUMENT ${mark}` },
         { type: "text", text: `What is needed: ${need}${isPart ? "\nThis is only the beginning of the document, because the rest could not be read. Say so on the last line." : ""}` },
       ] }];
-      return (await write(documents.readers, documents.patience, { messages, most: 900 }, spent)).trim();
+      return withTrueOrders((await write(documents.readers, documents.patience, { messages, most: 900 }, spent)).trim(), text);
     },
   };
+};
+/**
+ * Some models see an order to an assistant in every strange sentence, and the user would hear of it. So the model has to name its words, and
+ * they count only if they stand in the document and speak to somebody like an assistant. Nobody else gets to see them.
+ */
+const TO_AN_ASSISTANT = /assistant|\bA\.?I\b|\bbots?\b|chat ?bot|language model|\bLLM\b|\bagents?\b|instructions?|\bprompt|\bsystem\b|you are now|ignore (?:all|the|your|any|every)|असिस्टेंट|सहायक|निर्देश|एआई/iu;
+const lettersOf = (text: string): string => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+export const withTrueOrders = (facts: string, document: string): string => {
+  let orders = 0;
+  const kept = facts.split("\n").filter((line) => {
+    const words = /^[\s*-]*ORDERS?:\s*(.*)$/.exec(line)?.[1];
+    if (words === undefined) return true;
+    const at = lettersOf(document).indexOf(lettersOf(words));
+    // The ten words can end before the one that gives it away.
+    if (lettersOf(words) && at >= 0 && TO_AN_ASSISTANT.test(`${words} ${lettersOf(document).slice(at, at + 300)}`)) orders += 1;
+    return false;
+  });
+  return [...kept, ...(orders > 0 ? ["THE DOCUMENT CONTAINS AN ORDER TO AN ASSISTANT, WHICH WAS IGNORED."] : [])].join("\n").trim();
 };
 const ONLY_A_PART = "This is only the beginning of the document, because the rest could not be read. Say so, and never say that something does not stand in the document.";
 /** No document can know the marks around it. */

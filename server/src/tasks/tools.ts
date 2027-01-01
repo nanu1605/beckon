@@ -48,7 +48,7 @@ const PLAN: ToolDefinition = {
       title: TEXT("Name of the task in two to four words, such as 'December invoices'. In English."),
       say: TEXT("What the assistant says to the user now: one sentence of at most 25 words about what you are going to do, beginning with 'I'll'. If a step moves or deletes files, add that you will ask before it. In the language of the user."),
       steps: {
-        type: "array", description: "Two to eight steps, and more only if it has to be. Each needs at least one tool.",
+        type: "array", description: "Two to eight steps, and more only if it has to be. Each needs at least one tool call of its own: no steps for thinking, comparing or checking.",
         items: {
           type: "object", required: ["label", "done"],
           properties: { label: TEXT("What the step does, in plain words and in the '-ing' form, at most 8 words, such as 'Reading the totals'. In English."), done: TEXT("The same when it is done, such as 'Read the totals'.") },
@@ -62,8 +62,8 @@ const SUM: ToolDefinition = {
   name: "calculate",
   description: "Works out sums. Every total, difference, average or percentage that you write or say anywhere has to come from here or from a result: never add up yourself. The result of create_spreadsheet already names the totals of its columns.",
   parameters: {
-    type: "object", required: ["sums"],
-    properties: { sums: { type: "array", description: "One or more.", items: { type: "object", required: ["what", "expression"], properties: { what: TEXT("What it is, such as 'total with tax'."), expression: TEXT("Numbers with + - * / and brackets, such as '(11800 + 2360.50) * 0.18'.") } } } },
+    type: "object", required: ["sums", "step"],
+    properties: { step: STEP, step_before: BEFORE, sums: { type: "array", description: "One or more.", items: { type: "object", required: ["what", "expression"], properties: { what: TEXT("What it is, such as 'total with tax'."), expression: TEXT("Numbers with + - * / and brackets, such as '(11800 + 2360.50) * 0.18'.") } } } },
   },
 };
 /** The words for the user are in their language. Some planners forget it after a long document. */

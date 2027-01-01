@@ -26,9 +26,18 @@ export interface Task {
   costInr: number;
 }
 export type State = "planned" | "running" | "waiting_approval" | "waiting_answer" | "paused" | "done" | "failed" | "stopped";
-/** Why it is paused: the user wants it, the PC is away, a limit is reached, nobody has answered the card, or no planner can be reached. */
-export type Why = "asked" | "offline" | "limit" | "no_answer" | "outage";
-export interface Step { label: string; done: string; state: "waiting" | "running" | "needs_approval" | "done" | "skipped" | "failed" }
+/** Why it is paused: the user wants it, the PC is away, its own limit or the one of the day is reached, nobody has answered the card, or no planner can be reached. */
+export type Why = "asked" | "offline" | "limit" | "day" | "no_answer" | "outage";
+export interface Step {
+  /** What the card shows now: `doing`, or `done` when it is done. */
+  label: string;
+  doing: string;
+  done: string;
+  state: "waiting" | "running" | "needs_approval" | "done" | "skipped" | "failed";
+  /** The tools that have worked in it, and those that have not. Only from this, it is known whether it is done (7.6). */
+  worked?: string[];
+  failed?: string[];
+}
 export interface Made { created: { ref: string; name: string; is_folder: boolean }[]; undo: string[] }
 
 /** What the planner has to know to go on. It is emptied when the task is over. */
@@ -47,7 +56,19 @@ export interface Work {
   begun?: string;
   /** What the user is asked. */
   question?: string;
-  /** The folders that it has made, by their name in small letters. */
+  /** Questions of the task to which the user has said yes. So what stands in them may go to a search company. */
+  agreed?: string;
+  /** What the planner has to know of a break. It reads it as soon as every call has its answer. */
+  note?: string;
+  /** What the user has said about it since, and the planner has not read yet. */
+  added?: string[];
+  /** The PC that it works on. Short names such as f_12 mean something else on another one. */
+  device?: string;
+  /** It was too much for the planner: it is large, or the planner has made mistakes. A full disk is not that. */
+  beyond?: true;
+  /** It is hard, and the stronger planner could not be had. Nobody has said so yet. */
+  weaker?: true;
+  /** The folders that it has made, by their path in small letters. */
   folders: Record<string, string>;
   /** What has not worked, and was not made up for. */
   failed: string[];
@@ -64,6 +85,10 @@ interface Row {
   actions: number; worked_ms: string; cost_inr: string;
 }
 
+/** The database refuses this sign, and a PC can send it in any text. */
+const json = (value: unknown): string => JSON.stringify(value).replaceAll(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1");
+const plain = <T extends string | null>(text: T): T => (text?.replaceAll("\0", "") ?? null) as T;
+
 export class Store {
   readonly #database: Database;
 
@@ -71,20 +96,20 @@ export class Store {
 
   async add(task: Task): Promise<void> {
     await this.#database.query("INSERT INTO tasks (id, user_id, state, source, goal, title, lane, outside_text, made, work) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-      [task.id, task.userId, task.state, task.source, task.goal, task.title, task.lane, task.outside, JSON.stringify(task.made), JSON.stringify(task.work)]);
+      [task.id, task.userId, task.state, task.source, plain(task.goal), plain(task.title), task.lane, task.outside, json(task.made), json(task.work)]);
   }
 
   async save(task: Task): Promise<void> {
     await this.#database.query(
       `UPDATE tasks SET state = $2, why = $3, title = $4, plan = $5, lane = $6, hard = $7, result = $8, made = $9, outside_text = $10, work = $11, actions = $12, worked_ms = $13, cost_inr = $14,
          changed_at = now(), finished_at = CASE WHEN $15 THEN coalesce(finished_at, now()) END WHERE id = $1`,
-      [task.id, task.state, task.why, task.title, JSON.stringify(task.plan), task.lane, task.hard, task.result, JSON.stringify(task.made), task.outside, isOver(task) ? null : JSON.stringify(task.work), task.actions, Math.round(task.workedMs), task.costInr, isOver(task)]);
+      [task.id, task.state, task.why, plain(task.title), json(task.plan), task.lane, task.hard, plain(task.result), json(task.made), task.outside, isOver(task) ? null : json(task.work), task.actions, Math.round(task.workedMs), task.costInr, isOver(task)]);
   }
 
   /** One thing that it has done. */
   async did(task: Task, action: string, summary: string, state: string): Promise<void> {
     await this.#database.query("INSERT INTO task_steps (task_id, number, step, label, action, summary, state) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
-      [task.id, task.actions, task.work.step, task.plan[task.work.step - 1]?.label ?? "", action, summary, state]);
+      [task.id, task.actions, task.work.step, plain(task.plan[task.work.step - 1]?.label ?? ""), action, plain(summary), state]);
   }
 
   /** Everything that is not over yet, the oldest first. */
@@ -95,10 +120,10 @@ export class Store {
     return rows.map(({ user_id, outside_text, worked_ms, cost_inr, ...rest }) => ({ ...rest, userId: user_id, outside: outside_text, workedMs: Number(worked_ms), costInr: Number(cost_inr) }));
   }
 
-  /** What has waited for too long is over (11.6). Returns the ids. */
-  async expire(hours: number): Promise<string[]> {
+  /** Those that have waited for too long (11.6). */
+  async waitedFor(hours: number): Promise<string[]> {
     const { rows } = await this.#database.query<{ id: string }>(
-      "UPDATE tasks SET state = 'stopped', work = NULL, finished_at = now() WHERE state IN ('paused', 'waiting_answer') AND changed_at < now() - make_interval(hours => $1) RETURNING id", [hours]);
+      "SELECT id FROM tasks WHERE state IN ('planned', 'paused', 'waiting_answer') AND changed_at < now() - make_interval(hours => $1)", [hours]);
     return rows.map(({ id }) => id);
   }
 }

@@ -9,8 +9,9 @@ timer: A timer that the user has set has just ended. Say so in at most eight wor
 timer_for: A timer that the user has set for this has just ended: "{text}". Say so in one short sentence, in the language of these words. Do not ask anything.
 routine: The routine "{name}" of the user has just run by itself at its time. This is what has come of it: {result} Tell them in one or two short sentences what they want to know of it: what there is to remember or to answer, and what has not worked. Do not list what simply worked, and do not ask anything.
 task_over: A longer task that the user had asked for has ended: "{title}". This is what has come of it: {result} Tell them in one or two short sentences, with the figure or the finding that matters most, and say it as it is: if something is missing or has not worked, say so. Do not ask anything.
+task_begins: The longer task "{title}" begins now. This is what it is going to do: {result} Tell them in one short sentence, and that you ask before something is moved or deleted if it says so. Do not ask anything.
 task_asks: The longer task "{title}" can only go on when the user has answered this: {question} Ask them exactly that in one short sentence, and name the task. Say nothing else.
 task_approval: The longer task "{title}" waits for the user's approval. The card beside the orb asks: {question} Tell them in one short sentence that it needs their approval on the card. A spoken yes does not count, so do not ask for one.
-task_waits: The longer task "{title}" has paused by itself. {why}. So far: {result} Tell them so in one or two short sentences, and that it goes on when they say "carry on".
+task_waits: The longer task "{title}" has paused by itself. {why}. So far: {result} Tell them so in one or two short sentences, with what is still missing, and {next}.
 task_goes_on: The user has just said stop, which ends your talking and not the longer task "{title}". Say in at most twelve words that the task goes on, and that "cancel the task" ends it.
 task_resume: The PC was away, and since then the longer task "{title}" has been waiting. Ask in one short sentence whether to carry on with it.

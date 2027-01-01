@@ -51,8 +51,15 @@ fn arrives(place: &str, window: &Window) -> bool {
             sleep(Duration::from_millis(300));
             whole_field() == NOTHING
         });
-        let begin = Instant::now();
-        let result = type_text(Some(window.clone()), &text, false, &AtomicBool::new(false));
+        let mut begin = Instant::now();
+        let mut result = type_text(Some(window.clone()), &text, false, &AtomicBool::new(false));
+        if result.summary.contains("does not answer at the moment") {
+            // True on such a machine right after the first start of a browser. Whoever hears that tries again.
+            println!("{place}: {}", result.summary);
+            sleep(Duration::from_secs(5));
+            begin = Instant::now();
+            result = type_text(Some(window.clone()), &text, false, &AtomicBool::new(false));
+        }
         let took = begin.elapsed().as_millis();
         let mut came = String::new();
         let is_right = (0..15).any(|_| {

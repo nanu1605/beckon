@@ -47,9 +47,11 @@ const LOOKS: Record<string, true | string[]> = {
   "task.control": ["progress"], reminders: ["list"], memory: ["recall", "list"], routines: ["list"],
 };
 
+/** "..., and not for data that must first be gathered from files (use start_task)": the whole of it, because without tasks the model does it itself as before. */
+const TO_TASKS = /(, and not| or|, nor| Not) [^.,(]*\(use start_task\)\./g;
 /** All that the model may call. A hint at a tool that is not there would only mislead it, and without tasks there are fewer of them. */
 const toolsWith = (tasks: boolean): ToolDefinition[] => [...known].filter(([, { id }]) => tasks || !IN_TASKS.has(id)).map(([name, { id, description, parameters }]) => ({
-  name, description: description.replace(tasks ? / \(use phone_\w+\)/g : / \(use (?:start_task|phone_\w+)\)/g, ""), parameters,
+  name, description: (tasks ? description : description.replace(TO_TASKS, (_, begins: string) => (begins === " Not" ? "" : "."))).replace(/ \(use phone_\w+\)/g, ""), parameters,
   ...(LOOKS[id] ? { looks: LOOKS[id] } : {}), ...(id === "files.find" ? { searches: true as const } : {}),
 }));
 export const TOOLS = toolsWith(true);

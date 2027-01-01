@@ -725,13 +725,13 @@
       "group": "helper",
       "runs_on": "server",
       "tier": "everyday",
-      "summary": "Pauses, resumes or stops the running task, reports its progress, or answers its question.",
-      "description": "Pause, resume or stop the running task, say how far it has got, or hand on the user's answer to its question. Use for 'cancel the task', 'carry on', 'task ka kya hua'. Not for music (use system_media).",
+      "summary": "Pauses, resumes or stops a task, reports its progress, or hands on what the user says about it.",
+      "description": "Pause, resume or stop a longer task, say how far it has got, or hand on what the user says about it: the answer to its question, or what they want differently. Use for 'cancel the task', 'carry on', 'task ka kya hua', 'only the ones from Airtel'. Not for music (use system_media).",
       "parameters": {
         "type": "object",
         "properties": {
-          "op": { "type": "string", "enum": ["pause", "resume", "stop", "progress", "answer"], "description": "'progress' says how far it has got. 'answer' only when the task waits for an answer." },
-          "text": { "type": "string", "description": "For 'answer': what the user has said, in their own words." }
+          "op": { "type": "string", "enum": ["pause", "resume", "stop", "progress", "answer"], "description": "'progress' says how far it has got. 'answer' hands on an answer or a change." },
+          "text": { "type": "string", "description": "For 'answer': what the user has said, in their own words. For 'stop', if there are several tasks: the title of the one that is meant." }
         },
         "required": ["op"]
       }

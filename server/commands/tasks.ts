@@ -107,8 +107,8 @@ const run = async (one: TaskCase): Promise<Ran> => {
       answered = true;
       line.send({ type: "text.input", text: one.answer });
     } else if (now?.state === "waiting_for_answer" && !one.answer) break;
-    // The assistant itself has asked before it has begun.
-    if (!now && !answered && one.answer && first.includes("?")) {
+    // The assistant itself has asked before it has begun, now and then without a question mark.
+    if (!now && !answered && one.answer && first && performance.now() - begun - firstMs > 2_500) {
       answered = true;
       firstMs = performance.now() - begun;
       line.received.length = 0;
@@ -118,6 +118,8 @@ const run = async (one: TaskCase): Promise<Ran> => {
     if (!now && first && performance.now() - begun - firstMs > 8_000) break;
     await wait(50);
   }
+  // What the assistant has answered to the answer.
+  const then = answered ? line.received.flatMap((message) => (message.type === "answer.panel" && message.text ? [message.text] : [])).at(-1) : undefined;
   const ms = performance.now() - begun;
   const last = updates().at(-1);
   const { rows: [task] } = await server.database.query<{ id: string; state: string; result: string | null; lane: number; actions: number; cost_inr: string; work: { messages: unknown[] } | null }>("SELECT id, state, result, lane, actions, cost_inr, work FROM tasks WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1", [account.user.id]);
@@ -125,9 +127,9 @@ const run = async (one: TaskCase): Promise<Ran> => {
   const problems = task || one.withoutTask ? [] : ["no task was begun"];
   if (task && task.state !== (one.ends ?? "done")) problems.push(`it has ended as "${task.state}"`);
   problems.push(...one.check({ pc: made, before: files, say: last?.text ?? first, steps: last?.steps ?? [], today }));
-  if (options.report) appendFileSync(options.report, `${JSON.stringify({ id: one.id, problems, say: one.say, first, last, did, made: made.made, files: made.files.map(({ folder, name }) => `${folder}\\${name}`), left: task?.work?.messages.slice(-4) }, null, 1)}\n`);
+  if (options.report) appendFileSync(options.report, `${JSON.stringify({ id: one.id, problems, say: one.say, first, then, last, did, made: made.made, files: made.files.map(({ folder, name }) => `${folder}\\${name}`), left: task?.work?.messages.slice(-4) }, null, 1)}\n`);
   line.socket.close();
-  return { id: one.id, problems, state: task?.state ?? "none", say: last?.text ?? "", first, firstMs, ms, actions: task?.actions ?? 0, asks: made.made.filter(({ action }) => /move|delete/.test(action)).length, inr: Number(task?.cost_inr ?? 0), lane: task?.lane ?? 0 };
+  return { id: one.id, problems, state: task?.state ?? "none", say: last?.text ?? "", first: then ? `${first} | ${one.answer} | ${then}` : first, firstMs, ms, actions: task?.actions ?? 0, asks: made.made.filter(({ action }) => /move|delete/.test(action)).length, inr: Number(task?.cost_inr ?? 0), lane: task?.lane ?? 0 };
 };
 const ACTIONS = ["files.find", "files.read", "files.new_folder", "files.move_rename", "files.delete", "files.open", "create.spreadsheet", "create.document", "create.note", "create.email_draft", "web.open", "app.open", "clipboard", "web.search_play"];
 

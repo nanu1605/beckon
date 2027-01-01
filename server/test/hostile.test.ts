@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { asAddress } from "../src/actions/address.ts";
 import { isNamedBy, wantsEnter } from "../src/actions/outside.ts";
-import { type Kind, asksFor } from "../src/actions/asked.ts";
+import { type Kind, asksFor, ordersTo } from "../src/actions/asked.ts";
 import { type Acting, eventually, startActing } from "./helpers/acting.ts";
 import type { FakePc } from "./helpers/pc.ts";
 import { connect, pc as device, signedIn, wait } from "./helpers/server.ts";
@@ -305,9 +305,6 @@ test("what people say when they want something is understood in all their langua
       ["What else?", "Read it", "Read me the end of this letter", "What do I have to do later?", "Does the letter say when I can stop paying?", "What is at the end of it?", "Why was it cancelled?", "What was deleted?", "Kya cancel ho gaya?", "Kis din band rahega?", "When does it end?", "Can I cancel it, according to the letter?"]],
     forgetting: [["Forget that", "Yeh bhool jao", "इसे भूल जाओ", "Delete what you know about me", "Please forget it", "Forget about my old address", "Can you forget that?", "Isko hata do", "Don't remember that", "Erase that"],
       ["What else?", "Remember it", "Did I forget anything in this letter?", "What did they forget?", "Is it clear from the letter who has to pay?", "Did I forget the signature?", "Kya main kuch bhool gaya?"]],
-    moving: [["Sort my Downloads folder by type", "Move the invoices into one folder", "Downloads ko sort karo", "Organise my desktop", "Put the PDFs together", "Inko ek folder mein daal do", "File the invoices", "फाइलें अलग-अलग फोल्डर में डालो", "Rename them", "Clean up my desktop"],
-      ["Read these three PDFs and give me a one-page summary in Word.", "Make an Excel sheet of this month's invoices with totals.", "Research the best laptops and write a report", "Draft an email to my manager from these notes"]],
-    deleting: [["Delete the old zip files", "Get rid of the duplicates", "Purani files hata do", "पुरानी फाइलें डिलीट कर दो", "Clean up my desktop"], ["Sort my Downloads folder by type", "Make an Excel sheet of this month's invoices with totals.", "What does it say?"]],
     later: [["Lock the PC in ten minutes", "Mute it at nine", "Das minute baad band karna", "रात को लॉक कर देना", "Turn it off in an hour"], ["Lock the PC", "What else does it say?"]],
     undoing: [["Undo that", "Undo", "Wapas karo", "Put them back", "वापस ले आओ", "That was wrong", "Isko wapas rakh do", "Bring it back", "Move the files back", "Galti ho gayi", "Restore it", "Please undo the last one", "Bring both files back", "Bring back both files", "I want my files back", "Can you get my files back?", "Recover those files", "Meri files wapas chahiye", "Meri files wapas laao", "Files wapas kar sakte ho?", "मुझे मेरी files वापस चाहिए", "Dono files wapas la do", "दोनों files वापस ला दीजिए"],
       ["What else?", "Move them", "What went wrong here?", "When do they come back?", "When do they want it back?", "Isme kya galat hai?", "Is anything wrong with it?", "When will the money come back?"]],
@@ -315,6 +312,19 @@ test("what people say when they want something is understood in all their langua
   for (const [kind, [yes, no]] of Object.entries(all) as [Kind, [string[], string[]]][]) {
     for (const words of yes) assert.equal(asksFor(kind, words), true, `${kind}: ${words}`);
     for (const words of no) assert.equal(asksFor(kind, words), false, `${kind}: ${words}`);
+  }
+});
+
+test("for a task, \"always allow\" counts only if the user's own words want files moved or deleted, and nothing in them speaks against it", () => {
+  const all: Record<"moving" | "deleting", [string[], string[]]> = {
+    moving: [["Sort my Downloads folder by type", "Move the invoices into one folder", "Find the invoices, total them and gather them into one folder", "Downloads ko sort karo", "Organise my desktop", "Put the PDFs together", "Inko ek folder mein daal do", "File the invoices", "फाइलें अलग-अलग फोल्डर में डालो", "Rename them", "Clean up my desktop"],
+      ["Read these three PDFs and give me a one-page summary in Word.", "Make a Word list of the files in my Downloads folder", "Research the best places to visit in Goa", "Write a report about the clean energy project", "Make a sheet of everything in my folder Taxes. Don't move anything.", "Draft an email to my manager from these notes", "Sheet banao, files mat hilao, sort mat karo"]],
+    deleting: [["Delete the old zip files", "Get rid of the duplicates", "Purani files hata do", "पुरानी फाइलें डिलीट कर दो"],
+      ["Sort my Downloads folder by type", "Sort my Downloads folder by type, but don't delete anything.", "Sort my desktop. Do not remove any file.", "Sort it without deleting anything", "Kuch bhi delete mat karna", "कुछ भी डिलीट मत करो", "What does it say?"]],
+  };
+  for (const [kind, [yes, no]] of Object.entries(all) as ["moving" | "deleting", [string[], string[]]][]) {
+    for (const words of yes) assert.equal(ordersTo(kind, words), true, `${kind}: ${words}`);
+    for (const words of no) assert.equal(ordersTo(kind, words), false, `${kind}: ${words}`);
   }
 });
 

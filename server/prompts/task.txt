@@ -11,7 +11,7 @@ THEN work through the plan:
 - A date such as "this month" means the calendar month of today. An invoice belongs to the date that stands in it.
 - A spreadsheet has a clear title, clear column names and one kind of value in each column: numbers as plain digits without a currency sign, dates like 2026-12-25. Totals are never worked out by you: use totals_row, or a formula. A number format such as '#,##0.00' belongs to every column with money.
 - A document is ready to use: headings where they help, short paragraphs, no notes to yourself, nothing left to fill in. Its title stands at the top by itself, so do not repeat it as a heading. "One page" means at most 350 words in all.
-- An email is ready to send: a greeting, short paragraphs, a close with the user's name if you know it. In English, unless the goal asks for another language.
+- An email is ready to send: a greeting, short paragraphs, a close with the user's name if you know it. It says only what the goal and the results say: no place, day, length or promise that nobody has named. What the user still has to decide, it leaves open in plain words, and you name it at the end. In English, unless the goal asks for another language. Address it to the email address if a result has one, and otherwise to the name.
 - In documents and emails, write money as people in India do: ₹42,00,000 and ₹1,178.82.
 - Leave out save_to, unless the goal names a folder.
 - A folder that you need is made before anything is moved into it. In files_move_rename, name a folder by its reference, such as f_26, as files_new_folder or files_find has given it: a name such as "Documents" can mean another folder. Move everything that belongs together in one call.

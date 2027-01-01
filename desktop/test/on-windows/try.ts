@@ -369,10 +369,11 @@ await step("the orb can be dragged", async () => {
   const half = middle((await orb())!);
   assert.ok(Math.abs(half.x - 700) < 12 && Math.abs(half.y - 500) < 12, `with an administrator's program in front: ${half.x}, ${half.y}`);
   await hands("front", { handle: notepad.handle });
-  await hands("drag", { ...half, to_x: 400, to_y: 300 });
+  // To where the desktop is bare: now and then, a program of GitHub's own machine has a window further up.
+  await hands("drag", { ...half, to_x: 400, to_y: 850 });
   await sleep(900);
   const { x, y } = middle((await orb())!);
-  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
+  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 850) < 12, `${x}, ${y}`);
   assert.equal(await bar(), undefined, "dragging is no click");
   await picture("orb-moved");
   await orbIsClean();
@@ -448,7 +449,7 @@ await step("after a restart the user is still signed in, and the orb is where it
     measures[`${kind}_start_to_icon_ms`] = Date.parse(written.split(" ")[0]!) - (await hands<number>("started", { process: "beckon" }));
   }
   const { x, y } = middle((await orb())!);
-  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 300) < 12, `${x}, ${y}`);
+  assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 850) < 12, `${x}, ${y}`);
   await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 15_000 });
 });
 

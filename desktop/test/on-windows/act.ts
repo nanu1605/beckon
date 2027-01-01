@@ -95,16 +95,22 @@ const make = (path: string, content: string | Buffer = "x", daysAgo = 0): void =
   const at = new Date(Date.now() - daysAgo * 86_400_000);
   utimesSync(path, at, at);
 };
-/** Holds a button of the card for so long. The card grows out of the orb: whoever aims before it stands still hits the button below, which is Cancel. */
+/**
+ * Holds a button of the card for so long. The window takes the size of what stands on it only after its page has drawn it: whoever aims before
+ * that hits the button below, which is Cancel. A person needs longer than this to see what the card says.
+ */
 const holdButton = async (name: string, time = 1_000): Promise<void> => {
-  const button = (await page("card")).getByRole("button", { name });
-  let last = "";
+  const cardPage = await page("card");
+  const button = cardPage.getByRole("button", { name });
+  let [last, times] = ["", 0];
   const [window, box] = await until("the card to stand still", async () => {
     const [now, place] = [await card(), await button.boundingBox()];
-    const [before, all] = [last, JSON.stringify([now, place])];
+    const fits = await cardPage.evaluate("(() => { const [around, all] = ['.frame', '.small-card'].map((one) => document.querySelector(one)); return all.offsetHeight <= around.clientHeight && around.clientHeight - all.offsetHeight < 3 || around.classList.contains('cut'); })()").catch(() => false);
+    const all = JSON.stringify([now, place, fits]);
+    times = all === last ? times + 1 : 0;
     last = all;
-    await sleep(120);
-    return now && place && before === all && ([now, place] as const);
+    await sleep(100);
+    return now && place && fits && times >= 2 && ([now, place] as const);
   }, 10);
   await hands("hold", { x: Math.round(window.left + box.x + box.width / 2), y: Math.round(window.top + box.y + box.height / 2), time });
 };
@@ -821,16 +827,22 @@ const TASK: Calls = [["plan", {
   title: "The two offers", say: "I'll find both offers, put them into a sheet and move them into one folder. I'll ask before I move anything.", documents: 0, sources: 0, written_pages: 0,
   steps: [{ label: "Finding the offers", done: "Found 2 offers" }, { label: "Making the sheet", done: "Made the sheet" }, { label: "Moving the offers", done: "Moved the offers" }],
 }]];
+const FOLDER: Calls = [["files_new_folder", { parent: "Documents", name: "Offers", step: 3, step_before: "done" }]];
 const FIND: Calls = [["files_find", { query: "Offer", folder: "Downloads", step: 1 }]];
 const SHEET = (title: string): Calls => [["create_spreadsheet", { title, sheets: [{ columns: ["Offer", "Price"], rows: [["First", "41"], ["Second", "42"]], totals_row: ["Price"] }], step: 2, step_before: "done" }]];
 const MOVE: Calls = [["files_move_rename", { items: OFFERS.map((name) => ({ from: `ref of ${name}`, to: "Documents\\Offers", to_is: "folder" })), step: 3, step_before: "done" }]];
 const END = (say: string): Calls => [["finish", { complete: true, say }]];
 const GOAL = { goal: "Put the two offers of 41 and 42 rupees into a sheet and move them into the folder Offers." };
 const cardSays = async (): Promise<string> => (await card()) ? (await page("card")).locator("main").innerText({ timeout: 1_000 }).catch(() => "") : "";
-const shows = (what: RegExp, seconds = 20): Promise<unknown> => until(`${what} on the card`, async () => what.test(await cardSays()), seconds).catch(async (error: unknown) => { say(`        the card says: ${JSON.stringify(await cardSays())}`); throw error; });
 const planned = async (): Promise<Result[]> => (await control("/planned")) as Result[];
+const shows = (what: RegExp, seconds = 20): Promise<unknown> => until(`${what} on the card`, async () => what.test(await cardSays()), seconds).catch(async (error: unknown) => {
+  say(`        the card says: ${JSON.stringify(await cardSays())}\n        the planner has heard: ${JSON.stringify((await planned()).map(({ code, summary }) => `${code}: ${summary}`))}`);
+  throw error;
+});
 
 await step("a longer task runs beside what the user does, pauses, asks, and can be undone", async () => {
+  // Whoever tries everything needs more of them in a day than somebody in the trial week.
+  await control("/sql", { text: "UPDATE plans SET complex_tasks_a_day = 20", values: [] });
   for (const [i, name] of OFFERS.entries()) make(join(DOWNLOADS, name), `Price: ${41 + i} rupees`);
   await sleep(1_500);
   await plan(TASK, FIND);
@@ -845,7 +857,7 @@ await step("a longer task runs beside what the user does, pauses, asks, and can 
   await holdButton("Pause", 60);
   await shows(/Paused at step 1 of 3[\s\S]*Carry on/);
   await picture("task-paused");
-  await plan(SHEET("Offers of today"), MOVE, END("Both offers are in the sheet and in the folder Offers."));
+  await plan(SHEET("Offers of today"), FOLDER, MOVE, END("Both offers are in the sheet and in the folder Offers."));
   await sleep(2_500);
   assert.ok(!existsSync(join(DOCUMENTS, "Beckon", "Offers of today.xlsx")), "nothing happens in a break");
   await holdButton("Carry on", 60);
@@ -879,7 +891,7 @@ await step("a task that the user closes the app on waits for it, and goes on aft
   await shows(/Paused at step 1 of 3[\s\S]*Carry on/, 40);
   await picture("task-after-the-start");
   // The names that the PC had given the files are not known any more, so it looks for them again.
-  await plan(FIND, SHEET("Offers after the break"), MOVE, END("It is done after all."));
+  await plan(FIND, SHEET("Offers after the break"), FOLDER, MOVE, END("It is done after all."));
   await sleep(2_500);
   assert.ok(!existsSync(join(DOCUMENTS, "Beckon", "Offers after the break.xlsx")), "nothing happens while nobody has said so");
   await holdButton("Carry on", 60);

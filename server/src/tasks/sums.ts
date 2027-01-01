@@ -41,12 +41,15 @@ export const workOut = (expression: string): number => {
 /** Without the crumbs that a computer leaves: 0.1 + 0.2 is 0.3. */
 export const plainly = (value: number): string => String(Math.round(value * 1e6) / 1e6);
 
-interface Sheet { name?: string; columns: string[]; rows: string[][]; totals_row?: string[] }
+interface Sheet { name?: string; columns: string[]; rows: string[][]; totals_row?: string[]; formulas?: { cell: string }[] }
+/** The number of its column, from 0: "C2" is 2. */
+const columnOf = (cell: string): number => [...(/^\$?([A-Z]{1,3})/i.exec(cell.trim())?.[1] ?? "")].reduce((sum, letter) => sum * 26 + letter.toUpperCase().charCodeAt(0) - 64, 0) - 1;
 /** What Excel will show in the last row of a sheet, so that it can be said and written in an email. */
 export const totalsOf = (sheets: Sheet[]): Record<string, string> => {
-  const totals: [string, string][] = sheets.flatMap(({ name, columns, rows, totals_row: wanted = [] }) => wanted.flatMap((heading): [string, string][] => {
+  const totals: [string, string][] = sheets.flatMap(({ name, columns, rows, totals_row: wanted = [], formulas = [] }) => wanted.flatMap((heading): [string, string][] => {
     const at = columns.indexOf(heading);
-    // An empty cell has a formula, and its value is known only to Excel.
+    // What a formula gives, only Excel knows, whatever stands in the cell besides.
+    if (formulas.some(({ cell }) => columnOf(cell) === at)) return [];
     const cells = rows.map((row) => String(row[at] ?? "").replace(/[₹,\s]/g, ""));
     const values = cells.map(Number);
     return at >= 0 && cells.every(Boolean) && values.every(Number.isFinite) ? [[sheets.length > 1 && name ? `${name}: ${heading}` : heading, plainly(values.reduce((all, value) => all + value, 0))]] : [];

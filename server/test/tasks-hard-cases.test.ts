@@ -1,0 +1,465 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, test } from "node:test";
+import type { ServerToApp, SignedIn } from "../../shared/generated/typescript/protocol.ts";
+import { openForTests } from "../src/plans/plans.ts";
+import { privateIn } from "../src/tasks/private.ts";
+import { totalsOf } from "../src/tasks/sums.ts";
+import { type Acting, eventually, startActing } from "./helpers/acting.ts";
+import type { FakePc } from "./helpers/pc.ts";
+import { startDatabase, type TestDatabase } from "./helpers/postgres.ts";
+import { call, connect, pc as device, signInByMail, wait } from "./helpers/server.ts";
+import type { Talker } from "./helpers/talk.ts";
+import { type Answer, PLAN, type PlayedPlanner, playPlanner } from "./helpers/tasks.ts";
+import type { Step } from "./standins/voice.ts";
+
+/** What two independent reviews have found in the longer tasks on 1 January 2027, each as it was. */
+
+let [acting, planner, postgres]: [Acting, PlayedPlanner, TestDatabase] = [undefined!, undefined!, undefined!];
+before(async () => {
+  postgres = await startDatabase();
+  planner = playPlanner({ away_ms: 200, plan_ms: 1_500 });
+  acting = await startActing(planner.planning, postgres);
+  await openForTests(acting.server.database);
+});
+afterEach(async () => { planner.forget(); await wait(20); });
+after(async () => { await acting.server.stop(); await postgres.stop(); });
+
+type Update = Extract<ServerToApp, { type: "task.update" }>;
+type Calls = [string, Record<string, unknown>][];
+const updates = (me: Talker): Update[] => me.line.received.filter((message) => message.type === "task.update") as Update[];
+const card = (me: Talker): Update | undefined => updates(me).at(-1);
+const steps = (me: Talker): string[] => (card(me)?.steps ?? []).map(({ label, state }) => `${state}: ${label}`);
+const reaches = (me: Talker, state: Update["state"]): Promise<void> => eventually(() => assert.equal(card(me)?.state, state, `${card(me)?.state} ${card(me)?.text}`));
+const rows = async (me: Talker): Promise<Record<string, any>[]> => (await acting.server.database.query("SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at", [me.account.user.id])).rows;
+const press = (me: Talker, command: "pause" | "resume" | "stop"): void => { me.line.send({ type: "task.control", task_id: card(me)!.task_id, command }); };
+const GOAL = "Read the letter, make a sheet of 100 rupees, move the files into one folder and draft an email.";
+const STEPS: [string, string][] = [["Reading the letter", "Read the letter"], ["Building the sheet", "Built the sheet"], ["Drafting the email", "Drafted the email"]];
+const starts = (goal = GOAL): { call: string; args: Record<string, unknown> } => ({ call: "start_task", args: { goal } });
+const does = (...calls: Calls): Answer => ({ calls });
+const FIND = (step = 1): Answer => does(["files_find", { query: "letter", step }]);
+const SHEET = (step = 2): Answer => does(["create_spreadsheet", { title: "Sheet", sheets: [{ name: "One", columns: ["A"], rows: [["100"]] }], step }]);
+const MAIL = (step = 3, body = "Hello"): Answer => does(["create_email_draft", { subject: "Hi", body, step }]);
+const MOVE = (step = 2): Answer => does(["files_move_rename", { items: [{ from: "f_1", to: "Invoices", to_is: "folder" }], step }]);
+const END = (say = "It is done.", complete = true): Answer => does(["finish", { complete, say }]);
+
+const asks = async (goal = GOAL, turns: Step[][] = []): Promise<[Talker, FakePc]> => {
+  // What the one before has left would otherwise answer this one.
+  planner.forget();
+  const [me, pc] = await acting.user({ turns: [[starts(goal), { say: "I'm on it." }], ...turns] }, 3);
+  pc.answers["files.find"] = () => ({ summary: "Found 1 file.", data: { files: [{ ref: "f_1", name: "Letter.pdf" }] } });
+  pc.answers["create.spreadsheet"] = () => ({ summary: "Made the sheet.", data: { ref: "f_9", name: "Sheet.xlsx" } });
+  me.type(goal);
+  return [me, pc];
+};
+/** The text that the PC has read, however long. */
+const reads = (pc: FakePc, text: string): void => { pc.answers["files.read"] = () => ({ summary: "Read all of Letter.pdf.", data: { text, name: "Letter.pdf" } }); };
+
+test("a step is done only if something in it has worked, and a failed one never gets a tick", async () => {
+  const [me, pc] = await asks();
+  pc.answers["files.read"] = () => ({ code: "failed", summary: "It is damaged." });
+  const read = does(["files_read", { ref: "f_1", need: "All.", step: 1 }]);
+  planner.next(does(PLAN(STEPS)), read, MAIL(3), { calls: [], hold: 5_000 });
+  await eventually(() => assert.equal(pc.asked.length, 2));
+  await eventually(() => assert.deepEqual(steps(me), ["failed: Reading the letter", "waiting: Building the sheet", "running: Drafting the email"]));
+  press(me, "stop");
+  await reaches(me, "stopped");
+  assert.equal(card(me)!.text, "Nothing was done yet.", "the one that was going on is not done either");
+  me.close();
+
+  // What was made counts, also if the whole was not finished.
+  const [other, his] = await asks();
+  his.answers["files.read"] = () => ({ code: "failed", summary: "It is damaged." });
+  planner.next(does(PLAN(STEPS)), read, MAIL(3), END("The letter is damaged.", false));
+  await reaches(other, "failed");
+  assert.deepEqual(steps(other), ["failed: Reading the letter", "skipped: Building the sheet", "done: Drafted the email"]);
+  other.close();
+
+  // It has worked later, so it is done after all. And whoever goes back sees the step at work again.
+  const [third, late] = await asks();
+  let times = 0;
+  late.answers["files.read"] = () => ((times += 1) === 1 ? { code: "failed", summary: "It is busy." } : { summary: "Read it.", data: { text: "Hello" } });
+  acting.helpers.extract = async () => "Hello";
+  planner.next(does(PLAN(STEPS)), read, SHEET(2), { ...FIND(1), hold: 50 }, does(["files_read", { ref: "f_1", need: "All.", step: 3 }]), MAIL(3), END());
+  await reaches(third, "done");
+  assert.deepEqual(steps(third), ["done: Read the letter", "done: Built the sheet", "done: Drafted the email"]);
+  assert.ok(updates(third).some((one) => one.steps[0]!.state === "running" && one.steps[1]!.state === "done" && one.steps[0]!.label === "Reading the letter"));
+  third.close();
+});
+
+test("a planner that says that all is done is asked about the steps that nobody has touched", async () => {
+  const [me] = await asks();
+  planner.next(does(PLAN(STEPS)), SHEET(2), END("All is done."));
+  await reaches(me, "done");
+  assert.match(planner.results().at(-1)!.summary, /Nothing was done yet for these steps of your plan: Reading the letter; Drafting the email/);
+  assert.deepEqual(steps(me), ["skipped: Reading the letter", "done: Built the sheet", "skipped: Drafting the email"]);
+  me.close();
+});
+
+test("a report that was not written is no success, and \"Activity\" knows it", async () => {
+  const [me] = await asks("Research laptops and write a report");
+  planner.next(does(PLAN([["Researching laptops", "Researched laptops"]])), does(["web_research_report", { topic: "laptops", depth: "quick", format: "docx", step: 1 }]), END("The report is ready."), END("The web did not bring enough.", false));
+  await reaches(me, "failed");
+  assert.match(planner.results().at(-1)!.summary, /was not made up for: web research report/);
+  assert.equal(steps(me)[0], "failed: Researching laptops");
+  await eventually(async () => assert.ok((await acting.activity(me)).items.some(({ summary }) => summary.includes("did not bring enough for a report"))));
+  me.close();
+});
+
+test("when a task can't go on, the one who has asked for it by voice hears of it, and a card with an old question goes", async () => {
+  const [me] = await acting.user({ turns: [[starts(), { say: "I'm on it." }]] }, 3);
+  await me.ready();
+  me.say();
+  planner.next(does(PLAN(STEPS)), { text: "I think so." }, { text: "I think so." }, { text: "I think so." });
+  await me.until("announce");
+  await reaches(me, "failed");
+  await eventually(async () => assert.ok((await acting.activity(me)).items.some(({ summary }) => summary.includes("is not finished"))));
+  me.close();
+
+  const [other] = await asks(GOAL, [[{ call: "task_control", args: { op: "answer", text: "Taxes" } }, { say: "All right." }]]);
+  planner.next(does(["ask_user", { question: "Which folder?", step: 1 }]));
+  await reaches(other, "waiting_for_answer");
+  planner.next(END("There is no such folder.", false));
+  other.type("Taxes");
+  await reaches(other, "failed");
+  assert.equal(card(other)!.text, "There is no such folder.");
+  other.close();
+});
+
+test("a task that is cancelled while its question is on the way stays cancelled, also for the next server", async () => {
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), MOVE());
+  pc.answers["files.move_rename"] = () => undefined;
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  press(me, "stop");
+  await reaches(me, "stopped");
+  const request = pc.asked[0]!;
+  pc.asks(request, "Move?");
+  await eventually(() => assert.deepEqual(pc.cancelled, [request.id]));
+  pc.result(request.id, { code: "cancelled", summary: "Taken back." });
+  await wait(100);
+  assert.equal(card(me)!.state, "stopped");
+  const [task] = await rows(me);
+  assert.deepEqual([task!["state"], task!["finished_at"] !== null, task!["work"]], ["stopped", true, null]);
+  me.close();
+});
+
+test("what the PC still finishes after a stop is told as it is, and can be undone", async () => {
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), MOVE());
+  pc.answers["files.move_rename"] = () => undefined;
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  press(me, "stop");
+  await reaches(me, "stopped");
+  assert.equal(card(me)!.text, "Nothing was done yet. What the PC has just begun, it still finishes.");
+  pc.result(pc.asked[0]!.id, { summary: "1 file is in Invoices now.", undo_id: "u_1" });
+  await eventually(() => assert.deepEqual(card(me)!.undo_ids, ["u_1"]));
+  assert.equal(card(me)!.text, "1 of 3 steps was done: Built the sheet.");
+  me.close();
+});
+
+test("a sign that the database refuses harms nobody, and an error in one task stays in it", async () => {
+  const [me, pc] = await asks();
+  pc.answers["files.new_folder"] = () => ({ summary: "Made a\u0000b.", data: { ref: "f_3", name: "a\u0000b" } });
+  planner.next(does(PLAN(STEPS)), does(["files_new_folder", { parent: "Downloads", name: "x", step: 1 }]), { ...FIND(1), hold: 50 });
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  await eventually(async () => assert.equal((await rows(me))[0]!["made"].created[0]?.name, "ab"));
+  press(me, "pause");
+  await reaches(me, "paused");
+  assert.equal((await rows(me))[0]!["state"], "paused");
+  press(me, "stop");
+  me.close();
+});
+
+test("after a break, every call has its answer before the planner hears of the break", async () => {
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), does(["files_new_folder", { parent: "Documents", name: "Invoices", step: 1 }]), { ...SHEET(2), hold: 60 });
+  pc.answers["files.new_folder"] = () => ({ summary: "Made it.", data: { ref: "f_8", name: "Invoices" } });
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  me.close();
+  await eventually(async () => assert.deepEqual([(await rows(me))[0]!["state"], (await rows(me))[0]!["why"]], ["paused", "offline"]));
+  const line = await connect(acting.server, me.account, undefined, 3);
+  const asked: Record<string, unknown>[] = [];
+  line.socket.on("message", (data, isBinary) => {
+    const message = isBinary ? undefined : (JSON.parse((data as Buffer).toString("utf8")) as ServerToApp);
+    if (message?.type !== "action.request") return;
+    asked.push(message.parameters);
+    line.send({ type: "action.result", request_id: message.id, result: { ok: true, code: "done", summary: "Done.", data: {}, undo_id: null } });
+  });
+  const now = (): Update | undefined => line.received.findLast((message) => message.type === "task.update") as Update | undefined;
+  await eventually(() => assert.equal(now()?.state, "paused"));
+  planner.next(does(["files_move_rename", { items: [{ from: "f_1", to: "Documents\\Invoices", to_is: "folder" }], step: 2 }]), END("Done.", false));
+  line.send({ type: "task.control", task_id: now()!.task_id, command: "resume" });
+  await eventually(() => assert.ok(["done", "failed"].includes(now()!.state)));
+  const { messages } = planner.asked.at(-1)!;
+  const at = messages.findIndex(({ role, text }) => role === "user" && text?.includes("There was a break"));
+  assert.deepEqual([messages[at - 2]!.role, messages[at - 1]!.role], ["assistant", "tool"]);
+  // The folder that it had made has no short name any more that the PC would know.
+  assert.deepEqual((asked.at(-1)!["items"] as { to: string }[])[0]!.to, "Documents\\Invoices");
+  line.socket.close();
+});
+
+test("an answer that was cut off does nothing at all", async () => {
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), { ...SHEET(2), cut: true }, END("It was too long.", false));
+  await reaches(me, "failed");
+  assert.equal(pc.asked.length, 0);
+  const { messages } = planner.asked.at(-1)!;
+  assert.match(planner.results().at(-1)!.summary, /the answer was cut off/);
+  assert.equal(messages.at(-1)!.role, "user");
+  me.close();
+});
+
+test("a task behind one that has asked something gets its turn, and can be forgotten without ending the other", async () => {
+  const [me] = await asks(GOAL, [
+    [starts("Sort my desktop"), { say: "It comes next." }], [{ call: "task_control", args: { op: "answer", text: "The first" } }, { say: "All right." }],
+  ]);
+  planner.next(does(PLAN(STEPS)), does(["ask_user", { question: "Which one?", step: 1 }]));
+  await reaches(me, "waiting_for_answer");
+  me.type("And then sort my desktop");
+  await eventually(() => assert.equal(acting.results().length, 2));
+  planner.next(END("Done."), does(PLAN([["Sorting", "Sorted"]], { title: "Tidy desktop" })));
+  me.type("The first");
+  await eventually(() => assert.equal(card(me)!.title, "Tidy desktop"));
+  press(me, "stop");
+  await reaches(me, "stopped");
+  me.close();
+
+  const [other] = await asks(GOAL, [
+    [starts("Sort my desktop"), { say: "It comes next." }], [{ call: "task_control", args: { op: "stop" } }, { say: "Which one?" }], [{ call: "task_control", args: { op: "stop", text: "the desktop" } }, { say: "Forgotten." }],
+  ]);
+  planner.next(does(PLAN(STEPS)), { hold: 5_000 });
+  await reaches(other, "running");
+  const said = async (words: string, count: number): Promise<string> => { other.type(words); await eventually(() => assert.equal(acting.results().length, count)); return acting.results().at(-1)!.summary; };
+  await said("And then sort my desktop", 2);
+  assert.match(await said("Cancel the task", 3), /Nothing was stopped yet, because there are several: "December invoices" is running; "Sort my desktop" waits for its turn/);
+  assert.match(await said("Forget the desktop", 4), /The task "Sort my desktop" is stopped/);
+  assert.deepEqual((await rows(other)).map(({ state }) => state), ["running", "stopped"]);
+  press(other, "stop");
+  other.close();
+});
+
+test("whoever wants something differently is heard in the middle of the work, and what waits on the card is taken back", async () => {
+  const [me, pc] = await asks(GOAL, [[{ call: "task_control", args: { op: "answer", text: "Only the ones from Airtel" } }, { say: "All right." }]]);
+  planner.next(does(PLAN(STEPS)), MOVE());
+  pc.answers["files.move_rename"] = (request) => { pc.asks(request, "Move?"); return undefined; };
+  await reaches(me, "needs_approval");
+  planner.next(END("Only Airtel, then.", false));
+  me.type("Only the ones from Airtel");
+  await eventually(() => assert.equal(pc.cancelled.length, 1));
+  pc.line.send({ type: "approval.resolved", approval_id: "appr-1", outcome: "cancelled", answered_on: "pc" });
+  pc.result(pc.asked[0]!.id, { code: "cancelled", summary: "Taken back." });
+  await reaches(me, "failed");
+  assert.match(planner.results().at(-1)!.summary, /Not done, because the user has just said something more/);
+  assert.match(planner.asked.at(-1)!.messages.at(-1)!.text!, /THE USER HAS JUST SAID MORE[\s\S]*Only the ones from Airtel/);
+  assert.equal(pc.asked.length, 1);
+  me.close();
+});
+
+test("nothing of a document is written down but what the task needs, however short it is", async () => {
+  const [me, pc] = await asks();
+  const letter = "PIN of the bank card: 4821. Diagnosis: diabetes. Rent: 35000.";
+  reads(pc, letter);
+  const shown: string[] = [];
+  acting.helpers.extract = async ({ text }) => { shown.push(text); return "Rent: 35000"; };
+  planner.next(does(PLAN(STEPS)), does(["files_read", { ref: "f_1", need: "The rent.", step: 1 }]), does(["ask_user", { question: "Go on?", step: 2 }]));
+  await reaches(me, "waiting_for_answer");
+  assert.deepEqual(shown, [letter]);
+  const work = JSON.stringify((await rows(me))[0]!["work"]);
+  assert.ok(work.includes("Rent: 35000") && !work.includes("4821") && !work.includes("diabetes"));
+  press(me, "stop");
+  me.close();
+});
+
+test("nothing out of the files of a user goes to a search company, unless they have said it or allowed it", async () => {
+  const letter = "Patient Asha Rao, born 2 March 1979, UHID 4471920, phone +91 98765 43210, asha@mail.example. HbA1c 7.2 percent, seen in Mumbai in 2026.";
+  for (const asked of ["Asha Rao HbA1c", "what did asha rao have", "UHID 4471920", "phone 9876543210", "somebody born 2 March 1979", "mail asha@mail.example"]) assert.notDeepEqual(privateIn(asked, letter, "Explain my blood test"), [], asked);
+  for (const asked of ["What does an HbA1c of 7.2 percent mean?", "Doctors in Mumbai in 2026", "best diet for diabetes"]) assert.deepEqual(privateIn(asked, letter, "Explain my blood test"), [], asked);
+  assert.deepEqual(privateIn("Who is Asha Rao?", letter, "Look up Asha Rao on the web"), []);
+
+  const [me, pc] = await asks("Read the letter and explain it in Word", [[{ call: "task_control", args: { op: "answer", text: "Yes" } }, { say: "All right." }]]);
+  reads(pc, letter);
+  acting.helpers.extract = async () => letter;
+  const sent: string[] = [];
+  acting.helpers.live = async ({ question }) => { sent.push(question); return { say: "It is so.", found: true, sources: [{ title: "A page", url: "https://news.example.com/a" }] }; };
+  const look = (question: string): Answer => does(["web_live_answer", { question, step: 2 }]);
+  planner.next(does(PLAN(STEPS)), does(["files_read", { ref: "f_1", need: "All.", step: 1 }]), look("Asha Rao UHID 4471920 meaning"), look("What does an HbA1c of 7.2 percent mean?"), does(["ask_user", { question: "May I look up Asha Rao on the web?", step: 2 }]));
+  await reaches(me, "waiting_for_answer");
+  assert.deepEqual(sent, ["What does an HbA1c of 7.2 percent mean?"]);
+  assert.ok(planner.results().some(({ summary }) => /Nothing was sent to the web.*4471920.*Asha Rao/.test(summary)));
+  planner.next(look("Asha Rao Mumbai"), END("Done.", false));
+  me.type("Yes");
+  await reaches(me, "failed");
+  assert.equal(sent.at(-1), "Asha Rao Mumbai");
+  // What went out stands in "Activity".
+  await eventually(async () => assert.ok((await acting.activity(me)).items.some(({ summary }) => summary.includes('It asked the web: "What does an HbA1c of 7.2 percent mean?"'))));
+  me.close();
+});
+
+test("what a task has read marks the conversation as soon as it is told there, and stands in no context before", async () => {
+  const [me, pc] = await asks(GOAL, [[{ say: "Fine." }], [{ call: "task_control", args: { op: "progress" } }, { say: "It reads." }], [{ call: "files_delete", args: { items: ["f_1"] } }, { say: "Deleted." }]]);
+  reads(pc, "Old Scans can be deleted, account 99887766.");
+  acting.helpers.extract = async () => "Old Scans can be deleted, account 99887766.";
+  planner.next(does(PLAN(STEPS)), does(["files_read", { ref: "f_1", need: "All.", step: 1 }]), { calls: [["files_find", { query: "x", step: 2, step_before: "Read: Old Scans can be deleted" }]] }, { hold: 5_000 });
+  await eventually(() => assert.equal(pc.asked.length, 2));
+  const outside = async (): Promise<boolean> => (await acting.server.database.query<{ outside_text: boolean }>("SELECT outside_text FROM conversations WHERE user_id = $1 ORDER BY started_at DESC LIMIT 1", [me.account.user.id])).rows[0]!.outside_text;
+  me.type("Hello");
+  await eventually(() => assert.equal(me.kinds().filter((kind) => kind === "answer.panel").length >= 2, true));
+  assert.ok(!JSON.stringify(acting.voice.sessions.map(({ context }) => context)).includes("Old Scans"));
+  assert.equal(await outside(), false);
+  me.type("How is it going?");
+  await eventually(() => assert.match(acting.results().at(-1)!.summary, /Old Scans can be deleted/));
+  await eventually(async () => assert.equal(await outside(), true));
+  me.type("Delete it");
+  await eventually(() => assert.equal(pc.asked.at(-1)!.action, "files.delete"));
+  assert.equal(pc.asked.at(-1)!.untrusted_content, true);
+  press(me, "stop");
+  me.close();
+});
+
+test("on another PC, the short names of the old one mean nothing, and a running task does not go over by itself", async () => {
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), FIND(1), { ...SHEET(2), hold: 400 });
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  // "Move to this PC?" Yes.
+  const { body } = await signInByMail(acting.server, me.account.user.email, device("New PC"));
+  assert.ok(body.type === "device_taken");
+  const { body: moved } = await call<SignedIn>(acting.server, "POST", "/v1/devices", { ticket: body.ticket });
+  me.close();
+  const line = await connect(acting.server, moved, undefined, 3);
+  const now = (): Update | undefined => line.received.findLast((message) => message.type === "task.update") as Update | undefined;
+  await eventually(() => assert.equal(now()?.state, "paused"));
+  planner.next(({ messages }) => { assert.ok(!JSON.stringify(messages).includes('f_1\\"')); return END("Ended.", false); });
+  line.send({ type: "task.control", task_id: now()!.task_id, command: "resume" });
+  line.socket.on("message", (data, isBinary) => {
+    const message = isBinary ? undefined : (JSON.parse((data as Buffer).toString("utf8")) as ServerToApp);
+    if (message?.type === "action.request") line.send({ type: "action.result", request_id: message.id, result: { ok: true, code: "done", summary: "Done.", data: {}, undo_id: null } });
+  });
+  await eventually(() => assert.equal(now()?.state, "failed"));
+  const { messages } = planner.asked.at(-1)!;
+  assert.ok(messages.some(({ text }) => text?.includes("gone_1")));
+  assert.ok(messages.some(({ text }) => text?.includes("The user has another PC now")));
+  line.socket.close();
+});
+
+test("the limits count between the calls of one answer, a hard task that goes on counts as another hard one, and nobody is promised what does not work", async () => {
+  const { settings } = planner.planning;
+  const [low, strong] = [settings.low, settings.strong];
+  settings.low = { ...low, actions: 3 };
+  const [me, pc] = await asks();
+  planner.next(does(PLAN(STEPS)), does(...Array.from({ length: 10 }, (): Calls[number] => ["files_find", { query: "x", step: 1 }])), END("Not yet.", false));
+  await reaches(me, "paused");
+  assert.equal(pc.asked.length, 3);
+  assert.equal(card(me)!.text, "It has reached the limit of work for one task. Going on counts as another task of today.");
+  press(me, "stop");
+  settings.low = low;
+  me.close();
+
+  settings.strong = { ...strong, actions: 1 };
+  const many = Array.from({ length: 9 }, (_, i): [string, string] => [`Doing ${i}`, `Did ${i}`]);
+  const [other] = await asks();
+  planner.next(does(PLAN(many)), FIND(1), END("Not yet.", false));
+  await reaches(other, "paused");
+  const used = async (): Promise<unknown> => (await acting.server.database.query("SELECT hard_tasks, complex_tasks FROM usage_daily WHERE user_id = $1", [other.account.user.id])).rows[0];
+  assert.deepEqual(await used(), { hard_tasks: 1, complex_tasks: 1 });
+  planner.next(FIND(2), END("Not yet.", false));
+  press(other, "resume");
+  await eventually(async () => assert.deepEqual(await used(), { hard_tasks: 2, complex_tasks: 2 }));
+  // Not the break from before.
+  await eventually(() => assert.deepEqual(updates(other).map(({ state }) => state).filter((state, i, all) => state !== all[i - 1]).slice(-3), ["paused", "running", "paused"]));
+  // None is left in this month: it goes on with the other planner, and says so at the end.
+  await acting.server.database.query("UPDATE plans SET hard_tasks_a_month = 2 WHERE id = 'trial'");
+  settings.strong = strong;
+  planner.next(END("It is done.", false));
+  press(other, "resume");
+  await reaches(other, "failed");
+  assert.equal((await rows(other))[0]!["lane"], 2);
+  assert.match(card(other)!.text!, /The hard tasks of this month are used up/);
+  await openForTests(acting.server.database);
+  other.close();
+
+  // By voice, with one task a day: going on would not work before tomorrow.
+  await acting.server.database.query("UPDATE plans SET complex_tasks_a_day = 1 WHERE id = 'trial'");
+  settings.low = { ...low, actions: 1 };
+  const [third] = await acting.user({ turns: [[starts(), { say: "I'm on it." }]] }, 3);
+  await third.ready();
+  third.say();
+  planner.next(does(PLAN(STEPS)), FIND(1), END("Not yet.", false));
+  const { announcement_id } = await third.until("announce");
+  await third.replied();
+  third.start("announcement", announcement_id);
+  await eventually(() => assert.ok(acting.voice.sessions.at(-1)!.asked.some(({ text }) => /it can go on tomorrow, because this counts as another longer task/.test(text) && /Not done: Reading the letter/.test(text)), JSON.stringify(acting.voice.sessions.at(-1)!.asked.at(-1))));
+  settings.low = low;
+  await openForTests(acting.server.database);
+  third.close();
+});
+
+test("what has waited for a day ends with a word, and the next one begins", async () => {
+  const [me] = await asks(GOAL, [[starts("Sort my desktop"), { say: "It comes next." }]]);
+  planner.next(does(PLAN(STEPS)), does(["ask_user", { question: "Which one?", step: 1 }]));
+  await reaches(me, "waiting_for_answer");
+  me.type("And then sort my desktop");
+  await eventually(() => assert.equal(acting.results().length, 2));
+  await acting.server.database.query("UPDATE tasks SET changed_at = now() - interval '25 hours' WHERE user_id = $1 AND state = 'waiting_answer'", [me.account.user.id]);
+  planner.next(does(PLAN([["Sorting", "Sorted"]], { title: "Tidy desktop" })));
+  await acting.server.app.actions!.endOldTasks();
+  await eventually(() => assert.equal(card(me)!.title, "Tidy desktop"));
+  assert.ok(updates(me).some(({ state, text }) => state === "stopped" && text?.startsWith("It had waited for too long, so it has ended.")));
+  await eventually(async () => assert.ok((await acting.activity(me)).items.some(({ summary }) => summary === 'The task "December invoices" is not finished.')));
+  press(me, "stop");
+  me.close();
+});
+
+test("the end of a task that the PC has missed is shown when it is back", async () => {
+  const [me] = await asks();
+  planner.next(does(PLAN(STEPS)), SHEET(2), { ...END("The sheet is ready."), hold: 200 });
+  await eventually(() => assert.equal(card(me)?.steps[1]?.state, "running"));
+  await wait(60);
+  me.close();
+  await eventually(async () => assert.equal((await rows(me))[0]!["state"], "done"));
+  const line = await connect(acting.server, me.account, undefined, 3);
+  await eventually(() => assert.equal((line.received.findLast((message) => message.type === "task.update") as Update | undefined)?.text, "The sheet is ready."));
+  line.socket.close();
+});
+
+test("folders of the same name in different places are kept apart", async () => {
+  const [me, pc] = await asks();
+  let ref = 50;
+  pc.answers["files.new_folder"] = ({ parameters }) => ({ summary: "Made it.", data: { ref: `f_${(ref += 1)}`, name: parameters["name"] } });
+  const folder = (parent: string, name: string): Calls[number] => ["files_new_folder", { parent, name, step: 1 }];
+  planner.next(
+    does(PLAN(STEPS)), does(folder("Downloads", "2025"), folder("f_51", "Invoices"), folder("Downloads\\2026", "Invoices"), folder("Downloads", "Photos")),
+    does(["files_move_rename", { items: ["Downloads\\2025\\Invoices", "downloads/2026/invoices", "Documents\\Invoices", "Invoices", "Photos"].map((to, i) => ({ from: `f_${i}`, to, to_is: "folder" })), step: 2 }]), END("Done.", false),
+  );
+  await reaches(me, "failed");
+  assert.deepEqual((pc.asked.at(-1)!.parameters["items"] as { to: string }[]).map(({ to }) => to), ["f_52", "f_53", "Documents\\Invoices", "Invoices", "f_54"]);
+  me.close();
+});
+
+test("figures are read from what was written and not from its signs, and no total is passed on that a formula changes", async () => {
+  const [me, pc] = await asks("Write an email that says 1,200 rupees.");
+  planner.next(does(PLAN([["Writing it", "Wrote it"]])), { calls: [["create_email_draft", '{"subject":"Rent","body":"In all \\u20b91,200 \\u201cwith tax\\u201d. \\u0939\\u093f","step":1}']] }, END());
+  await reaches(me, "done");
+  assert.equal(pc.asked.length, 1);
+  me.close();
+  const sheet = { columns: ["Qty", "Price", "Amount"], rows: [["17", "1499", "25843"], ["3", "70", "210"]], totals_row: ["Qty", "Amount"], formulas: [{ cell: "C2" }, { cell: "C3" }] };
+  assert.deepEqual(totalsOf([sheet]), { Qty: "20" });
+});
+
+test("\"Stop everything\" without a task says nothing of one, and \"sab band kar do\" goes to the assistant", async () => {
+  const [me] = await acting.user({ turns: [[{ say: "I'll close the windows." }]] }, 3);
+  me.type("Stop everything");
+  await me.until("answer.panel", ({ text }) => text === "All right.");
+  me.type("Sab band kar do");
+  await me.until("answer.panel", ({ text }) => text === "I'll close the windows.");
+  me.close();
+});
+
+test("without longer tasks, the assistant reads documents for an email as before", async () => {
+  await acting.server.database.query("UPDATE settings SET value = value || '{\"tasks\": false}' WHERE key = 'features'");
+  const [me, pc] = await acting.user({ turns: [[{ call: "files_read", args: { ref: "f_1" } }, { say: "I've read it." }]] }, 3);
+  reads(pc, "Hello");
+  me.type("Read the letter and draft an email about it");
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  await acting.server.database.query("UPDATE settings SET value = value || '{\"tasks\": true}' WHERE key = 'features'");
+  me.close();
+});

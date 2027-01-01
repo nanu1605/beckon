@@ -432,14 +432,14 @@ export interface StartTaskParameters {
   needs_web_research?: boolean;
 }
 
-/** 'progress' says how far it has got. 'answer' only when the task waits for an answer. */
+/** 'progress' says how far it has got. 'answer' hands on an answer or a change. */
 export type TaskControlParametersOp = "pause" | "resume" | "stop" | "progress" | "answer";
 
-/** Pauses, resumes or stops the running task, reports its progress, or answers its question. */
+/** Pauses, resumes or stops a task, reports its progress, or hands on what the user says about it. */
 export interface TaskControlParameters {
-  /** 'progress' says how far it has got. 'answer' only when the task waits for an answer. */
+  /** 'progress' says how far it has got. 'answer' hands on an answer or a change. */
   op: TaskControlParametersOp;
-  /** For 'answer': what the user has said, in their own words. */
+  /** For 'answer': what the user has said, in their own words. For 'stop', if there are several tasks: the title of the one that is meant. */
   text?: string;
 }
 
