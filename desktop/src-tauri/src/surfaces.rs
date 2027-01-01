@@ -303,9 +303,8 @@ impl Surfaces {
         let small = [CARD, QUICK_BAR, ORB_WINDOW, NUDGE, CHIP];
         let small: Vec<isize> =
             small.into_iter().filter_map(|label| self.window(label)).map(|(_, window)| window.0 as isize).collect();
-        // What the click has opened can have come to the front meanwhile.
-        if let Some(before) = beckon_pc::apps::before(&small).filter(|_| win::foreground() == card) {
-            win::give_back(HWND(before as *mut _));
+        if let Some(has_worked) = beckon_pc::apps::give_back(card.0 as isize, &small) {
+            self.state().log.event_with("card.left", if has_worked { "yes" } else { "no" });
         }
     }
 

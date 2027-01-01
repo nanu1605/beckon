@@ -25,7 +25,8 @@ use super::{
     front::bring_to_front,
     not_in_front,
     open_windows::{
-        all, class, describe, desktops, in_front, is_in_alt_tab, is_minimised, is_ours, is_shown, main_window_of,
+        all, class, cloaked, describe, desktops, in_front, is_in_alt_tab, is_minimised, is_ours, is_shown,
+        main_window_of,
     },
 };
 use crate::{
@@ -101,7 +102,7 @@ pub fn last_of_others(own: &[isize]) -> Option<HWND> {
 
 /// The window that was in front before one of the small ones of this app. That can also be its main window.
 pub fn last_but(small: &[isize]) -> Option<HWND> {
-    last_of(|window| !small.contains(&number(window)))
+    last_of(|window| !small.contains(&number(window)) && cloaked(window) == 0)
 }
 
 fn last_of(counts: impl Fn(HWND) -> bool) -> Option<HWND> {

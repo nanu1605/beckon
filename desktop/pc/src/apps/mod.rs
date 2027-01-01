@@ -85,10 +85,15 @@ pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     with_com(LOOKING, move || open_windows::in_use(before, &own)).flatten()
 }
 
-/// The window that the user worked in before they clicked on one of the small ones of this app.
-pub fn before(small: &[isize]) -> Option<isize> {
+/// A click has given one of the small windows of this app the keyboard. The one that the user has worked in before gets it back. Returns
+/// whether that has worked, or nothing if something else is in front by now, such as what the click has opened, or if there is no other one.
+pub fn give_back(clicked: isize, small: &[isize]) -> Option<bool> {
     let small = small.to_vec();
-    with_com(LOOKING, move || order::last_but(&small).map(number)).flatten()
+    let give = move || {
+        let before = order::last_but(&small)?;
+        (number(open_windows::in_front()) == clicked).then(|| front::bring_to_front(before))
+    };
+    with_com(MOVING, give).flatten()
 }
 
 pub fn to_front(window: &Window) -> Or<()> {

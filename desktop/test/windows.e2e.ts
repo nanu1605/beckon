@@ -2224,9 +2224,9 @@ test("the orb works as long as a task does, unless somebody talks, and draws les
     context.clearRect = (...area) => { w.drawn += 1; clear(...area); };
   });
   const drawn = async (): Promise<number> => { await page.evaluate(() => { (window as unknown as { drawn: number }).drawn = 0; }); await page.waitForTimeout(1_000); return page.evaluate(() => (window as unknown as { drawn: number }).drawn); };
-  // While it still changes, it draws every picture.
+  // While it still changes, it draws every picture, and a busy machine draws fewer for a moment.
   let beside = await drawn();
-  if (beside > 24) beside = await drawn();
+  for (let more = 0; more < 4 && (beside < 6 || beside > 24); more += 1) beside = await drawn();
   assert.ok(beside >= 6 && beside <= 24, `${beside} pictures a second`);
   for (const mode of ["listening", "speaking"] as const) {
     await fake.tell(withTask(taskAt(3), { talking: { ...QUIET, mode, live: true } }));

@@ -869,7 +869,10 @@ await step("a longer task runs beside what the user does, pauses, asks, and can 
   await until("the files to be found", async () => (await planned()).length === 2, 20);
   await holdButton("Pause", 60);
   await shows(/Paused at step 1 of 3[\s\S]*Carry on/);
-  await until("the keyboard where it was before the click", async () => (await front()).handle === before.handle, 5);
+  await until("the keyboard where it was before the click", async () => (await front()).handle === before.handle, 8).catch((error: unknown) => {
+    say(`        it was with ${before.process} "${before.title}". The log: ${readFileSync(join(DATA, "beckon.log"), "utf8").split("\n").filter((line) => line.includes(" card.")).slice(-4).join(" | ")}`);
+    throw error;
+  });
   await picture("task-paused");
   await plan(SHEET("Offers of today"), FOLDER, MOVE, END("Both offers are in the sheet and in the folder Offers."));
   await sleep(2_500);

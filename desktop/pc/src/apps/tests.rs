@@ -364,20 +364,38 @@ fn a_window_gets_large_small_and_normal_again() {
 fn next_leads_to_the_window_before_and_then_further() {
     let Some(_alone) = alone() else { return };
     order::listen();
+    // Twice a minute, a program of GitHub's own machine opens a window there and is in front. Then "next" rightly leads somewhere else.
+    assert!((0..4).any(|_| goes_through_three_windows()), "another program comes in between every time");
+}
+
+/// False if a window of somebody else has come in between.
+fn goes_through_three_windows() -> bool {
+    wait_until_it_is_quiet();
     let others: Vec<Other> = (0..3).map(|_| Other::new(Manner::Goes)).collect();
     for other in &others {
         assert!(other.is_clicked());
         thread::sleep(Duration::from_millis(200));
     }
     let titles: Vec<&str> = others.iter().map(|other| other.window.title.as_str()).collect();
+    let is_strange = |title: &str| !titles.contains(&title);
     let used: Vec<String> = order::windows(&[], true).into_iter().take(3).map(|window| window.title).collect();
+    if used.iter().any(|title| is_strange(title)) {
+        println!("somebody else has come in between: {used:?}");
+        return false;
+    }
     assert_eq!(used, [titles[2], titles[1], titles[0]]);
     let last = order::LastStep::default();
     for (back, expected) in [(false, 1), (false, 0), (true, 1), (true, 2)] {
         let there = tried(if back { "back" } else { "next" }, || order::step(back, &[], &last)).ok().flatten();
+        let first = order::windows(&[], true).into_iter().next().map(|window| window.title).unwrap_or_default();
+        if there.as_ref().is_some_and(|window| is_strange(&window.title)) || is_strange(&first) {
+            println!("somebody else has come in between: {first}");
+            return false;
+        }
         assert_eq!(there.map(|window| window.title).as_deref(), Some(titles[expected]));
         assert_eq!(in_front(), others[expected].handle());
     }
+    true
 }
 
 /// Whether the taskbar is there for this user. Who runs this as another user on the desktop of somebody cannot ask their Explorer.
