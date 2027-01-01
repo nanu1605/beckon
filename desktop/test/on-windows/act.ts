@@ -41,7 +41,14 @@ const act = async (tool: string, args: Record<string, unknown> = {}, words = "go
   for (let again = false; ; again = true) {
     const [pressed, began, was] = [performance.now(), Date.now(), await front()];
     await hands("press", { keys: TALK, hold: 60 });
-    await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8);
+    const isThere = await until("the bar in front", async () => (await front()).title === "Beckon quick bar", 8).then(() => true, async (error: unknown) => {
+      const came = await cameToTheFront(began, was);
+      say(`        the bar is not in front. To the front came: ${came.words}. ${lastOfTheBar()}`);
+      if (again || !came.stranger) throw error;
+      return false;
+    });
+    // A program of this machine has come to the front in the very moment in which the bar opened. So the bar had to close at once.
+    if (!isThere) continue;
     // Nobody types faster after the shortcut than this takes.
     await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
     measures["shortcut_to_typing_ms"] = Math.max(Number(measures["shortcut_to_typing_ms"] ?? 0), Math.round(performance.now() - pressed));
