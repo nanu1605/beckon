@@ -31,6 +31,16 @@
 
 In 50 conversations like yours with the real voice model, all answers were right. With the old version, 13 of 36 were wrong: it believed that the deletion was still waiting for your approval, or it apologised.
 
+**Version 0.3.5, on 1 January 2027.** You wanted the card for approvals and the bar to look futuristic and to move, and you had seen that the round ends of the bar were broken. What is new, and where it departs from the specification, is in [decision 0016](../decisions/0016-light-and-movement.md). Versions 0.3.3 and 0.3.4 were only steps on the way.
+
+| What went wrong | Why | Now |
+|---|---|---|
+| Pixels were missing at the round edges of the bar and the card | Windows cuts a window along whole pixels, and did so right through the thin line at the edge | The windows are a little larger than what one sees, and the page draws the soft edge itself |
+| If the PC was busy with something else, the card could ask again after you had allowed it | The yes had not reached the PC yet | The card says "Allowed. It begins as soon as the PC has finished something else", and Cancel still works until then |
+| In the tests on Windows 11, the bar sometimes closed by itself while somebody was typing | It was not the app. About every 30 seconds, a program on GitHub's test machine opens a window of its own, and that takes the keyboard. Now the test writes down who does that | Nothing had to be changed in the app. The bar closes when another window comes to the front, as it should |
+
+On GitHub, most of the trial on real Windows passed. Three parts did not, and each time the reason was the test and not the app: twice that program had taken the keyboard, and once the test clicked on the card while it was still growing out of the orb, and hit "Cancel" in place of the button. All three tests are repaired.
+
 ## What is there now
 
 | Part | What it does |
