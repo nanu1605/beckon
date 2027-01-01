@@ -138,7 +138,15 @@ export class Tasks {
     if (next) void this.#go(next);
   }
 
-  #go(run: Run): Promise<void> { return run.go().then(() => { if (isOver(run.task) || run.task.state === "paused") this.#next(run.task.userId); }); }
+  /** One works at a time. So it counts as running from here on, and not only when its first step begins. */
+  #go(run: Run): Promise<void> {
+    const { task, task: { userId } } = run;
+    if (isOver(task)) return Promise.resolve();
+    const isFree = !this.#of(userId).some((other) => other !== run && isActive(other.task));
+    Object.assign(task, { state: isFree ? "running" : "planned", why: null });
+    if (!isFree) return this.#parts.store.save(task).catch((err: unknown) => this.#parts.log.error({ err, task: task.id }, "tasks.not_kept"));
+    return run.go().then(() => { if (!isActive(task)) this.#next(userId); });
+  }
 
   // -- What the assistant wants -----------------------------------------------------------------
 
@@ -150,7 +158,6 @@ export class Tasks {
     if (await usage.capReached(userId)) return { result: not("not_supported", "Nothing was begun: the limit for today is reached. It works again tomorrow.") };
     if (this.#of(userId).filter(({ task }) => task.state === "planned").length >= MOST_WAITING) return { result: not("not_supported", "Nothing was begun: too many tasks are waiting already.") };
     if (!(await usage.takeTask(userId))) return { result: not("not_supported", "Nothing was begun: the longer tasks that the plan has for a day are used up. They come back at midnight. Offer the part of it that you can do now.") };
-    const waitsFor = this.#active(userId)?.task ?? this.#of(userId).find(({ task }) => task.state === "planned")?.task;
     const task: Task = {
       id: randomUUID(), userId, state: "planned", why: null, source: source === "typed" ? "typed" : "voice", goal: cut(goal, 2_000), title: cut(goal, 40), plan: [], lane: 2, hard: false, result: null, made: { created: [], undo: [] }, outside,
       work: {
@@ -164,11 +171,11 @@ export class Tasks {
     this.#add(run);
     await store.add(task);
     log.info({ user: userId, task: task.id }, "tasks.begun");
-    if (waitsFor) {
+    this.#next(userId);
+    if (task.state === "planned") {
       run.goesOnAlone();
-      return { result: done(`It is noted as the next task, and begins by itself when the task "${waitsFor.title}" is over.`, { tell_the_user: "That it comes next, when the other one is over." }) };
+      return { result: done(`It is noted as the next task, and begins by itself when the task "${this.#active(userId)?.task.title ?? "before it"}" is over.`, { tell_the_user: "That it comes next, when the other one is over." }) };
     }
-    void this.#go(run);
     const late = new Promise<undefined>((resolve) => { setTimeout(() => resolve(undefined), settings.plan_ms).unref(); });
     return this.#begun(run, await Promise.race([run.begun.promise, late]));
   }
@@ -210,7 +217,8 @@ export class Tasks {
         if (!text.trim()) return not("failed", "Nothing was handed on, because the words of the user are missing. Call it again with them in text.");
         await one.add(text, words);
         if (one === paused) return this.#resume(one);
-        if (one === waiting) void this.#go(one);
+        // Unless the user has paused it in the same moment.
+        if (one === waiting && one.task.state === "running") void this.#go(one);
         return done(one === waiting ? `The task "${one.task.title}" has the answer and goes on.` : `The task "${one.task.title}" takes this into account and goes on.`);
       }
       case "pause": {
@@ -267,15 +275,11 @@ export class Tasks {
       work.folders = {};
       work.note = `There was a break, and the PC was away.${isNew ? " The user has another PC now, and the files of the old one are not there." : ""} References such as f_12 from before it may not be known any more. Look for the files and folders again before you use them.`;
     }
+    if (isOver(task)) return not("not_found", `The task "${title}" is over.`);
     const active = this.#active(userId);
-    if (active) {
-      task.state = "planned";
-      await this.#parts.store.save(task);
-      return done(`The task "${title}" goes on when the task "${active.task.title}" is over.`);
-    }
-    run.goesOnAlone();
-    Object.assign(task, { state: "running", why: null });
+    if (!active) run.goesOnAlone();
     void this.#go(run);
+    if (active) return done(`The task "${title}" goes on when the task "${active.task.title}" is over.`);
     return done(`The task "${title}" goes on.`);
   }
 
@@ -318,7 +322,8 @@ export class Tasks {
   /** "Stop everything", spoken (7.7). Returns whether there was something to stop. */
   async stopAll(userId: string): Promise<boolean> {
     const open = this.#of(userId);
-    for (const run of open) await run.stop();
+    // All of them at once, or the next one would begin in between.
+    await Promise.all(open.map((run) => run.stop()));
     return open.length > 0;
   }
 

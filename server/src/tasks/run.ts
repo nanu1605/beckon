@@ -105,18 +105,28 @@ export class Run {
   /** Begins, or goes on from where it was. */
   go(): Promise<void> {
     const before = this.#working ?? Promise.resolve();
+    const turn = (this.#turn += 1);
+    this.#holds = false;
     // An error here belongs to this task alone. Nobody else may feel it.
-    this.#working = before.then(() => this.#run()).catch((err: unknown) => this.#parts.log.error({ err, task: this.task.id }, "tasks.not_kept"));
+    this.#working = before.then(() => this.#run(turn)).catch((err: unknown) => this.#parts.log.error({ err, task: this.task.id }, "tasks.not_kept"));
     return this.#working;
   }
+
+  /** Counts how often it was carried on. What is left of the time before makes room for the newest. */
+  #turn = 0;
+  /** The user has paused it since then, perhaps before its first step. */
+  #holds = false;
 
   /** The user wants a break. What the PC is doing now, it brings to its end. */
   async pause(why: Why = "asked"): Promise<void> {
     if (!isActive(this.task)) return;
     this.#wants = "pause";
+    this.#holds = true;
     this.#halt();
     if (this.task.state === "waiting_answer") await this.#pauseNow(why);
     await this.#working;
+    // It was just about to go on.
+    if (this.#holds && isActive(this.task)) await this.#pauseNow(why);
   }
 
   /** The user does not want it any more. It is over at once, whatever the PC is still bringing to its end: what comes of that, they hear later. */
@@ -196,17 +206,17 @@ export class Run {
 
   // -- The work ---------------------------------------------------------------------------------
 
-  async #run(): Promise<void> {
+  async #run(turn: number): Promise<void> {
     const { task } = this;
-    if (isOver(task)) return;
+    // What was going on before can have paused it meanwhile, because the PC or the planner was away. Then it stays so, and another one may run.
+    if (!isRunning(task) || this.#leaves || this.#holds || turn !== this.#turn) return;
     this.#stop = new AbortController();
     this.#wants = undefined;
-    Object.assign(task, { state: "running", why: null });
     this.#since = performance.now();
     try {
       this.#parts.show(task);
       await this.#parts.save(task);
-      while (task.state === "running" && !this.#wants) await this.#next();
+      while (task.state === "running" && !this.#wants && turn === this.#turn) await this.#next();
     } catch (error) {
       if (this.#wants) { /* It was broken off. */ }
       else if (error instanceof NoPlanner) await this.#pauseNow("outage");
@@ -217,7 +227,7 @@ export class Run {
     }
     this.#count();
     this.#since = undefined;
-    if (this.#wants === "pause" && !isOver(task) && task.state !== "paused") {
+    if (this.#wants === "pause" && turn === this.#turn && !isOver(task) && task.state !== "paused") {
       // A new server goes on by itself, so for it the task is still running.
       if (this.#leaves) await this.#parts.save(task).catch(() => undefined);
       else await this.#pauseNow("asked");
@@ -853,6 +863,7 @@ const LOOKS_ONLY: ReadonlySet<string> = new Set(["files_find", "web_live_answer"
 /** "Downloads/2026/ Invoices" and "downloads\\2026\\invoices" are the same. */
 const pathOf = (text: string): string => text.split(/[\\/]/).map((part) => part.trim().toLowerCase()).filter(Boolean).join("\\");
 /** Only a step that is done says what it has brought. */
+const isRunning = ({ state }: Task): boolean => state === "running";
 const become = (step: Step, state: Step["state"]): void => { Object.assign(step, { state, label: state === "done" && !(step.empty && !step.said) ? step.done : step.doing }); };
 const hasFailed = ({ failed = [] }: Step): boolean => failed.length > 0;
 /** The task goes to another step. This one is only done if something in it has worked, and it waits if nobody has touched it. */
