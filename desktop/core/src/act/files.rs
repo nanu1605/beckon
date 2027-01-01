@@ -20,7 +20,7 @@ use super::{
     names::{Meant, Query, fold, pick},
     paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
-    results::{MOST_BYTES, Or, With, count, done, listed, not, plain, short, whole},
+    results::{MOST_BYTES, Or, PUT_BACK, With, count, done, listed, not, plain, short, whole},
     scope::{Known, Refused, label},
     search::{Says, Sought, Which, is_called_so, sought},
     when::{Date, Days, FileTime, Local, is_lately},
@@ -104,10 +104,14 @@ fn is_nearly(name: &str, said: &str) -> bool {
 impl<P: Pc, O: Outside> Hands<P, O> {
     // -- Which one is meant ---------------------------------------------------------------------
 
+    pub(super) fn known(&self, reference: &str) -> Option<String> {
+        self.refs.path(reference, self.pc.now())
+    }
+
     /// What a reference stands for. One that is not known is an error, and anything else is no reference.
     fn referred(&self, said: &str) -> Or<Option<String>> {
-        if let Some(path) = self.refs.path(said) {
-            return Ok(Some(path.to_owned()));
+        if let Some(path) = self.known(said) {
+            return Ok(Some(path));
         }
         if said.strip_prefix("f_").is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit())) {
             let why = format!("There is no file with the reference {said}. Look for it again.");
@@ -270,7 +274,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let said = said.trim().trim_matches(['\\', '/']);
         let last = said.rsplit(['\\', '/']).next().unwrap_or(said);
         let places = self.places();
-        let is_it = self.refs.path(said).is_some()
+        let is_it = self.known(said).is_some()
             || said.contains(':')
             || drive_said(said).is_some()
             || Known::meant(last).is_some()
@@ -740,7 +744,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// The user has clicked on it.
     pub(super) fn open_found(&mut self, reference: &str) -> Or<Act<P, O>> {
-        let path = self.refs.path(reference).map(str::to_owned);
+        let path = self.known(reference);
         self.open_path(
             &path.ok_or_else(|| not(ResultCode::NotFound, "This is not known any more. Look for it again."))?,
             false,
@@ -816,7 +820,9 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             } else {
                 format!("There is already a folder {name} in {place}.")
             };
-            let made = done(said).with("ref", hands.refs.of(&item.path)).with("name", name).with("folder", place);
+            let reference = hands.refs.of(&item.path);
+            hands.refs.keep(&reference, hands.pc.now());
+            let made = done(said).with("ref", reference).with("name", name).with("folder", place);
             if new { made } else { made.telling() }
         }))
     }
@@ -1180,7 +1186,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if stays && self.pc.show_bin().is_ok() {
             said = format!("{said} The Recycle Bin is open now.");
         }
-        not(ResultCode::Failed, said)
+        not(ResultCode::Failed, said).with(PUT_BACK, there.len())
     }
 
     /// What has come of an undo, in sentences.

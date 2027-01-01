@@ -96,8 +96,8 @@ pub(crate) fn written(since: Duration) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", since.subsec_millis())
 }
 
-/// Whether the server still has to hear this when the connection is back: what was done on the PC, and which reminders it has shown.
-/// Everything else belongs to a conversation, and that is over by then.
+/// Whether the server still has to hear this when the connection is back: what was done on the PC, which reminders it has shown, and that the
+/// user has stopped a task, which would go on otherwise. Everything else belongs to a conversation, and that is over by then.
 fn stays_true(message: &AppToServer) -> bool {
     matches!(
         message,
@@ -106,7 +106,13 @@ fn stays_true(message: &AppToServer) -> bool {
             | AppToServer::ApprovalResolved(_)
             | AppToServer::ReminderShown(_)
             | AppToServer::ReminderAnswer(_)
+            | AppToServer::TaskControl(_)
     )
+}
+
+/// The task that the user has pressed a button for.
+fn task_of(message: &AppToServer) -> Option<&str> {
+    if let AppToServer::TaskControl(control) = message { Some(&control.task_id) } else { None }
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -144,6 +150,10 @@ struct Kept {
 impl Kept {
     fn add(&mut self, message: Box<AppToServer>) {
         self.count += 1;
+        // Whoever has pressed Pause and then Stop means Stop.
+        if let Some(task) = task_of(&message) {
+            self.messages.retain(|(_, one)| task_of(one) != Some(task));
+        }
         self.messages.push_back((self.count, message));
         if self.messages.len() > MOST_KEPT {
             self.messages.pop_front();
@@ -378,7 +388,7 @@ fn wait_before(tries: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use beckon_protocol::protocol::ReminderShownMessage;
+    use beckon_protocol::protocol::{ReminderShownMessage, TaskControlCommand as Command, TaskControlMessage};
 
     use super::*;
 
@@ -422,6 +432,31 @@ mod tests {
         assert_ne!(one, two);
         (0..200).for_each(|_| kept.add(report().1));
         assert_eq!(kept.messages.len(), MOST_KEPT);
+    }
+
+    /// A connection can be dead for most of a minute before anybody notices. Without this, the task would go on all the same.
+    #[test]
+    fn a_stop_for_a_task_is_kept_and_only_the_last_word_counts() {
+        let press = |task: &str, command| {
+            let (id, v, ts) = envelope();
+            Box::new(AppToServer::TaskControl(TaskControlMessage { id, v, ts, task_id: task.to_owned(), command }))
+        };
+        let mut kept = Kept::default();
+        for (task, command) in
+            [("a", Command::Pause), ("b", Command::Pause), ("a", Command::Resume), ("a", Command::Stop)]
+        {
+            let message = press(task, command);
+            assert!(stays_true(&message));
+            kept.add(message);
+        }
+        let left = kept.messages.iter().map(|(_, message)| match &**message {
+            AppToServer::TaskControl(control) => (control.task_id.as_str(), control.command),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(left.collect::<Vec<_>>(), [("b", Command::Pause), ("a", Command::Stop)]);
+        kept.asked("p".to_owned());
+        kept.answered("p");
+        assert!(kept.messages.is_empty(), "the server has them");
     }
 
     #[test]

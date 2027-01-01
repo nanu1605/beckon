@@ -17,6 +17,9 @@ pub fn not(code: ResultCode, summary: impl Into<String>) -> ActionResult {
     ActionResult { ok: false, code, summary: summary.into(), data: Map::new(), undo_id: None }
 }
 
+/// Under this name, an undo that could not bring back everything says how many files it did bring back.
+pub const PUT_BACK: &str = "put_back";
+
 /// Adds to what a result holds.
 pub trait With: Sized {
     #[must_use]

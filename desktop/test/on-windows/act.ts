@@ -97,7 +97,7 @@ const make = (path: string, content: string | Buffer = "x", daysAgo = 0): void =
 };
 /**
  * Holds a button of the card for so long. The window takes the size of what stands on it only after its page has drawn it: whoever aims before
- * that hits the button below, which is Cancel. A person needs longer than this to see what the card says.
+ * that hits the button below, which is Cancel. For half a second after anything has moved, the buttons of a task take nothing.
  */
 const holdButton = async (name: string, time = 1_000): Promise<void> => {
   const cardPage = await page("card");
@@ -110,7 +110,7 @@ const holdButton = async (name: string, time = 1_000): Promise<void> => {
     times = all === last ? times + 1 : 0;
     last = all;
     await sleep(100);
-    return now && place && fits && times >= 2 && ([now, place] as const);
+    return now && place && fits && times >= 6 && ([now, place] as const);
   }, 10);
   await hands("hold", { x: Math.round(window.left + box.x + box.width / 2), y: Math.round(window.top + box.y + box.height / 2), time });
 };
@@ -900,6 +900,8 @@ await step("a task that the user closes the app on waits for it, and goes on aft
   await shows(/It is done after all/, 30);
   assert.ok(OFFERS.every((name) => existsSync(join(DOWNLOADS, name))), "the user has said no, so both are where they were");
   assert.ok(existsSync(join(DOCUMENTS, "Beckon", "Offers after the break.xlsx")));
+  // Whoever wants it out of the way closes it, and hears the end in the bubble.
+  await holdButton("Close the card", 60);
   await until("the card to go", async () => !(await card()), 40);
   await until("the bubble", nudge, 5);
   await picture("task-bubble");

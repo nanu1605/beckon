@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { answerQuestion, type Card, type Countdown, type Question } from "./bridge.ts";
+import { answerQuestion, type AppState, type Card, type Countdown, type Question } from "./bridge.ts";
 import { WarningIcon } from "./icons.tsx";
 import { Charge, type Phase } from "./light/charge.tsx";
 
@@ -15,6 +15,30 @@ const HINT_MS = 2_500;
 const FAREWELL_MS = 360;
 /** If the question is still there so long after that, the PC is busy with something else, and the card says so. */
 const BUSY_MS = 500;
+
+/** While a button is held, and until its answer has gone, nothing around it may move, or the mouse would lose it. */
+const still = { now: false, hears: new Set<() => void>(), ends: undefined as ReturnType<typeof setTimeout> | undefined };
+const keepStill = (on: boolean, for_ms?: number): void => {
+  clearTimeout(still.ends);
+  if (for_ms !== undefined) still.ends = setTimeout(() => keepStill(false), for_ms);
+  if (still.now === on) return;
+  still.now = on;
+  for (const hear of still.hears) hear();
+};
+/** The state of the app for a page with a question. A task that comes, goes or ends while its button is held is seen a moment later. */
+export const useStill = (state: AppState | undefined): AppState | undefined => {
+  const [, drawAnew] = useState({});
+  const last = useRef(state);
+  useEffect(() => {
+    const hear = (): void => drawAnew({});
+    still.hears.add(hear);
+    return () => { still.hears.delete(hear); };
+  }, []);
+  const before = last.current;
+  const now = still.now && state?.card && before?.card?.id === state.card.id ? { ...state, task: before.task, page: before.page } : state;
+  last.current = now;
+  return now;
+};
 
 /**
  * The yes of the user. It waits for the farewell, and whoever presses Cancel or Escape in this moment is quicker. It belongs to the page
@@ -59,11 +83,12 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
     const back = setTimeout(() => setSays(undefined), says === "again" ? AGAIN_MS : HINT_MS);
     return () => clearTimeout(back);
   }, [says]);
-  useEffect(() => () => clearTimeout(held.current?.timer), []);
+  useEffect(() => () => { clearTimeout(held.current?.timer); keepStill(false); }, []);
 
   const stop = (): void => {
     clearTimeout(held.current?.timer);
     held.current = undefined;
+    keepStill(false);
     setFills((now) => (now === "done" ? now : "rest"));
   };
   /** It was held long enough. */
@@ -75,6 +100,7 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
   const begin = (by: string): void => {
     if (fills === "done") return;
     stop();
+    keepStill(true);
     setSays(undefined);
     setFills("now");
     const timer = setTimeout(() => {
@@ -188,7 +214,9 @@ const Ask = ({ id, text, details, always, note, dangerous, isSmall, onSure }: Qu
   const say = (answer: "once" | "always") => (isSeen: boolean): void => {
     setSaid("yes");
     allow(id, answer, isSeen ? FAREWELL_MS : 0);
-    if (isSeen) onSure?.();
+    if (!isSeen) return;
+    keepStill(true, FAREWELL_MS + BUSY_MS);
+    onSure?.();
   };
   const no = (): void => {
     setSaid("no");

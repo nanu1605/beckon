@@ -1,14 +1,15 @@
 //! The longer tasks that the server works on, as this PC shows them (spec 11.4, 13.2, 16.5). The server sends the whole state of a task every
 //! time. Here it is decided which of them one sees, how long one that has ended stays, and what is left of it in the bubble beside the orb.
 
-use std::time::Duration;
+use std::{collections::VecDeque, mem, time::Duration};
 
 use beckon_protocol::protocol::{
     ActionResult, Created, TaskStep, TaskStepState, TaskUpdateMessage, TaskUpdateState as State,
 };
 use serde::Serialize;
+use serde_json::Value;
 
-use crate::act::results::{lines, plain};
+use crate::act::results::{PUT_BACK, lines, plain};
 
 /// So long the card of a task that has ended stays (16.5).
 const STAYS: Duration = Duration::from_secs(5);
@@ -16,6 +17,9 @@ const STAYS: Duration = Duration::from_secs(5);
 const A_MOMENT: Duration = Duration::from_secs(2);
 /// After a new connection, the server says how every task is. One of which it has said nothing by then is over, or nobody could end it here.
 const CONFIRMED: Duration = Duration::from_secs(15);
+
+/// So long a bubble stays. If two tasks have ended, the second one is told after the first.
+const TELLS: Duration = Duration::from_secs(20);
 
 /// A task, as the pages show it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -47,6 +51,37 @@ pub struct Outcome {
 impl Task {
     pub fn is_over(&self) -> bool {
         is_over(self.state)
+    }
+
+    /// What the server says of it, as it may stand on the screen, and what of it can be undone.
+    fn read(update: TaskUpdateMessage) -> (Self, Vec<String>) {
+        let TaskUpdateMessage { task_id: id, title, steps, current_step, state, text, created, undo_ids, .. } = update;
+        let steps: Vec<TaskStep> = steps
+            .into_iter()
+            .map(|step| TaskStep {
+                label: plain(&step.label),
+                state: if step.state == TaskStepState::Unknown { TaskStepState::Waiting } else { step.state },
+                ..step
+            })
+            .collect();
+        let named = current_step.and_then(|at| usize::try_from(at).ok()).filter(|at| (1..=steps.len()).contains(at));
+        let is_open = |step: &TaskStep| !matches!(step.state, TaskStepState::Done | TaskStepState::Skipped);
+        let current = named.unwrap_or_else(|| steps.iter().position(is_open).map_or(steps.len(), |before| before + 1));
+        let created = created.unwrap_or_default();
+        let created = created.into_iter().map(|one| Created { name: plain(&one.name), ..one }).collect();
+        let undo = undo_ids.unwrap_or_default();
+        let task = Self {
+            id,
+            title: plain(&title),
+            steps,
+            current,
+            state,
+            text: text.map(|text| lines(text.trim())).filter(|text| !text.is_empty()),
+            created,
+            can_undo: !undo.is_empty(),
+            closed: false,
+        };
+        (task, undo)
     }
 }
 
@@ -107,8 +142,13 @@ pub struct Tasks {
     all: Vec<One>,
     /// The one that is seen.
     shown: Option<String>,
+    /// Those that have ended and whose card has gone, or that nobody could see. They wait for the bubble.
+    over: VecDeque<One>,
     /// The one in the bubble. It can still be undone.
     told: Option<One>,
+    /// Until when the bubble has this one for itself, and whether there is something new to say about it.
+    free: Duration,
+    again: bool,
     /// The mouse is on the card, or the keyboard.
     used: bool,
     /// Windows is locked, so nobody sees anything.
@@ -118,47 +158,37 @@ pub struct Tasks {
 impl Tasks {
     /// The server says how a task is.
     pub fn hear(&mut self, update: TaskUpdateMessage, now: Duration) {
-        let TaskUpdateMessage { task_id: id, title, steps, current_step, state, text, created, undo_ids, .. } = update;
-        let before = self.all.iter().position(|one| one.task.id == id);
-        let was_over = before.is_none_or(|at| self.all[at].is_over());
-        // One that has ended before this app knew of it is no news any more. And what a later server calls by another name can't be shown.
-        if state == State::Unknown || (is_over(state) && was_over) {
+        // What a later server calls by another name can't be shown.
+        if update.state == State::Unknown {
             return;
         }
+        let (task, undo) = Task::read(update);
+        let before = self.all.iter().position(|one| one.task.id == task.id);
+        if task.is_over() && before.is_none_or(|at| self.all[at].is_over()) {
+            return self.hear_more(task, undo);
+        }
         let before = before.map(|at| self.all.remove(at));
-        let steps: Vec<TaskStep> = steps
-            .into_iter()
-            .map(|step| TaskStep {
-                label: plain(&step.label),
-                state: if step.state == TaskStepState::Unknown { TaskStepState::Waiting } else { step.state },
-                ..step
-            })
-            .collect();
-        let named = current_step.and_then(|at| usize::try_from(at).ok()).filter(|at| (1..=steps.len()).contains(at));
-        let is_open = |step: &TaskStep| !matches!(step.state, TaskStepState::Done | TaskStepState::Skipped);
-        let current = named.unwrap_or_else(|| steps.iter().position(is_open).map_or(steps.len(), |before| before + 1));
-        let created = created.unwrap_or_default();
-        let created = created.into_iter().map(|one| Created { name: plain(&one.name), ..one }).collect();
-        let undo = undo_ids.unwrap_or_default();
-        let same = before.as_ref().filter(|one| one.task.state == state).map(|one| one.since);
+        let same = before.as_ref().filter(|one| one.task.state == task.state).map(|one| one.since);
         self.all.push(One {
-            task: Task {
-                id,
-                title: plain(&title),
-                steps,
-                current,
-                state,
-                text: text.map(|text| lines(text.trim())).filter(|text| !text.is_empty()),
-                created,
-                can_undo: !undo.is_empty(),
-                closed: false,
-            },
             undo,
             hidden: before.and_then(|one| one.hidden),
             since: same.unwrap_or(now),
-            until: is_over(state).then_some(now + STAYS),
+            until: task.is_over().then_some(now + STAYS),
             silent: None,
+            task,
         });
+    }
+
+    /// One that is over already. Whoever stops a task in the middle of a move hears at once that it is stopped, and what the move has changed
+    /// comes when it is done. One that has ended before this app knew of it is no news any more.
+    fn hear_more(&mut self, task: Task, undo: Vec<String>) {
+        if let Some(one) = self.all.iter_mut().chain(&mut self.over).find(|one| one.task.id == task.id) {
+            (one.task, one.undo) = (task, undo);
+        } else if let Some(told) = self.told.as_mut().filter(|told| told.task.id == task.id) {
+            let is_new = told.undo != undo || told.task.text != task.text || told.task.created != task.created;
+            self.again |= is_new;
+            (told.task, told.undo) = (task, undo);
+        }
     }
 
     /// There is a new connection. What ended while there was none is not shown any more.
@@ -242,21 +272,38 @@ impl Tasks {
             .filter(|one| one.until.is_none_or(|until| until > Duration::ZERO && (stays || now < until)))
             .map(|one| one.task.id.clone());
         let is_shown = |one: &One| Some(&one.task.id) == self.shown.as_ref();
-        let (gone, rest): (Vec<One>, Vec<One>) = self.all.drain(..).partition(|one| one.is_over() && !is_shown(one));
-        self.all = rest;
-        let outcome = gone.into_iter().max_by_key(|one| one.since).map(|one| {
-            let outcome = one.outcome();
-            self.told = Some(one);
-            outcome
-        });
-        (self.all.iter().find(|one| is_shown(one)).map(One::seen), outcome)
+        // Nobody would see the bubble now. So they wait until the user is back, also if another task is open.
+        if !self.locked {
+            let (mut gone, rest): (Vec<One>, Vec<One>) =
+                self.all.drain(..).partition(|one| one.is_over() && !is_shown(one));
+            gone.sort_by_key(|one| one.since);
+            (self.all, _) = (rest, self.over.extend(gone));
+        }
+        let shown = self.all.iter().find(|one| is_shown(one)).map(One::seen);
+        (shown, self.tell(now))
+    }
+
+    /// What the bubble says next. Each one has its time in it.
+    fn tell(&mut self, now: Duration) -> Option<Outcome> {
+        if self.locked {
+            return None;
+        }
+        if !mem::take(&mut self.again) {
+            if now < self.free {
+                return None;
+            }
+            self.told = Some(self.over.pop_front()?);
+        }
+        self.free = now + TELLS;
+        self.told.as_ref().map(One::outcome)
     }
 
     /// When something changes here by itself.
     pub fn next(&self) -> Option<Duration> {
         let stays = self.used || self.locked;
         let ends = self.all.iter().filter_map(|one| one.until).filter(|_| !stays);
-        self.all.iter().filter_map(|one| one.silent).chain(ends).min()
+        let tells = (!self.over.is_empty() && !self.locked).then_some(self.free);
+        self.all.iter().filter_map(|one| one.silent).chain(ends).chain(tells).min()
     }
 }
 
@@ -264,13 +311,18 @@ impl Tasks {
 pub fn undone(results: &[ActionResult], made: bool) -> String {
     let failed: Vec<&str> = results.iter().filter(|one| !one.ok).map(|one| one.summary.as_str()).collect();
     let worked = results.len() - failed.len();
+    // A batch has failed as soon as one of its files is open in a program. The others are back all the same.
+    let some = results.iter().any(|one| one.data.get(PUT_BACK).and_then(Value::as_u64).is_some_and(|files| files > 0));
     let mut said = match (worked, failed.as_slice()) {
         // One sentence says more than a number.
         (1, []) => vec![results[0].summary.clone()],
         (2, []) => vec!["Both changes are undone.".to_owned()],
         (_, []) => vec![format!("All {worked} changes are undone.")],
         (0, [only]) => return (*only).to_owned(),
-        (0, [first, ..]) => vec!["Nothing could be undone.".to_owned(), (*first).to_owned()],
+        (0, [first, ..]) => {
+            let all = if some { "Not everything could be undone." } else { "Nothing could be undone." };
+            vec![all.to_owned(), (*first).to_owned()]
+        }
         (_, [first, ..]) => vec![format!("{worked} of {} changes are undone.", results.len()), (*first).to_owned()],
     };
     if failed.len() > 1 {
@@ -285,9 +337,9 @@ pub fn undone(results: &[ActionResult], made: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::act::results::{done, not};
+    use crate::act::results::{With, done, not};
     use beckon_protocol::protocol::ResultCode;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn at(seconds: u64) -> Duration {
         Duration::from_secs(seconds)
@@ -420,6 +472,61 @@ mod tests {
         tasks.hear(update("a", "failed", json!({ "text": "The file is open in Excel." })), at(2));
         let (task, outcome) = tasks.look(at(2));
         assert_eq!((task.unwrap().id.as_str(), outcome.unwrap().text.as_str()), ("old", "The file is open in Excel."));
+    }
+
+    /// Whoever presses Stop in the middle of a move hears "stopped" at once, and once more when the move is over.
+    #[test]
+    fn what_still_came_to_its_end_after_a_stop_can_be_undone_too() {
+        let stopped = || update("a", "stopped", json!({ "text": "Stopped." }));
+        let late = || update("a", "stopped", json!({ "text": "Stopped. 6 files were moved.", "undo_ids": ["u_3_x"] }));
+        let mut tasks = Tasks::default();
+        tasks.hear(update("a", "running", json!({})), at(0));
+        tasks.hear(stopped(), at(1));
+        assert!(!tasks.look(at(1)).0.unwrap().can_undo);
+        tasks.hear(late(), at(3));
+        let task = tasks.look(at(3)).0.unwrap();
+        assert_eq!((task.can_undo, task.text.as_deref()), (true, Some("Stopped. 6 files were moved.")));
+        assert_eq!(tasks.next(), Some(at(6)), "it does not stay longer for that");
+        assert!(tasks.look(at(6)).1.unwrap().can_undo);
+
+        // A large move takes longer than the card stays. Then the bubble has to say it.
+        let mut tasks = Tasks::default();
+        tasks.hear(update("a", "running", json!({})), at(0));
+        tasks.hear(stopped(), at(1));
+        assert!(!tasks.look(at(6)).1.unwrap().can_undo);
+        tasks.hear(late(), at(60));
+        let (task, outcome) = tasks.look(at(60));
+        let outcome = outcome.unwrap();
+        assert_eq!((task, outcome.can_undo, outcome.text.as_str()), (None, true, "Stopped. 6 files were moved."));
+        // What says nothing new brings no bubble back.
+        tasks.hear(late(), at(61));
+        assert_eq!(tasks.look(at(61)), (None, None));
+        assert_eq!(tasks.undo("a"), Some((vec!["u_3_x".to_owned()], false)));
+        tasks.hear(late(), at(62));
+        assert_eq!(tasks.look(at(62)), (None, None), "it is undone");
+    }
+
+    #[test]
+    fn while_windows_is_locked_nothing_that_ends_is_told_to_nobody() {
+        let mut tasks = Tasks::default();
+        tasks.hear(update("waits", "waiting_for_answer", json!({})), at(0));
+        tasks.hear(update("a", "running", json!({})), at(0));
+        tasks.look(at(0));
+        tasks.locked(true, at(1));
+        tasks.hear(update("a", "done", json!({ "text": "The first one." })), at(2));
+        assert_eq!(tasks.look(at(2)).1, None, "another one is open, and still nobody is there");
+        tasks.hear(update("b", "running", json!({})), at(3));
+        tasks.hear(update("b", "done", json!({ "text": "The second one." })), at(4));
+        assert_eq!((tasks.look(at(900)).1, tasks.next()), (None, None));
+        tasks.locked(false, at(1_000));
+        // Both are told, one after the other, and each has its time.
+        let (task, first) = tasks.look(at(1_000));
+        assert_eq!((task.unwrap().id.as_str(), first.unwrap().text.as_str()), ("waits", "The first one."));
+        assert_eq!(tasks.look(at(1_010)).1, None);
+        let next = tasks.next().unwrap();
+        assert!(next > at(1_010) && next <= at(1_020), "{next:?}");
+        assert_eq!(tasks.look(next).1.unwrap().text, "The second one.");
+        assert_eq!((tasks.look(at(2_000)).1, tasks.next()), (None, None));
     }
 
     #[test]
@@ -561,6 +668,8 @@ mod tests {
     fn the_bubble_says_what_was_undone_and_what_was_not() {
         let back = |name: &str| done(format!("{name} is back in Downloads."));
         let fails = |name: &str| not(ResultCode::Failed, format!("{name} could not be put back now."));
+        // One file of a batch is open in Excel, and the others went back.
+        let partly = |name: &str| fails(name).with(PUT_BACK, 2);
         for (results, made, said) in [
             (vec![back("a.pdf")], false, "a.pdf is back in Downloads."),
             (vec![back("a.pdf"), back("b.pdf")], false, "Both changes are undone."),
@@ -579,6 +688,11 @@ mod tests {
                 vec![fails("a.pdf"), fails("b.pdf")],
                 false,
                 "Nothing could be undone. a.pdf could not be put back now. Everything else stands in Activity.",
+            ),
+            (
+                vec![fails("a.pdf"), partly("b.pdf")],
+                true,
+                "Not everything could be undone. a.pdf could not be put back now. Everything else stands in Activity. What I have made is still there.",
             ),
         ] {
             assert_eq!(undone(&results, made), said);

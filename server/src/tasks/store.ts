@@ -1,5 +1,6 @@
 import type { Database } from "../db/database.ts";
 import type { Message } from "../voice/services.ts";
+import type { Report } from "./research.ts";
 import type { Size } from "./router.ts";
 
 /** What is known of a task, in the database as in memory. It is written down before every next step, so that a new start of the server loses nothing (11.6). */
@@ -58,6 +59,8 @@ export interface Work {
   question?: string;
   /** Questions of the task to which the user has said yes. So what stands in them may go to a search company. */
   agreed?: string;
+  /** A report that is written and not saved yet, because the PC was away. Nobody pays for it twice. */
+  report?: { call: string; report: Report };
   /** What the planner has to know of a break. It reads it as soon as every call has its answer. */
   note?: string;
   /** What the user has said about it since, and the planner has not read yet. */

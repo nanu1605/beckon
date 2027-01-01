@@ -111,6 +111,12 @@ pub fn keep_task(app: State<'_, App>, on: bool) {
     app.with_tasks(|tasks, now| tasks.using(on, now));
 }
 
+/// The user does not want to see the card any more. The task goes on, as with Alt + F4.
+#[tauri::command]
+pub fn close_task(app: State<'_, App>) {
+    app.with_tasks(|tasks, _| tasks.close());
+}
+
 #[tauri::command]
 pub async fn undo_task(app: State<'_, App>, id: String) -> Result<(), String> {
     app.undo_task(&id).await;

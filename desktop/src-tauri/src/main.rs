@@ -56,6 +56,7 @@ fn main() {
             commands::open_source,
             commands::control_task,
             commands::keep_task,
+            commands::close_task,
             commands::undo_task,
             commands::go_to,
             commands::activity,

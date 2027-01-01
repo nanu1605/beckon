@@ -236,6 +236,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             .with("folder", place))
     }
 
+    /// The same for what the user or a task has made. They can still open it from the card of the task when the app was closed meanwhile.
+    fn made(&mut self, path: &str, what: &str) -> Or<ActionResult> {
+        let result = self.saved(path, what)?;
+        self.refs.keep(result.data["ref"].as_str().unwrap_or_default(), self.pc.now());
+        Ok(result)
+    }
+
     pub(super) fn note(&mut self, wish: CreateNoteParameters) -> Or<Act<P, O>> {
         if wish.text.trim().is_empty() {
             return Err(not(ResultCode::Failed, "There is nothing to write down yet. Ask what the note is to say."));
@@ -263,7 +270,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             &format!("{}.md", clean_name(&title, "Note")),
             content.as_bytes(),
         )?;
-        self.saved(&path, &format!("Saved the note {}", short(&title)))
+        self.made(&path, &format!("Saved the note {}", short(&title)))
     }
 
     /// The note with this title.
@@ -333,7 +340,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         let path =
             self.pc.save(&self.folders(), &folder, &format!("{}.{ending}", clean_name(title, "Document")), &content)?;
-        let result = self.saved(&path, &format!("Made the {what} {}", short(title)))?;
+        let result = self.made(&path, &format!("Made the {what} {}", short(title)))?;
         if !open.unwrap_or(false) {
             return Ok(result);
         }
@@ -353,8 +360,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         unknown.extend(others);
         let mut files = Vec::new();
         for reference in wish.attachments.as_deref().unwrap_or_default() {
-            let path = self.refs.path(reference).map(str::to_owned);
-            let path = path.ok_or_else(|| {
+            let path = self.known(reference).ok_or_else(|| {
                 not(ResultCode::NotFound, "One of the files to attach is not known. Look for it first.")
             })?;
             let item = self.item(&path)?;

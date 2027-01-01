@@ -259,7 +259,11 @@ impl App {
 
     /// Gives an order, if somebody is signed in. An app that is about to end begins nothing any more.
     pub fn order(&self, order: Order) {
-        if let Some(doing) = self.doing.get().filter(|_| !self.ends.load(SeqCst)) {
+        if self.ends.load(SeqCst) {
+            if let Some(answer) = order.at_the_end() {
+                self.send(LinkCommand::Send(Box::new(answer)));
+            }
+        } else if let Some(doing) = self.doing.get() {
             doing.orders.give(order);
         }
     }

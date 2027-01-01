@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "open_source",
     "control_task",
     "keep_task",
+    "close_task",
     "undo_task",
     "go_to",
     "activity",

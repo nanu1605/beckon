@@ -612,6 +612,12 @@ impl Desk {
         desk
     }
 
+    /// The app ends and starts again. What it has in its database stays.
+    pub fn start_again(&mut self) {
+        let (pc, index) = (self.pc.clone(), Arc::clone(&self.index));
+        (self.hands, self.orders, self.given) = Hands::new(pc.clone(), pc, index, self.settings.clone());
+    }
+
     /// The list of files learns what is on the disk.
     pub fn list(&self) {
         let world = self.pc.world();
@@ -649,7 +655,7 @@ impl Desk {
         id
     }
 
-    fn request(&mut self, action: &str, parameters: Value) -> ActionRequestMessage {
+    pub fn request(&mut self, action: &str, parameters: Value) -> ActionRequestMessage {
         self.requests += 1;
         serde_json::from_value(json!({
             "id": format!("r-{}", self.requests), "v": 1, "ts": "2026-12-28T10:00:00.000Z", "action": action, "parameters": parameters, "source": "voice", "untrusted_content": false,

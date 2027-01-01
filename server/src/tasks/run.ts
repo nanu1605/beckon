@@ -153,6 +153,7 @@ export class Run {
     work.added = [...(work.added ?? []), cut(text, 1_000)];
     // What the card asks may not be wanted any more.
     if (this.task.state === "waiting_approval") this.#takeBack?.();
+    await this.#parts.save(this.task);
   }
 
   /** Written down at once. Whoever has handed it on lets the task go on. */
@@ -562,7 +563,7 @@ export class Run {
     work.begun = call.id;
     await this.#parts.save(task);
     this.#isAtThePc = call.name !== "web_research_report";
-    const outcome = call.name === "web_research_report" ? await this.#report(parameters as { topic: string; depth: string; format: string }) : await this.#onThePc(call.name, parameters, need);
+    const outcome = call.name === "web_research_report" ? await this.#report(call.id, parameters as { topic: string; depth: string; format: string }) : await this.#onThePc(call.name, parameters, need);
     const ended = await this.#itsEnd(outcome);
     this.#isAtThePc = false;
     // The next server finds out what has come of it.
@@ -702,7 +703,7 @@ export class Run {
   /** How often in a row the PC has said that it is about to go. */
   #goes = 0;
 
-  async #report({ topic, depth, format }: { topic: string; depth: string; format: string }): Promise<Outcome> {
+  async #report(callId: string, { topic, depth, format }: { topic: string; depth: string; format: string }): Promise<Outcome> {
     const { task, task: { work } } = this;
     // A full report is hard (9.3). Without the stronger planner, it gets as many sources as the limit of a usual task can pay for.
     if (depth === "full") {
@@ -711,15 +712,18 @@ export class Run {
     }
     const { settings: { time_zone } } = await this.#parts.about(task.userId);
     const { now } = NAMES_OF_THINGS(new Date(), time_zone);
-    const report = await this.#parts.research({
+    const report = work.report?.call === callId ? work.report.report : await this.#parts.research({
       topic, full: depth === "full" && task.lane === 3, now, language: REPORT_IN_HINDI.test(`${work.words}\n${topic}`) ? "Hindi in Devanagari letters" : "English", planners: this.#lane.planners, session: task.id, signal: this.#stop.signal,
       spent: (company, usage) => this.#pay(company, usage), onProgress: (text) => this.#parts.show(task, text),
     });
     if (!report) return { result: not("failed", "The web did not bring enough for a report, so none was written.") };
+    work.report = { call: callId, report };
+    await this.#parts.save(task);
     const { title, blocks, sources } = report;
     const all = [...blocks, { kind: "heading", text: "Sources" }, { kind: "sources", items: sources.map(({ title: name, url }) => `${name}: ${url}`) }];
     const saved = await this.#onThePc("create_document", { format, title, blocks: all, save_to: fill("Documents\\{product}\\Reports") }, undefined);
     const { result } = saved;
+    if (result.code !== "offline") delete work.report;
     if (!result.ok) return saved;
     const begins = blocks.flatMap(({ text, kind }) => (kind === "paragraph" && text ? [text] : [])).join(" ");
     return { ...saved, outside: true, sources, result: { ...result, data: { ...result.data, sources: sources.length, outside_text: cut(begins, 1_200), from: "the web" } } };

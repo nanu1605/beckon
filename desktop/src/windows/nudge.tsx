@@ -26,7 +26,7 @@ const Nudge = () => {
       const size = box.current?.getBoundingClientRect();
       if (size) void sizeNudge(Math.ceil(size.width) + 2 * SOFT, Math.ceil(size.height) + 2 * SOFT);
     });
-  }, [text, outcome?.id]);
+  }, [text, outcome?.id, outcome?.open?.ref, outcome?.can_undo]);
   return text ? (
     <div ref={box} class={`nudge${outcome ? " came" : ""}`}>
       <button type="button" class="words" onClick={() => void openMain()}><span role="status">{text}</span></button>

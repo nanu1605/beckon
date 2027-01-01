@@ -1,7 +1,8 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { Waiting } from "../approval.tsx";
-import { type AppState, openMain, sizeCard, type Task } from "../bridge.ts";
+import { useStill, Waiting } from "../approval.tsx";
+import { type AppState, closeTask, openMain, sizeCard, type Task } from "../bridge.ts";
+import { CloseIcon } from "../icons.tsx";
 import { Light } from "../light/light.tsx";
 import { colourOf, REACH } from "../light/shine.ts";
 import { ACCENT } from "../orb/orb.tsx";
@@ -38,7 +39,7 @@ const useCard = (state: AppState | undefined) => {
 
 /** The small card beside the floating orb (13.1, 16.5): how far a task is, and below it a question for an approval, or something that is about to happen. */
 const SmallCard = () => {
-  const state = useApp();
+  const state = useStill(useApp());
   const { number, card, task, leaves } = useCard(state);
   const kept = useKept();
   const frame = useRef<HTMLElement>(null);
@@ -81,13 +82,27 @@ const SmallCard = () => {
     addEventListener("resize", look);
     return () => { clearTimeout(timer); watcher.disconnect(); removeEventListener("resize", look); };
   }, [id, number]);
+  /** What is asked has to be answered. Without that, the card can go, and the task goes on. */
+  const canClose = task !== undefined && !card && !leaves;
+  useEffect(() => {
+    if (!canClose) return undefined;
+    // Whoever still holds the key has said no to a question with it.
+    const escape = (event: KeyboardEvent): void => { if (event.key === "Escape" && !event.repeat) void closeTask(); };
+    addEventListener("keydown", escape);
+    return () => removeEventListener("keydown", escape);
+  }, [canClose]);
   const isQuestion = card?.kind === "question";
   const answered = goes !== undefined && goes === id;
   return state && (card || task) ? (
     <div key={number} class={`lit${isQuestion ? " amber" : ""}${task ? " tasked" : ""}${leaves ? " leaves" : answered && !task ? " goes" : ""}`}>
       <main ref={frame} class={`frame${isCut ? " cut" : ""}`} {...(task ? kept : {})}>
         <div ref={box} class="small-card">
-          {task && <SmallTask key={task.id} state={state} task={task}><Link /></SmallTask>}
+          {task && (
+            <SmallTask key={task.id} state={state} task={task}>
+              <Link />
+              {!card && <button type="button" class="shut" aria-label="Close the card" title={isOver(task) ? "Close" : "Close. The task goes on."} onClick={() => void closeTask()}><CloseIcon /></button>}
+            </SmallTask>
+          )}
           {card && (
             <div key={card.id} class={`below${answered && task ? " goes" : ""}`}>
               {isQuestion && !task && <Link />}

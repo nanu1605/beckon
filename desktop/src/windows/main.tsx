@@ -2,7 +2,7 @@ import { type ComponentChildren, render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { Activity } from "../activity.tsx";
-import { sendNow, Waiting } from "../approval.tsx";
+import { sendNow, useStill, Waiting } from "../approval.tsx";
 import {
   addFolder, type AppState, askAgain, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, goTo, type Line, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut,
   removeFolder, reopenBrowser, saveShortcut, sendCode, setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices, switchFolder, type Task,
@@ -354,37 +354,33 @@ const wordsOf = ({ online, can_talk }: AppState, task: Task): [string, string] =
   const step = stepOf(task);
   const at = (then: string): string => [step && `${step}.`, then].filter(Boolean).join(" ");
   if (isOver(task)) return [{ done: "Done", stopped: "Stopped", failed: "That did not work" }[task.state as "done"], task.title];
-  if (!online) return ["I'm offline", at("The task waits for the connection.")];
   const say = can_talk ? "Say" : "Type";
-  if (task.state === "paused") return ["Paused", at(`${say} “Carry on with the task” when you are ready.`)];
-  return [task.state === "waiting_for_answer" ? "I need an answer" : "Working on it", at(`${say} “Cancel the task” to end it.`)];
+  const offline = "No connection.";
+  if (task.state === "paused") return ["Paused", at(online ? `${say} “Carry on with the task” when you are ready.` : offline)];
+  const end = `${say} “Cancel the task” to end it.`;
+  if (task.state === "waiting_for_answer") return ["I need an answer", at(online ? end : offline)];
+  return online ? ["Working on it", at(end)] : ["I'm offline", at("Waiting for the connection.")];
 };
 
-/** While there is a task, it has the upper part of the window: the orb at work, what is said, all steps, and below them what waits for the user (16.2). */
+/** While there is a task, it has the upper part of the window: the orb at work and what is said, and beside them all steps (16.2). */
 const AtWork = ({ state, task }: { state: AppState; task: Task }) => {
-  const { account, card, talking } = state;
+  const { account, talking } = state;
   const [headline, line] = wordsOf(state, task);
   const kept = useKept();
-  const asks = useRef<HTMLDivElement>(null);
-  // In a low window, the question would begin below its edge.
-  useLayoutEffect(() => asks.current?.scrollIntoView({ block: "nearest" }), [card?.id]);
   return (
-    <div class="work">
-      <div class="says">
+    <>
+      <div class="tells">
         <OrbView character={account!.character} mode={modeOf(state)} muted={talking.muted} level={level} size={208} beside={talking.mode === "idle"} />
         <h1>{headline}</h1>
         <p class="lead" role="status">{line}</p>
         {talking.hears && <p class="heard">You said: {talking.hears}</p>}
         {talking.says && <p class="spoken">{talking.says}</p>}
       </div>
-      <div class="does">
-        <div class="lit-card" {...kept}>
-          <FullTask key={task.id} state={state} task={task} />
-          <Light rounded={20} colour={COLOUR[account!.character]} on home="bottom right" round={`${task.id} ${isOver(task)}`} />
-        </div>
-        {card && <div key={card.id} ref={asks} class="asks-for"><Waiting card={card} /></div>}
+      <div class="lit-card" {...kept}>
+        <FullTask key={task.id} state={state} task={task} />
+        <Light rounded={20} colour={COLOUR[account!.character]} on home="bottom right" round={`${task.id} ${isOver(task)}`} />
       </div>
-    </div>
+    </>
   );
 };
 
@@ -395,8 +391,8 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   const { account, minutes, can_talk, talking } = state;
   const name = account!.character === "vesper" ? "Vesper" : "Sterling";
   return (
-    <main class={`page${first ? "" : " wide"}${state.task && !first ? " top" : ""}`}>
-      {state.task && !first ? <AtWork state={state} task={state.task} /> : <header>
+    <main class={`page${first ? "" : " wide"}`}>
+      {(first || !state.task) && <header>
         <OrbView character={account!.character} mode={talking.mode} muted={talking.muted} level={level} size={!first ? 96 : recording ? 120 : 180} />
         <div>
           <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
@@ -441,13 +437,17 @@ const Tabs = ({ state }: { state: AppState }) => (
 
 const MainWindow = () => {
   const [added, setAdded] = useState<Line>();
-  const state = useApp((event) => { if (event.kind === "activity") setAdded(event.line); });
+  const state = useStill(useApp((event) => { if (event.kind === "activity") setAdded(event.line); }));
   // Who has just signed in gets to know the shortcut first.
   const signedOutBefore = useRef(false);
   if (state && !state.account) signedOutBefore.current = true;
   const isFirst = signedOutBefore.current;
-  /** On the first page, a task has more room, and what waits for the user stands beside it. */
-  const isAtHome = state?.task && state.page === "home" && !isFirst;
+  const task = isFirst ? null : state?.task;
+  /** On the first page, a task has more room, and what waits for the user stands below it. */
+  const isAtWork = Boolean(task) && state?.page === "home";
+  const asks = useRef<HTMLDivElement>(null);
+  // In a low window, the question would begin below its edge.
+  useLayoutEffect(() => { if (isAtWork) asks.current?.scrollIntoView({ block: "nearest" }); }, [state?.card?.id, isAtWork]);
   return (
     <div class="window">
       <header class="titlebar">
@@ -460,10 +460,14 @@ const MainWindow = () => {
       </header>
       {state && !state.account && <SignIn signedOut={state.signed_out} />}
       {state?.account && !isFirst && <Tabs state={state} />}
-      {/* What waits for the user stands above everything else, whichever page is open (10.4). */}
-      {state?.account && !isAtHome && state.card && <div key={state.card.id} class="waits"><Waiting card={state.card} /></div>}
-      {state?.account && !isAtHome && state.task && !isFirst && <div class="beside-page"><SmallTask key={state.task.id} state={state} task={state.task} /></div>}
-      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} online={state.online} /></main> : <Home state={state} first={isFirst} />)}
+      {state?.account && (
+        <div class={`stage${isAtWork ? " work" : ""}`}>
+          {/* What waits for the user stands above everything else, whichever page is open (10.4). In this place of the page it stays the same, also if a task comes or goes, and the style puts it where it belongs. */}
+          {state.card && <div key={state.card.id} ref={asks} class="waits"><Waiting card={state.card} /></div>}
+          {task && (isAtWork ? <AtWork key="work" state={state} task={task} /> : <div key="beside" class="beside-page"><SmallTask key={task.id} state={state} task={task} /></div>)}
+          {state.page === "activity" ? <main key="activity" class="page wide top"><Activity added={added} online={state.online} /></main> : <Home key="home" state={state} first={isFirst} />}
+        </div>
+      )}
     </div>
   );
 };

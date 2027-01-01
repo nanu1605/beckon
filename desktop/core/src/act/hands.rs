@@ -188,6 +188,23 @@ impl Order {
         matches!(self, Self::StopEverything) || matches!(self, Self::Cancel(id) if id == request)
     }
 
+    /// An app that is about to end begins nothing any more. Most of what comes then is simply not done. But a task has to hear that the PC goes
+    /// away: then it waits for the next start, and does not take it for a failure.
+    pub fn at_the_end(&self) -> Option<AppToServer> {
+        let Self::Request(request) = self else { return None };
+        let why = "The app is about to end on this PC, so nothing was done.";
+        let result = (request.source == Source::Task).then(|| not(ResultCode::Offline, why))?;
+        let (id, v, ts) = envelope();
+        Some(AppToServer::ActionResult(ActionResultMessage {
+            id,
+            v,
+            ts,
+            request_id: request.id.clone(),
+            result,
+            waited_ms: None,
+        }))
+    }
+
     fn is_quick(&self) -> bool {
         matches!(self, Self::Cancel(_) | Self::CancelWaiting | Self::StopEverything | Self::Answer { .. })
     }

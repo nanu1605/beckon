@@ -13,6 +13,7 @@
     "allow-open-found",
     "allow-control-task",
     "allow-keep-task",
+    "allow-close-task",
     "allow-undo-task"
   ]
 }

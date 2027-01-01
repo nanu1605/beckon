@@ -48,7 +48,8 @@ impl Settings {
         database.pragma_update(None, "journal_mode", "WAL")?;
         database.execute_batch(
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS undo (number INTEGER PRIMARY KEY AUTOINCREMENT, whose TEXT NOT NULL, at INTEGER NOT NULL, items TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS undo (number INTEGER PRIMARY KEY AUTOINCREMENT, whose TEXT NOT NULL, at INTEGER NOT NULL, items TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS made (number INTEGER PRIMARY KEY, whose TEXT NOT NULL, at INTEGER NOT NULL, path TEXT NOT NULL);",
         )?;
         Ok(database)
     }

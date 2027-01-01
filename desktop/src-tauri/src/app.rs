@@ -468,8 +468,6 @@ impl App {
             return true;
         }
         self.log.event("app.ends_later");
-        // Until the end, nothing new is begun here. A task that goes on would take that for a failure.
-        self.pause_the_task();
         self.talk(Event::Escape);
         hotkeys::rest();
         self.surfaces.remove_small();

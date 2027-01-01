@@ -246,6 +246,7 @@ test("whoever wants something differently is heard in the middle of the work, an
   planner.next(END("Only Airtel, then.", false));
   me.type("Only the ones from Airtel");
   await eventually(() => assert.equal(pc.cancelled.length, 1));
+  await eventually(async () => assert.deepEqual((await rows(me))[0]!["work"].added, ["Only the ones from Airtel"]));
   pc.line.send({ type: "approval.resolved", approval_id: "appr-1", outcome: "cancelled", answered_on: "pc" });
   pc.result(pc.asked[0]!.id, { code: "cancelled", summary: "Taken back." });
   await reaches(me, "failed");
@@ -462,4 +463,39 @@ test("without longer tasks, the assistant reads documents for an email as before
   await eventually(() => assert.equal(pc.asked.length, 1));
   await acting.server.database.query("UPDATE settings SET value = value || '{\"tasks\": true}' WHERE key = 'features'");
   me.close();
+});
+
+test("a report that could not be saved because the PC was away is saved later, and not written twice", async () => {
+  let times = 0;
+  const own = playPlanner({ away_ms: 200, plan_ms: 1_500 }, async ({ onProgress }) => {
+    times += 1;
+    onProgress("Reading pages, 1 of 5 so far");
+    await wait(200);
+    return { title: "Laptops", blocks: [{ kind: "paragraph", text: "They are good [1]." }], sources: [{ url: "https://news.example.com/a", title: "News (news.example.com)" }] };
+  });
+  const other = await startActing(own.planning);
+  await openForTests(other.server.database);
+  const [me] = await other.user({ turns: [[starts("Research laptops and write a report"), { say: "I'm on it." }]] }, 3);
+  me.type("Research laptops and write a report");
+  own.next(does(PLAN([["Researching laptops", "Researched laptops"]])), does(["web_research_report", { topic: "laptops", depth: "quick", format: "docx", step: 1 }]), END("The report is ready."));
+  await eventually(() => assert.equal(card(me)?.text, "Reading pages, 1 of 5 so far"));
+  me.close();
+  const state = async (): Promise<unknown> => (await other.server.database.query<{ state: string }>("SELECT state FROM tasks")).rows[0]!.state;
+  await eventually(async () => assert.equal(await state(), "paused"));
+  const line = await connect(other.server, me.account, undefined, 3);
+  const saved: Record<string, unknown>[] = [];
+  line.socket.on("message", (data, isBinary) => {
+    const message = isBinary ? undefined : (JSON.parse((data as Buffer).toString("utf8")) as ServerToApp);
+    if (message?.type !== "action.request") return;
+    saved.push(message.parameters);
+    line.send({ type: "action.result", request_id: message.id, result: { ok: true, code: "done", summary: "Made the Word file Laptops.", data: { ref: "f_1", name: "Laptops.docx" }, undo_id: null } });
+  });
+  const now = (): Update | undefined => line.received.findLast((message) => message.type === "task.update") as Update | undefined;
+  await eventually(() => assert.equal(now()?.state, "paused"));
+  line.send({ type: "task.control", task_id: now()!.task_id, command: "resume" });
+  await eventually(() => assert.equal(now()?.state, "done"));
+  assert.deepEqual([times, saved.length, saved[0]!["title"]], [1, 1, "Laptops"]);
+  assert.match(String(saved[0]!["save_to"]), /Reports$/);
+  line.socket.close();
+  await other.server.stop();
 });

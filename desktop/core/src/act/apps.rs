@@ -149,7 +149,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let new_window = wish.new_window.unwrap_or(false);
             return Ok(Act::everyday(format!("Open {name}?"), move |hands: &mut Self| hands.start(&app, new_window)));
         };
-        if self.refs.path(target).is_none() && (target.contains("://") || target.starts_with("www.")) {
+        if self.known(target).is_none() && (target.contains("://") || target.starts_with("www.")) {
             let address = if target.contains("://") { target.to_owned() } else { format!("https://{target}") };
             let address = web::check(&address).map_err(web::Refusal::result)?;
             let site = web::site_of(&address);

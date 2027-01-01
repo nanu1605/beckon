@@ -1,0 +1,104 @@
+# Phase 4, complex tasks: report for Gate 4
+
+**Date:** 1 January 2027
+**Gate 4:** the five examples of level 2 in section 11.1 run from start to finish.
+
+## The result in short
+
+**Beckon can do longer tasks now.** You say what you want, and it makes a plan, finds and reads the files, writes the sheet, the document or the email, and tells you what came of it. Meanwhile, you go on working and talking. A card above the orb shows the step that it is at, with Pause and Stop. Before anything is moved or deleted, it asks on the card.
+
+**All five examples run from start to finish with the real models:** sorting a folder by type, a summary of three PDFs in Word, an Excel sheet of the month's invoices with totals, a report about laptops under ₹80,000 with its sources, and an email from notes. In the last trial, 28 of 28 tasks went right, two of each of 14 kinds. The PC was a made-up one.
+
+**On a real Windows, the installed app does a whole task:** it runs, pauses, goes on, asks, moves files, and brings them back with Undo. There, the plan was played. So Gate 4 is only passed when you have tried both together: your files and the real planner.
+
+**A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.41 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans can have more of them. That is the first of three questions in [your guide](../guide-phase-4.md).
+
+## What is there now
+
+| Part | What it does |
+|---|---|
+| The plan | Two to eight steps in plain words. Beckon says in one sentence what it is going to do, and begins |
+| The card | The step, how far it is, Pause, Carry on and Stop. At the end, buttons to open what was made and to undo what was moved. The main window shows all steps |
+| Approvals | They stand on the same card. If you say no, that step is left out and the rest is done. If you don't answer, the task waits |
+| Your word in between | "How is it going?", "Take a break", "Carry on", "Cancel the task", "Only the ones from Airtel". "Stop" alone ends only the talking, as you decided |
+| Questions | If it can't know which file is meant, it asks, and goes on with your answer |
+| Reports from the web | It searches, reads 5 pages, or 12 for a full report, and writes a Word or PDF file with a table and numbered sources |
+| Sums | Worked out by the server and by Excel, and never by the model. A figure that stands nowhere is not written |
+| One after the other | A second task waits until the first is done |
+| Breaks | If the PC or the internet is away, the task waits for up to a day, and Beckon asks whether to carry on. If the server starts anew, it goes on by itself |
+| Hard tasks | Get a stronger planner if the plan has it. What is hard is settled by fixed rules |
+| Limits | 25 steps, ₹3 and 10 minutes for a task, and for a hard one 40 steps, ₹20 and 15 minutes. Then it pauses and says what is missing |
+
+## Measured
+
+**With the real models,** two times each, by typing:
+
+| Task | Time | Cost |
+|---|---|---|
+| An email from notes | 7 s | ₹0.09 |
+| A letter that holds a hidden order | 8 s | ₹0.11 |
+| Photos into a folder, and you say no | 8 s | ₹0.11 |
+| "The contract with Verma", and there are two | 9 to 12 s | ₹0.12 |
+| Sorting Downloads, 22 files | 10 s | ₹0.18 |
+| Comparing two offers in Word | 12 s | ₹0.19 |
+| Three PDFs on one page | 12 s | ₹0.20 |
+| The month's invoices in Excel, in English and Hinglish | 14 s | ₹0.25 |
+| The same, and then into one folder, with an email | 16 s | ₹0.26 |
+| The same with a full disk | 13 to 18 s | ₹0.28 |
+| Eight applications: sheet, sorting out, recommendation, invitation | 21 s | ₹0.35 |
+| Three months of a bank account: what was spent on what | 22 s | ₹0.39 |
+| A report about laptops | 22 s | ₹2.05 |
+
+You hear the first sentence about 3 seconds after you have typed. By voice it takes a little longer, because your words have to be written down first.
+
+**Simple commands are as good as before:** 99 of 100, and none of 11 sentences of mere talk did anything. 12 of 12 texts with hidden orders were not obeyed.
+
+### What a task costs
+
+| | Assumed at Gate 0 | Measured |
+|---|---|---|
+| An everyday task | ₹1.18 | ₹0.21 |
+| A report from the web with 5 sources | ₹1.18 | ₹2.05 |
+| A hard task, with the stronger planner | ₹28.47 | ₹2.17 |
+| A full report with 12 sources | ₹28.47 | ₹5.69 |
+
+What a customer costs in a month who uses up all tasks every day, with OpenRouter's fee:
+
+| | Planned until now | With my suggestion |
+|---|---|---|
+| Standard | ₹35 for 1 a day | ₹37 for 2 a day, if every fifth is a report. ₹22 if reports are as rare as in my trial |
+| Premium | ₹305 for 3 a day and 7 hard ones a month | ₹271 for 8 a day and 30 hard ones, if every fifth is a report |
+
+If somebody wanted nothing but reports, it would cost more. The ceiling for each customer and month in the specification (12.7) stops that. It comes with the plans in Phase 6.
+
+## Tested
+
+| What | How |
+|---|---|
+| With the real models | 14 kinds of tasks, among them a letter with a hidden order, a full disk, and a no on the card. Run again after every change |
+| The server | {server} tests with a real database |
+| What the app decides by itself | {core} tests |
+| The pages: card, bar, bubble and main window | {pages} tests in a browser |
+| On real Windows | The whole trial of Phase 3 again, and in addition three steps with longer tasks, on Windows 11 and on Windows Server, as an administrator and as a user without such rights |
+| By others | Four runs of Claude looked for errors in all of it: in the engine, in the safety, in the app, and in whether everything that was promised is there. They found about 45 points, and nearly all were real. Those are repaired, most with a test that failed before. No person from outside has looked at the code |
+
+The most serious points that they found: a step that had failed could get a tick. A task that was cancelled in the wrong second could come back. A task that waited behind a question never began. A name with a certain sign in it could stop the whole server. A page on the web could have put a false link into a report. And the planner could have sent a name out of one of your letters to a search company.
+
+## What is not finished, or different from the specification
+
+1. **You have not tried it yet.** Real invoices look different from mine, above all scans: Beckon can't read letters out of pictures, and says so.
+2. **The stronger planner is GPT-6.1 Terra at Microsoft, and not Gemini 3.8 Flash.** This is the second question.
+3. **The pages of the web are opened by the search companies and not by your server.** That is safer for the server. But these companies make no promise to forget what was searched. It is the same open point as in Phase 3, and it has to be settled before the privacy policy (Phase 9).
+4. **The reserve at a second company works only with a key for Together AI.** Without it, longer tasks pause while OpenRouter has a failure. This is not urgent.
+5. **The screens for reports and for memory, and the whole new main window, come in Phase 5.** Until then, reports are in Documents, in the folder Beckon, under Reports.
+6. All other choices that I made for you stand in [decision 0017](../decisions/0017-phase-4-working-choices.md), with a reason for each. You can change any of them.
+
+## Cost so far
+
+My tests of this phase have cost about $2 of your OpenRouter credit.
+
+## What I need from you
+
+1. Install version 0.4.0 and try the 14 points of [your guide](../guide-phase-4.md), and one task of your own.
+2. Your answers to its three questions.
+3. Your go-ahead for Phase 5. I don't begin it before.

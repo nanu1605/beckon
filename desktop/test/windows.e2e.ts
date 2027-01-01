@@ -1816,6 +1816,13 @@ const MADE: Task["created"] = [{ ref: "f_7", name: "December invoices.xlsx", is_
 const DONE = taskAt(5, "done", { text: "Done. 6 invoices filed, sheet saved.", created: MADE, can_undo: true });
 const withTask = (task: Task | null, more: Partial<AppState> = {}): AppEvent => ({ kind: "state", state: { ...signedIn, task, ...more } });
 const anywhere = { high: 2_000 };
+/** The buttons of a task take nothing for half a second after something has changed around them, because a second click may still be on its way. */
+const buttonsListen = async ({ page, calls }: Fake): Promise<void> => {
+  // On a busy machine, the window of the card follows late, and then the half second begins anew.
+  for (let seen = -1; seen !== calls.length;) { seen = calls.length; await page.waitForTimeout(600); }
+};
+const names = (page: Page): Promise<string[]> => page.getByRole("button").evaluateAll((all: Element[]) => all.map((one) => one.getAttribute("aria-label") ?? one.textContent));
+const focused = ({ page }: Fake): Promise<string> => page.evaluate(() => (document.activeElement === document.body ? "nothing" : (document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent)!));
 
 test("the card of a task shows its step and how far it is, and Pause, Carry on and Stop reach the program", async () => {
   const fake = await openCard(null, anywhere, { task: taskAt(3) });
@@ -1849,8 +1856,10 @@ test("the card of a task shows its step and how far it is, and Pause, Carry on a
   await page.getByText("Paused at step 5 of 5").waitFor();
   await page.getByText("because the PC was offline").waitFor();
   await picture(fake, "51-task-paused");
+  await buttonsListen(fake);
   await page.getByRole("button", { name: "Carry on" }).click();
   await fake.tell(withTask(taskAt(5)));
+  await buttonsListen(fake);
   await page.getByRole("button", { name: "Stop" }).click();
   await soon(() => assert.deepEqual(given(fake, "control_task").map(({ command }) => command), ["pause", "resume", "stop"]));
   assert.ok(await page.getByRole("button", { name: "Stopping" }).isDisabled() && await page.getByRole("button", { name: "Pause" }).isDisabled());
@@ -1858,7 +1867,7 @@ test("the card of a task shows its step and how far it is, and Pause, Carry on a
   await called(fake, "open_main");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(100);
-  assert.deepEqual([answers(fake), given(fake, "control_task").length], [[], 3], "Escape does nothing to a task");
+  assert.deepEqual([answers(fake), given(fake, "control_task").length], [[], 3], "Escape stops no task");
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -1919,10 +1928,11 @@ test("a task that begins while a question is open takes nothing away from who ho
   await page.keyboard.down("Enter");
   await page.waitForTimeout(300);
   await fake.tell(withTask(taskAt(1), { card: QUESTION }));
-  await page.getByText("Step 1 of 5").waitFor();
   await page.getByRole("button", { name: "Let go to allow once" }).waitFor();
+  assert.equal(await page.locator(".task").count(), 0, "nothing moves meanwhile");
   await page.keyboard.up("Enter");
   await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+  await page.getByText("Step 1 of 5").waitFor();
 });
 
 test("with too little room, a card with a task and a question begins with the question, and everything can be reached", async () => {
@@ -1947,7 +1957,7 @@ test("a task that asks something shows the question, and the user's own shortcut
   await settled(fake);
   await picture(fake, "54-task-asks");
   assert.equal(await page.locator(".how").textContent(), "Press Ctrl+F9 and say it.");
-  assert.deepEqual(await page.getByRole("button").allInnerTexts(), ["Open in app", "Stop"]);
+  assert.deepEqual(await names(page), ["Open in app", "Close the card", "Stop"]);
   await fake.tell(withTask(waits, { can_talk: false }));
   await page.getByText("and type it").waitFor();
 });
@@ -1960,10 +1970,11 @@ test("when a task is done, the card says what came of it, opens what was made, a
   await settled(fake);
   await picture(fake, "55-task-done");
   assert.equal(await page.getByRole("progressbar").getAttribute("aria-valuetext"), "Done");
-  assert.deepEqual(await page.getByRole("button").allInnerTexts(), ["Open in app", "Open December invoices.xlsx", "Show the folder", "Undo"]);
+  assert.deepEqual(await names(page), ["Open in app", "Close the card", "Open December invoices.xlsx", "Show the folder", "Undo"]);
   // As long as the mouse is on it, it stays. The program has to know.
   await page.mouse.move(200, 60);
   await soon(() => assert.deepEqual(given(fake, "keep_task"), [{ on: true }]));
+  await buttonsListen(fake);
   await page.getByRole("button", { name: "Open December invoices.xlsx" }).click();
   await page.getByRole("button", { name: "Show the folder" }).click();
   await soon(() => assert.deepEqual(given(fake, "open_found"), [{ reference: "f_7" }, { reference: "f_8" }]));
@@ -1993,17 +2004,17 @@ test("a task that was stopped or did not work says why, and without a connection
   const fake = await openCard(null, anywhere, { task: taskAt(3, "failed", { text: "I could not write the sheet, because it is open in Excel." }) });
   const { page } = fake;
   await page.getByRole("status").getByText("it is open in Excel").waitFor();
-  assert.deepEqual(await page.getByRole("button").allInnerTexts(), ["Open in app"]);
+  assert.deepEqual(await names(page), ["Open in app", "Close the card"]);
   await picture(fake, "56-task-failed");
   await fake.tell(withTask(taskAt(3, "stopped", { can_undo: true })));
   await page.getByRole("status").getByText("Stopped.").waitFor();
   // Undo happens on this PC, and needs nobody else.
   await fake.tell(withTask(taskAt(3, "stopped", { can_undo: true }), { online: false }));
   assert.ok(await page.getByRole("button", { name: "Undo" }).isEnabled());
-  for (const [state, names] of [["running", ["Pause", "Stop"]], ["paused", ["Carry on", "Stop"]], ["waiting_for_answer", ["Stop"]]] as const) {
+  for (const [state, buttons] of [["running", ["Pause", "Stop"]], ["paused", ["Carry on", "Stop"]], ["waiting_for_answer", ["Stop"]]] as const) {
     await fake.tell(withTask(taskAt(3, state, { text: "Why" }), { online: false }));
-    await page.getByRole("status").getByText("Waiting for the connection").waitFor();
-    for (const name of names) assert.ok(await page.getByRole("button", { name }).isDisabled(), `${state}: ${name}`);
+    await page.getByRole("status").or(page.locator(".how")).getByText(state === "running" ? "Waiting for the connection." : "No connection.").waitFor();
+    for (const name of buttons) assert.ok(await page.getByRole("button", { name }).isDisabled(), `${state}: ${name}`);
     assert.equal(await page.locator(".works").count(), 0, "no light flows");
   }
   await picture(fake, "57-task-offline");
@@ -2060,7 +2071,7 @@ test("a task can take ten minutes: what goes on moving is moved by the graphics 
       assert.deepEqual(await endless(fake), [], state);
     }
     await fake.tell(withTask(taskAt(3), { online: false }));
-    await fake.page.getByText("Waiting for the connection").waitFor();
+    await fake.page.locator(".why").getByText("Waiting for the connection").waitFor();
     assert.deepEqual(await endless(fake), []);
   }
 });
@@ -2079,13 +2090,14 @@ test("the main window shows all steps of a task, what was said, and below them w
   assert.equal(await page.locator(".work .orb").getAttribute("aria-label"), "Working");
   await settled(fake);
   await picture(fake, "60-main-task");
+  await buttonsListen(fake);
   await page.getByRole("button", { name: "Pause" }).click();
   await soon(() => assert.deepEqual(given(fake, "control_task"), [{ id: "t-1", command: "pause" }]));
   for (const [change, headline, line] of [
     [{ task: taskAt(4, "paused") }, "Paused", "Step 4 of 5. Say “Carry on with the task” when you are ready."],
     [{ task: taskAt(4, "waiting_for_answer", { text: "Which year?" }) }, "I need an answer", "Step 4 of 5. Say “Cancel the task” to end it."],
     [{ task: taskAt(4), can_talk: false }, "Working on it", "Step 4 of 5. Type “Cancel the task” to end it."],
-    [{ task: taskAt(4), online: false }, "I'm offline", "Step 4 of 5. The task waits for the connection."],
+    [{ task: taskAt(4), online: false }, "I'm offline", "Step 4 of 5. Waiting for the connection."],
     [{ task: taskAt(1, "running", { steps: [], current: 0 }) }, "Working on it", "Say “Cancel the task” to end it."],
     [{ task: taskAt(4, "stopped") }, "Stopped", "December invoices"],
     [{ task: taskAt(4, "failed") }, "That did not work", "December invoices"],
@@ -2107,6 +2119,7 @@ test("the main window shows all steps of a task, what was said, and below them w
   await fake.tell(withTask(DONE));
   await page.getByRole("heading", { name: "Done", exact: true }).waitFor();
   await picture(fake, "62-main-task-done");
+  await buttonsListen(fake);
   await page.getByRole("button", { name: "Open December invoices.xlsx" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
   await called(fake, "undo_task");
@@ -2155,14 +2168,23 @@ test("the bubble of a task has buttons for what was made and for Undo, and its w
   assert.ok(await page.getByRole("button", { name: "Undo" }).isDisabled());
   await page.getByText("6 invoices filed").click();
   await called(fake, "open_main");
+  const sizes = (): { width: number; height: number }[] => given(fake, "size_nudge") as { width: number; height: number }[];
   // What has come of it has no buttons, and another size.
   await fake.tell({ kind: "state", state: { ...signedIn, nudge: "Both changes are undone." } });
   await page.getByText("Both changes are undone.").waitFor();
   assert.equal(await page.getByRole("button").count(), 1);
-  await soon(() => assert.equal(given(fake, "size_nudge").length, 2));
+  await soon(() => assert.ok(sizes().at(-1)!.width < width));
+  // A move has come to its end after the stop, so there is something to undo now, and the bubble needs more room.
+  const late = { ...outcome, id: "t-9", text: "Stopped.", open: null, can_undo: false };
+  await fake.tell({ kind: "state", state: { ...signedIn, nudge: late.text, outcome: late } });
+  await soon(() => assert.ok(sizes().at(-1)!.width < 120));
+  const small = sizes().at(-1)!.width;
+  await fake.tell({ kind: "state", state: { ...signedIn, nudge: late.text, outcome: { ...late, can_undo: true } } });
+  await page.getByRole("button", { name: "Undo" }).waitFor();
+  await soon(() => assert.ok(sizes().at(-1)!.width > small + 40));
   // However long it is, it ends somewhere.
   await fake.tell({ kind: "state", state: { ...signedIn, nudge: "A long report. ".repeat(60), outcome: { ...outcome, id: "t-2" } } });
-  await soon(() => { const last = given(fake, "size_nudge").at(-1) as { width: number; height: number }; assert.ok(last.width <= 620 && last.height <= 130 && last.height > 90, JSON.stringify(last)); });
+  await soon(() => { const last = sizes().at(-1)!; assert.ok(last.width <= 620 && last.height <= 130 && last.height > 90, JSON.stringify(last)); });
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -2212,6 +2234,247 @@ test("what one can click on in a task is large enough for a finger", async () =>
     const main = await open("main", { ...signedIn, task }, MAIN);
     await main.page.locator(".steps").waitFor();
     assert.deepEqual(await tooSmall(main.page.locator(".work button")), [], task.state);
+  }
+});
+
+test("whoever clicks twice on Cancel stops no task, which lies under the mouse when the question has gone", async () => {
+  const fake = await openCard(QUESTION, anywhere, { task: taskAt(4, "needs_approval") });
+  const { page } = fake;
+  await settled(fake);
+  const middle = async (name: string): Promise<[number, number]> => { const box = (await page.getByRole("button", { name }).boundingBox())!; return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const controls = (): unknown[] => given(fake, "control_task").map(({ command }) => command);
+  // The program takes the question away at once. What the second click hits then is somewhere else on the card.
+  const [cancel, stop, pause] = [await middle("Cancel"), await middle("Stop"), await middle("Pause")];
+  await page.mouse.click(...cancel);
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }]));
+  await fake.tell(withTask(taskAt(4)));
+  await page.getByRole("alertdialog").waitFor({ state: "detached" });
+  await page.mouse.click(...stop);
+  await page.mouse.click(...pause);
+  await page.getByRole("button", { name: "Stop" }).focus();
+  await page.keyboard.press("Enter");
+  // And the second of two clicks never counts, however slow it is.
+  await buttonsListen(fake);
+  await page.mouse.move(...stop);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(100);
+  assert.deepEqual(controls(), []);
+  await page.mouse.click(...stop);
+  await soon(() => assert.deepEqual(controls(), ["stop"]));
+
+  // The same when the buttons become others: whoever wants to stop it has not asked to undo it.
+  await fake.tell(withTask({ ...DONE, created: [] }));
+  await page.getByRole("button", { name: "Undo" }).waitFor();
+  await page.mouse.click(...await middle("Undo"));
+  await page.waitForTimeout(100);
+  assert.deepEqual(given(fake, "undo_task"), []);
+  await buttonsListen(fake);
+  await page.mouse.click(...await middle("Undo"));
+  await called(fake, "undo_task");
+
+  // And when the card has moved with its window, or its words have moved the buttons.
+  await fake.tell(withTask(taskAt(1, "running", { id: "t-2" })));
+  await buttonsListen(fake);
+  await fake.tell(withTask(taskAt(1, "running", { id: "t-2", text: "Reading pages, 3 of 5 so far" })));
+  await page.getByText("3 of 5 so far").waitFor();
+  await page.mouse.click(...await middle("Stop"));
+  await buttonsListen(fake);
+  await page.setViewportSize({ width: CARD.width, height: 300 });
+  await page.waitForTimeout(50);
+  await page.mouse.click(...await middle("Stop"));
+  await page.waitForTimeout(100);
+  assert.deepEqual(controls(), ["stop"]);
+});
+
+test("the card of a task can be closed with its button and with Escape, but not while it asks something", async () => {
+  for (const task of [taskAt(3), taskAt(3, "paused"), taskAt(3, "waiting_for_answer", { text: "Which year?" }), DONE]) {
+    const fake = await openCard(null, anywhere, { task });
+    const { page } = fake;
+    await settled(fake);
+    const close = page.getByRole("button", { name: "Close the card" });
+    assert.deepEqual(await tooSmall(close), []);
+    await close.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(await close.evaluate((element: Element) => element.matches(":focus-visible") && getComputedStyle(element).outlineStyle !== "none"), "one sees where one is");
+    const [link, sign] = [(await page.getByRole("button", { name: "Open in app" }).boundingBox())!, (await close.boundingBox())!];
+    assert.ok(sign.width >= 24 && sign.height >= 24 && link.x + link.width <= sign.x && sign.x + sign.width <= CARD.width - EDGE);
+    await close.click();
+    await soon(() => assert.equal(given(fake, "close_task").length, 1));
+    await page.keyboard.press("Escape");
+    await soon(() => assert.equal(given(fake, "close_task").length, 2));
+    assert.deepEqual(given(fake, "control_task"), [], "the task goes on");
+
+    // Escape is a no to the question, and only to it.
+    await fake.tell(withTask(task, { card: QUESTION }));
+    await page.getByRole("alertdialog").waitFor();
+    assert.equal(await close.count(), 0, "a question has to be answered");
+    await settled(fake);
+    await page.keyboard.down("Escape");
+    await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }]));
+    await fake.tell(withTask(task));
+    await page.getByRole("alertdialog").waitFor({ state: "detached" });
+    // The key is still down, and Windows repeats it.
+    await page.keyboard.down("Escape");
+    await page.waitForTimeout(100);
+    assert.equal(given(fake, "close_task").length, 2);
+    await page.context().close();
+  }
+  const main = await open("main", { ...signedIn, task: taskAt(3, "paused") }, MAIN);
+  await main.page.locator(".steps").waitFor();
+  assert.equal(await main.page.getByRole("button", { name: "Close the card" }).count(), 0);
+});
+
+test("without a connection, nobody hears that a task goes on by itself", async () => {
+  const states = [
+    [taskAt(3), "Waiting for the connection.", ["I'm offline", "Step 3 of 5. Waiting for the connection."]],
+    [taskAt(3, "paused", { text: "You have paused it." }), "You have paused it. No connection.", ["Paused", "Step 3 of 5. No connection."]],
+    [taskAt(3, "waiting_for_answer", { text: "Which year?" }), "Which year?No connection.", ["I need an answer", "Step 3 of 5. No connection."]],
+  ] as const;
+  const card = await openCard(null, anywhere, { task: taskAt(3) });
+  const main = await open("main", { ...signedIn, task: taskAt(3) }, MAIN);
+  for (const [task, words, [headline, line]] of states) {
+    for (const fake of [card, main]) {
+      await fake.tell(withTask(task, { online: false }));
+      await fake.page.getByText(/connection\.$/).first().waitFor();
+      assert.equal(await fake.page.locator(".why, .asked").textContent(), words);
+      assert.equal(await fake.page.getByText("by itself").count(), 0);
+    }
+    assert.deepEqual([await main.page.locator("h1").textContent(), await main.page.locator(".lead").first().textContent()], [headline, line]);
+  }
+});
+
+test("in the main window, a button that is held stays held when a task comes or goes, with the mouse and with the keyboard", async () => {
+  for (const [before, after] of [[null, taskAt(1)], [taskAt(3), null], [taskAt(3), { ...DONE, id: "t-1" }]] as const) {
+    for (const by of ["mouse", "keyboard"] as const) {
+      const fake = await open("main", { ...signedIn, card: QUESTION, task: before }, MAIN);
+      const { page } = fake;
+      const once = page.getByRole("button", { name: "Hold to allow once" });
+      await once.waitFor();
+      await settled(fake);
+      const box = (await once.boundingBox())!;
+      if (by === "mouse") {
+        await page.mouse.move(box.x + 100, box.y + 20);
+        await page.mouse.down();
+      } else {
+        await once.focus();
+        await page.keyboard.down("Enter");
+      }
+      await page.waitForTimeout(200);
+      await fake.tell(withTask(after, { card: QUESTION }));
+      if (by === "mouse") await page.getByRole("button", { name: "Allowed" }).waitFor();
+      else {
+        await page.getByRole("button", { name: "Let go to allow once" }).waitFor();
+        await page.keyboard.up("Enter");
+      }
+      const what = `${before?.state} to ${after?.state}, ${by}`;
+      await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }], what));
+      if (by === "mouse") await page.mouse.up();
+      // Then everything comes to its place.
+      await fake.tell(withTask(after));
+      await page.getByRole("heading", { name: after === null ? "Beckon is ready" : after.state === "done" ? "Done" : "Working on it", exact: true }).waitFor();
+      await page.context().close();
+    }
+  }
+  // Nobody holds it, and the keyboard is on it: it stays there, and so does what was opened.
+  const fake = await open("main", { ...signedIn, card: QUESTION }, MAIN);
+  await fake.page.getByText("Show all 6").click();
+  await fake.page.getByRole("button", { name: "Hold to allow once" }).focus();
+  for (const task of [taskAt(1), null, taskAt(2)]) {
+    await fake.tell(withTask(task, { card: QUESTION }));
+    await fake.page.getByRole("heading", { name: task ? "Working on it" : "Beckon is ready" }).waitFor();
+    assert.equal(await focused(fake), "Hold to allow once");
+    assert.ok(await fake.page.getByText("Invoice 0417.pdf").isVisible());
+  }
+});
+
+test("on the small card, a task that comes or goes moves no button that is held", async () => {
+  for (const [before, after] of [[null, taskAt(1)], [taskAt(3), null], [taskAt(5), DONE]] as const) {
+    const fake = await openCard(QUESTION, anywhere, { task: before });
+    const { page } = fake;
+    const once = page.getByRole("button", { name: "Hold to allow once" });
+    await settled(fake);
+    const box = (await once.boundingBox())!;
+    await page.mouse.move(box.x + 100, box.y + 3);
+    await page.mouse.down();
+    await page.waitForTimeout(200);
+    await fake.tell(withTask(after, { card: QUESTION }));
+    await page.getByRole("button", { name: "Allowed" }).waitFor();
+    await page.mouse.up();
+    await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+    await page.context().close();
+  }
+});
+
+test("the keyboard stays on the buttons of a task, whatever becomes of them", async () => {
+  const card = await openCard(null, anywhere, { task: taskAt(3) });
+  const main = await open("main", { ...signedIn, task: taskAt(3) }, MAIN);
+  for (const fake of [card, main]) {
+    const { page } = fake;
+    const press = async (name: string): Promise<void> => { await buttonsListen(fake); assert.equal(await focused(fake), name); await page.keyboard.press("Enter"); };
+    const tells = async (task: Task, name: string): Promise<void> => { await fake.tell(withTask(task)); await page.getByRole("button", { name }).first().waitFor(); };
+    await page.getByRole("button", { name: "Pause" }).focus();
+    await press("Pause");
+    await page.getByRole("button", { name: "Pausing" }).waitFor();
+    await press("Pausing");
+    await tells(taskAt(3, "paused"), "Carry on");
+    await press("Carry on");
+    await page.getByRole("button", { name: "Carrying on" }).waitFor();
+    await tells(taskAt(3), "Pause");
+    // It asks something, and there is nothing to pause.
+    assert.equal(await focused(fake), "Pause");
+    await tells(taskAt(3, "waiting_for_answer"), "Stop");
+    await press("Stop");
+    await page.getByRole("button", { name: "Stopping" }).waitFor();
+    await press("Stopping");
+    await soon(() => assert.deepEqual(given(fake, "control_task").map(({ command }) => command), ["pause", "resume", "stop"], "a second press asks for nothing more"));
+    await tells(taskAt(3, "stopped", { created: MADE, can_undo: true }), "Undo");
+    assert.equal(await focused(fake), "Open December invoices.xlsx");
+
+    // Nobody who was somewhere else is taken there.
+    await tells(taskAt(3, "running", { id: "t-2" }), "Pause");
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await tells(taskAt(3, "done", { id: "t-2", created: MADE }), "Show the folder");
+    assert.equal(await focused(fake), "nothing");
+  }
+});
+
+test("a step that is done once more, and steps that were left out or did not work, are shown as they are", async () => {
+  const card = await openCard(null, anywhere, { task: taskAt(4) });
+  const main = await open("main", { ...signedIn, task: taskAt(4) }, MAIN);
+  // The third step begins anew. Its label is that of a step that runs.
+  const again = taskAt(3);
+  const ended = taskAt(5, "done", { text: "The totals are in the sheet, and nothing was moved.", steps: DONE.steps.map((step, i) => ({ ...step, label: i === 3 ? "Moving the invoices into one folder" : i === 4 ? "Drafting the email" : step.label, state: i === 3 ? "skipped" : i === 4 ? "failed" : "done" })) });
+  for (const fake of [card, main]) await fake.tell(withTask(again));
+  await card.page.getByText("Step 3 of 5").waitFor();
+  await card.page.getByRole("status").getByText("Building the Excel sheet").waitFor();
+  await main.page.getByText("Now: Building the Excel sheet").waitFor();
+  assert.deepEqual(await main.page.locator(".steps li").evaluateAll((all: Element[]) => all.map((one) => one.className)), ["is-done", "is-done", "is-running", "is-waiting", "is-waiting"]);
+  assert.equal(await main.page.locator(".spins").count(), 1);
+  await settled(card);
+  assert.equal(await card.page.getByRole("progressbar").getAttribute("aria-valuenow"), "3");
+  for (const fake of [card, main]) { await fake.tell(withTask(ended)); await fake.page.getByText("nothing was moved").waitFor(); await settled(fake); }
+  assert.deepEqual(await main.page.locator(".steps li").allTextContents(), ["Done: Found 6 invoices in Downloads", "Done: Read the totals", "Done: Built the Excel sheet", "Left out: Moving the invoices into one folder", "Did not work: Drafting the email"]);
+  await picture(card, "70-task-ended-in-part");
+  await picture(main, "71-main-task-ended-in-part");
+});
+
+test("why a task has paused can take two sentences, and everything still has its place", async () => {
+  const text = "It has reached the limit of work for one task. Going on counts as another task of today.";
+  // With plenty of room, and on 1366 x 768 at 125 % and at 200 %.
+  for (const high of [2_000, 768 / 1.25 - 164 + 2 * EDGE, 768 / 2 - 164 + 2 * EDGE]) {
+    const fake = await openCard(null, { high }, { task: taskAt(12, "paused", { text, title: "Compare the three rental agreements for the flat in Koregaon Park", steps: Array.from({ length: 20 }, (_, i) => ({ number: i + 1, label: "Reading the second agreement, which has 48 pages, and noting what differs", state: i < 11 ? "done" : i === 11 ? "running" : "waiting" })) }) });
+    const { page } = fake;
+    await settled(fake);
+    await page.getByText("Paused at step 12 of 20").waitFor();
+    const [words, buttons, frame] = [(await page.locator(".why").boundingBox())!, (await page.locator(".controls").boundingBox())!, (await page.locator(".frame").boundingBox())!];
+    assert.ok(words.y + words.height <= buttons.y && words.x >= frame.x + 20 && words.x + words.width <= frame.x + frame.width - 20, JSON.stringify([words, buttons, frame]));
+    assert.ok(words.height <= 64, "at most three lines");
+    await page.getByRole("button", { name: "Stop" }).scrollIntoViewIfNeeded();
+    assert.ok(await inSight(page.getByRole("button", { name: "Carry on" })));
+    await picture(fake, `72-task-limit-${Math.round(high)}`);
+    await page.context().close();
   }
 });
 

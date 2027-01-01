@@ -17,6 +17,7 @@ use super::{
     rules::belongs_to,
     scope::{Folders, Known},
 };
+use crate::tasks::undone;
 
 impl Desk {
     /// The server wants the user to be asked, and says why.
@@ -856,7 +857,7 @@ fn what_fits_nearly_is_named() {
         assert_eq!((&result.data["found"], &result.data["tell"]), (&json!(0), &json!(true)));
         assert!(result.data.get("files").is_none(), "nobody may take them for what was asked for");
         let reference = result.data["others"][0]["ref"].as_str().unwrap();
-        assert!(desk.hands.refs.path(reference).is_some());
+        assert!(desk.hands.known(reference).is_some());
         assert_eq!(
             desk.pc.world().found.len(),
             result.data["others"].as_array().unwrap().len(),
@@ -1132,6 +1133,56 @@ fn all_changes_of_a_task_go_back_one_after_the_other() {
     }
 }
 
+/// The server holds the names of what a task has made, and the app was closed meanwhile.
+#[test]
+fn what_was_made_can_still_be_opened_after_a_new_start() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    let of =
+        |result: ActionResult| result.data["ref"].as_str().unwrap_or_else(|| panic!("{}", result.summary)).to_owned();
+    let sheet = json!({ "title": "December", "sheets": [{ "name": "a", "columns": ["b"], "rows": [["1"]] }] });
+    let id = desk.ask_with("create.spreadsheet", sheet, from_task);
+    let made = of(desk.result(&id).unwrap());
+    let folder = of(desk.does("files.new_folder", json!({ "parent": "documents", "name": "Bills" })));
+    let note = of(desk.does("create.note", json!({ "title": "Shopping", "text": "Milk" })));
+    let found = desk.find("budget");
+    // It was moved later, and its folder has another name by now.
+    desk.does("files.move_rename", json!({ "items": [{ "from": made, "to": folder, "to_is": "folder" }] }));
+    desk.does("files.move_rename", json!({ "items": [{ "from": folder, "to": "Bills 2026", "to_is": "name" }] }));
+    desk.done();
+
+    desk.start_again();
+    for reference in [&made, &folder, &note] {
+        desk.hands.follow(Order::Open(reference.clone()));
+    }
+    let opened =
+        [r"Bills 2026\December.xlsx".to_owned(), "Bills 2026".to_owned(), format!(r"{SHORT_NAME}\Notes\Shopping.md")];
+    assert_eq!(desk.done(), opened.map(|path| format!(r"open \Documents\{path}")));
+    assert!(desk.pc.world().told.is_empty());
+    // Everything else is unknown, as before.
+    desk.hands.follow(Order::Open(found));
+    assert_eq!(desk.pc.world().told.pop().unwrap(), "This is not known any more.");
+    // It went away by now, and that is what one hears.
+    desk.pc.world().disk.remove(&format!(r"{HOME}\Documents\{SHORT_NAME}\Notes\Shopping.md"));
+    desk.hands.follow(Order::Open(note));
+    assert_eq!(desk.pc.world().told.pop().unwrap(), "Shopping.md is not there any more.");
+    assert!(desk.done().is_empty());
+
+    // Somebody else has signed in, and it is nothing of theirs.
+    belongs_to(&desk.settings, "asha@example.com");
+    desk.start_again();
+    desk.hands.follow(Order::Open(made.clone()));
+    assert_eq!(desk.pc.world().told.pop().unwrap(), "This is not known any more.");
+
+    // After two days, no task speaks of it any more.
+    let mut desk = Desk::new();
+    let old = of(desk.does("files.new_folder", json!({ "parent": "documents", "name": "Old" })));
+    let _ = desk.settings.database().execute("UPDATE made SET at = at - 2 * 864000000000 - 1", []);
+    desk.start_again();
+    desk.hands.follow(Order::Open(old));
+    assert_eq!(desk.pc.world().told.pop().unwrap(), "This is not known any more.");
+}
+
 #[test]
 fn undo_asks_when_the_last_change_is_long_ago() {
     let mut desk = Desk::new();
@@ -1333,6 +1384,22 @@ fn a_task_never_runs_a_program_types_or_takes_the_pc_away() {
     assert!(desk.result(&id).unwrap().ok);
 }
 
+/// The user has quit, and a move still has to come to its end. The task has to wait for the next start, and has not failed.
+#[test]
+fn an_app_that_is_about_to_end_tells_a_task_that_the_pc_goes_away() {
+    let mut desk = Desk::new();
+    let mut ask = |change: fn(&mut beckon_protocol::protocol::ActionRequestMessage)| {
+        let mut request = desk.request("files.find", json!({ "query": "x" }));
+        change(&mut request);
+        let id = request.id.clone();
+        (id, Order::Request(Box::new(request)).at_the_end())
+    };
+    let (id, Some(AppToServer::ActionResult(answer))) = ask(from_task) else { panic!("a task hears nothing") };
+    assert_eq!((answer.request_id, answer.result.ok, answer.result.code), (id, false, ResultCode::Offline));
+    assert!(ask(|_| {}).1.is_none() && ask(from_routine).1.is_none());
+    assert!(Order::Front.at_the_end().is_none());
+}
+
 #[test]
 fn a_question_fits_into_its_message_and_still_shows_everything() {
     let mut desk = Desk::new();
@@ -1404,6 +1471,9 @@ fn undo_leaves_alone_what_is_somebody_elses() {
     );
     // What the bin still has, the user can take out there.
     assert!(result.summary.ends_with("The Recycle Bin is open now."), "{}", result.summary);
+    // Nobody may say of a whole task that nothing went back.
+    let said = undone(&[not(ResultCode::Failed, "b.pdf is open."), result], false);
+    assert!(said.starts_with("Not everything could be undone. b.pdf is open."), "{said}");
     assert_eq!(desk.done().last().unwrap(), "show the bin");
     // What was in use can be tried again.
     for thing in desk.pc.world().disk.values_mut() {
