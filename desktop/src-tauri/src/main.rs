@@ -57,6 +57,7 @@ fn main() {
             commands::control_task,
             commands::keep_task,
             commands::close_task,
+            commands::leave_card,
             commands::undo_task,
             commands::go_to,
             commands::activity,

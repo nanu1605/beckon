@@ -294,6 +294,21 @@ impl Surfaces {
         made
     }
 
+    /// A click has given the card the keyboard. Whoever has clicked goes on typing where they were.
+    pub fn leave_card(&self) {
+        let Some((_, card)) = self.window(CARD) else { return };
+        if win::foreground() != card {
+            return;
+        }
+        let small = [CARD, QUICK_BAR, ORB_WINDOW, NUDGE, CHIP];
+        let small: Vec<isize> =
+            small.into_iter().filter_map(|label| self.window(label)).map(|(_, window)| window.0 as isize).collect();
+        // What the click has opened can have come to the front meanwhile.
+        if let Some(before) = beckon_pc::apps::before(&small).filter(|_| win::foreground() == card) {
+            win::give_back(HWND(before as *mut _));
+        }
+    }
+
     pub fn card_goes(&self) -> bool {
         self.card_goes.load(SeqCst) && self.window(CARD).is_some()
     }

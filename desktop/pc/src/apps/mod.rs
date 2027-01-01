@@ -38,7 +38,7 @@ pub(crate) use self::{
 };
 use crate::{
     app_rules::is_part_of_windows,
-    shell::{handle, with_com, with_shell},
+    shell::{handle, number, with_com, with_shell},
 };
 
 /// How long each of these may take. Most of them are done in a few hundredths of a second.
@@ -83,6 +83,12 @@ impl Apps {
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     let own = own.to_vec();
     with_com(LOOKING, move || open_windows::in_use(before, &own)).flatten()
+}
+
+/// The window that the user worked in before they clicked on one of the small ones of this app.
+pub fn before(small: &[isize]) -> Option<isize> {
+    let small = small.to_vec();
+    with_com(LOOKING, move || order::last_but(&small).map(number)).flatten()
 }
 
 pub fn to_front(window: &Window) -> Or<()> {

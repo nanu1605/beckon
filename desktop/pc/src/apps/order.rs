@@ -96,11 +96,20 @@ pub fn came_at(window: isize) -> Option<u32> {
 /// The window that was in front last and does not belong to this app. The taskbar, the Start menu and notifications only come in between, but
 /// whoever has gone to the desktop works in no window any more.
 pub fn last_of_others(own: &[isize]) -> Option<HWND> {
+    last_of(|window| !is_ours(window, own))
+}
+
+/// The window that was in front before one of the small ones of this app. That can also be its main window.
+pub fn last_but(small: &[isize]) -> Option<HWND> {
+    last_of(|window| !small.contains(&number(window)))
+}
+
+fn last_of(counts: impl Fn(HWND) -> bool) -> Option<HWND> {
     let used = used().clone();
     let is_desktop = |window: &HWND| ["Progman", "WorkerW"].contains(&class(*window).as_str());
     let comes_between = |window: &HWND| is_part_of_windows(&class(*window), &describe(*window).program);
     let mut others =
-        used.into_iter().map(|(window, _)| handle(window)).filter(|window| !is_ours(*window, own) && is_shown(*window));
+        used.into_iter().map(|(window, _)| handle(window)).filter(|window| counts(*window) && is_shown(*window));
     others.find(|window| is_desktop(window) || !is_minimised(*window) && !comes_between(window))
 }
 

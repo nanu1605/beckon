@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useStill, Waiting } from "../approval.tsx";
-import { type AppState, closeTask, openMain, sizeCard, type Task } from "../bridge.ts";
+import { type AppState, closeTask, leaveCard, openMain, sizeCard, type Task } from "../bridge.ts";
 import { CloseIcon } from "../icons.tsx";
 import { Light } from "../light/light.tsx";
 import { colourOf, REACH } from "../light/shine.ts";
@@ -91,6 +91,13 @@ const SmallCard = () => {
     addEventListener("keydown", escape);
     return () => removeEventListener("keydown", escape);
   }, [canClose]);
+  // A click gives this window the keyboard. Whoever has clicked goes on typing where they were, and whoever uses the card with the keyboard,
+  // which makes clicks too, stays in it.
+  useEffect(() => {
+    const clicked = (event: MouseEvent): void => { if (event.detail > 0) void leaveCard(); };
+    addEventListener("click", clicked);
+    return () => removeEventListener("click", clicked);
+  }, []);
   const isQuestion = card?.kind === "question";
   const answered = goes !== undefined && goes === id;
   return state && (card || task) ? (

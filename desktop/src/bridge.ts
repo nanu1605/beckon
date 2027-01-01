@@ -236,6 +236,8 @@ export const controlTask = (id: string, command: TaskControlCommand): Promise<vo
 export const keepTask = (on: boolean): Promise<void> => invoke("keep_task", { on });
 /** The card of the task goes, and the task goes on. It comes back when the task needs the user or ends. */
 export const closeTask = (): Promise<void> => invoke("close_task");
+/** Gives the keyboard back to the window that the user worked in before they clicked on the card. */
+export const leaveCard = (): Promise<void> => invoke("leave_card");
 /** Takes back everything that a task has changed. The bubble beside the orb says what has come of it. */
 export const undoTask = (id: string): Promise<void> => invoke("undo_task", { id });
 /** A click on something that was found or made. The program checks it like every other request, and may ask on the card. */

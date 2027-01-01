@@ -117,6 +117,13 @@ pub fn close_task(app: State<'_, App>) {
     app.with_tasks(|tasks, _| tasks.close());
 }
 
+/// The mouse has clicked on the card. Not on the main thread, because it asks Windows about other windows.
+#[tauri::command]
+pub async fn leave_card(app: State<'_, App>) -> Result<(), String> {
+    app.surfaces.leave_card();
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn undo_task(app: State<'_, App>, id: String) -> Result<(), String> {
     app.undo_task(&id).await;

@@ -1218,7 +1218,7 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   await page.keyboard.press("Escape");
   await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }, { id: "q1", answer: "cancel" }]));
   await page.getByRole("button", { name: "Open in app" }).click();
-  await lastCalled(fake, "open_main");
+  await called(fake, "open_main");
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -2346,6 +2346,29 @@ test("the card of a task can be closed with its button and with Escape, but not 
   const main = await open("main", { ...signedIn, task: taskAt(3, "paused") }, MAIN);
   await main.page.locator(".steps").waitFor();
   assert.equal(await main.page.getByRole("button", { name: "Close the card" }).count(), 0);
+});
+
+test("whoever clicks on the card with the mouse gets the keyboard back in their own window, and whoever uses it with the keyboard stays", async () => {
+  const fake = await openCard(null, anywhere, { task: taskAt(3) });
+  const pause = fake.page.getByRole("button", { name: "Pause" });
+  // In the first moment after a change, no press counts.
+  const canPress = async (): Promise<void> => { await settled(fake); await fake.page.waitForTimeout(700); };
+  await canPress();
+  await pause.focus();
+  await fake.page.keyboard.press("Enter");
+  await called(fake, "control_task");
+  await fake.page.waitForTimeout(100);
+  assert.deepEqual(given(fake, "leave_card"), []);
+  await fake.tell(withTask(taskAt(3, "paused")));
+  await fake.page.getByRole("button", { name: "Carry on" }).waitFor();
+  await canPress();
+  await fake.page.getByRole("button", { name: "Carry on" }).click();
+  await soon(() => assert.equal(given(fake, "leave_card").length, 1));
+  // A question that is answered with the mouse, too.
+  await fake.tell(withTask(taskAt(3, "needs_approval"), { card: QUESTION }));
+  await canPress();
+  await fake.page.getByRole("button", { name: "Cancel" }).click();
+  await soon(() => assert.equal(given(fake, "leave_card").length, 2));
 });
 
 test("without a connection, nobody hears that a task goes on by itself", async () => {

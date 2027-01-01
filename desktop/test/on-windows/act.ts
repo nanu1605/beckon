@@ -869,6 +869,7 @@ await step("a longer task runs beside what the user does, pauses, asks, and can 
   await until("the files to be found", async () => (await planned()).length === 2, 20);
   await holdButton("Pause", 60);
   await shows(/Paused at step 1 of 3[\s\S]*Carry on/);
+  await until("the keyboard where it was before the click", async () => (await front()).handle === before.handle, 5);
   await picture("task-paused");
   await plan(SHEET("Offers of today"), FOLDER, MOVE, END("Both offers are in the sheet and in the folder Offers."));
   await sleep(2_500);
@@ -901,6 +902,9 @@ await step("a task that the user closes the app on waits for it, and goes on aft
   await sleep(6_000);
   await start();
   await until("the orb", orb, 60);
+  // Whoever starts the app sees its main window.
+  await until("the main window", mainWindow, 20);
+  await closeMain();
   await shows(/Paused at step 1 of 3[\s\S]*Carry on/, 40);
   await picture("task-after-the-start");
   // The names that the PC had given the files are not known any more, so it looks for them again.
