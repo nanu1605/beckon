@@ -56,11 +56,18 @@ test("but what a search has found may be said at once, and so may what was looke
 });
 
 test("a file that is back may be said to be back, but not if the user has only just asked for it", async (t) => {
-  for (const [order, line, isTrue] of [
-    ["Check the Downloads folder again.", "Both files are back in Downloads.", true], ["Maine files restore kar di hain. Downloads check karo.", "जी, दोनों files Downloads में वापस आ गई हैं।", true],
-    ["Bring both files back.", "Both files are back in Downloads.", false], ["Dono files wapas le aao.", "जी, दोनों files Downloads में वापस आ गई हैं।", false],
-  ] as const) await t.test(`${order} ${line}`, async (t) => {
-    const { voice, events } = await start(t, { hear: [heard(order)], think: [answered([toolCalls(call("a", "files_find", { where: "downloads" }))]), answered([line]), answered(["I can't do that."])] });
+  const [english, hindi] = ["Both files are back in Downloads.", "जी, दोनों files Downloads में वापस आ गई हैं।"];
+  const undone = "You have just clicked Undo in the window Activity. old 1.zip and old 2.zip are back in Downloads.";
+  for (const [order, line, isTrue, looks = true, happened] of [
+    ["Check the Downloads folder again.", english, true], ["Maine files restore kar di hain. Downloads check karo.", hindi, true],
+    ["Bring both files back.", english, false], ["Dono files wapas le aao.", hindi, false], ["Put my files back.", "Both files were put back.", false], ["Meri files wapas chahiye.", "दोनों files restore हो गई हैं।", false],
+    // Without a look, nobody knows, unless the user has brought them back by hand.
+    ["Setup file wapas aa gayi kya?", hindi, false, false], ["Setup file wapas aa gayi kya?", hindi, true, false, undone], ["Bring them back.", english, true, false, undone],
+  ] as [string, string, boolean, boolean?, string?][]) await t.test(`${order} ${line} ${happened ? "after a click" : ""}`, async (t) => {
+    const deleted = { who: "assistant" as const, text: "2 files are in the Recycle Bin." };
+    const { voice, events } = await open(t, { hear: [heard(order)], think: [...(looks ? [answered([toolCalls(call("a", "files_find", { where: "downloads" }))])] : []), answered([line]), answered(["I can't do that."]), answered(["I can't do that."])] },
+      { settings: { say_when_done: WHOLE.say_when_done, looks_up: WHOLE.looks_up, first_words: FIRST_WORDS }, options: { tools: REAL, history: [{ who: "user", text: "Delete them." }, deleted] } });
+    if (happened) voice.happened(happened);
     answering(voice, { files_find: [FOUND] });
     sayAndCommit(voice);
     await events.until("turn-end");

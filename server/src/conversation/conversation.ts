@@ -18,7 +18,7 @@ import { heardPart } from "../voice/heard.ts";
 import { type ErrorKind, INPUT_RATE, OUTPUT_RATE, type ProviderError, type ProviderUsage, SPEAKS_ON_MS, type ToolCall, VoiceFailure, type VoiceProvider, type VoiceSession } from "../voice/provider.ts";
 import type { Announcements } from "./announcements.ts";
 import { beforeTheEnd, beginsDictation, endsDictation } from "./dictation.ts";
-import { keepSummary, lastGreetings, markOutside, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
+import { addLater, keepSummary, lastGreetings, markOutside, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
 import { contextFor, greetingFor, instructionsFor, SUMMARY_ORDER } from "./prompt.ts";
 import { cancels, isNo, isStop } from "./stop-words.ts";
 
@@ -381,13 +381,21 @@ export class Conversation {
   /**
    * Something has happened without a word: the user has brought a file back with a click, or what they have typed was done after their
    * approval. It stands in the conversation as if the assistant had said it. Otherwise it would go on believing what was so before. False if this
-   * conversation does not know yet what was said, or is over.
+   * conversation is over.
    */
   happened(what: string): boolean {
-    if (this.#ended || !this.#memory) return false;
+    if (this.#ended) return false;
     this.#news.push(what);
-    if (!this.#turn || this.#turn.over) this.#takeNews();
+    // Without a memory, nobody knows yet what was said before. It gets one as soon as somebody talks, or is put aside.
+    if (this.#memory && (!this.#turn || this.#turn.over)) this.#takeNews();
     return true;
+  }
+
+  /** Nobody has talked after all. What has happened belongs to the last conversation. */
+  async #leaveNews(): Promise<void> {
+    if (this.#memory || this.#news.length === 0) return;
+    const { remember_hours: hours } = (await this.#parts.settings()).conversation;
+    for (const what of this.#news.splice(0)) await addLater(this.#parts.database, this.#userId, hours, what);
   }
 
   /** In the order in which it was said and done. */
@@ -410,6 +418,7 @@ export class Conversation {
     this.#rest();
     this.#stop(0);
     this.#close();
+    await this.#leaveNews();
     await this.#writes;
   }
 
@@ -939,7 +948,10 @@ export class Conversation {
 
   async #connect(): Promise<void> {
     const { voices } = this.#parts;
+    const isNew = this.#memory === undefined;
     const memory = (this.#memory ??= await recall(this.#parts.database, this.#userId, (await this.#parts.settings()).conversation.remember_hours));
+    // What has happened before the first word of this conversation.
+    if (isNew) this.#takeNews();
     const mine = this.#mine!;
     const failed: string[] = [];
     for (;;) {
@@ -1076,6 +1088,8 @@ export class Conversation {
     }
     await this.#writes;
     // The user may have come back meanwhile.
+    if (this.#moves !== moves) return;
+    await this.#leaveNews();
     if (this.#moves !== moves) return;
     this.#ended = true;
     this.#onEnd();

@@ -730,16 +730,98 @@ fn words_that_name_nothing_are_no_name() {
     assert_eq!(yesterday.summary, "Found 2 files in Downloads from yesterday.");
     // But something can be called so.
     for (query, kind, name) in [
-        ("new", "any", "New"),
         ("yesterday", "audio", "Yesterday.mp3"),
         ("downloads", "any", "Downloads"),
         ("my downloads", "folder", "Downloads"),
     ] {
         assert_eq!(names(&desk.does("files.find", json!({ "query": query, "kind": kind }))), [name], "{query}");
     }
+    // Nearly every PC has a folder of this name, so it only comes first.
+    assert_eq!(
+        names(&desk.does("files.find", json!({ "query": "new", "limit": 3 }))),
+        ["New", "Notes.txt", "Invoice 0412.pdf"]
+    );
     assert_eq!(desk.does("files.find", json!({ "query": "those two" })).code, ResultCode::NotFound);
     let pdfs = desk.does("files.find", json!({ "query": "recently downloaded PDFs" }));
     assert_eq!(pdfs.summary, "Found 2 files in Downloads.");
+}
+
+/// What a review has found in the first version of this.
+#[test]
+fn what_is_called_exactly_so_comes_first_and_what_is_only_alike_never_hides_the_rest() {
+    let mut desk = Desk::new();
+    with(
+        &desk,
+        &[r"Documents\Alpha", r"Documents\New folder"],
+        &[
+            r"Downloads\download.jpg",
+            r"Documents\new.pdf",
+            r"Documents\latest.docx",
+            r"Documents\Allotment letter.pdf",
+            r"Documents\Newsletter.pdf",
+            r"Pictures\All photos.jpg",
+            r"Pictures\Beach.jpg",
+        ],
+    );
+    for (query, kind, name) in [
+        ("New folder", "any", "New folder"),
+        ("new.pdf", "any", "new.pdf"),
+        ("latest.docx", "any", "latest.docx"),
+        ("all photos", "image", "All photos.jpg"),
+    ] {
+        let first = desk.does("files.find", json!({ "query": query, "kind": kind, "limit": 1 }));
+        assert_eq!(names(&first), [name], "{query}");
+    }
+    for query in [
+        "downloaded files",
+        "files I downloaded",
+        "last 2 downloaded files",
+        "the last three downloads",
+        "recently downloaded files.",
+        "abhi download ki hui file",
+        "haal hi mein download ki gayi files",
+        "my downloads",
+    ] {
+        let found = desk.does("files.find", json!({ "query": query, "where": "downloads", "sort": "newest" }));
+        assert_eq!(found.summary, "Found 5 files in Downloads.", "{query}");
+        assert_eq!(names(&found)[0], "Invoice 0412.pdf", "{query}");
+    }
+    let week = desk.does("files.find", json!({ "query": "this week’s downloads" }));
+    assert!(
+        week.summary.contains(" in Downloads from 28 December to 3 January") || week.summary.contains("from today to"),
+        "{}",
+        week.summary
+    );
+    for query in ["all files", "new files", "last file"] {
+        let found = desk.does("files.find", json!({ "query": query, "limit": 50 }));
+        assert!(names(&found).len() > 5, "{query}: {}", found.summary);
+    }
+    // There are files, but none of this kind.
+    for (wish, begins) in [
+        (
+            json!({ "query": "downloaded photos", "where": "music" }),
+            "There is no file that fits \"downloaded photos\" in Music.",
+        ),
+        (
+            json!({ "query": "yesterday's photos" }),
+            "There is no file that fits \"yesterday's photos\" from yesterday. But there are 3 from another time",
+        ),
+        (json!({ "query": "PDFs", "when": "today" }), "There is no file that fits \"PDFs\" from today. But there are"),
+    ] {
+        let said = desk.does("files.find", wish).summary;
+        assert!(said.starts_with(begins), "{said}");
+    }
+}
+
+#[test]
+fn without_downloads_other_folders_are_still_searched() {
+    let mut desk = Desk::new();
+    with(&desk, &[], &[r"Desktop\download.jpg"]);
+    set_folders(&desk.settings, &Folders { added: Vec::new(), removed: vec![Known::Downloads] });
+    desk.index.keep_only(&[format!(r"{HOME}\Desktop"), format!(r"{HOME}\Documents")]).unwrap();
+    assert_eq!(names(&desk.does("files.find", json!({ "query": "download" }))), ["download.jpg"]);
+    let refused = desk.does("files.find", json!({ "query": "recently downloaded files" }));
+    assert_eq!(refused.code, ResultCode::OutOfScope, "{}", refused.summary);
 }
 
 /// "There is no setup from today" was true, and the user took it for lost.

@@ -13,7 +13,7 @@ Beckon can do things on your PC now. Your server has updated itself, so you only
 
 1. Download the new installer from the chat and start it. Windows warns, because the app is not signed before Phase 9: click **More info**, then **Run anyway**.
 2. The second page says that an older version is installed. Choose **Do not uninstall** there. Then click **Next** on every page, **OK** when it says that Beckon is running, and **Finish** at the end. You stay signed in.
-   Do you have version 0.3.0? Then please install 0.3.1 over it in the same way, before you go on. On Windows 11, 0.3.0 could not open Notepad, and it typed wrong letters there.
+   Do you have an older version than 0.3.2? Then please install the new one over it in the same way. The number stands in the name of the installer.
 3. Open the main window with a click on the icon beside the clock. Under **My city, for the weather**, enter your city. Under **Folders**, you see where Beckon may look for files and change them. You can switch folders off and add others. The first look through them takes a few minutes if there are many files.
 
 ## 2. Try it: Gate 3
@@ -96,7 +96,7 @@ If you have a laptop with Windows 10, do this step there. Then it shows two thin
 | What you see or hear | What to do |
 |---|---|
 | It says that a file is in no folder that it may use | Add its folder in the main window, under **Folders** |
-| It doesn't find a file | Is it in one of these folders? Files that are hidden or that belong to Windows are never found |
+| It doesn't find a file | Is it in one of these folders? Files that are hidden or that belong to Windows are never found. If you have named a day or a kind of file that does not fit, Beckon says what there is instead |
 | An app doesn't come to the front, but its button in the taskbar blinks | Windows does not always allow it. Tell me which app it was |
 | No notification at the time of a reminder | In Windows, open **Settings**, **System**, **Notifications**. Beckon has to be on there, and **Do not disturb** off |
 | It says that something needs administrator rights | That is right for some programs. Tell me if it was an ordinary one |

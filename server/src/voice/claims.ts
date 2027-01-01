@@ -133,8 +133,6 @@ const KINDS = {
   halted: "रुक",
   runs: "चल बज",
   came: "आ चला चली चले",
-  /** "वापस आ गई है" tells where something is now. Who has brought it back is another thing: the user can have done it. */
-  again: "वापस वापिस",
   goes: "जा",
   met: "मिली मिला मिले मिलीं",
   /** "बीस मिनट बाद बता दूँगा" is a reminder, and "बता दूँगा" is not. */
@@ -330,8 +328,7 @@ const HINDI: Shape[] = [
   { claim: "did", own: true, sure: true, test: shape("(?:stem | (?:stem|latin|number|par) do) gave went? hai? (?:and | $)") },
   // "Timer लग गया।" "Reminder सेट हो गया है।" "Word सामने आ गया।"
   { claim: "did", test: shape(`(?:happened | (?:stem|latin.!trouble) do | thing ${GAP} halted) went hai? (?:and | $)`) },
-  { claim: "did", test: shape("thing (?:!break.!again){0,12} came went hai? (?:and | $)") },
-  { claim: "state", test: shape(`thing ${GAP} again (?:!break){0,6} came went hai? (?:and | $)`) },
+  { claim: "did", test: shape(`thing ${GAP} came went hai? (?:and | $)`) },
   // "दो files मिली हैं।"
   { claim: "state", test: shape(`thing ${GAP} met hai? (?:and | $)`) },
   // "मैं खोल रहा हूँ।" "भेज दूँगा।" "अभी देखता हूँ।" "दस मिनट बाद बता दूँगा।"
@@ -447,6 +444,8 @@ const LOOKED: [RegExp, string][] = [
   [/\b(?:looked (?:for|at|up|through|into)|gone through|went through|had a look(?: at)?|taken a look(?: at)?|found|checked|searched(?: for)?|read|seen|scanned|reviewed)\b/gi, "noticed"],
   [/(?<![\p{L}\p{M}])(?:मिल (?:गया|गई|गए|गयी|गये|गईं)|मिला|मिली|मिले|मिलीं|(?:देख|पढ़|पढ\u093c|ढूँढ|ढूंढ|खोज|(?:चेक|सर्च|check|search|read) कर) (?:लिया|ली|लिए|लीं|लिये|दिया|दी))(?![\p{L}\p{M}])/giu, "दिखा"],
 ];
+/** "Files वापस आ गई हैं": a list shows that they are there again. Who has brought them back is another thing, and the user can have done it. */
+const THERE_AGAIN = /(?<![\p{L}\p{M}])(वापस|वापिस|[wv]apas|[wv]apis)((?: [\p{L}\p{M}]+){0,4}) (?:आ|aa) (?:गया|गई|गए|गयी|गये|गईं|gaya|gayi|gai|gaye)(?![\p{L}\p{M}])/giu;
 /** Where a file lies is seen in a list. That something was done with it is not. A "setup" is a file as well. */
 const LIES = /^(?:up|on|off|in|saved|ready|with|setup)$/i;
 
@@ -478,14 +477,17 @@ const ONLY_LOOK = /\b(?:look (?:at|up)|have a look(?: at)?|read|explain|summari[
 export const claimAfterLooking = (sentence: string, inAList: boolean, onlyTalks = false, asked: About = "pc", ordered = false): Claim | undefined => {
   if (!inAList && !ordered && ADVICE.test(sentence) && /^\s*(?:\w+ly\s+)?\w+ing\b/i.test(sentence)) return undefined;
   const seen = inAList || ordered ? LOOKED : [...LOOKED, ...SEEN];
-  const rest = seen.reduce((text, [words, instead]) => text.replace(words, instead), sentence.normalize("NFC"));
+  const rest = seen.reduce((text, [words, instead]) => text.replace(words, instead), sentence.normalize("NFC").replace(THERE_AGAIN, "$1$2"));
   const claim = claimIn(rest, onlyTalks, asked);
   if (claim !== "state") return claim;
   return inAList && tokensOf(rest).some(({ word, kinds }) => ["state", "open", "done", "now", "plays", "level", "runs", "going"].some((kind) => kinds.has(kind)) && !LIES.test(word)) ? "state" : undefined;
 };
 
-/** "Both are back in Downloads." "दोनों files वापस आ गई हैं।" */
-const IS_BACK = /(?:\b(?:is|are|been|both|now|files?)|['’](?:s|re)) (?:(?:both|all|now|safely|just|again) )*(?:back|restored)\b|(?<![\p{L}\p{M}])(?:वापस|वापिस|[wv]apas|[wv]apis)(?![\p{L}\p{M}])[^।.!?]*(?:गया|गई|गए|गयी|गये|गईं|है|हैं|gaya|gayi|gai|gaye|hai|hain)(?![\p{L}\p{M}])/iu;
+/** "Both are back in Downloads." "They were put back." "It is in Downloads again." "दोनों files वापस आ गई हैं।" */
+const SO = "(?:(?:both|all|now|safely|just|again) )*";
+const IS_BACK = new RegExp(
+  `(?:\\b(?:is|are|was|were|been|both|now|files?)|['’](?:s|re)) ${SO}(?:(?:put |brought |moved |taken )?back|restored|recovered)\\b|(?:\\b(?:is|are)|['’](?:s|re)) ${SO}in [^.,;!?]{1,40} again\\b|` +
+  "(?<![\\p{L}\\p{M}])(?:वापस|वापिस|[wv]apas|[wv]apis|restore|recover|undo|रिस्टोर|रीस्टोर)(?![\\p{L}\\p{M}])[^।.!?]*(?<![\\p{L}\\p{M}])(?:गया|गई|गए|गयी|गये|गईं|दिया|दी|दिए|दीं|है|हैं|gaya|gayi|gai|gaye|diya|di|diye|hai|hain)(?![\\p{L}\\p{M}])", "iu");
 const IS_NOT = /(?<![\p{L}\p{M}])(?:not|nothing|none|neither|nahin?|नहीं|already|pehle se|पहले से)(?![\p{L}\p{M}])|n['’]t\b/iu;
 /** Whether a sentence says that something is back. After "Bring them back", that means that it was done. */
 export const saysItIsBack = (sentence: string): boolean => IS_BACK.test(sentence) && !IS_NOT.test(sentence) && !/[?？]\s*$/.test(sentence);

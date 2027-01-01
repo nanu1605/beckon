@@ -125,7 +125,9 @@ impl Local {
 }
 
 /// Words that only say that the newest ones are meant. They name no day, so whatever is there can be meant.
-const LATELY: [&str; 12] = [
+const LATELY: [&str; 14] = [
+    "most recently",
+    "just",
     "recent",
     "recently",
     "lately",
@@ -177,6 +179,10 @@ impl Days {
             return (first <= today).then_some(Self { first, last: today });
         }
         let said = bare(&said);
+        if let Some((from, to)) = said.strip_prefix("between ").and_then(|said| said.split_once(" and ")) {
+            let (first, last) = (Self::one(&bare(from.trim()), today)?.first, Self::one(&bare(to.trim()), today)?.last);
+            return (first <= last).then_some(Self { first, last });
+        }
         // "today and yesterday", in any order
         if let Some((one, other)) = said.split_once(" and ").or_else(|| said.split_once(" or ")) {
             let (one, other) = (Self::one(&bare(one.trim()), today)?, Self::one(&bare(other.trim()), today)?);
@@ -207,9 +213,10 @@ impl Days {
         };
         let year = |year: i64| Self { first: Date { year, month: 1, day: 1 }, last: Date { year, month: 12, day: 31 } };
         Some(match said {
-            "today" | "this morning" | "this afternoon" | "this evening" | "tonight" | "now" | "aaj" => day(today),
+            "today" | "this morning" | "this afternoon" | "this evening" | "tonight" | "now" | "aaj" | "abhi"
+            | "आज" | "अभी" => day(today),
             // Nothing is saved tomorrow, so "kal" is yesterday.
-            "yesterday" | "kal" => day(today.plus(-1)),
+            "yesterday" | "kal" | "कल" => day(today.plus(-1)),
             "last night" => Self { first: today.plus(-1), last: today },
             "day before yesterday" | "parso" | "parson" => day(today.plus(-2)),
             "this week" => Self { first: monday, last: monday.plus(6) },
@@ -238,7 +245,12 @@ impl Days {
                     let ago = (today.weekday() - i64::try_from(name).ok()?).rem_euclid(7);
                     return Some(day(today.plus(if ago == 0 && weekday != said { -7 } else { -ago })));
                 }
-                if let Some((count, unit)) = said.strip_suffix(" ago").and_then(|said| said.split_once(' ')) {
+                if let Some(rest) = said.strip_suffix(" ago") {
+                    // Nobody knows which day that was.
+                    if let Some(unit) = rest.strip_prefix("a few ").or_else(|| rest.strip_prefix("few ")) {
+                        return Some(Self { first: today.plus(-7 * days_in(unit)?), last: today });
+                    }
+                    let (count, unit) = rest.split_once(' ')?;
                     let count = if matches!(count, "a" | "one") { 1 } else { number(count)? };
                     let days = count.checked_mul(days_in(unit)?).filter(|days| *days <= 4_000)?;
                     return Some(day(today.plus(-days)));
@@ -246,13 +258,15 @@ impl Days {
                 // "last 7 days", "last 3 months", "past week", "last few days", "last 24 hours"
                 let rest = said.strip_prefix("last ").or_else(|| said.strip_prefix("past "))?;
                 let (count, unit) = rest.split_once(' ').unwrap_or(("1", rest));
-                if unit.starts_with("hour") {
+                let unit = unit.strip_prefix("of ").unwrap_or(unit);
+                if unit.starts_with("hour") || unit.starts_with("minute") {
                     // They can reach into the day before.
-                    let hours = if count == "few" { 1 } else { number(count)? };
+                    let a_few = unit.starts_with("minute") || matches!(count, "few" | "couple" | "several");
+                    let hours = if a_few { 1 } else { number(count)? };
                     let days = hours.checked_add(23)?.div_euclid(24);
                     return (1..=1_000).contains(&days).then(|| Self { first: today.plus(-days), last: today });
                 }
-                let unit = days_in(unit.strip_prefix("of ").unwrap_or(unit))?;
+                let unit = days_in(unit)?;
                 let count = match count {
                     "couple" => 2,
                     // Nobody counts them. Rather a day too many than the one that was meant missing.
@@ -359,6 +373,11 @@ mod tests {
             ("last hour", "2026-12-27..2026-12-28"),
             ("2 days ago", "2026-12-26..2026-12-26"),
             ("a week ago", "2026-12-21..2026-12-21"),
+            ("a few days ago", "2026-12-21..2026-12-28"),
+            ("last 30 minutes", "2026-12-27..2026-12-28"),
+            ("last couple of hours", "2026-12-27..2026-12-28"),
+            ("between 2026-12-01 and 2026-12-07", "2026-12-01..2026-12-07"),
+            ("आज", "2026-12-28..2026-12-28"),
             ("this morning", "2026-12-28..2026-12-28"),
             ("last night", "2026-12-27..2026-12-28"),
             ("from yesterday", "2026-12-27..2026-12-27"),

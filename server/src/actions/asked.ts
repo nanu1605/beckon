@@ -48,8 +48,8 @@ const ASKS: Record<Kind, RegExp> = {
     `(?:forget|erase|wipe|delete|remove) (?:${IT}|about|what|my|the)|(?:don't|do not) remember`,
     `(?:bhool|bhul|भूल) (?:jao|jaao|jaiye|jaiyega|jana|jaana|जाओ|जाइए|जाना)|(?:bhula|hata|mita|भुला|हटा|मिटा) ${GIVE}|hatao|mitao|हटाओ|मिटाओ|(?:delete|forget|erase|डिलीट|डिलिट|फॉरगेट) ${DO}`),
   undoing: orders(
-    `undo|undo (?:${IT}|the)|(?:put|bring|move|get|take) (?:${IT}(?: \\p{L}+){0,3}|the[^.,;:!?]{0,30}) back|revert|restore|reverse|(?:that|this|it) was (?:wrong|a mistake|not right)`,
-    `(?:undo|revert|restore|अनडू|अनडु) ${DO}|(?:wapas|vapas|wapis|vapis|वापस|वापिस) (?:${DO}|lao|la ${GIVE}|le aao|le aaiye|rakho|rakh ${GIVE}|dalo|daal ${GIVE}|लाओ|ला ${GIVE}|ले आओ|ले आइए|रखो|रख ${GIVE}|डालो|डाल ${GIVE})|(?:galat|galti|गलत|ग़लत|गलती|ग़लती) (?:ho|kar|se|हो|कर|से)[\\p{L}\\p{M} ]*|(?:pehle|पहले) (?:jaisa|जैसा) ${DO}`),
+    `undo|undo (?:${IT}|the)|(?:(?:put|bring|move|get|take|have)|i (?:want|need)) (?:${IT}(?: \\p{L}+){0,3}|(?:the|my)[^.,;:!?]{0,30}) back|(?:put|bring|move|get|take) back (?:${IT}|the|my|\\d+)|recover (?:${IT}|the|my)|revert|restore|reverse|(?:that|this|it) was (?:wrong|a mistake|not right)`,
+    `(?:undo|revert|restore|अनडू|अनडु) ${DO}|(?:wapas|vapas|wapis|vapis|वापस|वापिस) (?:${DO}|(?:kar|la) sakte|chahiye|chahie|lao|laao|la ${GIVE}|le aao|le aaiye|rakho|rakh ${GIVE}|dalo|daal ${GIVE}|(?:कर|ला) सकते|चाहिए|चाहिये|लाओ|ला ${GIVE}|ले आओ|ले आइए|रखो|रख ${GIVE}|डालो|डाल ${GIVE})|(?:galat|galti|गलत|ग़लत|गलती|ग़लती) (?:ho|kar|se|हो|कर|से)[\\p{L}\\p{M} ]*|(?:pehle|पहले) (?:jaisa|जैसा) ${DO}`),
   later: LATER,
 };
 /** "Tell me at four" is a reminder, and "tell me what it says" is none. */

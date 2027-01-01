@@ -59,13 +59,20 @@ test("the same holds in Hindi, in its own letters and in Roman ones", () => {
   ]);
 });
 
-test("where something is now is no boast, unless the user has asked for just that", () => {
-  const back = ["जी, दोनों files Downloads में वापस आ गई हैं।", "दोनों files वापस आ गई हैं — Beckon का setup और Electricity bill वाला PDF।", "Setup file wapas aa gayi hai, sir.", "Both files are back in Downloads.", "The setup file is in Downloads."];
-  for (const sentence of back) assert.deepEqual([claimIn(sentence), claimAfterLooking(sentence, true)], ["state", undefined], sentence);
+test("where something is now is no boast once somebody has looked", () => {
+  const hindi = ["जी, दोनों files Downloads में वापस आ गई हैं।", "दोनों files वापस आ गई हैं — Beckon का setup और Electricity bill वाला PDF।", "Setup file wapas aa gayi hai, sir.", "दोनों files वापस Downloads में आ गई हैं।"];
+  for (const sentence of hindi) assert.deepEqual([claimIn(sentence), claimAfterLooking(sentence, true)], ["did", undefined], sentence);
+  for (const sentence of ["Both files are back in Downloads.", "The setup file is in Downloads."]) assert.deepEqual([claimIn(sentence), claimAfterLooking(sentence, true)], ["state", undefined], sentence);
   // Somebody has done it, and that was not seen in a list.
   for (const sentence of ["एक नई file आ गई है।", "Gaana aa gaya."]) assert.equal(claimAfterLooking(sentence, true), "did", sentence);
-  for (const sentence of [...back.slice(0, 4), "They're back.", "Both have been restored.", "Dono files wapas Downloads mein hain."]) assert.ok(saysItIsBack(sentence), sentence);
-  for (const sentence of ["They are not back yet.", "They are already back in Downloads.", "Shall I bring them back?", "दोनों files वापस नहीं आई हैं।", "The button is at the back.", "It is in Downloads."]) assert.ok(!saysItIsBack(sentence), sentence);
+});
+
+test("whoever says that something is back says it in many ways", () => {
+  for (const sentence of [
+    "Both files are back in Downloads.", "They're back.", "Both have been restored.", "Both files were put back.", "Both files are in Downloads again.", "They're both in Downloads again.", "The file was recovered.", "Dono files wapas Downloads mein hain.",
+    "जी, दोनों files Downloads में वापस आ गई हैं।", "दोनों files restore हो गई हैं।", "Files wapas aa gayi hain.",
+  ]) assert.ok(saysItIsBack(sentence), sentence);
+  for (const sentence of ["They are not back yet.", "They are already back in Downloads.", "Shall I bring them back?", "दोनों files वापस नहीं आई हैं।", "The button is at the back.", "It is in Downloads.", "I'm afraid I can't bring them back."]) assert.ok(!saysItIsBack(sentence), sentence);
 });
 
 test("what can be made of words alone is no claim as long as there is nothing but talk", () => {

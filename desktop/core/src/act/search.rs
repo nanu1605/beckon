@@ -5,7 +5,7 @@ use beckon_protocol::actions::FilesFindParametersKind as Kind;
 
 use super::{
     kinds::{self, is_a, is_ending},
-    names::{Query, is_filler},
+    names::{Query, fold, is_filler},
 };
 
 /// What a word tells about the kind of a file.
@@ -39,8 +39,8 @@ impl Says {
 }
 
 /// Words that only say which ones of a kind are meant: "all photos", "latest PDF". Beside others, they can belong to a name, as in "New York
-/// photos".
-const WHICH: [&str; 23] = [
+/// photos". All of these lists hold the words as `fold` writes them: "today's" without its sign, and Hindi in Latin letters.
+const WHICH: [&str; 22] = [
     "all",
     "any",
     "every",
@@ -58,58 +58,46 @@ const WHICH: [&str; 23] = [
     "sari",
     "naye",
     "nayi",
+    "nai",
     "recently",
     "lately",
-    "downloaded",
-    "downloads",
-    "today's",
-    "yesterday's",
-];
-/// These say nothing else either, but something can be called so. So they are a name as long as there is something of this name.
-const PERHAPS: [&str; 32] = [
-    "just",
-    "most",
-    "first",
-    "two",
-    "both",
-    "few",
-    "these",
-    "those",
-    "i",
-    "have",
-    "i've",
-    "were",
-    "was",
-    "that",
-    "which",
-    "saved",
-    "added",
-    "received",
     "everything",
     "anything",
-    "stuff",
-    "items",
-    "things",
-    "ones",
-    "one",
-    "hui",
-    "hue",
-    "kiye",
-    "kiya",
-    "download",
-    "today",
-    "yesterday",
 ];
 /// The same, and they also say where: a browser saves into Downloads.
-const DOWNLOADED: [&str; 4] = ["download", "downloads", "downloaded", "downloading"];
+const DOWNLOADED: [&str; 5] = ["download", "downloads", "downloaded", "downloading", "daunalod"];
 /// The same, and they also say when.
-const DAY: [(&str, &str); 6] = [
+const DAY: [(&str, &str); 7] = [
     ("today", "today"),
-    ("today's", "today"),
+    ("todays", "today"),
     ("aaj", "today"),
+    ("aj", "today"),
     ("yesterday", "yesterday"),
-    ("yesterday's", "yesterday"),
+    ("yesterdays", "yesterday"),
     ("kal", "yesterday"),
+];
+/// "This week's downloads"
+const TIMES: [(&str, &str, &str); 12] = [
+    ("this", "week", "this week"),
+    ("this", "weeks", "this week"),
+    ("last", "week", "last week"),
+    ("last", "weeks", "last week"),
+    ("this", "month", "this month"),
+    ("this", "months", "this month"),
+    ("last", "month", "last month"),
+    ("last", "months", "last month"),
+    ("this", "year", "this year"),
+    ("this", "years", "this year"),
+    ("last", "year", "last year"),
+    ("last", "years", "last year"),
+];
+/// Beside one of these, such words name nothing either. By themselves, they are a name.
+const BESIDE: [&str; 64] = [
+    "just", "most", "first", "both", "few", "these", "those", "this", "that", "which", "i", "me", "have", "ive",
+    "were", "was", "are", "is", "saved", "added", "received", "stuff", "items", "things", "ones", "one", "two",
+    "three", "four", "five", "six", "seven", "eight", "nine", "ten", "do", "teen", "char", "paanch", "hui", "huyi",
+    "hue", "hua", "kiye", "kiya", "gayi", "gaya", "gaye", "gai", "abhi", "haal", "hal", "hi", "mein", "men", "me",
+    "aayi", "aaye", "maine", "jo", "ab", "tak", "dono", "donon",
 ];
 
 /// What the words of a search say if they name nothing: "recently downloaded files", "today's downloads", "all my files".
@@ -119,24 +107,55 @@ pub struct Which {
     pub downloaded: bool,
     /// A day, as `Days::parse` reads it.
     pub day: Option<&'static str>,
+    /// Hardly anybody calls something so and means it: "new", "all", "latest". Then what is called so only comes first. "Yesterday" can be a
+    /// song, and "downloads" a folder, and then nothing else is meant.
+    pub hardly_a_name: bool,
+}
+
+/// The words as the index writes them.
+fn folded(text: &str) -> Vec<String> {
+    let mut all = String::new();
+    fold(text, &mut all);
+    all.split(' ').filter(|word| !word.is_empty()).map(str::to_owned).collect()
+}
+
+fn is_which(word: &str) -> bool {
+    WHICH.contains(&word) || DOWNLOADED.contains(&word)
 }
 
 /// Nothing if one of the words can only be a name, or if none of them says which ones are meant.
-fn which(words: &[&str]) -> Option<Which> {
-    let (mut all, mut says_it) = (Which::default(), false);
-    for word in words {
-        let word = word.trim_matches(['?', '!', '"']).to_lowercase();
-        if DOWNLOADED.contains(&word.as_str()) {
-            all.downloaded = true;
+fn which(words: &[String]) -> Option<Which> {
+    let (mut all, mut says_it, mut at) = (Which::default(), false, 0);
+    while let Some(word) = words.get(at).map(String::as_str) {
+        let next = words.get(at + 1).map_or("", String::as_str);
+        at += 1;
+        let is_number = word.len() <= 2 && word.bytes().all(|letter| letter.is_ascii_digit());
+        if let Some((_, _, time)) = TIMES.iter().find(|(first, second, _)| (*first, *second) == (word, next)) {
+            all.day = Some(time);
+            at += 1;
         } else if let Some((_, day)) = DAY.iter().find(|(said, _)| *said == word) {
             all.day = Some(day);
-        } else if WHICH.contains(&word.as_str()) || matches!(word.as_str(), "everything" | "anything") {
+        } else if DOWNLOADED.contains(&word) {
+            all.downloaded = true;
+        } else if WHICH.contains(&word) {
             says_it = true;
-        } else if !PERHAPS.contains(&word.as_str()) && !is_filler(&word) {
+        } else if !is_number && !BESIDE.contains(&word) && !is_filler(word) {
             return None;
         }
     }
+    all.hardly_a_name = words.iter().all(|word| WHICH.contains(&word.as_str()) || is_filler(word));
     (says_it || all.downloaded || all.day.is_some()).then_some(all)
+}
+
+/// Whether something is really called so, although the words can also name nothing. "Downloaded" is not "download.jpg", and "new files"
+/// does not mean "New York.pdf". But "Yesterday" can be a part of the name of a song.
+pub fn is_called_so(said: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> { folded(text).into_iter().filter(|word| !is_filler(word)).collect() };
+    let (said, whole) = (words(said), words(name));
+    let stem = words(name.rsplit_once('.').map_or(name, |(stem, _)| stem));
+    !said.is_empty()
+        && said.iter().all(|word| whole.contains(word))
+        && (said.len() == stem.len() || said.len() == whole.len() || !said.iter().any(|word| is_which(word)))
 }
 
 fn says(word: &str) -> Option<Says> {
@@ -225,8 +244,10 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
     let is_kind = !hints.is_empty() || !matches!(kind, Kind::Any | Kind::Folder);
     // "Downloads folder" is called so.
     let is_folder = kind == Kind::Folder || hints.contains(&Says::Kind(Kind::Folder));
-    let which = which(&name).filter(|which| !(is_folder && which.downloaded));
-    if is_kind && which.is_some() && name.iter().all(|word| WHICH.contains(&word.to_lowercase().as_str())) {
+    let words = folded(&name.join(" "));
+    let which = which(&words).filter(|which| !(is_folder && which.downloaded));
+    let is_plain = |word: &String| is_which(word) || matches!(word.as_str(), "todays" | "yesterdays");
+    if is_kind && which.is_some() && words.iter().all(is_plain) {
         name.clear();
     }
     let query = |words: &[&str]| Some(Query::of(&words.join(" "))).filter(|query| !query.is_empty());
@@ -297,6 +318,16 @@ mod tests {
             ("yesterday's photos", Kind::Image, "", Some((false, Some("yesterday")))),
             ("all", Kind::Any, "all", Some((false, None))),
             ("those two", Kind::Any, "those two", None),
+            ("last 2 downloaded files.", Kind::Any, "last 2 downloaded", Some((true, None))),
+            ("the last three downloads", Kind::Any, "last three downloads", Some((true, None))),
+            ("files I downloaded this week", Kind::Any, "i downloaded this week", Some((true, Some("this week")))),
+            ("this week’s downloads", Kind::Any, "this weeks downloads", Some((true, Some("this week")))),
+            ("today’s downloads", Kind::Any, "todays downloads", Some((true, Some("today")))),
+            ("abhi download ki hui file", Kind::Any, "abhi download hui", Some((true, None))),
+            ("haal hi mein download ki gayi files", Kind::Any, "haal hi mein download gayi", Some((true, None))),
+            ("हाल ही में डाउनलोड की गई files", Kind::Any, "hal hi men daunalod gai", Some((true, None))),
+            ("this week", Kind::Any, "this week", Some((false, Some("this week")))),
+            ("2026", Kind::Any, "2026", None),
             ("*.*", Kind::Any, "", Some((false, None))),
             ("setup", Kind::Any, "setup", None),
             ("download manager", Kind::Any, "download manager", None),
@@ -307,6 +338,19 @@ mod tests {
             let found = sought(said, kind);
             let which = found.which.map(|which| (which.downloaded, which.day));
             assert_eq!((words(found.name.as_ref()).as_str(), which), (name, expected), "{said} as {kind:?}");
+        }
+        for (said, name, is_so) in [
+            ("new", "New", true),
+            ("new files", "Newsletter.pdf", false),
+            ("new files", "New York.pdf", false),
+            ("downloaded files", "download.jpg", false),
+            ("all files", "Allotment letter.pdf", false),
+            ("last file", "Lastpass.exe", false),
+            ("yesterday", "Yesterday - live.mp3", true),
+            ("downloads", "Downloads", true),
+            ("new", "new.pdf", true),
+        ] {
+            assert_eq!(is_called_so(said, name), is_so, "{said}: {name}");
         }
         for (said, endings) in [
             (".zip", vec!["zip"]),

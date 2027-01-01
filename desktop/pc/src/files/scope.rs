@@ -262,17 +262,16 @@ impl Grounds {
     pub fn inside(&self, path: &str) -> Result<Vec<Entry>, Refused> {
         let Held { item, real, file } = self.existing(path, Use::Look)?;
         let around = self.names.iter().find(|name| holds(name, &item.path)).map_or("", String::as_str);
-        // To list a folder that is only in the cloud, a server would have to be asked.
-        if item.cloud || below(around, &item.path).split('\\').any(is_for_programs) {
+        // To list a folder that is only in the cloud, a server would have to be asked. And on another computer, it can take long each time.
+        if item.cloud || is_really_far(&real) || below(around, &item.path).split('\\').any(is_for_programs) {
             return Ok(Vec::new());
         }
-        let bars = if is_really_far(&real) { bars(true) } else { self.bars.clone() };
         let found = disk::list(&item.path).map_err(why)?;
         drop(file);
         let is_shown = |found: &Found| {
             let name = &found.entry.name;
             !(found.hidden || found.link)
-                && !(found.entry.folder && (is_for_programs(name) || bars.barred(&join(&real, name))))
+                && !(found.entry.folder && (is_for_programs(name) || self.bars.barred(&join(&real, name))))
         };
         Ok(found.into_iter().filter(is_shown).map(|found| found.entry).collect())
     }

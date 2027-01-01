@@ -20,6 +20,17 @@
 | "Open Notepad" asked which of two apps called Notepad is meant, and spoke of a card to tap that does not exist | Windows 11 registers its new Notepad a second time. The Snipping Tool too | Every name counts once, and the newer app opens. Beckon also knows now that only an approval has a card, and tries again when you ask again |
 | "Hello Meera" was typed into Notepad as "Hello ....." | The new Notepad writes the last letter that has arrived for all that were still waiting, at every speed | It gets the text as a whole. 500 letters take 2 milliseconds |
 
+**Version 0.3.2, on 1 January 2027.** You have tried everything and found one more mistake: you deleted two downloads, brought them back in the window Activity, and Beckon still believed them in the Recycle Bin. When it looked, it did not find them either. Your files and Windows were all right. There were four mistakes behind it, and the numbers from your server pointed to one of them: of 21 searches, only 8 had found something.
+
+| What went wrong | Why | Now |
+|---|---|---|
+| Beckon did not know that the files were back | A click on Undo in the window only wrote a line into the list there. The conversation never heard of it. In the same way, it forgot what you had approved after typing | Both stand in the conversation now, in their order, also if you talk again only an hour later |
+| "Recently downloaded files" found nothing | The app looked for files that are **called** so. "Recently", "last 24 hours" and "past week" were not understood as times either | Such words are no names any more. What was downloaded lately is what lies in Downloads, the newest first |
+| "Nothing like setup is in Downloads" | The file was from the day before, and the search was for today. Nobody said that only the day was wrong | "There is none from today, but one from yesterday." The same holds for another folder and another kind of file. And before Beckon says that something is not there, it asks the disk itself |
+| "Sorry, I have not done anything", although it had looked and found both files | The check for untrue claims took "दोनों files वापस आ गई हैं" for a boast | Where a file is now may be said. If you ask for it to be brought back, it still has to be done first |
+
+In 50 conversations like yours with the real voice model, all answers were right. With the old version, 13 of 36 were wrong: it believed that the deletion was still waiting for your approval, or it apologised.
+
 ## What is there now
 
 | Part | What it does |
@@ -63,7 +74,15 @@ The three that went wrong in the last run did no harm. For "Research the best la
 | From here, in the USA | 1.5 s | 2.3 s | 2.0 s |
 | As from Mumbai | 1.9 s | 2.6 s | 2.0 s |
 
-On your PC, the way between it and your server comes on top, about a third of a second at your place. The guide has a line that shows the real numbers.
+On your PC, the way between it and your server comes on top. The guide has a line that shows the real numbers. On the day on which you tried everything, 74 spoken sentences gave these:
+
+| On your PC, 1 January 2027 | Half of them | 19 of 20 | Target for half |
+|---|---|---|---|
+| The first sound | 0.95 s | 1.61 s | 1.0 s |
+| The answer | 3.3 s | 6.1 s | 4.0 s |
+| An action | 1.9 s | 5.1 s | 2.0 s |
+
+So all three targets are met at your place. Nothing failed.
 
 **On GitHub's Windows machine**
 
@@ -80,11 +99,11 @@ On your PC, the way between it and your server comes on top, about a third of a 
 
 | What | How |
 |---|---|
-| Every action on Windows | 35 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played. Since version 0.3.1 also on Windows 11 |
-| The parts of it, each by itself | 144 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
+| Every action on Windows | 36 steps with real keys and mouse on Windows Server 2025, once for a user without administrator rights with a desktop of their own, once for an administrator. Files really move, windows really close, a song in the browser really stops. The model was played. Since version 0.3.1 also on Windows 11 |
+| The parts of it, each by itself | 146 tests on Windows, with real files, windows, disks, and documents that were made to break readers |
 | Talking with it | 18 steps with a microphone and a loudspeaker, as in Phase 2, and now also with actions |
-| What the app decides by itself: folders, approvals, undo, search | 244 tests on a made-up PC, and some of them with the real server |
-| The server | 512 tests with a real database |
+| What the app decides by itself: folders, approvals, undo, search | 250 tests on a made-up PC, and some of them with the real server |
+| The server | 527 tests with a real database |
 | The pages: card, bar, Activity and settings | 63 tests in a browser |
 | Everything again by others | Four runs of Claude looked for errors in all of it, and four more in the repairs and in what had not been looked at yet. Others checked most of what they had found. Of about 150 points, nearly all were real. All of those are repaired, most with a test that failed before. No person from outside has looked at the code |
 

@@ -309,6 +309,8 @@ class ChainSession extends Emitter implements VoiceSession {
   #messages: Message[];
   /** What has happened since the last turn. */
   readonly #news: string[] = [];
+  /** What was deleted or moved is back: the user has done it by hand, or an undo has worked. True until the next one is moved or deleted. */
+  #isBack = false;
   /** What the user has said last without hearing any answer to it: the words, or the sound if there were none yet, and when it was stopped. */
   #unanswered: { words: string; audio: Uint8Array[]; at: number } | undefined;
   /** What has been said since the last turn was committed: the sound, whether there was speech in it, and for how long there has been none since. */
@@ -355,6 +357,9 @@ class ChainSession extends Emitter implements VoiceSession {
       { role: "system", text: `${instructions}\n\n${rules}` }, ...(context ? [this.#context] : []),
       ...answered(history.map(({ who, text }) => ({ role: who, text: who === "assistant" ? ready.without(text) : text }))),
     ];
+    // The last word about it counts.
+    const last = history.findLast(({ who, text }) => who === "assistant" && (saysItIsBack(text) || /\b(?:recycle bin|deleted|moved)\b|रीसायकल|डिलीट/i.test(text)));
+    this.#isBack = tools.length > 0 && last !== undefined && saysItIsBack(last.text);
     // Nothing of the kind was ever heard without an action that had worked.
     this.#acted = tools.length > 0 && history.some(({ who, text }) => who === "assistant" && cutSentences(text, true).sentences.some((sentence) => claimIn(sentence)));
   }
@@ -409,6 +414,7 @@ class ChainSession extends Emitter implements VoiceSession {
     else if (!looks) {
       turn.worked = this.#acted = true;
       turn.did.add(name);
+      if (name === "undo_last") this.#isBack = true;
     }
     else if (turn.looked !== "really") turn.looked = searches ? "list" : "really";
     if (approval) turn.asks = true;
@@ -443,8 +449,8 @@ class ChainSession extends Emitter implements VoiceSession {
 
   happened(what: string): void {
     this.#news.push(what);
-    // "The file is back" can be said from now on.
     this.#acted = true;
+    this.#isBack ||= saysItIsBack(what);
   }
 
   updateContext(text: string): void {
@@ -496,10 +502,10 @@ class ChainSession extends Emitter implements VoiceSession {
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
     this.#turn = turn;
     // What happens from now on comes after this turn.
-    turn.done = this.#run(turn, text, this.#news.splice(0));
+    turn.done = this.#run(turn, text, this.#news.length);
   }
 
-  async #run(turn: Turn, text: string, news: string[]): Promise<void> {
+  async #run(turn: Turn, text: string, news: number): Promise<void> {
     const { signal } = turn.stop;
     try {
       await null; // whoever has begun the turn hears of nothing before the call has returned
@@ -518,7 +524,8 @@ class ChainSession extends Emitter implements VoiceSession {
       const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" && !thanked ? this.#firstWords(turn, words) : undefined, this.#clock?.())}` };
       if (turn.how === "prompt") turn.passing.add(message);
       else turn.asked = { words, message };
-      this.#messages.push(...news.map((what) => ({ role: "assistant" as const, text: what })), message);
+      // Only now, because a turn in which nothing was heard never gets here.
+      this.#messages.push(...this.#news.splice(0, news).map((what) => ({ role: "assistant" as const, text: what })), message);
       if (!thanked || !this.#playReady(turn, "thanks")) while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
       signal.throwIfAborted();
@@ -909,6 +916,7 @@ class ChainSession extends Emitter implements VoiceSession {
     made.silent &&= silent;
     made.lookUps &&= counts(this.#lookUps);
     const tool = this.#known.get(name);
+    if (name === "files_delete" || name === "files_move_rename") this.#isBack = false;
     turn.waiting.set(id, { name, looks: tool?.looks === true || (tool?.looks?.includes(String(args?.["op"])) ?? false), searches: tool?.searches ?? false, silent });
     this.emit("tool-call", { callId: id, name, arguments: args ?? {}, ...(args ? {} : { unreadable: true }) });
     // Only while nothing but the first words has been heard: a second search must not say it again.
@@ -982,8 +990,10 @@ class ChainSession extends Emitter implements VoiceSession {
     if (turn.letter && ENDS_A_LETTER.test(sentence)) turn.letter = false;
     else if (turn.letter || turn.forTheUser) return undefined;
     const talks = this.#tools.length === 0;
-    if (turn.wantsBack && saysItIsBack(own)) return "did";
-    const claim = turn.looked ? claimAfterLooking(own, turn.looked === "list", talks, turn.about, turn.ordered) : claimIn(own, talks, turn.about);
+    // The server knows that it is so, as if it had been seen in a list.
+    const isBack = this.#isBack && saysItIsBack(own);
+    if (turn.wantsBack && !isBack && saysItIsBack(own)) return "did";
+    const claim = turn.looked || isBack ? claimAfterLooking(own, turn.looked !== "really", talks, turn.about, turn.ordered) : claimIn(own, talks, turn.about);
     // What an earlier action has done can still be so. But whoever has just asked for something does not want to hear of an earlier one.
     return claim === "state" && (turn.answered || (this.#acted && !turn.order)) ? undefined : claim;
   }

@@ -253,7 +253,17 @@ test("what the user does with a click, and what is done after an approval, is kn
   await me.until("answer.panel", (m) => m.text === "Still there.");
   // What was said before is a summary by now.
   assert.deepEqual(acting.voice.sessions[1]!.options.history, [{ who: "assistant", text: "You have just clicked on a file in the list. Opened Setup.exe." }]);
+  // Before the first word of a new conversation: somebody has opened the microphone, and clicks before they speak.
+  await eventually(() => assert.ok(acting.voice.sessions[1]!.closed));
   await cooling(usual!.ms ?? 60_000);
+  me.start();
+  me.line.send({ type: "activity.report", action: "undo_last", summary: "Bill.pdf is back in Downloads.", code: "done" });
+  await me.until("session.ready");
+  await eventually(async () => {
+    const { rows } = await server.database.query<{ text: string }>("SELECT text FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = $1 AND text LIKE '%Bill.pdf%'", [me.account.user.id]);
+    assert.equal(rows.length, 1);
+  });
+  await eventually(() => assert.equal(acting.voice.sessions[2]!.said.filter(({ text }) => text.includes("Bill.pdf")).length, 1));
   fine();
   me.close();
 });

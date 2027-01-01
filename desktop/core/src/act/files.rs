@@ -1,6 +1,6 @@
 //! Finding, opening, moving, deleting and reading files (actions 13 to 18), and taking it back (10.7).
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{cmp::Reverse, collections::BTreeSet, time::Duration};
 
 use beckon_protocol::{
     actions::{
@@ -22,7 +22,7 @@ use super::{
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
     results::{MOST_BYTES, Or, With, count, done, listed, not, plain, short, whole},
     scope::{Known, Refused, label},
-    search::{Sought, Which, sought},
+    search::{Says, Sought, Which, is_called_so, sought},
     when::{Date, Days, FileTime, Local, is_lately},
 };
 
@@ -44,13 +44,27 @@ const A_LONG_LOOK: Duration = Duration::from_secs(60);
 struct Search<'a> {
     /// The words from its name.
     said: &'a str,
+    /// Everything that was said, for a sentence about it.
+    words: &'a str,
     wanted: Wanted,
-    /// Only what holds all the words in its name.
-    surely: bool,
+    must: Must,
+    /// The newest come first, behind what is called exactly so.
+    newest: bool,
     /// " in Downloads"
     place: String,
     /// " from today"
     time: String,
+}
+
+/// How well a name has to fit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Must {
+    /// As well as the others. What only sounds alike is better than nothing.
+    Fit,
+    /// It holds all the words.
+    Hold,
+    /// It is called so, although the words can also name nothing.
+    BeCalledSo,
 }
 
 /// "D:", "D drive", "drive D"
@@ -205,8 +219,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// Until every folder was looked through once, what is not found may still be there.
     fn unfinished(&self) -> &'static str {
+        self.unfinished_in(&self.roots())
+    }
+
+    /// The same, if it is known which of the allowed folders are there.
+    fn unfinished_in(&self, roots: &[String]) -> &'static str {
         // Nobody ever looks through a folder that is not there.
-        if self.index.is_complete(&self.roots()) {
+        if self.index.is_complete(roots) {
             ""
         } else {
             " The list of files is still being made, so it may be found in a few minutes."
@@ -297,17 +316,19 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let today = Local::at(now, self.pc.offset(now)).date;
         let kind = wish.kind.unwrap_or(Kind::Any);
         let most = wish.limit.and_then(|limit| usize::try_from(limit).ok()).unwrap_or(5).clamp(1, MOST_FOUND);
-        let searches = self.searches(wish, kind, today)?;
+        let (searches, refused) = self.searches(wish, kind, today)?;
         // What is said of a folder has to be true of what is in it now, and not of what was in it a moment ago.
         searches.iter().for_each(|search| self.look_again(&search.wanted.folders));
-        let mut ends = None;
+        let (mut ends, mut roots) = (None, None);
         for again in [false, true] {
             if again {
                 if searches.iter().all(|search| !search.wanted.folders.is_empty()) {
                     break;
                 }
                 // Before anybody hears that something is nowhere.
-                self.look_again(&self.roots());
+                let all = self.roots();
+                self.look_again(&all);
+                roots = Some(all);
             }
             for search in &searches {
                 let (total, found, silent) = self.still_there(self.hits(search)?, most);
@@ -329,8 +350,14 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             let why = "The disk or the server with these files does not answer, so nothing could be found. Try again in a moment.";
             return Ok(not(ResultCode::Timeout, why));
         }
+        if let (true, Some(refused)) = (found.is_empty(), refused) {
+            self.app.found(Vec::new());
+            return Err(refused);
+        }
         if found.is_empty() {
-            return Ok(self.nearly(search, kind, most, today));
+            // On a disk that does not answer, each question costs seconds.
+            let roots = roots.unwrap_or_else(|| self.roots());
+            return Ok(self.nearly(search, kind, most, today, &roots));
         }
         let Search { place, time, .. } = search;
         let files = self.described(&found);
@@ -362,8 +389,13 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         Ok(done(summary).with("files", files).with("found", total))
     }
 
-    /// What the wish can mean, the most likely first.
-    fn searches<'a>(&self, wish: &'a FilesFindParameters, kind: Kind, today: Date) -> Or<Vec<Search<'a>>> {
+    /// What the wish can mean, the most likely first. Beside it, why something else that it can mean may not be looked for.
+    fn searches<'a>(
+        &self,
+        wish: &'a FilesFindParameters,
+        kind: Kind,
+        today: Date,
+    ) -> Or<(Vec<Search<'a>>, Option<ActionResult>)> {
         let said = wish.query.as_deref().map(str::trim).unwrap_or_default();
         let Sought { name, whole, endings, says, which } = sought(said, kind);
         let when = wish.when.as_deref().map(str::trim).filter(|when| !when.is_empty());
@@ -382,27 +414,36 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         };
         let wanted = Wanted { kind: Some(kind), sort, name, whole, endings, says, when: None, folders };
         // Words that name nothing, such as "recently downloaded files".
-        let unnamed = which.map(|Which { downloaded, day }| {
+        let unnamed = which.map(|Which { downloaded, day, .. }| {
             let (folders, place) = if downloaded && wanted.folders.is_empty() {
                 self.place_meant(Known::Downloads.name())?
             } else {
                 (wanted.folders.clone(), place.clone())
             };
             let days = when.or_else(|| Days::parse(day?, today));
-            Ok(self.at_a_time(Wanted { name: None, whole: None, folders, ..wanted.clone() }, "", place, days, today))
+            // What is called exactly so still comes first: "New folder", "latest.docx".
+            let whole = wanted.whole.clone().or_else(|| wanted.name.clone());
+            let wanted = Wanted { name: None, whole, folders, ..wanted.clone() };
+            Ok(Search { said: "", newest: true, ..self.at_a_time(wanted, said, place, days, today) })
         });
-        let unnamed = unnamed.transpose()?;
+        let (unnamed, refused) = match unnamed {
+            Some(Ok(unnamed)) => (Some(unnamed), None),
+            // Downloads is not allowed. But something elsewhere can be called so.
+            Some(Err(refused)) if wanted.name.is_some() => (None, Some(refused)),
+            Some(Err(refused)) => return Err(refused),
+            None => (None, None),
+        };
         // "Downloads" is a folder. With an order or a time, what lies in it is meant.
         let in_it = which.is_some_and(|which| which.downloaded)
             && (sort.is_some() || when.is_some())
             && wanted.name.as_ref().is_some_and(|name| name.words().eq(["downloads"]));
         // All the same, something can be called so: a folder "New", or a song "Yesterday".
-        let named = (unnamed.is_none() || (wanted.name.is_some() && !in_it)).then(|| Search {
-            // And not only one of the words.
-            surely: unnamed.is_some(),
+        let is_over = unnamed.is_some() && (in_it || which.is_some_and(|which| which.hardly_a_name));
+        let named = (which.is_none() || (wanted.name.is_some() && !is_over)).then(|| Search {
+            must: if which.is_some() { Must::BeCalledSo } else { Must::Fit },
             ..self.at_a_time(wanted, said, place, when, today)
         });
-        Ok(named.into_iter().chain(unnamed).collect())
+        Ok((named.into_iter().chain(unnamed).collect(), refused))
     }
 
     fn at_a_time<'a>(
@@ -419,7 +460,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             .replace(" from from ", " from ")
             .replace(" from until ", " until ");
         let when = days.map(|days| days.moments(|at| self.pc.offset(at)));
-        Search { said, wanted: Wanted { when, ..wanted }, surely: false, place, time }
+        let wanted = Wanted { when, ..wanted };
+        Search { said, words: said, wanted, must: Must::Fit, newest: false, place, time }
     }
 
     /// Where to look, and how that is said.
@@ -458,11 +500,16 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     }
 
     /// What fits, the best first.
-    fn hits(&self, Search { said, wanted, surely, .. }: &Search<'_>) -> Or<Vec<Hit>> {
+    fn hits(&self, Search { said, words, wanted, must, newest, .. }: &Search<'_>) -> Or<Vec<Hit>> {
         let mut hits = self
             .index
             .find(wanted, self.pc.now())
             .map_err(|_| not(ResultCode::Failed, "The list of files could not be read."))?;
+        match must {
+            Must::Fit => {}
+            Must::Hold => hits.retain(|hit| hit.fits >= CALLED_SO),
+            Must::BeCalledSo => hits.retain(|hit| is_called_so(said, &hit.entry.name)),
+        }
         // The allowed folders themselves lie in none that is looked through.
         let may_be_one = !said.is_empty()
             && matches!(wanted.kind, Some(Kind::Folder | Kind::Any) | None)
@@ -478,17 +525,25 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         // What only shares a word with the best one is not meant.
         let best = hits.iter().map(|hit| hit.fits).fold(0.0, f32::max);
-        hits.retain(|hit| hit.fits >= best * 0.75 && (!surely || hit.fits >= CALLED_SO));
+        hits.retain(|hit| hit.fits >= best * 0.75);
+        if *newest && wanted.sort.is_none() {
+            hits.sort_by_cached_key(|hit| {
+                let is_so = hit.fits > 1.0 && is_called_so(words, &hit.entry.name);
+                (!is_so, Reverse(hit.entry.changed.max(hit.entry.created)))
+            });
+        }
         Ok(hits)
     }
 
     /// Nothing fits all of it. But what is called so can be from another day, of another kind or in another folder, and whoever only hears
     /// "there is none" takes it for lost.
-    fn nearly(&mut self, search: &Search<'_>, kind: Kind, most: usize, today: Date) -> ActionResult {
-        let Search { said, wanted, place, time, .. } = search;
+    fn nearly(&mut self, search: &Search<'_>, kind: Kind, most: usize, today: Date, roots: &[String]) -> ActionResult {
+        let Search { said, words, wanted, place, time, .. } = search;
         let is_called = wanted.name.is_some() || !wanted.endings.is_empty();
-        let what = if is_called { format!(" that fits \"{}\"", short(said)) } else { String::new() };
-        let none = format!("There is no {}{what}{place}{time}.{}", called(kind, 1), self.unfinished());
+        // There can be files, and only none of the kind that the words say.
+        let fits = is_called || wanted.says.iter().any(|says| *says != Says::Kind(kind));
+        let what = if fits { format!(" that fits \"{}\"", short(words)) } else { String::new() };
+        let none = format!("There is no {}{what}{place}{time}.{}", called(kind, 1), self.unfinished_in(roots));
         let can_go = (
             wanted.when.is_some(),
             is_called && !matches!(kind, Kind::Any | Kind::Folder),
@@ -506,7 +561,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 wanted.folders.clear();
             }
             // What only sounds alike is nothing that the user has to hear of.
-            let looser = Search { said, wanted, surely: true, place: String::new(), time: String::new() };
+            let (place, time) = Default::default();
+            let looser = Search { said, words, wanted, must: Must::Hold, newest: search.newest, place, time };
             let (total, found, _) = self.still_there(self.hits(&looser).unwrap_or_default(), most);
             (!found.is_empty()).then_some((total, found))
         };
