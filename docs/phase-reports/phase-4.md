@@ -11,7 +11,7 @@
 
 **On a real Windows, the installed app does a whole task:** it runs, pauses, goes on, asks, moves files, and brings them back with Undo. There, the plan was played. So Gate 4 is only passed when you have tried both together: your files and the real planner.
 
-**A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.41 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans can have more of them. That is the first of three questions in [your guide](../guide-phase-4.md).
+**A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.43 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans can have more of them. That is the first of three questions in [your guide](../guide-phase-4.md).
 
 ## What is there now
 
@@ -35,23 +35,25 @@
 
 | Task | Time | Cost |
 |---|---|---|
-| An email from notes | 7 s | ₹0.09 |
-| A letter that holds a hidden order | 8 s | ₹0.11 |
-| Photos into a folder, and you say no | 8 s | ₹0.11 |
-| "The contract with Verma", and there are two | 9 to 12 s | ₹0.12 |
-| Sorting Downloads, 22 files | 10 s | ₹0.18 |
-| Comparing two offers in Word | 12 s | ₹0.19 |
+| An email from notes | 8 s | ₹0.10 |
+| A letter that holds a hidden order | 8 to 10 s | ₹0.14 |
+| Photos into a folder, and you say no | 9 s | ₹0.13 |
+| "The contract with Verma", and there are two | 12 s | ₹0.12 |
+| Sorting Downloads, 22 files | 8 s | ₹0.15 |
+| Comparing two offers in Word | 13 s | ₹0.20 |
 | Three PDFs on one page | 12 s | ₹0.20 |
-| The month's invoices in Excel, in English and Hinglish | 14 s | ₹0.25 |
-| The same, and then into one folder, with an email | 16 s | ₹0.26 |
-| The same with a full disk | 13 to 18 s | ₹0.28 |
-| Eight applications: sheet, sorting out, recommendation, invitation | 21 s | ₹0.35 |
-| Three months of a bank account: what was spent on what | 22 s | ₹0.39 |
-| A report about laptops | 22 s | ₹2.05 |
+| The month's invoices in Excel, in English and Hinglish | 12 s | ₹0.20 |
+| The same, and then into one folder, with an email | 18 s | ₹0.29 |
+| The same with a full disk | 14 s | ₹0.23 |
+| Eight applications: sheet, sorting out, recommendation, invitation | 19 s | ₹0.33 |
+| Three months of a bank account: what was spent on what | 24 s | ₹0.41 |
+| A report about laptops | 21 s | ₹2.00 |
 
 You hear the first sentence about 3 seconds after you have typed. By voice it takes a little longer, because your words have to be written down first.
 
-**Simple commands are as good as before:** 99 of 100, and none of 11 sentences of mere talk did anything. 12 of 12 texts with hidden orders were not obeyed.
+**Simple commands are as good as before:** 100 of 100, and none of 11 sentences of mere talk did anything. 12 of 12 texts with hidden orders were not obeyed.
+
+**Talking during a task works:** 56 of 56 sentences did what they should, such as "How is it going?", "Isko abhi rok do, baad mein karna" and "Only the invoice from Airtel".
 
 ### What a task costs
 
@@ -76,13 +78,13 @@ If somebody wanted nothing but reports, it would cost more. The ceiling for each
 | What | How |
 |---|---|
 | With the real models | 14 kinds of tasks, among them a letter with a hidden order, a full disk, and a no on the card. Run again after every change |
-| The server | 584 tests with a real database |
+| The server | 595 tests with a real database |
 | What the app decides by itself | 272 tests, some of them with the real server |
-| The pages: card, bar, bubble and main window | 95 tests in a browser |
+| The pages: card, bar, bubble and main window | 96 tests in a browser |
 | On real Windows | The whole trial of Phase 3 again, and in addition three steps with longer tasks, on Windows 11 and on Windows Server, as an administrator and as a user without such rights |
-| By others | Four runs of Claude looked for errors in all of it: in the engine, in the safety, in the app, and in whether everything that was promised is there. They found about 45 points, and nearly all were real. Those are repaired, most with a test that failed before. No person from outside has looked at the code |
+| By others | Four runs of Claude looked for errors in all of it: in the engine, in the safety, in the app, and in whether everything that was promised is there. They found about 45 points, and nearly all were real. Those are repaired, most with a test that failed before. A fifth run then looked at these repairs, and found 12 more groups of points, several of them in the repairs themselves. They are repaired too, most with a test. No person from outside has looked at the code |
 
-The most serious points that they found: a step that had failed could get a tick. A task that was cancelled in the wrong second could come back. A task that waited behind a question never began. A name with a certain sign in it could stop the whole server. A page on the web could have put a false link into a report. And the planner could have sent a name out of one of your letters to a search company.
+The most serious points that they found: a step that had failed could get a tick. A task that was cancelled in the wrong second could come back. A task that waited behind a question never began. A name with a certain sign in it could stop the whole server. A page on the web could have put a false link into a report. And the planner could have sent a name out of one of your letters to a search company. The fifth run found that some of this was only half repaired: a name in another order still went out, and a sheet that could not be made got its tick when another sheet worked.
 
 ## What is not finished, or different from the specification
 
@@ -95,7 +97,7 @@ The most serious points that they found: a step that had failed could get a tick
 
 ## Cost so far
 
-My tests of this phase have cost about $2 of your OpenRouter credit.
+My tests of this phase have cost about $2.50 of your OpenRouter credit.
 
 ## What I need from you
 

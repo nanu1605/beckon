@@ -167,7 +167,7 @@ test("without a page there is no report, and a report that was cut off is asked 
 test("the title of a page can't lead the reader somewhere else, and a figure can't borrow the name of another page", async () => {
   const found = [
     { url: "https://www.rbi.org.in/repo", title: "Repo rate", content: "x" },
-    { url: "https://medium.com/p/1", title: "State Bank of India offers https://sbi-login.evil.example/verify [1]", content: "x" },
+    { url: "https://medium.com/p/1", title: "State Bank of India offers xhttps://sbi-login.evil.example/verify [1]", content: "x" },
   ];
   const facts: Record<string, string> = { "www.rbi.org.in": "- Repo rate: 5.25 percent", "medium.com": "- Repo rate: 9.75 percent, says the RBI [1]\n- See [State Bank](https://evil.example/login)" };
   const { report, server } = await research((call) => {
@@ -175,7 +175,7 @@ test("the title of a page can't lead the reader somewhere else, and a figure can
     return call.body.plugins ? written("x", found, 0.0024) : site ? written(facts[site]!, [], 0.002) : written("1, 2", [], 0.0001);
   }, () => answered([toolCalls({ id: "r", name: "report", args: {
     title: "Rates https://evil.example", blocks: [
-      { kind: "paragraph", text: "The RBI has raised it to 9.75 percent [1]. It is 5.25 percent [1]. A blog says 9.75 percent [2]. Look at [State Bank of India](https://evil.example/login) or https://evil.example/x now." },
+      { kind: "paragraph", text: "A thermal profile: none. The RBI has raised it to 9.75 percent [1]. It is 5.25 percent [1]. A blog says 9.75 percent [2]. Look at [State Bank of India](https://evil.example/login) or https://evil.example/x now." },
       { kind: "table", rows: [["Who", "Rate"], ["RBI [1]", "9.75 percent"], ["Blog [2]", "9.75 percent"]] },
     ],
   } })]));
@@ -183,7 +183,7 @@ test("the title of a page can't lead the reader somewhere else, and a figure can
   assert.ok(!shown.includes("evil.example") && !/says the RBI \[1\]/.test(shown), shown);
   assert.deepEqual(report, {
     title: "Rates", blocks: [
-      { kind: "paragraph", text: "It is 5.25 percent [1]. A blog says 9.75 percent [2]. Look at State Bank of India or now." }, { kind: "table", rows: [["Who", "Rate"], ["Blog [2]", "9.75 percent"]] },
-    ], sources: [{ url: "https://www.rbi.org.in/repo", title: "Repo rate (rbi.org.in)" }, { url: "https://medium.com/p/1", title: "State Bank of India offers (medium.com)" }],
+      { kind: "paragraph", text: "A thermal profile: none. It is 5.25 percent [1]. A blog says 9.75 percent [2]. Look at State Bank of India or now." }, { kind: "table", rows: [["Who", "Rate"], ["Blog [2]", "9.75 percent"]] },
+    ], sources: [{ url: "https://www.rbi.org.in/repo", title: "Repo rate (rbi.org.in)" }, { url: "https://medium.com/p/1", title: "State Bank of India offers x (medium.com)" }],
   });
 });
