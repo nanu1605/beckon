@@ -127,5 +127,8 @@ My tests of this phase have cost about $2 of your OpenRouter credit. On your ser
 
 ## What I need from you
 
-1. The steps of [your guide](../guide-phase-3.md), above all the 25 sentences, and seven of them once more with a normal Windows account.
-2. Your answers to its four questions.
+1. Install version 0.3.2, and try once more what went wrong: delete a file, bring it back in the window Activity, and ask for your recently downloaded files.
+2. If you have not done it yet: the seven sentences with a normal Windows account (step 3 of [your guide](../guide-phase-3.md)).
+3. Your go-ahead for Phase 4.
+
+Your answers to the four questions are in [decision 0015](../decisions/0015-gate-3.md).

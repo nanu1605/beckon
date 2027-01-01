@@ -89,6 +89,7 @@ It ends with a question and the microphone then stays open for 8 seconds. The fi
 **10. "Stop" means three different things (7.7, 7.9, 11.4, 16.2).**
 The screen says "Say 'stop' at any time" during a task, but the word only silences the assistant. "Stop everything" ends the task when spoken and only pauses it when the shortcut is pressed.
 *Suggestion:* all of them silence the assistant and pause the task, then offer to carry on or end it.
+**Decided on 1 January 2027:** a spoken "Stop" ends the speaking and what waits on the card, and a task goes on until "Cancel the task" ([decision 0015](decisions/0015-gate-3.md)).
 
 **11. Beckon could be made to run commands without approval (3.5, 10.1, 10.3).**
 Opening a terminal and typing into it with Enter are both everyday actions with no approval. Together they break the rule that Beckon never runs commands or scripts.
