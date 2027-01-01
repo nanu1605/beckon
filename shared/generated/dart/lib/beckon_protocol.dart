@@ -490,6 +490,30 @@ final class TaskStep {
       };
 }
 
+/// Something that a task has made.
+final class Created {
+  const Created({required this.ref, required this.name_, required this.isFolder});
+
+  factory Created.fromJson(Map<String, Object?> json) => Created(
+        ref: json['ref'] as String,
+        name_: json['name'] as String,
+        isFolder: json['is_folder'] as bool,
+      );
+
+  /// The short name that the PC has given it.
+  final String ref;
+  /// Its name.
+  final String name_;
+  /// Whether it is a folder.
+  final bool isFolder;
+
+  Map<String, Object?> toJson() => {
+        'ref': ref,
+        'name': name_,
+        'is_folder': isFolder,
+      };
+}
+
 /// Where an answer comes from.
 final class WebSource {
   const WebSource({required this.title, required this.url});
@@ -1832,7 +1856,7 @@ enum TaskUpdateState {
 
 /// How far a task is.
 final class TaskUpdateMessage implements ServerToApp {
-  const TaskUpdateMessage({required this.id, required this.v, required this.ts, required this.taskId, required this.title, required this.steps, this.currentStep, required this.state});
+  const TaskUpdateMessage({required this.id, required this.v, required this.ts, required this.taskId, required this.title, required this.steps, this.currentStep, required this.state, this.text, this.created, this.undoIds});
 
   factory TaskUpdateMessage.fromJson(Map<String, Object?> json) => TaskUpdateMessage(
         id: json['id'] as String,
@@ -1843,6 +1867,9 @@ final class TaskUpdateMessage implements ServerToApp {
         steps: [for (final e in json['steps'] as List<Object?>) TaskStep.fromJson(e as Map<String, Object?>)],
         currentStep: json['current_step'] == null ? null : json['current_step'] as int,
         state: TaskUpdateState.fromWire(json['state'] as String),
+        text: json['text'] == null ? null : json['text'] as String,
+        created: json['created'] == null ? null : [for (final e in json['created'] as List<Object?>) Created.fromJson(e as Map<String, Object?>)],
+        undoIds: json['undo_ids'] == null ? null : [for (final e in json['undo_ids'] as List<Object?>) e as String],
       );
 
   final String id;
@@ -1857,6 +1884,12 @@ final class TaskUpdateMessage implements ServerToApp {
   final int? currentStep;
   /// How the task is.
   final TaskUpdateState state;
+  /// What there is to read beside the steps: what the user is asked, why the task waits, or what has come of it.
+  final String? text;
+  /// Files and folders that the task has made, the most important first. A click opens them.
+  final List<Created>? created;
+  /// What of it can be undone, the last change first. To undo the task, all of them are undone in this order.
+  final List<String>? undoIds;
 
   @override
   Map<String, Object?> toJson() => {
@@ -1869,6 +1902,9 @@ final class TaskUpdateMessage implements ServerToApp {
         'steps': [for (final e in steps) e.toJson()],
         if (currentStep != null) 'current_step': currentStep,
         'state': state.wire,
+        if (text != null) 'text': text,
+        if (created != null) 'created': [for (final e in created!) e.toJson()],
+        if (undoIds != null) 'undo_ids': undoIds,
       };
 }
 
@@ -2745,7 +2781,7 @@ final class UnknownSignInResult implements SignInResult {
 }
 
 /// Version of the action list, which the app names in its first message.
-const int catalogueVersion = 2;
+const int catalogueVersion = 3;
 
 /// The ids of all actions. The phone never carries one out itself, so it needs no more than this.
 const List<String> actionIds = [

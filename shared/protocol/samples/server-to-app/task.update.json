@@ -18,5 +18,16 @@
     }
   ],
   "current_step": 2,
-  "state": "needs_approval"
+  "state": "needs_approval",
+  "text": "Nothing has been moved yet.",
+  "created": [
+    {
+      "ref": "f_12",
+      "name": "December invoices.xlsx",
+      "is_folder": false
+    }
+  ],
+  "undo_ids": [
+    "undo-0001"
+  ]
 }

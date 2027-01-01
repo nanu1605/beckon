@@ -19,7 +19,7 @@ const DO = "(?:karo|kar do|kar de|kar dena|kar dijiye|kar dijiyega|kar lo|कर
 const GIVE = "(?:do|de|dena|dijiye|dijiyega|दो|दे|देना|दीजिए|दीजिएगा)";
 const IT = "(?:it|that|this|them|these|those|all|everything|both)";
 
-export type Kind = "screen" | "screen_itself" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "later";
+export type Kind = "screen" | "screen_itself" | "copied" | "typing" | "reminding" | "cancelling" | "forgetting" | "undoing" | "moving" | "deleting" | "later";
 const LATER = words(
   "in (?:a|an|\\d+|\\p{L}+) (?:seconds?|minutes?|mins?|hours?)|after|later|at \\d{1,2}|at (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)|o'?clock|\\d{1,2} ?(?:am|pm)|tonight|tomorrow|" +
   "baad|baje|minute mein|ghante mein|kal|raat ko|बाद|बजे|मिनट में|घंटे में|कल|रात को");
@@ -50,6 +50,11 @@ const ASKS: Record<Kind, RegExp> = {
   undoing: orders(
     `undo|undo (?:${IT}|the)|(?:(?:put|bring|move|get|take|have)|i (?:want|need)) (?:${IT}(?: \\p{L}+){0,3}|(?:the|my)[^.,;:!?]{0,30}) back|(?:put|bring|move|get|take) back (?:${IT}|the|my|\\d+)|recover (?:${IT}|the|my)|revert|restore|reverse|(?:that|this|it) was (?:wrong|a mistake|not right)`,
     `(?:undo|revert|restore|अनडू|अनडु) ${DO}|(?:wapas|vapas|wapis|vapis|वापस|वापिस) (?:${DO}|(?:kar|la) sakte|chahiye|chahie|lao|laao|la ${GIVE}|le aao|le aaiye|rakho|rakh ${GIVE}|dalo|daal ${GIVE}|(?:कर|ला) सकते|चाहिए|चाहिये|लाओ|ला ${GIVE}|ले आओ|ले आइए|रखो|रख ${GIVE}|डालो|डाल ${GIVE})|(?:galat|galti|गलत|ग़लत|गलती|ग़लती) (?:ho|kar|se|हो|कर|से)[\\p{L}\\p{M} ]*|(?:pehle|पहले) (?:jaisa|जैसा) ${DO}`),
+  /** For a task, whose goal can be anything. So a word that means it is enough here. */
+  moving: words(
+    "mov(?:e|es|ed|ing)|sort\\w*|organi[sz]\\w*|arrang\\w*|tid(?:y|ying)|clean\\w*|renam\\w*|group\\w*|collect\\w*|fil(?:e|ing) (?:them|it|these|those|the|all|my|away)|(?:put|place|bring|keep|gather|separate|shift|transfer)\\w*|folders?|" +
+    "rakh\\w*|daal\\w*|dal do|alag|ikattha|jama|folder|रख[\\p{L}\\p{M}]*|डाल[\\p{L}\\p{M}]*|मूव|सॉर्ट|फोल्डर|फ़ोल्डर|अलग|नाम बदल[\\p{L}\\p{M}]*|साफ़?"),
+  deleting: words("delet\\w*|remov\\w*|trash|recycle|bin|throw (?:away|out)|get rid of|clear(?: out)?|clean (?:up|out)|hata\\w*|mita\\w*|हटा[\\p{L}\\p{M}]*|मिटा[\\p{L}\\p{M}]*|डिलीट|डिलिट"),
   later: LATER,
 };
 /** "Tell me at four" is a reminder, and "tell me what it says" is none. */
@@ -60,6 +65,13 @@ export const asksFor = (kind: Kind, said: string): boolean => {
   const text = said.normalize("NFC").replaceAll("’", "'").trim();
   return ASKS[kind].test(text) || (kind === "reminding" && TELL.test(text) && LATER.test(text));
 };
+
+const FILE = "word|excel|spread ?sheets?|(?:excel )?sheets?|pdf|docx?|documents?|reports?|tables?|e-?mails?|mails?|letters?|reply|वर्ड|एक्सेल|शीट|पीडीएफ|डॉक्यूमेंट|रिपोर्ट|टेबल|ईमेल|मेल";
+const FROM_A_FILE = new RegExp(
+  `(?<![\\p{L}\\p{M}])(?:(?:make|create|write|draft|prepare|build|compile|generate|compose)(?: \\p{L}[\\p{L}\\p{M}'-]*){0,6} (?:${FILE})|(?:in|as|into) (?:an? |the )?(?:new )?(?:word|excel|spreadsheet|pdf|document|table|e-?mail)|` +
+  `(?:${FILE})(?: [\\p{L}\\p{M}]+){0,5} (?:bana\\w*|likh\\w*|taiyaa?r|draft|बना[\\p{L}\\p{M}]*|लिख[\\p{L}\\p{M}]*|तैयार|ड्राफ्ट))(?![\\p{L}\\p{M}])`, "iu");
+/** Whether the user wants a file or an email made. When it needs what stands in a document, that is a longer task (9.2). */
+export const wantsAFile = (said: string): boolean => FROM_A_FILE.test(said.normalize("NFC"));
 
 const MANY = words("all|every\\p{L}*|both|sab|sabhi|saar[aei]|sar[aei]|dono|सब|सभी|सारा|सारे|सारी|दोनों");
 /** "All timers", "everything", "saare reminders". What is cancelled or forgotten in this way can't be brought back. */

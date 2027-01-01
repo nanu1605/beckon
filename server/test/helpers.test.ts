@@ -181,7 +181,7 @@ test("wrong settings do not count, and without a key nobody helps", () => {
   const usage = { takeLive: async () => true, returnLive: async () => {} };
   assert.deepEqual(Object.keys(startHelpers({ changes: undefined, key: undefined, log, usage })), []);
   const helpers = startHelpers({ changes: { live: { results: 0, engine: "x" } }, key: KEY, log, usage, onWrongSettings: (what) => told.push(what) });
-  assert.deepEqual(Object.keys(helpers).sort(), ["eyes", "live", "reader", "video"]);
+  assert.deepEqual(Object.keys(helpers).sort(), ["extract", "eyes", "live", "reader", "video"]);
   assert.match(told[0]!, /helpers\.live.*additional properties/);
   assert.equal(readHelperSettings(STANDARD_HELPERS), STANDARD_HELPERS);
 });

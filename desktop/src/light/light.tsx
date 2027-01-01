@@ -33,13 +33,15 @@ interface Props {
   /** Where the orb is, and the light begins. The bar, which has it on its left, unfolds from there. */
   home: "left" | "bottom right";
   level?: () => number;
+  /** Whenever this changes, the light runs around once more, as when the card has opened. */
+  round?: string;
 }
 
 /**
  * A light that runs around the edge of the bar or of the card. It is drawn in code like the orb, because it follows the real sound. Its
  * canvas lies over the edge and reaches beyond it. Where nothing may move, there is only the thin line that the edge has anyway.
  */
-export const Light = ({ rounded, colour, mode = "idle", on, folds = false, home, level }: Props) => {
+export const Light = ({ rounded, colour, mode = "idle", on, folds = false, home, level, round }: Props) => {
   const canvas = useRef<HTMLCanvasElement>(null);
   const now = useRef({ colour, mode, level, folds });
   now.current = { colour, mode, level, folds };
@@ -127,7 +129,7 @@ export const Light = ({ rounded, colour, mode = "idle", on, folds = false, home,
       clearTimeout(rest);
       context.clearRect(0, 0, element.width, element.height);
     };
-  }, [on, rounded, home]);
+  }, [on, rounded, home, round]);
 
   return <canvas ref={canvas} class="light" aria-hidden="true" />;
 };

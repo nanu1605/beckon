@@ -8,12 +8,16 @@ const STOPS = new Set([
   "रुक", "रुको", "रुको रुको", "रुक जाओ", "रुक जाइए", "रुकिए", "रुकिये", "रहने दो", "रहने दीजिए", "रहने दें", "बस", "बस बस", "बस करो", "बस कीजिए", "चुप", "चुप करो", "चुप हो जाओ", "छोड़ो", "छोड़ दो", "छोड़िए", "एक मिनट", "एक मिनट रुको", "रुको एक मिनट", "वेट", "स्टॉप", "कैंसल", "कैंसिल", "कैंसल करो",
 ].map((words) => words.normalize("NFD")));
 
+/** These also end a longer task (7.7). Every other "stop" leaves it alone (0015). */
+const ALL = /^(?:(?:stop|cancel|end) (?:everything|it all|all of it)|sab ?kuch (?:band|stop|cancel|bandh) (?:karo|kar do)|sab ?kuch rok(?:o| do)|sab (?:band|stop) (?:karo|kar do)|सब ?कुछ (?:बंद|स्टॉप|कैंसल) (?:करो|कर दो)|सब ?कुछ रोक(?:ो| दो)|सब (?:बंद|रोक) (?:करो|कर दो|दो))$/u;
+export const stopsAll = (words: string): boolean => ALL.test(plainly(words).normalize("NFC"));
+
 /** What people say beside it, and what changes nothing. */
 const BESIDE = /(?<![\p{L}\p{M}])(?:please|okay|ok|now|sterling|vesper|sir|yaar|प्लीज\u093c?|ओके|यार|अब|स्टर्लिंग|वेस्पर)(?![\p{L}\p{M}])/gu;
 
 export const isStop = (words: string): boolean => {
   const plain = words.normalize("NFD").toLowerCase().replaceAll("’", "'").replace(/[^\p{L}\p{M}']+/gu, " ").trim();
-  return STOPS.has(plain) || STOPS.has(plain.replace(BESIDE, " ").replace(/ +/g, " ").trim());
+  return STOPS.has(plain) || STOPS.has(plain.replace(BESIDE, " ").replace(/ +/g, " ").trim()) || stopsAll(words);
 };
 
 /** While something waits for an approval or counts down, these mean "Cancel". Alone, "no" is an answer like any other. */

@@ -20,7 +20,7 @@ import type { Announcements } from "./announcements.ts";
 import { beforeTheEnd, beginsDictation, endsDictation } from "./dictation.ts";
 import { addLater, keepSummary, lastGreetings, markOutside, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
 import { contextFor, greetingFor, instructionsFor, SUMMARY_ORDER } from "./prompt.ts";
-import { cancels, isNo, isStop } from "./stop-words.ts";
+import { cancels, isNo, isStop, stopsAll } from "./stop-words.ts";
 
 /** Which voice speaks now, and what it is told about it (8.7). */
 export interface VoiceChooser {
@@ -62,6 +62,7 @@ const TEXTS = {
   not_wanted: "I can't answer that one.",
   left: "All right, I've left it.",
   quiet: "All right.",
+  all_stopped: "All right. Everything is stopped, also the task.",
   /** After what was done. */
   no_voice: "My voice has failed for a moment, so you read it here.",
 } as const;
@@ -221,7 +222,7 @@ export class Conversation {
   /** What waits until everything that was typed has its answer. */
   readonly #afterTyped: (() => void)[] = [];
   /** What has happened while a turn was going on. */
-  readonly #news: string[] = [];
+  readonly #news: { what: string; outside: boolean }[] = [];
   /** Addresses that the server has found for the user. They may be opened without a question (17.2). */
   readonly #links = new Set<string>();
   /** The app that the user has in front of them. */
@@ -361,7 +362,8 @@ export class Conversation {
     if (stopped) {
       this.#typed = this.#typed.filter((one) => one.deviceId !== deviceId);
       if (this.#turn?.how === "typed") this.#stop(0);
-      this.#answer(deviceId, TEXTS[stopped]);
+      const title = this.#parts.desk?.tasksOf(this.#userId)?.goesOn(this.#userId, true);
+      this.#answer(deviceId, title && stopped !== "all_stopped" ? `${TEXTS[stopped]} The task "${title}" goes on. Say "cancel the task" to end it.` : TEXTS[stopped]);
       return this.#touch();
     }
     await this.#refresh();
@@ -383,9 +385,9 @@ export class Conversation {
    * approval. It stands in the conversation as if the assistant had said it. Otherwise it would go on believing what was so before. False if this
    * conversation is over.
    */
-  happened(what: string): boolean {
+  happened(what: string, outside = false): boolean {
     if (this.#ended) return false;
-    this.#news.push(what);
+    this.#news.push({ what, outside });
     // Without a memory, nobody knows yet what was said before. It gets one as soon as somebody talks, or is put aside.
     if (this.#memory && (!this.#turn || this.#turn.over)) this.#takeNews();
     return true;
@@ -395,12 +397,13 @@ export class Conversation {
   async #leaveNews(): Promise<void> {
     if (this.#memory || this.#news.length === 0) return;
     const { remember_hours: hours } = (await this.#parts.settings()).conversation;
-    for (const what of this.#news.splice(0)) await addLater(this.#parts.database, this.#userId, hours, what);
+    for (const { what, outside } of this.#news.splice(0)) await addLater(this.#parts.database, this.#userId, hours, what, outside);
   }
 
   /** In the order in which it was said and done. */
   #takeNews(): void {
-    for (const text of this.#news.splice(0)) {
+    for (const { what: text, outside } of this.#news.splice(0)) {
+      if (outside) this.#markOutside();
       const one: Remembered = { who: "assistant", text };
       const { said, conversationId } = this.#memory!;
       said.push(one);
@@ -644,7 +647,8 @@ export class Conversation {
     await this.#writes; // the last greeting may only just have been said
     const [{ first, recent }, today] = await Promise.all([lastGreetings(database, this.#userId), this.#mayAct ? this.#parts.desk!.today(this.#userId, this.#mine!.time_zone) : []]);
     if (this.#place !== place) return;
-    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: [...today, ...attention(status)], recent });
+    const resume = this.#mayAct ? this.#parts.desk?.tasksOf(this.#userId)?.forTheGreeting(this.#userId) : undefined;
+    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: [...today, ...attention(status)], recent, resume });
     this.#with(() => this.#ready(place));
     const turn = this.#begin("greeting", 0, place);
     [turn.order, turn.aloud, turn.isHello] = [order, greeting === "spoken", true];
@@ -775,9 +779,16 @@ export class Conversation {
    * sentence such as "no, cancel the shutdown" stops what waits as well, and still gets its answer. `typed` gets the calls that typed words
    * have stopped, because the turn of these words begins only later.
    */
-  #stopsWith(words: string, typed?: string[]): "left" | "quiet" | undefined {
+  #stopsWith(words: string, typed?: string[]): "left" | "quiet" | "all_stopped" | undefined {
     const { desk } = this.#parts;
     const waits = desk?.waits(this.#userId);
+    const tasks = desk?.tasksOf(this.#userId);
+    if (tasks && stopsAll(words)) {
+      this.#dictatesUntil = 0;
+      this.#cancel(typed !== undefined, typed, true);
+      void tasks.stopAll(this.#userId).catch((err: unknown) => this.#parts.log.error({ err }, "tasks.failed"));
+      return "all_stopped";
+    }
     const no = waits !== undefined && isNo(words);
     if (isStop(words) || no) {
       this.#dictatesUntil = 0;
@@ -785,6 +796,11 @@ export class Conversation {
       const how = no || waits === "countdown" ? "left" : "quiet";
       // What is typed is answered at once. What is said is answered by the late result.
       if (waits !== "approval" || no) this.#cancel(typed !== undefined && how === "left", typed, isStop(words) && isNo(words));
+      // A longer task is none of what has ended now, and the user has to know how to end it (0015).
+      if (!typed && tasks && this.#place) {
+        const title = tasks.goesOn(this.#userId, waits !== undefined);
+        if (title) this.#parts.announcements?.offer(this.#userId, this.#place.deviceId, { kind: "task_goes_on", title });
+      }
       return how;
     }
     if (waits && cancels(words, waits === "countdown")) this.#cancel(true, typed);
@@ -805,9 +821,13 @@ export class Conversation {
     this.#parts.desk?.cancel(this.#userId, everything);
   }
 
-  /** Whether there is a PC that can do something, and whether the voice was told of the actions. */
+  /** Whether there is a PC that can do something, and whether the voice was told of the actions. The same for longer tasks. */
   #mayAct = false;
   #acts = false;
+  #mayTask = false;
+  #tasks = false;
+  /** Where the longer tasks are, as the voice knows it. */
+  #toldTasks = "";
 
   #run(turn: Turn, tool: string, parameters: Record<string, unknown>, more: Pick<Wish, "unreadable" | "dictated"> = {}): Promise<Outcome> {
     const { time_zone: timeZone, city, hindi_script } = this.#mine!;
@@ -827,7 +847,7 @@ export class Conversation {
     const { desk } = this.#parts;
     if (!desk || !this.#acts || !turn) return session.sendToolResult(callId, not("not_supported", "This action does not exist yet."));
     if (name === "type_text" && performance.now() < this.#dictatesUntil) return session.sendToolResult(callId, not("cancelled", "Nothing was typed yet. From now on, the app types everything that the user says. Tell them in a few words that they can begin."));
-    const tool = desk.tools.find((one) => one.name === name);
+    const tool = desk.tools(this.#tasks).find((one) => one.name === name);
     const changes = tool !== undefined && !onlyLooks(tool, parameters);
     if (changes) turn.doing += 1;
     const { result, later, waits, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable ? { unreadable } : {});
@@ -960,15 +980,16 @@ export class Conversation {
       if (choice === "down") throw new VoiceFailure("outage", "all_down");
       const { provider, backup } = choice;
       const { desk } = this.#parts;
-      const acts = this.#mayAct;
+      const [acts, withTasks] = [this.#mayAct, this.#mayAct && this.#mayTask];
+      const known = acts ? await desk!.known(this.#userId) : undefined;
       try {
         const session = await provider.connect({
-          instructions: instructionsFor(mine.character, acts),
-          context: contextFor({ settings: mine, plan: this.#plan!, voiceSecondsLeft: Math.max(0, this.#voiceMsLeft / 1000), device: "PC", summary: memory.summary, now: new Date(), ...(acts ? { front: this.#front, ...(await desk!.known(this.#userId)) } : {}) }),
+          instructions: instructionsFor(mine.character, acts, withTasks),
+          context: contextFor({ settings: mine, plan: this.#plan!, voiceSecondsLeft: Math.max(0, this.#voiceMsLeft / 1000), device: "PC", summary: memory.summary, now: new Date(), ...(known ? { front: this.#front, ...known } : {}) }),
           history: memory.said.map(({ who, text }) => ({ who, text })),
-          voice: voices.voiceId(provider.id, mine.character), address: mine.address, tools: acts ? desk!.tools : [], clock: () => localOf(new Date(), this.#mine!.time_zone),
+          voice: voices.voiceId(provider.id, mine.character), address: mine.address, tools: acts ? desk!.tools(withTasks) : [], clock: () => localOf(new Date(), this.#mine!.time_zone),
         });
-        [this.#acts, this.#toldFront] = [acts, this.#front];
+        [this.#acts, this.#tasks, this.#toldFront, this.#toldTasks] = [acts, withTasks, this.#front, known?.tasks.join(" ") ?? ""];
         if (this.#ended) return void session.close();
         this.#voice = { session, provider, backup };
         this.#tellBackup();
@@ -1005,12 +1026,20 @@ export class Conversation {
     this.#usage = left;
     this.#voiceMsLeft = left.voice_seconds_left_today * 1000;
     if (this.#voiceMsLeft > 0) this.#toldUsedUp = false;
-    this.#mayAct = (this.#parts.desk?.mayAct(this.#userId) ?? false) && Boolean((await this.#parts.settings()).features["actions"]);
+    const { features } = await this.#parts.settings();
+    const tasks = this.#parts.desk?.tasksOf(this.#userId);
+    this.#mayAct = (this.#parts.desk?.mayAct(this.#userId) ?? false) && Boolean(features["actions"]);
+    this.#mayTask = tasks !== undefined && Boolean(features["tasks"]);
     // It has got its list of actions when it was connected.
-    if (this.#voice && this.#acts !== this.#mayAct && (!this.#turn || this.#turn.over)) this.#close();
+    if (this.#voice && (this.#acts !== this.#mayAct || this.#tasks !== (this.#mayAct && this.#mayTask)) && (!this.#turn || this.#turn.over)) this.#close();
     if (this.#voice && this.#acts && this.#front && this.#front !== this.#toldFront) {
       this.#toldFront = this.#front;
       this.#voice.session.updateContext(`The app in front on the PC is now "${this.#front.replace(/["\n]/g, " ").slice(0, 100)}".`);
+    }
+    const open = this.#tasks ? (tasks?.known(this.#userId).join(" ") ?? "") : "";
+    if (this.#voice && open !== this.#toldTasks) {
+      this.#toldTasks = open;
+      this.#voice.session.updateContext(open ? `Longer tasks now: ${open}` : "No longer task is open any more.");
     }
   }
 

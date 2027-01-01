@@ -25,13 +25,15 @@ export class Announcements {
 
   constructor(parts: AnnouncementParts) { this.#parts = parts; }
 
-  /** `outside`: it holds text from outside, such as an answer from the web (17.2). */
-  offer(userId: string, deviceId: string, what: Announcement, outside = false): void {
+  /** `outside`: it holds text from outside, such as an answer from the web (17.2). `instead` is done if nobody has wanted to hear it. */
+  offer(userId: string, deviceId: string, what: Announcement, outside = false, instead: () => void = () => undefined): void {
     const id = randomUUID();
-    const timer = setTimeout(() => this.#waiting.delete(id), KEEP_MS);
+    const timer = setTimeout(() => { this.#waiting.delete(id); instead(); }, KEEP_MS);
     timer.unref();
     this.#waiting.set(id, { userId, what, outside, timer });
-    if (!this.#parts.sendNow(deviceId, { type: "announce", announcement_id: id })) this.#forget(id);
+    if (this.#parts.sendNow(deviceId, { type: "announce", announcement_id: id })) return;
+    this.#forget(id);
+    instead();
   }
 
   /** The order for the voice, once. Nobody can have something said that belongs to somebody else. */

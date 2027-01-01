@@ -37,6 +37,8 @@ export interface Settings {
   voice: unknown;
   /** What differs for the models that help with an action. Read by src/actions/helper-settings.ts, which checks it. */
   helpers?: unknown;
+  /** What differs for longer tasks. Read by src/tasks/settings.ts, which checks it. */
+  tasks?: unknown;
 }
 
 /** As the migrations have set them. They count where a row of the table leaves something out, or holds what can't be. */

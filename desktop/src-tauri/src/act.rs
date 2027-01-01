@@ -320,43 +320,24 @@ impl App {
 
     /// What waits for the user, or nothing (13.1).
     fn show_card(&self, card: Option<Card>) {
-        let shows = card.is_some();
         self.change(|view| {
             view.card = card;
             // The user may just have allowed something for good.
             view.rules = Rules::open(&self.settings);
         });
         self.refresh_tray();
-        if !shows {
-            return self.surfaces.remove_card();
-        }
-        let handle = self.handle.clone();
-        spawn(async move {
-            let app = handle.state::<Self>();
-            // The window of the last one may still be on its way out, and this one needs its own.
-            for _ in 0..100 {
-                if !app.surfaces.card_goes() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            if app.surfaces.create_card().is_err() {
-                app.log.event("window.card_failed");
-            }
-            // It can have been answered before its window was there.
-            if locked(&app.view).card.is_none() {
-                app.surfaces.remove_card();
-            }
-        });
+        self.open_or_close_the_card(Duration::ZERO);
     }
 
-    /// The user has closed the card with Alt + F4, which means the same as Escape.
-    pub fn cancel_the_card(&self) {
-        let id = match &locked(&self.view).card {
-            Some(Card::Question(Question { id, .. }) | Card::Countdown { id, .. }) => id.clone(),
-            None => return,
-        };
-        self.order(Order::Answer { id, answer: Answer::Cancel });
+    /// The user has closed the card with Alt + F4. If it asks something, this means the same as Escape. A task goes on without its card.
+    pub fn close_the_card(&self) {
+        let card = locked(&self.view).card.clone();
+        match card {
+            Some(Card::Question(Question { id, .. }) | Card::Countdown { id, .. }) => {
+                self.order(Order::Answer { id, answer: Answer::Cancel });
+            }
+            None => self.with_tasks(|tasks, _| tasks.close()),
+        }
     }
 
     /// The assistant looks at the screen, or has seen enough (16.3).
@@ -407,11 +388,16 @@ impl App {
 
     /// Takes something back that was moved, renamed or sent to the Recycle Bin (10.7). Returns what came of it.
     pub async fn undo(&self, id: String) -> Result<String, String> {
+        // The page asks for the list anew, to see what can still be undone.
+        let result = self.take_back(id).await.map(|result| result.summary);
+        result.ok_or_else(|| "It could not be undone now. Try again.".to_owned())
+    }
+
+    /// The same, for whoever has to know whether it has worked. Nothing if nobody could do it.
+    pub async fn take_back(&self, id: String) -> Option<ActionResult> {
         let (tell, hear) = mpsc::channel();
         self.order(Order::Undo { id, tell });
-        let result = spawn_blocking(move || hear.recv()).await.ok().and_then(Result::ok);
-        // The page asks for the list anew, to see what can still be undone.
-        result.map(|result| result.summary).ok_or_else(|| "It could not be undone now. Try again.".to_owned())
+        spawn_blocking(move || hear.recv()).await.ok().and_then(Result::ok)
     }
 
     // -- What the user has set ------------------------------------------------------------------
@@ -595,8 +581,9 @@ impl App {
         spawn_blocking(move || file_rules::clear_drafts(&drafts, file_rules::A_DRAFT_STAYS));
     }
 
-    /// Nobody is signed in any more. What the last user wanted to be reminded of, and their emails, are nobody else's business.
+    /// Nobody is signed in any more. What the last user wanted to be reminded of, their tasks and their emails are nobody else's business.
     pub fn forget_the_user(&self) {
+        self.with_tasks(|tasks, _| tasks.forget());
         locked(&self.reminders).forget();
         locked(&self.unsent).clear();
         self.rings.notify_one();

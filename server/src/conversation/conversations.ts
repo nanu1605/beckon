@@ -53,9 +53,9 @@ export class Conversations {
   }
 
   /** Something was done that nobody has talked about: the user has clicked on "Undo" in the app. From now on, the assistant knows it. */
-  async happened(userId: string, what: string): Promise<void> {
-    if (this.#open.get(userId)?.happened(what)) return;
-    await addLater(this.#parts.database, userId, (await this.#parts.settings()).conversation.remember_hours, what);
+  async happened(userId: string, what: string, outside = false): Promise<void> {
+    if (this.#open.get(userId)?.happened(what, outside)) return;
+    await addLater(this.#parts.database, userId, (await this.#parts.settings()).conversation.remember_hours, what, outside);
   }
 
   settingsHaveChanged(userId: string): void { this.#open.get(userId)?.settingsHaveChanged(); }

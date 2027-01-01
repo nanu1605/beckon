@@ -30,8 +30,8 @@ use crate::{
 };
 
 pub const ORB_WINDOW: &str = "orb";
-const NUDGE: &str = "nudge";
-const CARD: &str = "card";
+pub const NUDGE: &str = "nudge";
+pub const CARD: &str = "card";
 const CHIP: &str = "chip";
 pub const QUICK_BAR: &str = "quick-bar";
 pub const MAIN: &str = "main";
@@ -54,8 +54,9 @@ pub struct Surfaces {
     main_sleeps: AtomicBool,
     /// How high the content of the card is, once its page has said so.
     card_height: Mutex<Option<f64>>,
-    /// The window of the card is on its way out, which takes a moment.
+    /// The window of the card is on its way out, which takes a moment. So does making it, and there can be only one.
     card_goes: AtomicBool,
+    card_comes: AtomicBool,
 }
 
 /// So often the bar looks again who has the keyboard.
@@ -84,6 +85,7 @@ impl Surfaces {
             main_sleeps: AtomicBool::new(false),
             card_height: Mutex::new(None),
             card_goes: AtomicBool::new(false),
+            card_comes: AtomicBool::new(false),
         }
     }
 
@@ -268,23 +270,28 @@ impl Surfaces {
         }
     }
 
-    // The card above the orb, for what waits for the user. It never takes the focus by itself, but a click gives it the focus, so that
-    // its buttons can be held with the keyboard too (10.4).
+    // The card above the orb, for what waits for the user and for a longer task. It never takes the focus by itself, but a click gives it
+    // the focus, so that its buttons can be held with the keyboard too (10.4).
 
     pub fn create_card(&self) -> tauri::Result<()> {
-        if self.window(CARD).is_none() {
-            *self.card_height.lock().expect("no other thread has failed here") = None;
-            self.card_goes.store(false, SeqCst);
-            let app = self.app.clone();
-            self.create(CARD, SHORT_NAME, true)?.on_window_event(move |event| {
+        // A task can speak again while its window is still being made.
+        if self.window(CARD).is_some() || self.card_comes.swap(true, SeqCst) {
+            return Ok(());
+        }
+        *self.card_height.lock().expect("no other thread has failed here") = None;
+        self.card_goes.store(false, SeqCst);
+        let app = self.app.clone();
+        let made = self.create(CARD, SHORT_NAME, true).map(|card| {
+            card.on_window_event(move |event| {
                 // Alt + F4 may not take only the window away. The question would wait on, and nobody would see it.
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    app.state::<App>().cancel_the_card();
+                    app.state::<App>().close_the_card();
                 }
             });
-        }
-        Ok(())
+        });
+        self.card_comes.store(false, SeqCst);
+        made
     }
 
     pub fn card_goes(&self) -> bool {

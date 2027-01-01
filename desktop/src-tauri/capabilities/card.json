@@ -9,6 +9,10 @@
     "allow-watch",
     "allow-size-card",
     "allow-answer-question",
-    "allow-open-main"
+    "allow-open-main",
+    "allow-open-found",
+    "allow-control-task",
+    "allow-keep-task",
+    "allow-undo-task"
   ]
 }

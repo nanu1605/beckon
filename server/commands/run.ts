@@ -30,6 +30,8 @@ import { createHelpers } from "../src/actions/helpers.ts";
 import type { VoiceChooser } from "../src/conversation/conversation.ts";
 import { createLog } from "../src/lib/log.ts";
 import { openForTests } from "../src/plans/plans.ts";
+import { STANDARD_TASKS } from "../src/tasks/settings.ts";
+import type { Planning } from "../src/tasks/start.ts";
 import { createAskOnce } from "../src/voice/openrouter.ts";
 import type { VoiceProvider } from "../src/voice/provider.ts";
 import { STANDARD_VOICE } from "../src/voice/settings.ts";
@@ -135,9 +137,15 @@ function answerFor({ replies }: TestCommand, action: string, count: number): Act
 
 // -- One user --------------------------------------------------------------------------------------
 
-const server = await startServer({}, { voices, helpers: helpers as never });
+/** A longer task is only begun here. What becomes of it is tried in commands/tasks.ts. */
+const PLAN = { title: "The task", say: "I'll find what it needs, and put it together for you.", steps: [{ label: "Finding what it needs", done: "Found it" }], documents: 0, sources: 0, written_pages: 0 };
+const planning: Planning = {
+  settings: STANDARD_TASKS, research: async () => undefined,
+  planner: async ({ messages }) => ({ text: "", cut: false, thinking: undefined, model: "none", calls: [messages.length === 1 ? { id: "1", name: "plan", arguments: JSON.stringify(PLAN) } : { id: "2", name: "finish", arguments: JSON.stringify({ complete: true, say: "It is done." }) }] }),
+};
+const server = await startServer({}, { voices, helpers: helpers as never, planning });
 await openForTests(server.database);
-await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true, \"actions\": true}' WHERE key = 'features'");
+await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true, \"actions\": true, \"tasks\": true}' WHERE key = 'features'");
 
 const FIRST = ["Asha", "Rohan", "Meenal", "Kabir", "Leela", "Arjun", "Nisha", "Dev", "Farah", "Imran", "Kavya", "Manav", "Pooja", "Ravi", "Sana", "Tara", "Uday", "Varun", "Zoya", "Neel"];
 let users = 0;
@@ -149,7 +157,7 @@ const newUser = async (): Promise<User> => {
   const account = await signedIn(server, `user${users}@example.com`, pc());
   await call(server, "PATCH", "/v1/me", { name, address: "sir", city: set.now.city, time_zone: set.now.time_zone, humour: "light", hindi_script: "roman" }, account.tokens.access_token);
   calledBy.set(name, []);
-  const line = await connect(server, account, undefined, 2);
+  const line = await connect(server, account, undefined, 3);
   const user: User = { userId: account.user.id, name, line, hands: new FakePc(line), tokens: account.tokens, asked: new Map() };
   for (const [id] of Object.entries(set.default_replies)) user.hands.answers[id] = (request) => carryOut(user, request);
   return user;

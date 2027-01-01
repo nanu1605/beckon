@@ -418,7 +418,7 @@ export interface PhoneSendFileParameters {
   path?: string;
 }
 
-/** Hands a complex request to the planner. */
+/** Begins a longer task, which the planner does. */
 export interface StartTaskParameters {
   /** The whole request in the user's own words. */
   goal: string;
@@ -432,13 +432,15 @@ export interface StartTaskParameters {
   needs_web_research?: boolean;
 }
 
-/** 'progress' says how far it has got. */
-export type TaskControlParametersOp = "pause" | "resume" | "stop" | "progress";
+/** 'progress' says how far it has got. 'answer' only when the task waits for an answer. */
+export type TaskControlParametersOp = "pause" | "resume" | "stop" | "progress" | "answer";
 
-/** Pauses, resumes or stops the running task, or reports its progress. */
+/** Pauses, resumes or stops the running task, reports its progress, or answers its question. */
 export interface TaskControlParameters {
-  /** 'progress' says how far it has got. */
+  /** 'progress' says how far it has got. 'answer' only when the task waits for an answer. */
   op: TaskControlParametersOp;
+  /** For 'answer': what the user has said, in their own words. */
+  text?: string;
 }
 
 /** Undoes the most recent file move, rename or delete. */
@@ -470,7 +472,7 @@ export interface BeckonControlParameters {
 }
 
 /** Version of the action list, which the app names in its first message. */
-export const CATALOGUE_VERSION = 2;
+export const CATALOGUE_VERSION = 3;
 
 /** The parameters of every action, by its id. */
 export interface ActionParameters {

@@ -176,6 +176,16 @@ export interface TaskStep {
   state: TaskStepState;
 }
 
+/** Something that a task has made. */
+export interface Created {
+  /** The short name that the PC has given it. */
+  ref: string;
+  /** Its name. */
+  name: string;
+  /** Whether it is a folder. */
+  is_folder: boolean;
+}
+
 /** Where an answer comes from. */
 export interface WebSource {
   /** Name of the page. */
@@ -661,6 +671,12 @@ export interface TaskUpdateMessage {
   current_step?: number;
   /** How the task is. */
   state: TaskUpdateState;
+  /** What there is to read beside the steps: what the user is asked, why the task waits, or what has come of it. */
+  text?: string;
+  /** Files and folders that the task has made, the most important first. A click opens them. */
+  created?: Created[];
+  /** What of it can be undone, the last change first. To undo the task, all of them are undone in this order. */
+  undo_ids?: string[];
 }
 
 /** An answer to read. */

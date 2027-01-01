@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { ActivityItem, Character, GreetingMode, HindiScript, WebSource } from "../../shared/generated/typescript/protocol.ts";
+import type { ActivityItem, Character, Created, GreetingMode, HindiScript, TaskControlCommand, TaskStep, TaskUpdateState, WebSource } from "../../shared/generated/typescript/protocol.ts";
 
 /**
  * Everything that a window can ask of the program behind it. The names are those of the commands in src-tauri/src/commands.rs,
@@ -68,6 +68,26 @@ export interface Question {
 export interface Countdown { id: string; text: string; seconds: number }
 export type Card = ({ kind: "question" } & Question) | ({ kind: "countdown" } & Countdown);
 
+/** A longer task (11.4). The server does it, and this PC shows how far it is. */
+export interface Task {
+  id: string;
+  title: string;
+  /** The label of a step that is done is in the past tense already. */
+  steps: TaskStep[];
+  /** The step that it is at, counted from 1. 0 as long as there is no plan. */
+  current: number;
+  state: TaskUpdateState;
+  /** What the user is asked, why it waits, or what has come of it. */
+  text: string | null;
+  /** What it has made, the most important first. */
+  created: Created[];
+  can_undo: boolean;
+  /** The user has closed its card beside the orb. The main window shows it all the same. */
+  closed: boolean;
+}
+/** What one can do in the bubble that says how a task has ended. `open` is the first thing that it has made. */
+export interface Outcome { id: string; text: string; open: Created | null; can_undo: boolean }
+
 /** What the user can allow for good (10.4). */
 export type Kind = "move" | "recycle" | "power";
 /** The folders of Windows in which the assistant may work from the start (10.5). */
@@ -112,8 +132,12 @@ export interface AppState {
   signed_out: string | null;
   /** A few words beside the orb. */
   nudge: string | null;
+  /** If they say how a task has ended. */
+  outcome: Outcome | null;
   /** What waits for the user, beside the orb. */
   card: Card | null;
+  /** The longer task that runs, waits, or has just ended. */
+  task: Task | null;
   /** The assistant looks at the screen now. */
   looking: boolean;
   /** What the last answer is about: files that were found, and the pages from which it comes. */
@@ -206,7 +230,13 @@ export const ask = (text: string): Promise<void> => invoke("ask", { text });
 
 /** The user has held the button, or has cancelled. */
 export const answerQuestion = (id: string, answer: "once" | "always" | "cancel"): Promise<void> => invoke("answer_question", { id, answer });
-/** A click on something that was found. The program checks it like every other request, and may ask on the card. */
+/** What becomes of it comes with the next state of the task. */
+export const controlTask = (id: string, command: TaskControlCommand): Promise<void> => invoke("control_task", { id, command });
+/** The mouse or the keyboard is on the card of a task. As long as it is, one that has ended stays. */
+export const keepTask = (on: boolean): Promise<void> => invoke("keep_task", { on });
+/** Takes back everything that a task has changed. The bubble beside the orb says what has come of it. */
+export const undoTask = (id: string): Promise<void> => invoke("undo_task", { id });
+/** A click on something that was found or made. The program checks it like every other request, and may ask on the card. */
 export const openFound = (reference: string): Promise<void> => invoke("open_found", { reference });
 /** Opens one of the pages from which the answer comes. */
 export const openSource = (address: string): Promise<void> => invoke("open_source", { address });

@@ -8,6 +8,7 @@ mod commands;
 mod hotkeys;
 mod surfaces;
 mod talker;
+mod tasks;
 mod tray;
 mod vault;
 mod win;
@@ -53,6 +54,9 @@ fn main() {
             commands::answer_question,
             commands::open_found,
             commands::open_source,
+            commands::control_task,
+            commands::keep_task,
+            commands::undo_task,
             commands::go_to,
             commands::activity,
             commands::undo,
@@ -101,6 +105,8 @@ fn main() {
             spawn_blocking(move || clicks.state::<App>().listen_to_toasts());
             let clock = handle.clone();
             spawn(async move { clock.state::<App>().watch_the_clock().await });
+            let tasks = handle.clone();
+            spawn(async move { tasks.state::<App>().watch_the_tasks().await });
             let handle = handle.clone();
             spawn(async move { handle.state::<App>().start(quietly).await });
             Ok(())

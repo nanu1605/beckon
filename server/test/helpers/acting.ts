@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import type { ActivityPage } from "../../../shared/generated/typescript/protocol.ts";
 import type { Helpers } from "../../src/actions/helpers.ts";
+import type { Planning } from "../../src/tasks/start.ts";
 import { createMockVoice, type MockVoice, type Script } from "../standins/voice.ts";
 import { FakePc } from "./pc.ts";
+import type { TestDatabase } from "./postgres.ts";
 import { call, startServer, type TestServer, wait } from "./server.ts";
 import { choose, type Chooser, Talker } from "./talk.ts";
 
@@ -28,18 +30,19 @@ export interface Acting {
   fine(): void;
 }
 
-export const startActing = async (): Promise<Acting> => {
+export const startActing = async (planning?: Planning, on?: TestDatabase): Promise<Acting> => {
   let voice: MockVoice;
   let chooser: Chooser;
   let number = 0;
   const server = await startServer({ resultMs: 400 }, {
     voices: { pick: (...a) => chooser.pick(...a), report: (...a) => chooser.report(...a), write: (...a) => chooser.write(...a), voiceId: (...a) => chooser.voiceId(...a) },
     helpers: {
-      live: (asked) => acting.helpers.live!(asked), eyes: (asked) => acting.helpers.eyes!(asked), reader: async (asked) => acting.helpers.reader!(asked),
+      live: (asked) => acting.helpers.live!(asked), eyes: (asked) => acting.helpers.eyes!(asked), reader: async (asked) => acting.helpers.reader!(asked), extract: async (asked) => acting.helpers.extract!(asked),
       video: (asked) => (acting.helpers.video ? acting.helpers.video(asked) : Promise.resolve(undefined)),
     },
+    ...(planning ? { planning } : {}), ...(on ? { on } : {}),
   });
-  await server.database.query("INSERT INTO price_table VALUES ('mock', '{\"input_text\": 1, \"output_text\": 2}', 'made up', now())");
+  await server.database.query("INSERT INTO price_table VALUES ('mock', '{\"input_text\": 1, \"output_text\": 2}', 'made up', now()) ON CONFLICT DO NOTHING");
   await server.database.query("UPDATE settings SET value = value || '{\"typed_chat\": true, \"voice\": true, \"actions\": true}' WHERE key = 'features'");
   const acting: Acting = {
     server,

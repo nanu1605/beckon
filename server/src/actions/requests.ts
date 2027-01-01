@@ -30,6 +30,8 @@ export interface Request {
   action: string;
   parameters: Record<string, unknown>;
   source: Source;
+  /** The task that wants it. */
+  taskId?: string | undefined;
   /** Text from outside is in play (10.4). */
   outside: boolean;
   /** Why the user has to be asked in any case. */
@@ -47,8 +49,8 @@ export interface Answer {
   content?: Content;
   waitedMs?: number;
 }
-/** What comes first: the result, or that the user has to approve it, or that it takes long. Then `later` brings the result. `waits`: the user can still say no. */
-export type First = Answer | { approval?: ApprovalQuestion; later: Promise<Answer>; waits: () => boolean };
+/** What comes first: the result, or that the user has to approve it, or that it takes long. Then `later` brings the result. `waits`: the user can still say no. `cancel` takes only this one back. */
+export type First = Answer | { approval?: ApprovalQuestion; later: Promise<Answer>; waits: () => boolean; cancel: () => void };
 
 interface Open extends Request {
   deviceId: string;
@@ -93,8 +95,8 @@ export class Requests {
   get size(): number { return this.#open.size; }
 
   ask(deviceId: string, request: Request): Promise<First> {
-    const { conversationId, action, parameters, source, outside, mustAsk, alone } = request;
-    const id = this.#send(deviceId, { type: "action.request", action, parameters, source, conversation_id: conversationId, untrusted_content: outside, ...(mustAsk ? { must_ask: mustAsk } : {}), ...(alone ? { unattended: true } : {}) });
+    const { conversationId, action, parameters, source, taskId, outside, mustAsk, alone } = request;
+    const id = this.#send(deviceId, { type: "action.request", action, parameters, source, conversation_id: conversationId, untrusted_content: outside, ...(taskId ? { task_id: taskId } : {}), ...(mustAsk ? { must_ask: mustAsk } : {}), ...(alone ? { unattended: true } : {}) });
     if (!id) return Promise.resolve({ result: not("offline", "The PC is not connected.") });
     const { promise, resolve } = Promise.withResolvers<First>();
     this.#open.set(id, { ...request, deviceId, since: performance.now(), stop: new AbortController(), timer: setTimeout(() => this.#late(id), this.#resultMs), tell: resolve, later: Promise.withResolvers() });
@@ -128,10 +130,10 @@ export class Requests {
     else open.tell(answer);
   }
 
-  #tellLater(open: Open): void {
+  #tellLater(id: string, open: Open): void {
     if (open.told) return;
     open.told = true;
-    open.tell({ ...(open.approval ? { approval: open.approval } : {}), later: open.later.promise, waits: () => open.approval !== undefined && !open.answered });
+    open.tell({ ...(open.approval ? { approval: open.approval } : {}), later: open.later.promise, waits: () => open.approval !== undefined && !open.answered, cancel: () => void this.#send(open.deviceId, { type: "action.cancel", request_id: id }) });
   }
 
   result(deviceId: string, { request_id: id, result, waited_ms: waitedMs }: ActionResultMessage): void {
@@ -151,7 +153,7 @@ export class Requests {
     if (!open || (open.approval && !open.answered)) return;
     const ms = performance.now() - open.since;
     if (ms < LONGEST_MS) this.#wait(id, open, this.#resultMs);
-    if (ms > this.#goesOnMs) this.#tellLater(open);
+    if (ms > this.#goesOnMs) this.#tellLater(id, open);
   }
 
   approval(deviceId: string, { approval }: ApprovalOpenMessage): void {
@@ -161,14 +163,14 @@ export class Requests {
     // The questions before it have their own two minutes.
     const before = [...this.#open.values()].filter((one) => one !== open && one.deviceId === deviceId && one.approval && !one.answered).length;
     this.#wait(approval.request_id, open, APPROVAL_MS * (before + 1));
-    this.#tellLater(open);
+    this.#tellLater(approval.request_id, open);
   }
 
-  /** The user has answered, so from now on the PC works on it. Its result says what the answer was. */
-  resolved(deviceId: string, approvalId: string): void {
+  /** The user has answered, and after a yes the PC works on it. Its result says what the answer was. */
+  resolved(deviceId: string, approvalId: string, allowed = true): void {
     for (const [id, open] of this.#open) {
       if (open.deviceId !== deviceId || open.approval?.approval_id !== approvalId) continue;
-      open.answered = true;
+      if (allowed) open.answered = true;
       this.#wait(id, open, this.#resultMs * 2);
     }
   }

@@ -9,7 +9,7 @@ export const startTrial = (client: Client, userId: string): Promise<unknown> =>
 
 /** The people who try the test server need more than a customer in a trial, and longer. What it may cost in a day stays limited. */
 export const openForTests = async (database: Database): Promise<void> => {
-  await database.query("UPDATE plans SET trial_days = 400, voice_minutes_a_day = 60, typed_messages_a_day = 200, live_answers_a_day = 50 WHERE id = 'trial'");
+  await database.query("UPDATE plans SET trial_days = 400, voice_minutes_a_day = 60, typed_messages_a_day = 200, live_answers_a_day = 50, complex_tasks_a_day = 20, hard_tasks_a_month = 20 WHERE id = 'trial'");
   await database.query("UPDATE subscriptions SET ends_at = started_at + interval '400 days' WHERE plan_id = 'trial' AND status = 'active'");
 };
 

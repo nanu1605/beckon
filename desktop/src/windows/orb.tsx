@@ -3,7 +3,7 @@ import { useRef, useState } from "preact/hooks";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { dragOrb, dropOrb, openMain, openQuickBar } from "../bridge.ts";
 import { OrbView } from "../orb/orb.tsx";
-import { level, useApp } from "../state.ts";
+import { isAtWork, level, modeOf, useApp } from "../state.ts";
 
 /** Moving the mouse this far with the button down means dragging, and not a click. */
 const DRAG_PX = 4;
@@ -18,12 +18,13 @@ const FloatingOrb = () => {
   const dragging = useRef(false);
   const lastClick = useRef(-Infinity);
   if (!state) return null;
-  const { mode, muted, microphone } = state.talking;
+  const { muted, microphone } = state.talking;
+  const mode = modeOf(state);
 
   return (
     <button
       type="button"
-      class={`floating${state.online ? "" : " offline"}${pulses ? " pulses" : ""}`}
+      class={`floating${state.online ? "" : " offline"}${isAtWork(state) || state.task?.state === "waiting_for_answer" ? " at-work" : ""}${pulses ? " pulses" : ""}`}
       onAnimationEnd={() => setPulses(false)}
       aria-label={!state.online ? `${SHORT_NAME} is offline` : muted && mode === "idle" ? `${SHORT_NAME}, microphone muted` : `${SHORT_NAME}${DOES[mode]}`}
       onPointerDown={(event) => {
@@ -58,7 +59,7 @@ const FloatingOrb = () => {
         void (double ? openMain() : openQuickBar());
       }}
     >
-      <OrbView character={state.account?.character ?? "sterling"} mode={mode} muted={muted} microphone={microphone} level={level} size={58} mini />
+      <OrbView character={state.account?.character ?? "sterling"} mode={mode} muted={muted} microphone={microphone} level={level} size={58} mini beside={state.talking.mode === "idle"} />
     </button>
   );
 };

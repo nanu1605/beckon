@@ -15,6 +15,8 @@ export const FolderIcon = () => <Icon paths={["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-
 export const MicIcon = () => <Icon paths={["M12 19v3", "M19 10v2a7 7 0 0 1-14 0v-2", "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"]} />;
 export const MicOffIcon = () => <Icon paths={["M12 19v3", "M15 9.34V5a3 3 0 0 0-5.68-1.33", "M16.95 16.95A7 7 0 0 1 5 12v-2", "M18.89 13.23A7 7 0 0 0 19 12v-2", "m2 2 20 20", "M9 9v3a3 3 0 0 0 5.12 2.12"]} />;
 
+export const UndoIcon = () => <Icon paths={["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"]} />;
+
 /** The three buttons of the title bar, as the design draws them. */
 const WindowIcon = ({ d }: { d: string }) => (
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d={d} /></svg>

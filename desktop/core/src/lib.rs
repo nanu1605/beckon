@@ -25,4 +25,5 @@ pub mod sign_in;
 pub mod silero;
 pub mod speech;
 pub mod talk;
+pub mod tasks;
 pub mod tray;

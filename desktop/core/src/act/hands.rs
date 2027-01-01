@@ -412,7 +412,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             pc: Arc::new(pc),
             app,
             index,
-            refs: Refs::default(),
+            refs: Refs::new(settings.clone()),
             undo: UndoLog::new(settings.clone()),
             settings,
             limits: Limits::default(),
@@ -611,11 +611,24 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             serde_json::from_value::<ActionCall>(json!({ "action": action, "parameters": Value::Object(parameters) }));
         let conversation = conversation_id.unwrap_or_default();
         let act = match call {
+            Ok(call) if source == Source::Task && !may_be_in_a_task(&call) => {
+                let why =
+                    "A task never types, looks at the screen, or locks or shuts down the PC. So nothing was done.";
+                Err(not(ResultCode::NotSupported, why))
+            }
             Ok(call) => self.check(call, &Request { id: &id, conversation: &conversation, source }),
             // Unknown parameters are refused like unknown actions (17.5).
             Err(_) => {
                 Err(not(ResultCode::NotSupported, "This version of the app cannot do that, so nothing was done."))
             }
+        };
+        // And nobody is even asked about a program: whoever has allowed a few steps of a task would allow this one too.
+        let act = match act {
+            Ok(act) if source == Source::Task && act.tier == ActionTier::Dangerous => {
+                let why = "A task never opens a program or a script, so nothing was done.";
+                Err(not(ResultCode::NotSupported, why))
+            }
+            act => act,
         };
         let now = self.app.clock();
         let outside = untrusted_content || self.outside.get(&conversation).is_some_and(|until| now < *until);
@@ -979,6 +992,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             }
         }
     }
+}
+
+/// A task works beside the user, who does something else meanwhile (11.3). So it never types, looks at the screen or takes the PC away.
+fn may_be_in_a_task(call: &ActionCall) -> bool {
+    !matches!(
+        call,
+        ActionCall::SystemLock(_)
+            | ActionCall::SystemSleep(_)
+            | ActionCall::SystemPower(_)
+            | ActionCall::TypeText(_)
+            | ActionCall::ScreenExplain(_)
+    )
 }
 
 /// The thread has gone without a word.

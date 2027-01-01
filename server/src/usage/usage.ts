@@ -37,7 +37,7 @@ export const costInDollars = ({ input, output, audio_seconds, characters, report
 };
 
 /** Which kind of model does the work (9.1). */
-const LANE = { voice: 1, greeting: 1, service: 1, typed: 2, summary: 2, live: 2, look: 2, read: 2 } as const;
+const LANE = { voice: 1, greeting: 1, service: 1, typed: 2, summary: 2, live: 2, look: 2, read: 2, task: 2, hard_task: 3 } as const;
 export type Kind = keyof typeof LANE;
 
 export interface TurnRow {
@@ -102,7 +102,25 @@ export class UsageBook {
   /** Counts an answer from the web in the same way. */
   async takeLive(userId: string): Promise<boolean> { return this.#take("live_answers", userId, (await planOf(this.#database, userId)).limits.live_answers_a_day); }
 
-  async #take(what: "typed_messages" | "live_answers", userId: string, limit: number): Promise<boolean> {
+  /** Counts a longer task (9.4, 12.7). */
+  async takeTask(userId: string): Promise<boolean> { return this.#take("complex_tasks", userId, (await planOf(this.#database, userId)).limits.complex_tasks_a_day); }
+
+  /** Counts a task for the stronger planner, if the plan has one left this month. */
+  async takeHard(userId: string): Promise<boolean> {
+    const limit = (await planOf(this.#database, userId)).limits.hard_tasks_a_month;
+    if (limit <= 0) return false;
+    const { rowCount } = await this.#database.query(
+      `INSERT INTO usage_daily (user_id, day, hard_tasks) SELECT u.id, ${TODAY}, 1 FROM users u WHERE u.id = $1 AND (SELECT coalesce(sum(d.hard_tasks), 0) FROM usage_daily d WHERE d.user_id = u.id AND d.day >= date_trunc('month', now() AT TIME ZONE u.time_zone)::date) < $2
+       ON CONFLICT (user_id, day) DO UPDATE SET hard_tasks = usage_daily.hard_tasks + 1`, [userId, limit]);
+    return rowCount === 1;
+  }
+
+  /** Nothing has come of the task, and that was not the fault of the user. */
+  async returnTask(userId: string): Promise<void> {
+    await this.#database.query(`UPDATE usage_daily d SET complex_tasks = d.complex_tasks - 1 FROM users u WHERE u.id = $1 AND d.user_id = u.id AND d.day = ${TODAY} AND d.complex_tasks > 0`, [userId]);
+  }
+
+  async #take(what: "typed_messages" | "live_answers" | "complex_tasks", userId: string, limit: number): Promise<boolean> {
     if (limit <= 0) return false;
     const { rowCount } = await this.#database.query(
       `INSERT INTO usage_daily (user_id, day, ${what}) SELECT u.id, ${TODAY}, 1 FROM users u WHERE u.id = $1
@@ -135,8 +153,8 @@ export class UsageBook {
     await client.query("UPDATE turns SET heard_first_ms = $3, heard_answer_ms = $4 WHERE id = $1 AND user_id = $2", [turnId, userId, firstSoundMs, answerMs ?? null]);
   }
 
-  /** Writes down one paid request. Without a user, it was for nobody in particular, such as a health check. */
-  async writeCost(userId: string | undefined, turnId: string | undefined, kind: Kind, provider: string, usage: ProviderUsage): Promise<void> {
+  /** Writes down one paid request, and returns what it has cost. Without a user, it was for nobody in particular, such as a health check. */
+  async writeCost(userId: string | undefined, turnId: string | undefined, kind: Kind, provider: string, usage: ProviderUsage, taskId?: string): Promise<number> {
     const [prices, { money }] = await Promise.all([this.#priceTable(), this.#settings()]);
     const dollars = costInDollars(usage, prices.get(usage.model));
     // It would look as if it were free, and the ceilings would not see it.
@@ -144,8 +162,9 @@ export class UsageBook {
     const inr = (dollars ?? 0) * (1 + (money.fees[provider] ?? 0)) * money.inr_for_a_dollar;
     const { model, estimated = false, ...used } = usage;
     if (this.#spent) this.#spent.inr += inr;
-    await this.#database.query("INSERT INTO usage_events (user_id, turn_id, kind, lane, provider, model, used, cost_inr, estimated) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", [userId ?? null, turnId ?? null, kind, LANE[kind], provider, model, JSON.stringify(used), inr, estimated]);
+    await this.#database.query("INSERT INTO usage_events (user_id, turn_id, kind, lane, provider, model, used, cost_inr, estimated, task_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", [userId ?? null, turnId ?? null, kind, LANE[kind], provider, model, JSON.stringify(used), inr, estimated, taskId ?? null]);
     if (userId) await this.#database.query(`INSERT INTO usage_daily (user_id, day, cost_inr) SELECT u.id, ${TODAY}, $2 FROM users u WHERE u.id = $1 ON CONFLICT (user_id, day) DO UPDATE SET cost_inr = usage_daily.cost_inr + excluded.cost_inr`, [userId, inr]);
+    return inr;
   }
 
   /**

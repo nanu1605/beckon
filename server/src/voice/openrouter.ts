@@ -5,7 +5,7 @@ import { type Access, Connection, readJson, readWords } from "./connection.ts";
 import { createAsker, mostTokens, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
 import { noUsage, type ProviderUsage, VoiceFailure } from "./provider.ts";
-import { aloneInHindi, failureOf, job, type Question, type Services, TurnedDown, voiceFor } from "./services.ts";
+import { aloneInHindi, type AskPlanner, failureOf, job, type Question, type Services, TurnedDown, voiceFor } from "./services.ts";
 import type { OpenRouterModels } from "./settings.ts";
 import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
 
@@ -154,6 +154,16 @@ export const createOpenRouter = (access: Access, models: OpenRouterModels, { log
   };
 };
 
+/** Asks planners (9.1). Whoever asks decides how long to wait, and whom to ask next. */
+export const createPlannerAsk = (access: Access): AskPlanner => {
+  const connection = new Connection(access, ADDRESS, "/key", refusal);
+  const askForReply = createAsker((signal, body) => connection.send("/chat/completions", signal, body), refusal);
+  return ({ model, hosts, effort, session, messages, tools, most }, signal) => askForReply(model, {
+    model, ...question(messages, tools), max_completion_tokens: most, ...(effort ? { reasoning: { effort } } : {}), session_id: session,
+    provider: { ...PRIVATE, ...(hosts ? { order: hosts, allow_fallbacks: false } : {}) },
+  }, signal);
+};
+
 /** What a search has found on the web. Strangers have written it. */
 export interface Found { url: string; title: string; text: string }
 
@@ -171,15 +181,21 @@ export interface SingleQuestion {
   most: number;
   /** Searches the web once before the model begins to write. */
   search?: { engine: string; mode?: string | undefined; results: number; only?: string[] };
+  /**
+   * The model may open one page of this website. OpenRouter does that, or a company that it asks. So nobody can use this server to reach
+   * into its own network, and no page is ever run here. Read on 1 January 2027: openrouter.ai/docs/guides/features/server-tools/web-fetch.md
+   */
+  opens?: { engine: string; site: string; tokens: number };
 }
 export type AskOnce = (asked: SingleQuestion, signal: AbortSignal, spent: (usage: ProviderUsage) => void) => Promise<{ text: string; found: Found[] }>;
 
 /** Asks other models than the one that holds the conversation, for the actions that need one (9.6). Whoever asks decides how long to wait, and whom to ask next. */
 export const createAskOnce = (access: Access): AskOnce => {
   const connection = new Connection(access, ADDRESS, "/key", refusal);
-  return async ({ model, hosts, effort, messages, tools, most, search }, signal, spent) => {
+  return async ({ model, hosts, effort, messages, tools, most, search, opens }, signal, spent) => {
     const response = await connection.send("/chat/completions", signal, {
       model, messages, max_completion_tokens: most, provider: { ...PRIVATE, order: hosts, allow_fallbacks: false }, ...(effort ? { reasoning: { effort } } : {}), ...(tools ? { tools, tool_choice: "none" } : {}),
+      ...(opens ? { tools: [{ type: "openrouter:web_fetch", parameters: { engine: opens.engine, max_uses: 1, max_content_tokens: opens.tokens, allowed_domains: [opens.site] } }] } : {}),
       ...(search ? { plugins: [{ id: "web", engine: search.engine, ...(search.mode ? { mode: search.mode } : {}), max_results: search.results, ...(search.only ? { include_domains: search.only } : {}) }] } : {}),
     });
     const { choices, usage } = await readJson<{

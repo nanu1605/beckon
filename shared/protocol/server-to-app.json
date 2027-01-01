@@ -408,6 +408,29 @@
             "stopped",
             "failed"
           ]
+        },
+        "text": {
+          "type": "string",
+          "description": "What there is to read beside the steps: what the user is asked, why the task waits, or what has come of it.",
+          "maxLength": 1000
+        },
+        "created": {
+          "type": "array",
+          "description": "Files and folders that the task has made, the most important first. A click opens them.",
+          "items": {
+            "$ref": "common.json#/definitions/created"
+          },
+          "maxItems": 10
+        },
+        "undo_ids": {
+          "type": "array",
+          "description": "What of it can be undone, the last change first. To undo the task, all of them are undone in this order.",
+          "items": {
+            "type": "string",
+            "description": "As the PC has named it.",
+            "maxLength": 64
+          },
+          "maxItems": 40
         }
       },
       "required": [

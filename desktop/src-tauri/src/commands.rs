@@ -14,6 +14,7 @@ use beckon_core::{
     sign_in::{Step, Ways},
     talk::Event,
 };
+use beckon_protocol::protocol::TaskControlCommand;
 use tauri::{State, WebviewWindow, ipc::Channel};
 
 use beckon_sound::Devices;
@@ -21,7 +22,7 @@ use beckon_sound::Devices;
 use crate::{
     app::{App, AppEvent, Checked, Help, Page},
     hotkeys::Name,
-    surfaces::ORB_WINDOW,
+    surfaces::{NUDGE, ORB_WINDOW},
 };
 
 #[tauri::command]
@@ -89,10 +90,31 @@ pub fn answer_question(app: State<'_, App>, id: String, answer: Answer) {
     app.order(Order::Answer { id, answer });
 }
 
-/// A click on something that was found. It is checked like every other request to open something.
+/// A click on something that was found, or that a task has made. It is checked like every other request to open something.
 #[tauri::command]
-pub fn open_found(app: State<'_, App>, reference: String) {
+pub fn open_found(window: WebviewWindow, app: State<'_, App>, reference: String) {
+    // The bubble has done its work. If it can't be opened, the next one says why.
+    if window.label() == NUDGE {
+        app.end_nudge();
+    }
     app.order(Order::Open(reference));
+}
+
+#[tauri::command]
+pub fn control_task(app: State<'_, App>, id: &str, command: TaskControlCommand) {
+    app.control_task(id, command);
+}
+
+/// The mouse or the keyboard is on the card of a task, or not any more. One that has ended stays for so long.
+#[tauri::command]
+pub fn keep_task(app: State<'_, App>, on: bool) {
+    app.with_tasks(|tasks, now| tasks.using(on, now));
+}
+
+#[tauri::command]
+pub async fn undo_task(app: State<'_, App>, id: String) -> Result<(), String> {
+    app.undo_task(&id).await;
+    Ok(())
 }
 
 #[tauri::command]

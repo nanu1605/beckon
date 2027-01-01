@@ -13,7 +13,7 @@ import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  ALT, APP, asUser, BACKSPACE, bar, cameToTheFront, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, signIn, start, startServer, step,
+  ALT, APP, asUser, BACKSPACE, bar, cameToTheFront, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, SHIFT, signIn, start, startServer, step,
   stop, TALK, theAppIsNeeded, until, windows, WINDOWS_11,
 } from "./pc.ts";
 
@@ -95,11 +95,17 @@ const make = (path: string, content: string | Buffer = "x", daysAgo = 0): void =
   const at = new Date(Date.now() - daysAgo * 86_400_000);
   utimesSync(path, at, at);
 };
-/** Holds a button of the card for as long as it takes. A person sees first where it is. */
+/** Holds a button of the card for so long. The card grows out of the orb: whoever aims before it stands still hits the button below, which is Cancel. */
 const holdButton = async (name: string, time = 1_000): Promise<void> => {
+  const button = (await page("card")).getByRole("button", { name });
   let last = "";
-  const window = await until("the card to stand still", async () => { const now = await card(); const [before, place] = [last, JSON.stringify(now)]; last = place; await sleep(120); return now && before === place && now; }, 10);
-  const box = await (await page("card")).getByRole("button", { name }).boundingBox();
+  const [window, box] = await until("the card to stand still", async () => {
+    const [now, place] = [await card(), await button.boundingBox()];
+    const [before, all] = [last, JSON.stringify([now, place])];
+    last = all;
+    await sleep(120);
+    return now && place && before === all && ([now, place] as const);
+  }, 10);
   await hands("hold", { x: Math.round(window.left + box.x + box.width / 2), y: Math.round(window.top + box.y + box.height / 2), time });
 };
 
@@ -177,14 +183,23 @@ await step("the bar stays open while one types, however quickly it is opened aga
   const field = barPage.getByRole("textbox");
   const isInFront = async (): Promise<boolean> => (await front()).title === "Beckon quick bar";
   const lost: string[] = [];
+  /** Twice a minute, a program of GitHub's own machine opens a window on Windows 11 and takes the keyboard. Then the bar closes, as it should. */
+  let others = 0;
   for (let i = 0; i < 40; i += 1) {
+    const [began, was] = [Date.now(), await front()];
+    const wasOurs = async (why: string): Promise<boolean> => {
+      if (!(await cameToTheFront(began, was)).stranger) { lost.push(`in round ${i}, ${why}`); return true; }
+      others += 1;
+      await closeBar();
+      return false;
+    };
     await hands("press", { keys: TALK, hold: 60 });
-    await until("the bar in front", isInFront, 8);
-    await until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5);
+    const opened = await until("the bar in front", isInFront, 8).then(() => until("the keyboard in the bar", () => barPage.evaluate("document.hasFocus() && document.activeElement instanceof HTMLInputElement"), 5)).catch(() => false);
+    if (!opened) { if (await wasOurs("the bar did not come to the front")) break; continue; }
     await hands("type", { text: "go" });
     await sleep(200);
     const [value, now] = [await field.inputValue(), await front()];
-    if (value !== "go" || now.title !== "Beckon quick bar") lost.push(`in round ${i}, the bar holds ${JSON.stringify(value)}, and in front is ${now.process} "${now.title}"`);
+    if ((value !== "go" || now.title !== "Beckon quick bar") && !(await wasOurs(`the bar holds ${JSON.stringify(value)}, and in front is ${now.process} "${now.title}"`))) continue;
     // Every third time the shortcut is pressed while the bar is still open, and else as soon as it has gone.
     if (i % 3 === 0) for (const _ of "go") await hands("press", { keys: [BACKSPACE], hold: 20 });
     else {
@@ -195,7 +210,7 @@ await step("the bar stays open while one types, however quickly it is opened aga
   await closeBar();
   const back = readFileSync(join(DATA, "beckon.log"), "utf8").split("bar.keyboard_back").length - 1;
   measures["keyboard_given_back_to_the_bar"] = back;
-  say(`        40 times opened, ${back} times its page had lost the keyboard for a moment\n${lost.map((one) => `        ${one}\n`).join("")}`);
+  say(`        40 times opened, ${back} times its page had lost the keyboard for a moment, ${others} times another program took it\n${lost.map((one) => `        ${one}\n`).join("")}`);
   assert.deepEqual(lost, []);
 });
 
@@ -796,11 +811,109 @@ await step("the app opens its own pages when it is asked", async () => {
   await closeMain();
 });
 
+// -- Longer tasks -----------------------------------------------------------------------------------
+
+type Calls = [name: string, args: Record<string, unknown>][];
+/** What the played planner does next. Each answer takes as long as a real one. */
+const plan = (...answers: Calls[]): Promise<unknown> => control("/plan", { answers: answers.map((calls) => ({ calls, hold: 1_200 })) });
+const OFFERS = ["Offer 41.txt", "Offer 42.txt"];
+const TASK: Calls = [["plan", {
+  title: "The two offers", say: "I'll find both offers, put them into a sheet and move them into one folder. I'll ask before I move anything.", documents: 0, sources: 0, written_pages: 0,
+  steps: [{ label: "Finding the offers", done: "Found 2 offers" }, { label: "Making the sheet", done: "Made the sheet" }, { label: "Moving the offers", done: "Moved the offers" }],
+}]];
+const FIND: Calls = [["files_find", { query: "Offer", folder: "Downloads", step: 1 }]];
+const SHEET = (title: string): Calls => [["create_spreadsheet", { title, sheets: [{ columns: ["Offer", "Price"], rows: [["First", "41"], ["Second", "42"]], totals_row: ["Price"] }], step: 2, step_before: "done" }]];
+const MOVE: Calls = [["files_move_rename", { items: OFFERS.map((name) => ({ from: `ref of ${name}`, to: "Documents\\Offers", to_is: "folder" })), step: 3, step_before: "done" }]];
+const END = (say: string): Calls => [["finish", { complete: true, say }]];
+const GOAL = { goal: "Put the two offers of 41 and 42 rupees into a sheet and move them into the folder Offers." };
+const cardSays = async (): Promise<string> => (await card()) ? (await page("card")).locator("main").innerText({ timeout: 1_000 }).catch(() => "") : "";
+const shows = (what: RegExp, seconds = 20): Promise<unknown> => until(`${what} on the card`, async () => what.test(await cardSays()), seconds).catch(async (error: unknown) => { say(`        the card says: ${JSON.stringify(await cardSays())}`); throw error; });
+const planned = async (): Promise<Result[]> => (await control("/planned")) as Result[];
+
+await step("a longer task runs beside what the user does, pauses, asks, and can be undone", async () => {
+  for (const [i, name] of OFFERS.entries()) make(join(DOWNLOADS, name), `Price: ${41 + i} rupees`);
+  await sleep(1_500);
+  await plan(TASK, FIND);
+  const begun = await act("start_task", GOAL);
+  assert.equal(begun.ok, true, begun.summary);
+  await closeBar();
+  const before = await front();
+  await shows(/The two offers[\s\S]*Finding the offers[\s\S]*Step 1 of 3/);
+  await picture("task-runs");
+  // It works until the plan has nothing more to say. Then the user wants a break.
+  await until("the files to be found", async () => (await planned()).length === 2, 20);
+  await holdButton("Pause", 60);
+  await shows(/Paused at step 1 of 3[\s\S]*Carry on/);
+  await picture("task-paused");
+  await plan(SHEET("Offers of today"), MOVE, END("Both offers are in the sheet and in the folder Offers."));
+  await sleep(2_500);
+  assert.ok(!existsSync(join(DOCUMENTS, "Beckon", "Offers of today.xlsx")), "nothing happens in a break");
+  await holdButton("Carry on", 60);
+  await shows(/Moving the offers[\s\S]*This needs your approval/, 30);
+  assert.ok(existsSync(join(DOCUMENTS, "Beckon", "Offers of today.xlsx")), "the sheet is made");
+  assert.ok(existsSync(join(DOWNLOADS, OFFERS[0]!)), "nothing is moved before the yes");
+  await picture("task-asks");
+  assert.equal((await front()).handle, before.handle, "the card takes the keyboard from nobody");
+  await holdButton("Hold to allow once");
+  await shows(/Both offers are in the sheet[\s\S]*Open Offers of today\.xlsx[\s\S]*Undo/);
+  assert.deepEqual(readdirSync(join(DOCUMENTS, "Offers")).sort(), OFFERS);
+  await picture("task-done");
+  await holdButton("Undo", 60);
+  await until("both offers back", async () => OFFERS.every((name) => existsSync(join(DOWNLOADS, name))), 15);
+  await until("what came of it in the bubble", async () => (await nudge()) && /back/i.test(await (await page("nudge")).locator("body").innerText()), 10);
+  await picture("task-undone");
+  say(`        ${(await planned()).map(({ code, summary }) => `${code}: ${summary}`).join("\n        ")}`);
+});
+
+await step("a task that the user closes the app on waits for it, and goes on after the next start", async () => {
+  await plan(TASK, FIND);
+  await act("start_task", GOAL);
+  await closeBar();
+  await until("the files to be found", async () => (await planned()).length === 2, 20);
+  await stop();
+  // It wants to go on, and nobody is there.
+  await plan(FIND);
+  await sleep(6_000);
+  await start();
+  await until("the orb", orb, 60);
+  await shows(/Paused at step 1 of 3[\s\S]*Carry on/, 40);
+  await picture("task-after-the-start");
+  // The names that the PC had given the files are not known any more, so it looks for them again.
+  await plan(FIND, SHEET("Offers after the break"), MOVE, END("It is done after all."));
+  await sleep(2_500);
+  assert.ok(!existsSync(join(DOCUMENTS, "Beckon", "Offers after the break.xlsx")), "nothing happens while nobody has said so");
+  await holdButton("Carry on", 60);
+  await shows(/This needs your approval/, 40);
+  await holdButton("Cancel", 60);
+  await shows(/It is done after all/, 30);
+  assert.ok(OFFERS.every((name) => existsSync(join(DOWNLOADS, name))), "the user has said no, so both are where they were");
+  assert.ok(existsSync(join(DOCUMENTS, "Beckon", "Offers after the break.xlsx")));
+  await until("the card to go", async () => !(await card()), 40);
+  await until("the bubble", nudge, 5);
+  await picture("task-bubble");
+});
+
+await step("a task ends when the user says so, and Stop everything only pauses it", async () => {
+  await typesSoon();
+  await plan(TASK, FIND);
+  await act("start_task", GOAL);
+  await closeBar();
+  await until("the files to be found", async () => (await planned()).length === 2, 20);
+  await shows(/Step 1 of 3/);
+  await hands("press", { keys: [CTRL, ALT, SHIFT, BACKSPACE], hold: 60 });
+  await shows(/Paused at step 1 of 3/, 10);
+  const stopped = await act("task_control", { op: "stop" });
+  assert.equal(stopped.ok, true, stopped.summary);
+  await closeBar();
+  await shows(/The two offers/, 5).catch(() => undefined);
+  await until("the card to go", async () => !(await card()), 40);
+});
+
 await step("the log says nothing about files, apps or words", async () => {
   await letGo();
   const log = readFileSync(join(DATA, "beckon.log"), "utf8");
   writeFileSync(join(pictures, "beckon.log"), log);
-  for (const word of ["Invoice", "Meera", "Notepad", "invoice", "example.com", PROFILE]) assert.ok(!log.includes(word), word);
+  for (const word of ["Invoice", "Offer", "Meera", "Notepad", "invoice", "example.com", PROFILE]) assert.ok(!log.includes(word), word);
   say(`        files of the app: ${readdirSync(DATA).map((name) => `${name} ${Math.round(statSync(join(DATA, name)).size / 1024)} KB`).join(", ")}`);
 });
 

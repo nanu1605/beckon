@@ -14,6 +14,7 @@ const ALLOWED: Record<string, (value: unknown) => boolean> = {
   reqId: UUID,
   user: UUID,
   device: UUID,
+  task: UUID,
   route: matches(/^[\w/:.*-]{1,80}$/),
   method: matches(/^[A-Z]{3,7}$/),
   code: matches(/^[\w.-]{1,60}$/),

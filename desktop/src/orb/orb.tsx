@@ -15,6 +15,8 @@ const CHANGE_MS = 250;
  * processor without a graphics card (13.10).
  */
 const REST_MS = { small: 200, large: 76 };
+/** A task can take ten minutes, and nobody watches the orb meanwhile. */
+const BESIDE_MS = 45;
 /** Under reduced motion it stands still, and only looks now and then whether the screen has changed. */
 const STILL_MS = 1_000;
 
@@ -31,13 +33,15 @@ interface Props {
   microphone?: boolean;
   /** How loud it is, from 0 to 1. Asked for every picture. */
   level?: () => number;
+  /** What it shows goes on for long, and nobody waits for it. */
+  beside?: boolean;
 }
 
-export const OrbView = ({ character, mode = "idle", size, mini = false, muted = false, microphone = false, level }: Props) => {
+export const OrbView = ({ character, mode = "idle", size, mini = false, muted = false, microphone = false, level, beside = false }: Props) => {
   const canvas = useRef<HTMLCanvasElement>(null);
   // The drawing goes on while the properties change, so it reads them from here.
-  const now = useRef({ mode, character, level, muted, microphone });
-  now.current = { mode, character, level, muted, microphone };
+  const now = useRef({ mode, character, level, muted, microphone, beside });
+  now.current = { mode, character, level, muted, microphone, beside };
   const wake = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -68,6 +72,7 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, muted = 
       shown = progress < 1 && from?.marks.length === target.marks.length ? mix(from, target, ease(progress)) : target;
       paint(element, shown, ACCENT[who], silent);
       if (to === "idle" && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : mini ? REST_MS.small : REST_MS.large);
+      else if (now.current.beside && progress === 1) rest = setTimeout(next, still.matches ? STILL_MS : BESIDE_MS);
       else next();
     };
 

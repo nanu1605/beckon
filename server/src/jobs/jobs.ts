@@ -17,6 +17,8 @@ export const cleanUp = async (database: Database): Promise<number> => {
     database.query("DELETE FROM messages WHERE at < now() - interval '30 days'"),
     database.query("DELETE FROM greetings WHERE at < now() - interval '30 days'"),
     database.query("DELETE FROM activity WHERE at < now() - interval '30 days'"),
+    // With everything that they have done. One that is paused ends by itself long before.
+    database.query("DELETE FROM tasks WHERE finished_at < now() - interval '30 days'"),
     // Those that are still to come stay until the user deletes them.
     database.query("DELETE FROM reminders WHERE state <> 'waiting' AND coalesce(shown_at, created_at) < now() - interval '30 days'"),
   ]);

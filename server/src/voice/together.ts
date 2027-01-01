@@ -3,7 +3,7 @@ import { type Access, Connection, readJson, readWords } from "./connection.ts";
 import { createAsker, mostTokens, question } from "./dialect.ts";
 import { inOurLetters } from "./letters.ts";
 import { noUsage, VoiceFailure } from "./provider.ts";
-import { job, type Services, voiceFor } from "./services.ts";
+import { type AskPlanner, job, type Services, voiceFor } from "./services.ts";
 import type { TogetherModels } from "./settings.ts";
 import { INPUT_BYTES_PER_MS, readSound, wavOf } from "./sound.ts";
 
@@ -40,6 +40,13 @@ const refusal = (status: number, error: unknown): VoiceFailure => {
     case 400: case 413: case 422: return new VoiceFailure("protocol", code);
     default: return new VoiceFailure("outage", code);
   }
+};
+
+/** Asks planners, when OpenRouter fails (0004). */
+export const createTogetherPlannerAsk = (access: Access): AskPlanner => {
+  const connection = new Connection(access, ADDRESS, "/v3/whoami", refusal);
+  const askForReply = createAsker((signal, body) => connection.send("/v1/chat/completions", signal, body), refusal);
+  return ({ model, messages, tools, most }, signal) => askForReply(model, { model, ...question(messages, tools), max_tokens: most, reasoning: { enabled: false } }, signal);
 };
 
 export const createTogether = (access: Access, models: TogetherModels): Services => {

@@ -51,9 +51,10 @@ export const writeDown = async (client: Client, conversationId: string, how: "vo
 };
 
 /** Something has happened after the last word of a conversation that may go on later. If it will not go on, nobody has to know. */
-export const addLater = async (database: Database, userId: string, hours: number, what: string): Promise<void> => {
+export const addLater = async (database: Database, userId: string, hours: number, what: string, outside = false): Promise<void> => {
   const last = await lastOne(database, userId, hours);
   if (last) await database.query("INSERT INTO messages (conversation_id, role, how, text) VALUES ($1, 'assistant', 'typed', $2)", [last.id, what]);
+  if (last && outside) await markOutside(database, last.id);
 };
 
 /** The user has not heard all of it, so it was not all said. */

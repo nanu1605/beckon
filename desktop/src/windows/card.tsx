@@ -1,11 +1,12 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Waiting } from "../approval.tsx";
-import { openMain, sizeCard } from "../bridge.ts";
+import { type AppState, openMain, sizeCard, type Task } from "../bridge.ts";
 import { Light } from "../light/light.tsx";
 import { colourOf, REACH } from "../light/shine.ts";
 import { ACCENT } from "../orb/orb.tsx";
 import { useApp } from "../state.ts";
+import { isOver, SmallTask, useKept } from "../task.tsx";
 
 /** What the window has around the words: the line around the card, and the room for the light, above and below. */
 const EDGE = 2 * (1 + REACH);
@@ -17,17 +18,35 @@ const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.ve
 const GONE_MS = 1_000;
 /** So long the page waits until its window has followed. Only then does it know whether there is room for all of it. */
 const FOLLOWS_MS = 150;
+/** So much of what stands above a question can still be seen if the card has to scroll to it. */
+const ABOVE = 12;
 
-/** The small card beside the floating orb (13.1, 16.5): a question for an approval, or something that is about to happen. */
+const Link = () => <button type="button" class="link" onClick={() => void openMain()}>Open in app</button>;
+
+/** What stands on the card. As long as a part of it stays, it is the same card, and nothing that the user holds or reads begins anew. */
+const useCard = (state: AppState | undefined) => {
+  const last = useRef<{ number: number; card: string | undefined; task: Task | undefined }>({ number: 0, card: undefined, task: undefined });
+  const before = last.current;
+  const [card, open] = [state?.card ?? undefined, state?.task && !state.task.closed ? state.task : undefined];
+  // The task has gone, and with it the card. It goes back into the orb, and the window follows.
+  const leaves = !card && !open && before.task !== undefined;
+  const task = leaves ? before.task : open;
+  const same = (card !== undefined && card.id === before.card) || (task !== undefined && task.id === before.task?.id);
+  last.current = { number: before.number + (same ? 0 : 1), card: card?.id, task };
+  return { number: last.current.number, card, task, leaves };
+};
+
+/** The small card beside the floating orb (13.1, 16.5): how far a task is, and below it a question for an approval, or something that is about to happen. */
 const SmallCard = () => {
   const state = useApp();
-  const card = state?.card;
+  const { number, card, task, leaves } = useCard(state);
+  const kept = useKept();
   const frame = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   /** The screen has less room than the card needs, so it scrolls. While the window still grows, a scroll bar would only flash up. */
   const [isCut, setIsCut] = useState(false);
   const id = card?.id;
-  /** The question that the user has just answered with yes. Its card goes back into the orb. */
+  /** The question that the user has just answered with yes. Its card goes back into the orb, or only the question if there is a task. */
   const [goes, setGoes] = useState<string>();
   useEffect(() => {
     if (!goes) return undefined;
@@ -41,9 +60,17 @@ const SmallCard = () => {
     around.scrollTop = 0;
     setIsCut(false);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let isNew = true;
     const look = (): void => {
       clearTimeout(timer);
-      timer = setTimeout(() => setIsCut(element.offsetHeight > around.clientHeight), FOLLOWS_MS);
+      timer = setTimeout(() => {
+        const cut = element.offsetHeight > around.clientHeight;
+        setIsCut(cut);
+        // What the user is asked comes before the task above it.
+        const question = element.querySelector<HTMLElement>(".task ~ .below");
+        if (cut && isNew && question) requestAnimationFrame(() => { around.scrollTop = question.offsetTop - ABOVE; });
+        isNew = false;
+      }, FOLLOWS_MS);
     };
     // The words are measured in their own font, which may still be loading. While the card still grows, it looks smaller than it is.
     const watcher = new ResizeObserver(() => {
@@ -53,17 +80,23 @@ const SmallCard = () => {
     void document.fonts.load("15px Outfit").then(() => watcher.observe(element));
     addEventListener("resize", look);
     return () => { clearTimeout(timer); watcher.disconnect(); removeEventListener("resize", look); };
-  }, [id]);
+  }, [id, number]);
   const isQuestion = card?.kind === "question";
-  return card ? (
-    <div key={card.id} class={`lit${isQuestion ? " amber" : ""}${goes === card.id ? " goes" : ""}`}>
-      <main ref={frame} class={`frame${isCut ? " cut" : ""}`}>
+  const answered = goes !== undefined && goes === id;
+  return state && (card || task) ? (
+    <div key={number} class={`lit${isQuestion ? " amber" : ""}${task ? " tasked" : ""}${leaves ? " leaves" : answered && !task ? " goes" : ""}`}>
+      <main ref={frame} class={`frame${isCut ? " cut" : ""}`} {...(task ? kept : {})}>
         <div ref={box} class="small-card">
-          {isQuestion && <button type="button" class="link" onClick={() => void openMain()}>Open in app</button>}
-          <Waiting card={card} isSmall onSure={() => setGoes(card.id)} />
+          {task && <SmallTask key={task.id} state={state} task={task}><Link /></SmallTask>}
+          {card && (
+            <div key={card.id} class={`below${answered && task ? " goes" : ""}`}>
+              {isQuestion && !task && <Link />}
+              <Waiting card={card} isSmall onSure={() => setGoes(card.id)} />
+            </div>
+          )}
         </div>
       </main>
-      <Light rounded={ROUNDED} colour={isQuestion ? AMBER : COLOUR[state?.account?.character ?? "sterling"]} on home="bottom right" />
+      <Light rounded={ROUNDED} colour={isQuestion ? AMBER : COLOUR[state.account?.character ?? "sterling"]} on home="bottom right" round={`${id ?? ""} ${task !== undefined && isOver(task)}`} />
     </div>
   ) : null;
 };

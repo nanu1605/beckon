@@ -30,6 +30,10 @@
     "allow-ask-again",
     "allow-switch-folder",
     "allow-add-folder",
-    "allow-remove-folder"
+    "allow-remove-folder",
+    "allow-open-found",
+    "allow-control-task",
+    "allow-keep-task",
+    "allow-undo-task"
   ]
 }

@@ -8,6 +8,7 @@ import { readSound, type SoundFrame } from "../../../shared/generated/typescript
 import { type App, createApp, type Parts } from "../../src/app.ts";
 import type { Helpers } from "../../src/actions/helpers.ts";
 import type { VoiceChooser } from "../../src/conversation/conversation.ts";
+import type { Planning } from "../../src/tasks/start.ts";
 import { type Database, openDatabase } from "../../src/db/database.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import { createLog } from "../../src/lib/log.ts";
@@ -84,7 +85,7 @@ export interface TestServer {
 
 export const TOKEN_KEY = randomBytes(32);
 
-export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1_000, voices, helpers, on }: { mailPerDay?: number; voices?: VoiceChooser; helpers?: Helpers; on?: TestDatabase } = {}): Promise<TestServer> => {
+export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1_000, voices, helpers, planning, on }: { mailPerDay?: number; voices?: VoiceChooser; helpers?: Helpers; planning?: Planning; on?: TestDatabase } = {}): Promise<TestServer> => {
   const [postgres, google] = await Promise.all([on ?? startDatabase(), startGoogle()]);
   await migrate(postgres.url);
   const log: string[] = [];
@@ -97,7 +98,7 @@ export const startServer = async (limits: Parts["limits"] = {}, { mailPerDay = 1
     mails.push(mail);
   });
   const app = await createApp({
-    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test", voices, helpers,
+    database, log: logger, mailer, tokenKey: TOKEN_KEY, build: "test", voices, helpers, planning,
     google: { clientId: google.clientId, clientSecret: "test-secret", tokenUrl: google.tokenUrl, keysUrl: google.keysUrl },
     limits: { perAddress: 100_000, signIns: 100_000, codesADay: 100_000, refreshes: 100_000, perUser: 100_000, settingsMs: 0, ...limits },
   });

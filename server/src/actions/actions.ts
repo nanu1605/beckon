@@ -6,9 +6,13 @@ import type { Outgoing } from "../gateway/outbox.ts";
 import type { Log } from "../lib/log.ts";
 import { romanise } from "../lib/romanise.ts";
 import type { UsageBook } from "../usage/usage.ts";
+import { planOf } from "../plans/plans.ts";
+import { Store } from "../tasks/store.ts";
+import type { Planning } from "../tasks/start.ts";
+import { Tasks } from "../tasks/tasks.ts";
 import { readUser } from "../users/users.ts";
 import { Activity } from "./activity.ts";
-import { CATALOGUE_VERSION } from "./catalogue.ts";
+import { OLDEST_CATALOGUE, WITH_TASKS } from "./catalogue.ts";
 import { Clock } from "./clock.ts";
 import { Desk } from "./desk.ts";
 import { Facts } from "./facts.ts";
@@ -26,19 +30,21 @@ const SETTLES_MS = 150;
 const STILL_NEWS_MS = 15 * 60_000;
 
 /** The messages of an app that are about actions. */
-export type ActionTalk = Extract<AppToServer, { type: "action.result" | "action.progress" | "approval.open" | "approval.resolved" | "reminder.shown" | "reminder.answer" | "activity.report" }>;
+export type ActionTalk = Extract<AppToServer, { type: "action.result" | "action.progress" | "approval.open" | "approval.resolved" | "reminder.shown" | "reminder.answer" | "activity.report" | "task.control" }>;
 
 export interface ActionParts {
   database: Database;
   log: Log;
   usage: UsageBook;
   helpers: Helpers;
+  /** What longer tasks need. Without it, there are none. */
+  planning?: Planning | undefined;
   /** Returns the id of the message, or nothing without a connection. */
   sendNow(deviceId: string, message: Outgoing): string | undefined;
   /** The PC of a user that knows this version of the action list. */
   pcOf(userId: string, catalogue: number): string | undefined;
   /** The user has done something without the assistant, with a click in the app, and it has to know of it. */
-  byHand?(userId: string, what: string): Promise<void>;
+  byHand?(userId: string, what: string, outside?: boolean): Promise<void>;
   /** How long a PC may take for a result. Only the tests change it. */
   resultMs?: number | undefined;
 }
@@ -60,7 +66,10 @@ export interface Actions {
   moved(userId: string, timeZone: string): Promise<void>;
   /** Runs the routines that are due. The clock does it by itself, and the tests do. */
   look(): Promise<void>;
-  stop(): void;
+  /** Goes on with the longer tasks that the last server has left. */
+  begin(): Promise<void>;
+  /** Returns when it is written down how far everything is. */
+  stop(): Promise<void>;
 }
 
 /** Before it is said what came of it: what the user has done. */
@@ -71,8 +80,9 @@ const CLICKED: Record<string, string> = {
 /** An app that somebody has changed must not fill the conversation. */
 const MOST_LETTERS_BY_HAND = 300;
 
-export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, byHand, resultMs }: ActionParts): Actions => {
-  const pc = (userId: string): string | undefined => pcOf(userId, CATALOGUE_VERSION);
+export const createActions = ({ database, log, usage, helpers, planning, sendNow, pcOf, byHand, resultMs }: ActionParts): Actions => {
+  const pc = (userId: string): string | undefined => pcOf(userId, OLDEST_CATALOGUE);
+  const pcWithTasks = (userId: string): string | undefined => pcOf(userId, WITH_TASKS);
 
   const tellReminders = async (userId: string): Promise<void> => {
     const device = pc(userId);
@@ -98,7 +108,8 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, by
   };
   const requests = new Requests({ send: sendNow, onLate: (...told) => soon(late(...told)), resultMs, goesOnMs: resultMs });
   const routines = new Routines(database, () => void clock.look());
-  const desk = new Desk({ log, requests, pcOf: pc, activity, reminders: all, facts: new Facts(database), routines, helpers });
+  const facts = new Facts(database);
+  const desk: Desk = new Desk({ log, requests, pcOf: pc, activity, reminders: all, facts, routines, helpers, tasks: (userId) => (pcWithTasks(userId) ? tasks : undefined) });
   const announcements = new Announcements({
     sendNow,
     async reminder(userId, id) {
@@ -109,6 +120,19 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, by
       if (due.kind === "timer") return due.text ? { kind: "timer_for", text: due.text } : { kind: "timer" };
       return { kind: due.late ? "missed" : "reminder", text: due.text, when };
     },
+  });
+  const tasks: Tasks | undefined = planning && new Tasks({
+    desk, log, ...planning, store: new Store(database), pcOf: pcWithTasks,
+    send: (deviceId, message) => { sendNow(deviceId, message); },
+    about: async (userId) => { const [{ settings }, known] = await Promise.all([readUser(database, userId), facts.forContext(userId)]); return { settings, facts: known }; },
+    limits: async (userId) => (await planOf(database, userId)).limits,
+    usage: {
+      takeTask: (userId) => usage.takeTask(userId), returnTask: (userId) => usage.returnTask(userId), takeHard: (userId) => usage.takeHard(userId), capReached: (userId) => usage.capReached(userId),
+      pay: ({ id, userId, lane }, company, used) => usage.writeCost(userId, undefined, lane === 3 ? "hard_task" : "task", company, used, id),
+    },
+    announce: (...told) => announcements.offer(...told),
+    happened: (userId, what, outside) => { if (byHand) soon(byHand(userId, what, outside)); },
+    wrote: (userId, result) => soon(activity.write(userId, "task", "start_task", result)),
   });
   const clock: Clock = new Clock(routines, (userId) => pc(userId) !== undefined, async (routine, late) => {
     // Without a plan, the assistant does nothing, also not by itself (12.7). The same holds when the money of the day is used up.
@@ -134,7 +158,9 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, by
         case "action.result": return requests.result(deviceId, message);
         case "action.progress": return requests.progress(deviceId, message);
         case "approval.open": return requests.approval(deviceId, message);
-        case "approval.resolved": return requests.resolved(deviceId, message.approval_id);
+        case "approval.resolved": return requests.resolved(deviceId, message.approval_id, message.outcome === "once" || message.outcome === "always");
+        // A break waits for what the PC is doing, and the messages of the PC come one after the other. So nobody waits here.
+        case "task.control": return tasks && soon(tasks.press(userId, message.task_id, message.command));
         case "reminder.shown": return all.shown(userId, message.reminder_id, message.due_at, sentAt.getTime() - Date.parse(message.ts));
         case "reminder.answer": return all.answer(userId, message.reminder_id, message.answer, message.minutes, sentAt);
         case "activity.report": {
@@ -151,6 +177,7 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, by
     async ready({ userId, deviceId }) {
       if (pc(userId) !== deviceId) return;
       connected.add(userId);
+      tasks?.ready(userId);
       // A routine that was due while the PC was away for a moment runs now.
       void clock.look();
       await tellReminders(userId);
@@ -158,11 +185,15 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, by
     gone: (deviceId) => requests.gone(deviceId),
     async moved(userId, timeZone) { await Promise.all([all.moved(userId, timeZone), routines.moved(userId, timeZone)]); },
     look: () => clock.look(),
-    stop() {
+    begin: async () => tasks?.begin(),
+    async stop() {
+      // The questions on the cards close, and what is going on is written down as it is now.
+      const left = tasks?.stop();
       clearInterval(twiceADay);
       for (const timer of changed.values()) clearTimeout(timer);
       clock.stop();
       requests.stop();
+      await left?.catch((err: unknown) => log.error({ err }, "tasks.failed"));
     },
   };
 };

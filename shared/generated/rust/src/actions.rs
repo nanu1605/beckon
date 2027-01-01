@@ -990,7 +990,7 @@ impl std::fmt::Debug for PhoneSendFileParameters {
     }
 }
 
-/// Hands a complex request to the planner.
+/// Begins a longer task, which the planner does.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartTaskParameters {
@@ -1016,7 +1016,7 @@ impl std::fmt::Debug for StartTaskParameters {
     }
 }
 
-/// 'progress' says how far it has got.
+/// 'progress' says how far it has got. 'answer' only when the task waits for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TaskControlParametersOp {
     #[serde(rename = "pause")]
@@ -1027,14 +1027,19 @@ pub enum TaskControlParametersOp {
     Stop,
     #[serde(rename = "progress")]
     Progress,
+    #[serde(rename = "answer")]
+    Answer,
 }
 
-/// Pauses, resumes or stops the running task, or reports its progress.
+/// Pauses, resumes or stops the running task, reports its progress, or answers its question.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskControlParameters {
-    /// 'progress' says how far it has got.
+    /// 'progress' says how far it has got. 'answer' only when the task waits for an answer.
     pub op: TaskControlParametersOp,
+    /// For 'answer': what the user has said, in their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 impl std::fmt::Debug for TaskControlParameters {
@@ -1130,7 +1135,7 @@ impl std::fmt::Debug for BeckonControlParameters {
 }
 
 /// Version of the action list, which the app names in its first message.
-pub const CATALOGUE_VERSION: i64 = 2;
+pub const CATALOGUE_VERSION: i64 = 3;
 
 /// How careful an action has to be (10.4). An action can turn out to be more dangerous than its tier says, and never less.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -27,6 +27,7 @@ use beckon_core::{
     shortcut::{Pressed, Shortcut, Verdict, judge},
     sign_in::{Failure, SignIn, Step, Ways},
     talk::{self, Event, Mode, Talk},
+    tasks::{Outcome, Task, Tasks},
 };
 use beckon_pc::{system, toast::Listening as Clicks};
 use beckon_protocol::{
@@ -48,7 +49,7 @@ use tokio::{
 use crate::{
     act::Doing,
     hotkeys::{self, Each, Name},
-    surfaces::{MAIN, ORB_WINDOW, QUICK_BAR, Surfaces},
+    surfaces::{CARD, MAIN, ORB_WINDOW, QUICK_BAR, Surfaces},
     talker::Talker,
     tray,
     vault::CredentialManager,
@@ -155,6 +156,8 @@ pub struct View {
     pub page: Page,
     /// What waits for the user, beside the orb.
     pub card: Option<Card>,
+    /// The longer task that one sees, on the same card and in the main window.
+    pub task: Option<Task>,
     /// The assistant looks at the screen now.
     pub looking: bool,
     /// What the last answer is about: files that were found, and the pages from which it comes.
@@ -167,7 +170,16 @@ pub struct View {
     signed_out: Option<&'static str>,
     /// A few words beside the orb.
     nudge: Option<String>,
+    /// If they say what has come of a task: what one can do with it there.
+    outcome: Option<Outcome>,
     version: String,
+}
+
+impl View {
+    /// Whether there is something for the card beside the orb (13.2).
+    pub fn has_a_card(&self) -> bool {
+        self.card.is_some() || self.task.as_ref().is_some_and(|task| !task.closed)
+    }
 }
 
 /// What the app tells its pages by itself.
@@ -259,6 +271,9 @@ pub struct App {
     pub looked_at_the_clock: Mutex<Option<(FileTime, Instant)>>,
     /// The next reminder may be another one now.
     pub rings: Notify,
+    pub tasks: Mutex<Tasks>,
+    /// Another one may be seen now, or for another time.
+    pub task_changes: Notify,
     /// The name of the app in front, as the server knows it.
     front: Mutex<Option<String>>,
     /// How large a picture of the screen may be, on an ordinary screen and on a very wide one.
@@ -329,6 +344,7 @@ impl App {
             rules: Rules::open(&settings),
             page: Page::Home,
             card: None,
+            task: None,
             looking: false,
             found: Vec::new(),
             sources: Vec::new(),
@@ -336,6 +352,7 @@ impl App {
             glass: !win::no_glass(),
             signed_out: None,
             nudge: None,
+            outcome: None,
             version: format!(
                 "{SHORT_NAME} {VERSION}{}, protocol {PROTOCOL_VERSION}, specification {SPECIFICATION}",
                 BUILD.map(|build| format!(", build {build}")).unwrap_or_default()
@@ -371,6 +388,8 @@ impl App {
             reminders,
             looked_at_the_clock: Mutex::default(),
             rings: Notify::new(),
+            tasks: Mutex::default(),
+            task_changes: Notify::new(),
             front: Mutex::default(),
             picture_sides: Mutex::new((1_568, 2_560)),
             clicks: Mutex::default(),
@@ -449,6 +468,8 @@ impl App {
             return true;
         }
         self.log.event("app.ends_later");
+        // Until the end, nothing new is begun here. A task that goes on would take that for a failure.
+        self.pause_the_task();
         self.talk(Event::Escape);
         hotkeys::rest();
         self.surfaces.remove_small();
@@ -493,6 +514,10 @@ impl App {
     /// Has to be called on the main thread.
     pub fn page_is_gone(&self, page: &str) {
         locked(&self.watchers).remove(page);
+        // With the window, the mouse has left it too.
+        if [CARD, MAIN].contains(&page) {
+            self.with_tasks(|tasks, now| tasks.using(false, now));
+        }
         // A page that is closed while it records a shortcut says nothing more. The next time, the window begins at its first page.
         if page == MAIN {
             self.record_shortcut(false);
@@ -626,7 +651,7 @@ impl App {
             view.account = None;
             view.can_talk = false;
             view.minutes = None;
-            view.nudge = None;
+            (view.nudge, view.outcome) = (None, None);
             view.page = Page::Home;
             (view.found, view.sources) = (Vec::new(), Vec::new());
             view.signed_out = because;
@@ -674,12 +699,14 @@ impl App {
                 }
                 // The server has to know it before it greets the user, and forgets it with every connection.
                 self.send_status();
+                self.with_tasks(Tasks::online);
                 self.talk(Event::Online { listening, can_talk });
                 self.refresh_tray();
                 self.log.event("link.online");
             }
             LinkEvent::Offline => {
                 self.change(|view| view.online = false);
+                self.with_tasks(|tasks, _| tasks.offline());
                 self.talk(Event::Offline);
                 self.refresh_tray();
                 self.log.event("link.offline");
@@ -703,6 +730,7 @@ impl App {
                 ServerToApp::ActionCancel(cancel) => {
                     self.order(cancel.request_id.map_or(Order::CancelWaiting, Order::Cancel));
                 }
+                ServerToApp::TaskUpdate(update) => self.with_tasks(|tasks, now| tasks.hear(update, now)),
                 ServerToApp::Announce(announce) => self.talk(Event::Announce(announce.announcement_id)),
                 ServerToApp::RemindersUpcoming(upcoming) => self.take_reminders(&upcoming.reminders),
                 ServerToApp::ActivityAdded(added) => self.activity_added(added.item),
@@ -775,6 +803,7 @@ impl App {
     /// Windows is locked, or open again.
     pub fn lock(&self, locked: bool) {
         self.locked.store(locked, SeqCst);
+        self.with_tasks(|tasks, now| tasks.locked(locked, now));
         self.talk(Event::Locked(locked));
     }
 
@@ -782,8 +811,10 @@ impl App {
 
     /// Something has happened that a conversation has to know.
     pub fn talk(&self, event: Event) {
-        // This one ends more than the words: a question for an approval closes, and nothing is counted down any more.
+        // This one ends more than the words: a question for an approval closes, and nothing is counted down any more. The task that runs
+        // pauses, and hears of that first: it would go on without the step that was asked about.
         if matches!(event, Event::StopEverything) {
+            self.pause_the_task();
             self.order(Order::StopEverything);
         }
         let _ = self.talk.send(event);
@@ -919,6 +950,14 @@ impl App {
     /// What the assistant says by itself. It grows while it is said, and begins anew when a model fails. It never takes the place
     /// of another message, but comes after it.
     pub fn greet(&self, text: &str) {
+        // How a task has ended stands on its card, and then in its bubble. The assistant says it too, and nobody has to read it twice.
+        let has_ended = {
+            let view = locked(&self.view);
+            view.outcome.is_some() || view.task.as_ref().is_some_and(Task::is_over)
+        };
+        if has_ended {
+            return;
+        }
         let mut greeting = locked(&self.greeting);
         if locked(&self.view).nudge.is_some() && self.nudges.load(SeqCst) != greeting.bubble {
             greeting.waits = Some(text.to_owned());
@@ -929,7 +968,12 @@ impl App {
 
     /// Says a few words beside the orb for a short while (13.1). Returns the number of this bubble.
     pub fn nudge(&self, text: String) -> u32 {
-        self.change(|view| view.nudge = Some(text));
+        self.bubble(text, None)
+    }
+
+    /// The same, with buttons if it says what has come of a task (16.5).
+    pub fn bubble(&self, text: String, outcome: Option<Outcome>) -> u32 {
+        self.change(|view| (view.nudge, view.outcome) = (Some(text), outcome));
         let number = self.nudges.fetch_add(1, SeqCst) + 1;
         let handle = self.handle.clone();
         spawn(async move {
@@ -946,7 +990,7 @@ impl App {
     }
 
     pub fn end_nudge(&self) {
-        self.change(|view| view.nudge = None);
+        self.change(|view| (view.nudge, view.outcome) = (None, None));
         let waits = locked(&self.greeting).waits.take();
         match waits {
             Some(text) => self.greet(&text),

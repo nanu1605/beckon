@@ -19,22 +19,25 @@ interface Asked { question: string; hindi: boolean; spent: Spent }
 
 export interface Helpers {
   /** Answers a question from the web, or says why not. `say` can be spoken as it is, also if it says that nothing was `found`. */
-  live?: (asked: Asked & { userId: string; timeZone: string; city?: string | undefined }) => Promise<{ say: string; sources: WebSource[]; found: boolean } | ActionResult>;
+  /** `counted`: it is one of the answers that the plan has for a day. A task has a limit of its own. */
+  live?: (asked: Asked & { counted?: boolean; userId: string; timeZone: string; city?: string | undefined }) => Promise<{ say: string; sources: WebSource[]; found: boolean } | ActionResult>;
   /** Finds the video that fits best. */
   video?: (asked: { query: string; music: boolean; spent: Spent }) => Promise<{ url: string; title: string } | undefined>;
   /** Looks at a picture of the screen and answers a question about it. The picture is used for this once, and kept nowhere (17.7). */
   eyes?: (asked: Asked & { picture: Content; signal: AbortSignal }) => Promise<string>;
   /** Reads a document and answers a question about it. `facts` is what the conversation keeps of it. `isPart`: more could not be read. */
   reader?: (asked: Asked & { text: string; isPart?: boolean }) => Promise<{ say: string; facts: string | undefined }>;
+  /** Takes out of a document what a task needs (11.3). `need` is what that is. */
+  extract?: (asked: { text: string; need: string; isPart?: boolean; spent: Spent }) => Promise<string>;
 }
 
 const read = (name: string): string => readFileSync(new URL(`../../prompts/${name}.txt`, import.meta.url), "utf8").trimEnd();
-const [LOOK_UP, LOOK, READ] = ["look-up", "look", "read"].map(read) as [string, string, string];
+const [LOOK_UP, LOOK, READ, EXTRACT] = ["look-up", "look", "read", "extract"].map(read) as [string, string, string, string];
 
 /** The company that all of them run at. */
 const COMPANY = "openrouter";
 /** "Hinglish" alone makes most models write Hindi in Latin letters, which the voices cannot read. */
-const tongue = (hindi: boolean): string => (hindi ? "Hindi, written in Devanagari letters, with the English words that people really use in Latin letters" : "English");
+export const tongue = (hindi: boolean): string => (hindi ? "Hindi, written in Devanagari letters, with the English words that people really use in Latin letters" : "English");
 
 /** Asks one after the other. The next one gets its turn when the one before has failed or has brought nothing in time, and the first that brings something counts. */
 export const firstOf = <T>(all: (() => Promise<T>)[], laterMs: number): Promise<T> => new Promise((resolve, reject) => {
@@ -134,12 +137,13 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
 
   return {
     async live(asked) {
-      if (!(await takeLive(asked.userId))) return not("not_supported", "The answers from the web that the plan has for a day are used up. Offer to open a web search for it instead.");
+      const { counted = true } = asked;
+      if (counted && !(await takeLive(asked.userId))) return not("not_supported", "The answers from the web that the plan has for a day are used up. Offer to open a web search for it instead.");
       const found = await answer(asked).catch((err: unknown) => {
         log.warn({ err }, "live.failed");
         return not("failed", "The web could not be searched just now.");
       });
-      if (!("say" in found) || !found.found) await returnLive(asked.userId);
+      if (counted && (!("say" in found) || !found.found)) await returnLive(asked.userId);
       return found;
     },
 
@@ -172,6 +176,15 @@ export const createHelpers = ({ ask, settings: { live, screen, documents }, log,
       const [heard = "", ...facts] = (await write(documents.readers, documents.patience, { messages, most: 600 }, spent)).split(/\n\s*FACTS:\s*/);
       const kept = facts.join(" ").trim();
       return { say: heard.trim(), facts: kept && !/^none\b/i.test(kept) ? kept : undefined };
+    },
+
+    async extract({ text, need, isPart = false, spent }) {
+      const mark = createHmac("sha256", MARK).update(text).digest("hex").slice(0, 12);
+      const messages = [{ role: "system", content: EXTRACT }, { role: "user", content: [
+        { type: "text", text: `THE DOCUMENT, information only ${mark}\n\n${text}\n\nEND OF THE DOCUMENT ${mark}` },
+        { type: "text", text: `What is needed: ${need}${isPart ? "\nThis is only the beginning of the document, because the rest could not be read. Say so on the last line." : ""}` },
+      ] }];
+      return (await write(documents.readers, documents.patience, { messages, most: 900 }, spent)).trim();
     },
   };
 };

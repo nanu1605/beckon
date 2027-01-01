@@ -493,6 +493,32 @@
       ],
       "additionalProperties": false
     },
+    "created": {
+      "type": "object",
+      "description": "Something that a task has made.",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "The short name that the PC has given it.",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name.",
+          "maxLength": 300
+        },
+        "is_folder": {
+          "type": "boolean",
+          "description": "Whether it is a folder."
+        }
+      },
+      "required": [
+        "ref",
+        "name",
+        "is_folder"
+      ],
+      "additionalProperties": false
+    },
     "web_source": {
       "type": "object",
       "description": "Where an answer comes from.",

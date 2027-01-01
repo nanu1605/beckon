@@ -7,6 +7,7 @@ import type { ActivityPage, AppConfig, ChangeSettings, DeviceKind, Devices, Emai
 import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts";
 import { type Actions, createActions } from "./actions/actions.ts";
 import type { Helpers } from "./actions/helpers.ts";
+import type { Planning } from "./tasks/start.ts";
 import { createCodes } from "./auth/codes.ts";
 import { createGoogle, type GoogleSettings } from "./auth/google.ts";
 import { type Caller, createSessions } from "./auth/sessions.ts";
@@ -41,6 +42,8 @@ export interface Parts {
   voices?: VoiceChooser | undefined;
   /** Other models and services that some actions need. Without them, these say that they do not work. */
   helpers?: Helpers | undefined;
+  /** What does longer tasks. Without it, the assistant says that it can't do them. */
+  planning?: Planning | undefined;
   /** Hears once a day that the money for all users together is used up. */
   onCap?: (inr: number) => void;
   /** Hears which settings in the database do not count, because they can't be. */
@@ -64,7 +67,7 @@ const LONGEST_CONTENT = 3 * 1024 * 1024;
 
 const inWords = (seconds: number): string => (seconds < 120 ? `${seconds} seconds` : seconds < 7_200 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3_600)} hours`);
 
-export const createApp = async ({ database, log, mailer, tokenKey, google, voices, helpers = {}, onCap, onWrongSettings, build, limits = {} }: Parts): Promise<App> => {
+export const createApp = async ({ database, log, mailer, tokenKey, google, voices, helpers = {}, planning, onCap, onWrongSettings, build, limits = {} }: Parts): Promise<App> => {
   const http = Fastify({
     loggerInstance: log,
     logController: new LogController({ disableRequestLogging: true }), // its own lines hold whole addresses and error texts
@@ -88,7 +91,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const checkGoogle = google ? createGoogle(google) : undefined;
   const usage = new UsageBook(database, log, settings, onCap);
   // Without the voice, nobody asks for an action.
-  const actions = voices && createActions({ database, log, usage, helpers, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), byHand: async (userId, what) => conversations?.happened(userId, what), resultMs: limits.resultMs });
+  const actions = voices && createActions({ database, log, usage, helpers, planning, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), byHand: async (userId, what, outside) => conversations?.happened(userId, what, outside), resultMs: limits.resultMs });
   const conversations: Conversations | undefined = voices && new Conversations({
     database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes), way: (deviceId) => gateway.way(deviceId),
     desk: actions?.desk, announcements: actions?.announcements,
@@ -96,7 +99,7 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   /** What a feature needs has to be there too, not only its switch. */
   const featuresNow = async (): Promise<Record<string, boolean>> => {
     const { features } = await settings();
-    return conversations ? features : { ...features, voice: false, typed_chat: false, actions: false };
+    return { ...features, ...(conversations ? {} : { voice: false, typed_chat: false, actions: false }), ...(conversations && planning ? {} : { tasks: false }) };
   };
 
   const gateway = new Gateway({
@@ -123,7 +126,10 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
           return send({ type: "state", session_id: message.session_id, state: "idle" });
         case "speech.end": case "interrupt": case "session.end": case "turn.heard": case "pc.status": return conversations?.hear(caller, message);
         case "action.result": case "action.progress": case "approval.open": case "approval.resolved": case "reminder.shown": case "reminder.answer": case "activity.report": return actions?.hear(caller, message, sentAt);
-        // Tasks and the phone come with later versions.
+        case "task.control":
+          if (planning) return actions?.hear(caller, message, sentAt);
+          return send({ type: "error", code: "not_yet", message: "This server can't do longer tasks.", about: message.id });
+        // The phone comes with a later version.
         default: send({ type: "error", code: "not_yet", message: "This version of the server can't do that yet.", about: message.id });
       }
     },
@@ -318,9 +324,10 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   http.get("/v1/connect", { websocket: true }, (socket, request) => gateway.accept(socket, request.caller!, placeOfCloudflare(request)));
 
   http.addHook("onClose", async () => {
-    actions?.stop();
+    await actions?.stop();
     await conversations?.stop();
     gateway.stop();
   });
+  await actions?.begin();
   return { http, gateway, actions, beginStopping: () => { stopping = true; } };
 };

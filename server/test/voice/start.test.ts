@@ -14,7 +14,7 @@ import { KEY as TOGETHER_KEY, startTogether } from "../standins/together.ts";
 const quiet = createLog({ write: () => undefined });
 /** A check asks for a tiny piece of each step, so every script begins with the answers to one. */
 const [LISTENS, THINKS] = [heard(""), answered(["Yes."])];
-const usage = { writeCost: async (): Promise<void> => undefined };
+const usage = { writeCost: async (): Promise<number> => 0 };
 
 test("the owner's changes take the place of the standard, and only there", () => {
   const changed = withChanges(STANDARD_VOICE, { chain: { hear_after_ms: 200 }, companies: { openrouter: { think: { hosts: ["deepinfra"] } } } }) as typeof STANDARD_VOICE;
@@ -63,7 +63,7 @@ test("everything together: somebody speaks, both companies do their part, and th
   const switches: string[] = [];
   const settings = startVoices({
     changes: {}, keys: { openrouter: KEY, together: TOGETHER_KEY }, log: quiet, addresses: { openrouter: openRouter.url, together: together.url },
-    usage: { writeCost: async (_user, _turn, _kind, company, used) => { spent.push([company, used]); } }, onSwitch: ({ from, to, because }) => { switches.push(`${from} ${to} ${because}`); },
+    usage: { writeCost: async (_user, _turn, _kind, company, used) => { spent.push([company, used]); return 0; } }, onSwitch: ({ from, to, because }) => { switches.push(`${from} ${to} ${because}`); },
   }) as Voices;
   const server = await startServer({}, { voices: settings });
   try {

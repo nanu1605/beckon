@@ -5,8 +5,10 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { startServer } from "../../../server/test/helpers/server.ts";
 import { choose } from "../../../server/test/helpers/talk.ts";
+import { type Answer, playPlanner } from "../../../server/test/helpers/tasks.ts";
 import { createMockVoice, type Step } from "../../../server/test/standins/voice.ts";
 import type { Helpers } from "../../../server/src/actions/helpers.ts";
+import type { PlannerAsked } from "../../../server/src/tasks/planner.ts";
 
 /** Something to say that takes longer than a word, for the trial on Windows: a WAV file with 24,000 samples a second. */
 const story = process.env["REPLY_SOUND"] ? { sound: new Uint8Array(readFileSync(process.env["REPLY_SOUND"]).subarray(44)) } : {};
@@ -37,8 +39,19 @@ const helpers = {
   live: async () => ({ say: "Petrol is at 104 rupees, says Example News.", found: true, sources: [{ title: "Petrol prices", url: "https://news.example.com/petrol" }] }),
   video: async ({ query }) => ({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", title: `Video for ${query}` }),
 } as Helpers;
-const server = await startServer({}, process.env["WITH_VOICE"] ? { voices: choose(voice), helpers } : {});
-if (process.env["WITH_VOICE"]) await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true, \"actions\": true}' WHERE key = 'features'");
+/** Stands in for what does the longer tasks. A test says what it does next (`/plan`). A PC that is away is only waited for briefly. */
+const planner = playPlanner({ away_ms: 3_000 });
+/** "ref of Offer 1.txt" stands for the name that the PC has given this file the last time it was found. */
+const withRefs = (answer: Answer) => ({ messages }: PlannerAsked): Answer => {
+  const refs = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== "tool") continue;
+    for (const { ref, name } of ((JSON.parse(message.text) as { data: { files?: { ref: string; name: string }[] } }).data.files ?? [])) refs.set(name, ref);
+  }
+  return JSON.parse(JSON.stringify(answer), (_, value: unknown) => (typeof value === "string" && value.startsWith("ref of ") ? refs.get(value.slice(7)) ?? "unknown" : value)) as Answer;
+};
+const server = await startServer({}, process.env["WITH_VOICE"] ? { voices: choose(voice), helpers, planning: planner.planning } : {});
+if (process.env["WITH_VOICE"]) await server.database.query("UPDATE settings SET value = '{\"typed_chat\": true, \"voice\": true, \"actions\": true, \"tasks\": true}' WHERE key = 'features'");
 
 /** What the callers say that they are, in requests and in live connections. */
 const callers = new Set<string>();
@@ -57,6 +70,9 @@ const control = createServer((request, response) => {
         case "/next": next = body.steps; return null;
         // What the model was told about its calls, in order.
         case "/results": return voice.sessions.flatMap((session) => session.results.map(({ result }) => result));
+        case "/plan": planner.next(...(body.answers as Answer[]).map(withRefs)); return null;
+        // What the planner was told about its calls in the newest task, in order.
+        case "/planned": return planner.asked.length ? planner.results() : [];
         case "/shown": return shown;
         case "/google": return { code: server.google.willSay(body) };
         case "/send": return server.app.gateway.send(body.device_id, body.message);

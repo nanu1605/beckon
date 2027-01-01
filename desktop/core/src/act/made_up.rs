@@ -731,3 +731,7 @@ pub fn question(card: Option<&Card>) -> &super::approval::Question {
 pub fn from_routine(request: &mut ActionRequestMessage) {
     request.source = Source::Routine;
 }
+
+pub fn from_task(request: &mut ActionRequestMessage) {
+    request.source = Source::Task;
+}

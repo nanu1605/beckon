@@ -15,3 +15,6 @@ The texts of Appendix A of the specification, put together by `src/conversation/
 | `look-up.txt` | How another model answers from web pages |
 | `look.txt` | How another model describes the screen |
 | `read.txt` | How another model reads a document |
+| `task.txt`, `task-context.txt` | What a planner is told that does a longer task (Appendix D) |
+| `extract.txt` | How another model takes out of a document what a task needs |
+| `research-search.txt`, `research-pick.txt`, `research-read.txt`, `research-write.txt` | The four steps of a report from the web |

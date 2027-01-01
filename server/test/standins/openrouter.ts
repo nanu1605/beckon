@@ -127,9 +127,18 @@ export const checkOrder = (messages: Message[]): string[] => {
 };
 
 /** A question to another model than the one of the conversation: in one piece, with a picture or a search if need be, and only at hosts that keep nothing at all. */
-const STRICT: Record<string, string[]> = { "deepseek/deepseek-v4.1-flash": ["inference-net", "deepinfra", "coreweave"], "openai/gpt-6-luna": ["azure"], "anthropic/claude-haiku-5.5": ["google-vertex", "amazon-bedrock"] };
+const STRICT: Record<string, string[]> = { "deepseek/deepseek-v4.1-flash": ["inference-net", "deepinfra", "coreweave"], "openai/gpt-6-luna": ["azure"], "openai/gpt-6.1-terra": ["azure"], "anthropic/claude-haiku-5.5": ["google-vertex", "amazon-bedrock"] };
+/** Opens one page, and only of the website that is named. An address without a name in it is never one that should be opened. */
+const opener = object({
+  type: oneOf("openrouter:web_fetch"),
+  parameters: object({
+    engine: oneOf("parallel", "exa"), max_uses: oneOf(1), max_content_tokens: rule("a whole number up to 50,000", (v) => Number.isInteger(v) && Number(v) >= 500 && Number(v) <= 50_000),
+    allowed_domains: rule("one public website", (v) => Array.isArray(v) && v.length === 1 && /^(?!.*\.(?:local|internal|localhost)$)[a-z0-9.-]+\.[a-z]{2,}$/.test(v[0] as string)),
+  }),
+});
 const single: Rule = (value, at) => {
-  const { model, tools, plugins } = value as { model: string; tools?: unknown; plugins?: unknown };
+  const { model, tools, plugins } = value as { model: string; tools?: { type?: string }[]; plugins?: unknown };
+  const opens = tools?.[0]?.type === "openrouter:web_fetch";
   const parts = list((part, where) => ((part as { type?: unknown }).type === "text" ? object({ type: text, text })(part, where) : object({ type: oneOf("image_url"), image_url: object({ url: like(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/), detail: oneOf("high") }) })(part, where)));
   const said: Rule = (one, where) => {
     const { role, content } = one as { role: string; content: unknown };
@@ -143,11 +152,26 @@ const single: Rule = (value, at) => {
       provider: object({ ...PRIVATE, order: list(oneOf(...(STRICT[model] ?? []))), allow_fallbacks: oneOf(false) }),
     },
     {
-      tools: list(tool), tool_choice: tools ? oneOf("none") : () => ["tool_choice is only allowed with tools"], reasoning: object({ effort: oneOf("none", "low", "medium", "high") }),
+      tools: list(opens ? opener : tool), tool_choice: tools && !opens ? oneOf("none") : () => ["tool_choice is only allowed with tools"], reasoning: object({ effort: oneOf("none", "low", "medium", "high") }),
       plugins: list(object({ id: oneOf("web"), engine: oneOf("parallel", "exa"), max_results: rule("a whole number up to 10", (v) => Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10) }, { mode: oneOf("fast", "basic"), include_domains: list(text) })),
     },
   )(value, at);
 };
+
+/** A question to a planner. It sees what stands in the documents of a user, so it is asked only at hosts that keep nothing at all. */
+const plan: Rule = (value, at) => {
+  const { model, messages } = value as { model: string; messages: Message[] };
+  const shape = object(
+    {
+      model: oneOf(...Object.keys(STRICT)), messages: list(message), stream: oneOf(true), tools: list(tool), session_id: rule("text of at most 256 letters", (v) => typeof v === "string" && v.length > 0 && v.length <= 256),
+      max_completion_tokens: rule("a whole number", (v) => Number.isInteger(v) && Number(v) >= 16 && Number(v) <= 16_000), provider: object({ ...PRIVATE, order: list(oneOf(...(STRICT[model] ?? []))), allow_fallbacks: oneOf(false) }),
+    },
+    { reasoning: object({ effort: oneOf("none", "low", "medium", "high") }), tool_choice: oneOf("auto", "required") },
+  )(value, at);
+  return shape.length > 0 ? shape : checkOrder(messages);
+};
+/** Only planners have these. */
+const ofPlanners = (body: { tools?: { function?: { name?: string } }[] }): boolean => (body.tools ?? []).some((one) => ["finish", "report"].includes(one.function?.name ?? ""));
 
 /** The British and the Hindi ones of its 54 voices. Only one host blends two into one: "hf_alpha(1)+bf_isabella(9)". */
 const KOKORO = "(bf_(alice|emma|isabella|lily)|bm_(daniel|fable|george|lewis)|hf_(alpha|beta)|hm_(omega|psi))";
@@ -169,7 +193,7 @@ const checkHeaders = (headers: IncomingHttpHeaders, hasBody: boolean): string[] 
 
 // -- Answers ------------------------------------------------------------------------------------
 
-type Path = "key" | "hear" | "think" | "speak" | "single";
+type Path = "key" | "hear" | "think" | "speak" | "single" | "plan";
 const PATHS: Record<string, { path: Path; check?: Rule }> = {
   "GET /key": { path: "key" },
   "POST /audio/transcriptions": { path: "hear", check: hear },
@@ -351,6 +375,8 @@ export interface Script {
   think?: Answer[];
   /** What the models that help with an action answer. */
   single?: (call: Exchange) => Answer;
+  /** What the planners answer. */
+  plan?: (call: Exchange) => Answer;
   /** By sentence, because two of them can arrive in either order. The others are spoken normally. */
   speak?: Record<string, Answer>;
 }
@@ -382,6 +408,7 @@ export const startOpenRouter = async (script: Script): Promise<OpenRouterStandIn
     if (call.path === "key") return script.key ?? keyInfo(null);
     if (call.path === "speak") return script.speak?.[call.body.input] ?? spoken();
     if (call.path === "single") return script.single?.(call) ?? refused(500, "Internal Server Error");
+    if (call.path === "plan") return script.plan?.(call) ?? refused(500, "Internal Server Error");
     const next = left[call.path].shift();
     if (next) return next;
     problems.push(`${call.path}: one request more than expected`);
@@ -397,7 +424,7 @@ export const startOpenRouter = async (script: Script): Promise<OpenRouterStandIn
     }
     const body: unknown = sent ? JSON.parse(sent) : null;
     const asked = PATHS[`${request.method} ${request.url}`];
-    const known = asked?.path === "think" && !(body as { stream?: unknown }).stream ? { path: "single" as const, check: single } : asked;
+    const known = asked?.path === "think" && !(body as { stream?: unknown }).stream ? { path: "single" as const, check: single } : asked?.path === "think" && ofPlanners(body as object) ? { path: "plan" as const, check: plan } : asked;
     if (!known) {
       problems.push(`${request.method} ${request.url} is not a request that should be made`);
       response.writeHead(404).end();

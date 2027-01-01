@@ -96,6 +96,19 @@ export interface Services {
   openAgain(): void;
 }
 
+/** One question to a planner (9.1): a whole conversation with tools, for which nobody waits by the second. Each company has an implementation. */
+export interface PlannerQuestion {
+  model: string;
+  hosts?: string[] | undefined;
+  effort?: string | undefined;
+  /** The same for all requests of one task, so that the host still knows the beginning. */
+  session: string;
+  messages: Message[];
+  tools: ToolDefinition[];
+  most: number;
+}
+export type AskPlanner = (asked: PlannerQuestion, signal: AbortSignal) => Job<Part>;
+
 /** The company has refused a request before a model saw it, so nothing is charged. */
 export class TurnedDown extends VoiceFailure {}
 /** What a refusal of a company means. Never in its own words, because those can quote what the user has said (5.5). */

@@ -44,6 +44,17 @@ const SMALL: usize = 8_000;
 const LARGEST_ATTACHMENTS: usize = 18 * 1024 * 1024;
 /// So long it can take until a page begins to play.
 const BEGINS_TO_PLAY: Duration = Duration::from_secs(4);
+/// Our own folders in Documents: the one for what is made, and the one for reports.
+const OWN: &[&str] = &[SHORT_NAME];
+const REPORTS: &[&str] = &[SHORT_NAME, "Reports"];
+
+/// Where something goes that is made.
+enum SaveIn {
+    /// One of ours. It is made if it is not there.
+    Own(&'static [&'static str]),
+    /// The one that the user has named, which has to be there.
+    Named(String),
+}
 
 fn asked_by_nobody(source: Source) -> bool {
     matches!(source, Source::Routine | Source::Task)
@@ -293,22 +304,23 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }))
     }
 
-    /// The folder that the user has named, which has to be there. Without one it is ours, which is made when it is needed.
-    fn folder_to_save(&self, said: Option<&str>) -> Or<Option<String>> {
-        let Some(said) = said.map(str::trim).filter(|said| !said.is_empty()) else { return Ok(None) };
-        let own = format!(r"documents\{}", SHORT_NAME.to_lowercase());
-        if said.replace('/', r"\").to_lowercase().trim_end_matches('\\') == own {
-            return Ok(None);
+    fn folder_to_save(&self, said: Option<&str>) -> Or<SaveIn> {
+        let Some(said) = said.map(str::trim).filter(|said| !said.is_empty()) else { return Ok(SaveIn::Own(OWN)) };
+        let plain = said.replace('/', r"\").to_lowercase();
+        let plain = plain.trim_end_matches('\\');
+        let is_it = |own: &&[&str]| plain == format!(r"documents\{}", own.join(r"\")).to_lowercase();
+        if let Some(own) = [OWN, REPORTS].into_iter().find(is_it) {
+            return Ok(SaveIn::Own(own));
         }
         let folder = self.folder_meant(said)?;
         self.folder_there(&folder)?;
-        Ok(Some(folder))
+        Ok(SaveIn::Named(folder))
     }
 
     fn make(
         &mut self,
         made: Result<Vec<u8>, String>,
-        folder: Option<String>,
+        folder: SaveIn,
         title: &str,
         ending: &str,
         what: &str,
@@ -316,8 +328,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     ) -> Or<ActionResult> {
         let content = made.map_err(|why| not(ResultCode::Failed, why))?;
         let folder = match folder {
-            Some(folder) => folder,
-            None => self.own_folder(Known::Documents, &[SHORT_NAME])?,
+            SaveIn::Named(folder) => folder,
+            SaveIn::Own(parts) => self.own_folder(Known::Documents, parts)?,
         };
         let path =
             self.pc.save(&self.folders(), &folder, &format!("{}.{ending}", clean_name(title, "Document")), &content)?;

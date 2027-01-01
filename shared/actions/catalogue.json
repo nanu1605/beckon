@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "actions": [
     {
       "number": 1,
@@ -206,7 +206,7 @@
       "runs_on": "pc",
       "tier": "everyday",
       "summary": "Finds files or folders.",
-      "description": "Find files or folders on the PC by name, type, date or place, not by the text inside. Call it first whenever another tool needs a file reference. Not for the web (use web_search_play).",
+      "description": "Find files or folders on the PC by name, type, date or place, not by the text inside. Call it first whenever another tool needs a file reference. Not for the web (use web_search_play), and not as the first step of something longer (use start_task).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -704,8 +704,8 @@
       "group": "helper",
       "runs_on": "server",
       "tier": "everyday",
-      "summary": "Hands a complex request to the planner.",
-      "description": "Hand over a request that needs several steps with reading, writing or research in between, more than four actions, or work on many files one by one. Use for 'research karke report banao', 'Downloads sort karo'. Do not use for one or two simple actions.",
+      "summary": "Begins a longer task, which the planner does.",
+      "description": "Begin a longer task: a request that needs several steps with reading, writing or research in between, more than four actions, or work on many files one by one. Use for 'research karke report banao', 'Downloads sort karo', 'sum up these letters in Word', 'draft a mail from my notes'. Call it first and alone: it finds and reads the files itself. Not for one or two simple actions, or to sum up one document aloud.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -725,12 +725,13 @@
       "group": "helper",
       "runs_on": "server",
       "tier": "everyday",
-      "summary": "Pauses, resumes or stops the running task, or reports its progress.",
-      "description": "Pause, resume or stop the running task, or say how far it has got. Not for music (use system_media).",
+      "summary": "Pauses, resumes or stops the running task, reports its progress, or answers its question.",
+      "description": "Pause, resume or stop the running task, say how far it has got, or hand on the user's answer to its question. Use for 'cancel the task', 'carry on', 'task ka kya hua'. Not for music (use system_media).",
       "parameters": {
         "type": "object",
         "properties": {
-          "op": { "type": "string", "enum": ["pause", "resume", "stop", "progress"], "description": "'progress' says how far it has got." }
+          "op": { "type": "string", "enum": ["pause", "resume", "stop", "progress", "answer"], "description": "'progress' says how far it has got. 'answer' only when the task waits for an answer." },
+          "text": { "type": "string", "description": "For 'answer': what the user has said, in their own words." }
         },
         "required": ["op"]
       }

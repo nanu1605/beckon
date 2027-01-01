@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{
     approval::{Answer, Kind},
     hands::{Card, Order, always_allow, always_allowed, set_folders},
-    made_up::{Desk, HOME, from_routine, question},
+    made_up::{Desk, HOME, from_routine, from_task, question},
     pc::{Closed, Pc, Program},
     results::not,
     rules::belongs_to,
@@ -1079,6 +1079,60 @@ fn undo_finds_what_was_moved_again() {
 }
 
 #[test]
+fn all_changes_of_a_task_go_back_one_after_the_other() {
+    let mut desk = Desk::new();
+    always_allow(&desk.settings, Kind::Move, true);
+    always_allow(&desk.settings, Kind::Recycle, true);
+    let (first, second, budget) = (desk.find("invoice 0412"), desk.find("invoice 0418"), desk.find("budget"));
+    let folder = desk.find("invoices");
+    let change = |desk: &mut Desk, action: &str, parameters: Value| {
+        let id = desk.ask_with(action, parameters, from_task);
+        let result = desk.result(&id).unwrap();
+        result.undo_id.unwrap_or_else(|| panic!("{}", result.summary))
+    };
+    let moves = json!({ "items": [{ "from": first, "to": "Invoices", "to_is": "folder" }, { "from": second, "to": "Invoices", "to_is": "folder" }] });
+    let mut ids = vec![
+        change(&mut desk, "files.move_rename", moves),
+        change(
+            &mut desk,
+            "files.move_rename",
+            json!({ "items": [{ "from": first, "to": "December.pdf", "to_is": "name" }] }),
+        ),
+        change(
+            &mut desk,
+            "files.move_rename",
+            json!({ "items": [{ "from": folder, "to": "Bills", "to_is": "name" }] }),
+        ),
+        change(&mut desk, "files.delete", json!({ "items": [budget] })),
+    ];
+    assert!(desk.has(r"Documents\Bills\December.pdf") && desk.has(r"Documents\Bills\Invoice 0418.pdf"));
+    assert!(!desk.has(r"Documents\Budget 2026.xlsx") && !desk.has(r"Downloads\Invoice 0412.pdf"));
+    // The last change first, as the server names them.
+    ids.reverse();
+    let said: Vec<String> = ids.iter().map(|id| desk.undo(id).summary).collect();
+    assert_eq!(
+        said,
+        [
+            "Budget 2026.xlsx is back in Documents.",
+            "Invoices is back in Documents.",
+            r"Invoice 0412.pdf is back in Documents\Invoices.",
+            "Invoice 0412.pdf and Invoice 0418.pdf are back in Downloads.",
+        ]
+    );
+    for path in [
+        r"Documents\Budget 2026.xlsx",
+        r"Downloads\Invoice 0412.pdf",
+        r"Downloads\Invoice 0418.pdf",
+        r"Documents\Invoices",
+    ] {
+        assert!(desk.has(path), "{path}");
+    }
+    for id in &ids {
+        assert_eq!(desk.undo(id).summary, "This can't be undone any more.");
+    }
+}
+
+#[test]
 fn undo_asks_when_the_last_change_is_long_ago() {
     let mut desk = Desk::new();
     let invoice = desk.find("invoice 0412");
@@ -1231,6 +1285,52 @@ fn a_routine_that_runs_by_itself_never_asks_for_an_approval() {
         assert_eq!(desk.pc.world().card, None, "{action}");
     }
     assert!(desk.alone("files.open", json!({ "ref": invoice })).ok, "what needs no approval works");
+}
+
+#[test]
+fn a_task_never_runs_a_program_types_or_takes_the_pc_away() {
+    let mut desk = Desk::new();
+    let (invoice, setup) = (desk.find("invoice 0412"), desk.find("setup printer"));
+    desk.pc.world().put(&format!(r"{HOME}\Downloads\clean up.bat"), false, 9, 0);
+    desk.list();
+    let script = desk.find("clean up");
+    desk.done();
+    for (action, parameters) in [
+        ("files.open", json!({ "ref": setup })),
+        ("files.open", json!({ "ref": script })),
+        ("files.open", json!({ "path": r"desktop\Chrome.lnk" })),
+        ("app.open", json!({ "name": "Notepad", "target": setup })),
+        ("system.power", json!({ "mode": "shutdown" })),
+        ("system.power", json!({ "mode": "restart" })),
+        ("system.lock", json!({})),
+        ("system.sleep", json!({})),
+        ("type_text", json!({ "text": "Hello" })),
+        ("screen.explain", json!({ "area": "screen" })),
+    ] {
+        // Also if the server wants the user to be asked: no card appears that they could allow in passing.
+        for must_ask in [None, Some("outside".to_owned())] {
+            let id = desk.ask_with(action, parameters.clone(), |request| {
+                from_task(request);
+                request.must_ask = must_ask;
+            });
+            let result = desk.result(&id).unwrap_or_else(|| panic!("{action} has no result"));
+            assert_eq!(result.code, ResultCode::NotSupported, "{action} {parameters}");
+            assert!(result.summary.starts_with("A task never ") && result.summary.ends_with("othing was done."));
+            assert_eq!(desk.pc.world().card, None, "{action}");
+        }
+    }
+    desk.pass(60);
+    assert!(desk.done().is_empty() && desk.pc.world().uploads.is_empty());
+
+    // Everything else goes on as usual, and what needs an approval asks for it.
+    let id = desk.ask_with("files.open", json!({ "ref": invoice }), from_task);
+    assert!(desk.result(&id).unwrap().ok);
+    let id = desk.ask_with("app.open", json!({ "name": "Notepad" }), from_task);
+    assert!(desk.result(&id).unwrap().ok);
+    let id = desk.ask_with("files.delete", json!({ "items": [invoice] }), from_task);
+    assert!(desk.result(&id).is_none());
+    desk.answer(Answer::Once);
+    assert!(desk.result(&id).unwrap().ok);
 }
 
 #[test]
@@ -1674,6 +1774,39 @@ fn files_are_made_in_our_own_folder_and_opened_if_the_user_wants_that() {
     assert_eq!(desk.does("create.document", letter("docx", r"C:\Windows")).code, ResultCode::OutOfScope);
     let nothing = json!({ "format": "docx", "title": "x", "blocks": [{ "kind": "table" }] });
     assert!(desk.does("create.document", nothing).summary.contains("missing"));
+}
+
+#[test]
+fn reports_have_a_folder_of_their_own_that_is_made_when_it_is_needed() {
+    let letter = |save_to: &str| json!({ "format": "docx", "title": "Laptops", "blocks": [{ "kind": "paragraph", "text": "Hello" }], "save_to": save_to });
+    let sheet = |save_to: &str| json!({ "title": "Prices", "sheets": [{ "name": "a", "columns": ["b"], "rows": [["1"]] }], "save_to": save_to });
+    for said in [
+        format!(r"Documents\{SHORT_NAME}\Reports"),
+        format!("documents/{}/reports/", SHORT_NAME.to_uppercase()),
+        format!(r" DOCUMENTS\{}\REPORTS\ ", SHORT_NAME.to_lowercase()),
+    ] {
+        let mut desk = Desk::new();
+        // Whoever asks for it: the user, or a task.
+        let made = desk.does("create.document", letter(&said));
+        assert_eq!(
+            made.summary,
+            format!(r"Made the Word document Laptops in Documents\{SHORT_NAME}\Reports."),
+            "{said}"
+        );
+        assert!(desk.has(&format!(r"Documents\{SHORT_NAME}\Reports\Laptops.docx")));
+        let id = desk.ask_with("create.spreadsheet", sheet(&said), from_task);
+        assert!(desk.result(&id).unwrap().ok && desk.has(&format!(r"Documents\{SHORT_NAME}\Reports\Prices.xlsx")));
+    }
+    let mut desk = Desk::new();
+    assert!(desk.does("create.document", letter(&format!("documents/{SHORT_NAME}/"))).ok);
+    assert!(desk.has(&format!(r"Documents\{SHORT_NAME}\Laptops.docx")));
+    // Any other folder has to be there.
+    let other = format!(r"Documents\{SHORT_NAME}\Recipes");
+    assert_eq!(desk.does("create.document", letter(&other)).code, ResultCode::NotFound);
+    // A folder of ours is one of Documents too. Without these, there is none.
+    set_folders(&desk.settings, &Folders { added: Vec::new(), removed: vec![Known::Documents] });
+    let reports = format!(r"Documents\{SHORT_NAME}\Reports");
+    assert_eq!(desk.does("create.document", letter(&reports)).code, ResultCode::OutOfScope);
 }
 
 #[test]

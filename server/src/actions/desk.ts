@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { MemoryParameters, RemindersParameters, RoutinesParameters } from "../../../shared/generated/typescript/actions.ts";
+import type { MemoryParameters, RemindersParameters, RoutinesParameters, TaskControlParameters } from "../../../shared/generated/typescript/actions.ts";
 import type { ActionResult, Source, WebSource } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
 import { isHindi } from "../voice/language.ts";
@@ -8,16 +8,17 @@ import { romanise } from "../lib/romanise.ts";
 import type { Kind } from "../usage/usage.ts";
 import type { ProviderUsage, ToolDefinition } from "../voice/provider.ts";
 import type { Activity } from "./activity.ts";
-import { type Action, actionOf, TOOLS, wrongWith } from "./catalogue.ts";
+import { type Action, actionOf, TOOLS, TOOLS_WITHOUT_TASKS, wrongWith } from "./catalogue.ts";
 import type { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
-import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isAboutMany, isHarmlessOnce } from "./asked.ts";
+import { askAboutReminder, askForRoutine, type Kind as Asked, asksFor, askToForget, askToRemember, isAboutMany, isHarmlessOnce, wantsAFile } from "./asked.ts";
 import { asAddress, plainAddress, siteOf } from "./address.ts";
 import { fromOutside, hasSaid, hasSpoken, isNamedBy, isSaidBy, isYes, wantsEnter } from "./outside.ts";
+import type { Tasks } from "../tasks/tasks.ts";
 import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
 import type { Answer, Content, Requests } from "./requests.ts";
-import { count, cut, done, isActivity, needsApproval, not, telling } from "./results.ts";
+import { again, count, cut, done, isActivity, needsApproval, not, telling } from "./results.ts";
 import type { Routine, Routines } from "./routines.ts";
 import { addressOf, isKnownSite, isTheirOwn } from "./sites.ts";
 
@@ -48,6 +49,9 @@ export interface Wish {
   alone?: true;
   /** The user dictates, and these are their words. */
   dictated?: true;
+  /** The task that does this, and what it needs of a document. */
+  taskId?: string;
+  need?: string;
   signal?: AbortSignal;
   /** Something was paid for. */
   spent: (kind: Kind, provider: string, usage: ProviderUsage) => void;
@@ -69,6 +73,9 @@ export interface Outcome extends Told {
   later?: Promise<Told>;
   /** Whether the user can still say no. What the PC has begun, it brings to its end. */
   waits?: () => boolean;
+  /** What the card asks, and a way to take the question back. */
+  question?: string;
+  cancel?: () => void;
   /** For the screen: where an answer comes from. */
   sources?: WebSource[];
   /** How long the user had waited when it was done, as the PC has measured it. */
@@ -85,6 +92,8 @@ export interface DeskParts {
   facts: Facts;
   routines: Routines;
   helpers: Helpers;
+  /** The longer tasks, if the PC of this user knows what they are. */
+  tasks?(userId: string): Tasks | undefined;
 }
 
 /**
@@ -102,6 +111,8 @@ const inRoman = (parameters: Record<string, unknown>, names: string[] = []): Rec
 /** The folder that things go into is looked for as well. A new name is read by the user. */
 const movesInRoman = (items: { from: string; to: string; to_is: string }[], reads: boolean): object[] => items.map((one) => (one.to_is === "folder" || reads ? { ...one, to: romanise(one.to) } : one));
 
+const ABOUT_TASKS = new Set(["start_task", "task.control"]);
+
 const finished = (words: string, say: string): { say?: string } => (wantsMore(words) ? {} : { say });
 
 /** Of these, a routine that has run by itself tells the user something. */
@@ -115,6 +126,8 @@ const LONGEST_QUESTION = 700;
 const ASKED_MS = 3 * 60_000;
 /** If the user wants something done with a document or a copied text, it goes into the conversation as it is, up to this many letters. */
 const SHORT_TEXT = 6_000;
+/** A task reads up to twenty documents, so only the smallest go into it as a whole. */
+const SMALL_TEXT = 1_500;
 
 /** Runs what the model has called: here, or on the user's PC. Everything goes into the page "Activity" (10.4, 12.1). */
 export class Desk {
@@ -127,7 +140,10 @@ export class Desk {
 
   constructor(parts: DeskParts) { this.#parts = parts; }
 
-  get tools(): ToolDefinition[] { return TOOLS; }
+  tools(withTasks: boolean): ToolDefinition[] { return withTasks ? TOOLS : TOOLS_WITHOUT_TASKS; }
+
+  /** The longer tasks of this user. Without an app that can show them, there are none. */
+  tasksOf(userId: string): Tasks | undefined { return this.#parts.tasks?.(userId); }
 
   /** Whether there is a PC that can do something now. Without it, the assistant can only talk. */
   mayAct(userId: string): boolean { return this.#parts.pcOf(userId) !== undefined; }
@@ -136,9 +152,9 @@ export class Desk {
   today(userId: string, timeZone: string): Promise<string[]> { return this.#parts.reminders.today(userId, timeZone); }
 
   /** What the assistant has to know in every conversation (A.4). */
-  async known(userId: string): Promise<{ facts: string[]; routines: { name: string; phrases: string[] }[] }> {
+  async known(userId: string): Promise<{ facts: string[]; routines: { name: string; phrases: string[] }[]; tasks: string[] }> {
     const [facts, routines] = await Promise.all([this.#parts.facts.forContext(userId), this.#parts.routines.all(userId)]);
-    return { facts, routines: routines.map(({ name, phrases }) => ({ name, phrases })) };
+    return { facts, routines: routines.map(({ name, phrases }) => ({ name, phrases })), tasks: this.tasksOf(userId)?.known(userId) ?? [] };
   }
 
   /** What the user can still stop: a countdown, which ends by itself, or a question on the card. */
@@ -153,10 +169,12 @@ export class Desk {
   /** It never fails: whatever goes wrong is a result, from which the assistant speaks. */
   async run(wish: Wish): Promise<Outcome> {
     const action = actionOf(wish.tool);
-    if (!action) return { result: not("not_supported", "There is no such action, so nothing was done.") };
+    if (!action || (ABOUT_TASKS.has(action.id) && !this.tasksOf(wish.userId))) return { result: not("not_supported", "There is no such action, so nothing was done.") };
     // Nothing has happened, so this is nobody's activity. The model gets another chance.
     const wrong = wish.unreadable ? "they are no JSON" : wrongWith(action, wish.parameters);
     if (wrong) return { result: not("failed", `Nothing was done, because the parameters do not fit: ${wrong}.`) };
+    // Some models begin to read by themselves. Then a stranger's text would stand beside everything that is said later, and every word of it would be paid for again and again.
+    if (action.id === "files.read" && (wish.source === "voice" || wish.source === "typed") && this.tasksOf(wish.userId) && wantsAFile(wish.words)) return { result: again("Nothing was read. To make a file or an email out of documents is a longer task. Call start_task now, with the whole request of the user.") };
     if (!this.#wishes.allows(wish.userId)) return { result: not("failed", "Nothing was done, because these were too many actions in a short time.") };
     let outcome: Outcome;
     try {
@@ -166,7 +184,7 @@ export class Desk {
       outcome = { result: not("failed", "Something went wrong on the server, so it was not done.") };
     }
     // How it ends is what counts. Until the user has approved it, nothing has happened.
-    void (outcome.later ?? Promise.resolve(outcome)).then(({ result, requestId }) => (isActivity(result) ? this.#parts.activity.write(wish.userId, wish.source, action.id, result, requestId) : undefined)).catch((err: unknown) => this.#parts.log.error({ err }, "actions.not_written"));
+    void (outcome.later ?? Promise.resolve(outcome)).then(({ result, requestId }) => (isActivity(result) && !(action.id === "task.control" && wish.parameters["op"] === "progress") ? this.#parts.activity.write(wish.userId, wish.source, action.id, result, requestId) : undefined)).catch((err: unknown) => this.#parts.log.error({ err }, "actions.not_written"));
     return outcome;
   }
 
@@ -196,6 +214,14 @@ export class Desk {
         return (unasked ? this.#mustAsk(wish, routine, askForRoutine(routine, hindi, timeZone)) : undefined) ?? { result: await routines.act(userId, timeZone, routine) };
       }
       case "web.live_answer": return this.#lookUp(wish, String(parameters["question"]));
+      case "start_task": case "task.control": {
+        const tasks = this.tasksOf(userId);
+        // A task never begins another one, and no routine does.
+        if (!tasks || wish.source === "task" || wish.source === "routine") return { result: not("not_supported", "Longer tasks do not work here.") };
+        if (id === "start_task") return tasks.start(wish, String(parameters["goal"]));
+        const { op, text } = parameters as unknown as TaskControlParameters;
+        return { result: await tasks.control(userId, op, text) };
+      }
       default: return { result: not("not_supported", "This does not work yet.") };
     }
   }
@@ -205,8 +231,10 @@ export class Desk {
    * such text is in play, the user first hears what exactly is to happen, in words of the server and not of the model. Only a yes to these
    * words counts, and only for exactly this.
    */
-  #mustAsk({ outside, conversationId, words, replied }: Wish, wanted: object, question: string): Outcome | undefined {
+  #mustAsk({ outside, source, conversationId, words, replied }: Wish, wanted: object, question: string): Outcome | undefined {
     if (!outside) return undefined;
+    // A task can't ask for a yes to every word. What the user has not wanted themselves is left out.
+    if (source === "task") return { result: not("denied", "Nothing was saved or changed: the user has not asked for this in their own words, and text from outside was read. Leave it out.") };
     const what = JSON.stringify(wanted, Object.keys(wanted).concat("action", "parameters").sort());
     const asked = this.#asked.get(conversationId);
     this.#asked.delete(conversationId);
@@ -218,10 +246,10 @@ export class Desk {
     return { result: not("needs_choice", `Nothing has happened yet, because text from outside is in play. Ask the user exactly this: ${question} After a yes, call this again with the same parameters.`), say: question };
   }
 
-  async #lookUp({ userId, timeZone, city, words, spent }: Wish, question: string): Promise<Outcome> {
+  async #lookUp({ userId, timeZone, city, words, source, spent }: Wish, question: string): Promise<Outcome> {
     const { live } = this.#parts.helpers;
     if (!live) return { result: not("not_supported", "Looking things up on the web does not work here yet.") };
-    const answer = await live({ userId, question, hindi: isHindi(words), timeZone, city, spent: (provider, usage) => spent("live", provider, usage) });
+    const answer = await live({ userId, question, counted: source !== "task", hindi: isHindi(words), timeZone, city, spent: (provider, usage) => spent("live", provider, usage) });
     if (!("say" in answer)) return { result: answer };
     const { say, sources, found } = answer;
     const data = { ...fromOutside(say, "the web"), sources: sources.map(({ title, url }) => ({ name: title, link: url })) };
@@ -301,7 +329,9 @@ export class Desk {
     const roman = [...(LOOKED_FOR[action.id] ?? []), ...(reads ? (READ_BY_THE_USER[action.id] ?? []) : [])];
     const wish = roman.length ? { ...asked, parameters: inRoman(asked.parameters, roman) } : asked;
     switch (action.id) {
-      case "files.move_rename": return this.#ask(pc, action.id, wish, { items: movesInRoman(wish.parameters["items"] as Parameters<typeof movesInRoman>[0], reads) });
+      // The card names every file. In a task, "always allow" counts only for what the user's own words ask for.
+      case "files.move_rename": return this.#ask(pc, action.id, wish, { items: movesInRoman(wish.parameters["items"] as Parameters<typeof movesInRoman>[0], reads) }, { mustAsk: this.#notInTheGoal("moving", wish) });
+      case "files.delete": return this.#ask(pc, action.id, wish, wish.parameters, { mustAsk: this.#notInTheGoal("deleting", wish) });
       case "web.open": return this.#open(pc, wish);
       case "web.search_play": return this.#play(pc, wish);
       case "app.open": {
@@ -331,13 +361,13 @@ export class Desk {
   }
 
   /** Sends it to the PC. If the user has to approve it, that is the result for now. */
-  async #ask(pc: string, action: string, { userId, conversationId, source, outside, alone }: Wish, parameters: Record<string, unknown>, more: { mustAsk?: string | undefined; onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined> } = {}): Promise<Outcome & { content?: Content; later?: Promise<Answer>; waits?: () => boolean }> {
-    const first = await this.#parts.requests.ask(pc, { userId, conversationId, source, action, parameters, outside, alone, ...more });
+  async #ask(pc: string, action: string, { userId, conversationId, source, taskId, outside, alone }: Wish, parameters: Record<string, unknown>, more: { mustAsk?: string | undefined; onContent?: (content: Content, signal: AbortSignal) => Promise<ActionResult | undefined> } = {}): Promise<Outcome & { content?: Content; later?: Promise<Answer>; waits?: () => boolean }> {
+    const first = await this.#parts.requests.ask(pc, { userId, conversationId, source, taskId, action, parameters, outside, alone, ...more });
     if ("later" in first) {
       const result = first.approval
         ? not("waiting_for_user", "Nothing is done yet: the user has to approve it on the card on the screen, by holding the button. A spoken yes does not count.", { approval: true })
         : not("timeout", "It is still going on, and takes a while. Say so in one short sentence, and that you will tell them when it is done. Do not call it again.", { still_going_on: true });
-      return { result, later: first.later, waits: first.waits };
+      return { result, later: first.later, waits: first.waits, cancel: first.cancel, ...(first.approval ? { question: first.approval.question } : {}) };
     }
     const { result, requestId, content, waitedMs } = first;
     return { result, ...(requestId ? { requestId } : {}), ...(content ? { content } : {}), ...(waitedMs === undefined ? {} : { waitedMs }) };
@@ -348,6 +378,10 @@ export class Desk {
     // "Read this and tell me what it says" is about the document that a hidden order stands in, and not about the screen.
     const asks = kind === "screen" && outside ? "screen_itself" : kind;
     return source === "routine" || asksFor(asks, words) ? undefined : "You have not asked for this in your last sentence.";
+  }
+
+  #notInTheGoal(kind: Asked, { source, words, before }: Wish): string | undefined {
+    return source === "task" && !asksFor(kind, `${words}\n${before}`) ? "You have not asked for this yourself. The task wants to do it on the way." : undefined;
   }
 
   /** An address can carry away what was read before. So the user has to have named it, or a search has brought it, or they are asked (17.2). */
@@ -449,9 +483,17 @@ export class Desk {
     const { text: small, ...data } = result.data as { text?: unknown };
     const text = content?.type.startsWith("text/") ? content.bytes.toString("utf8") : typeof small === "string" ? small : "";
     const answer = (more: Record<string, unknown>): Told => ({ result: { ...result, data: { ...data, ...more } }, outside: true });
-    if (text.length <= SHORT_TEXT && (wantsMore(wish.words) || !this.#parts.helpers.reader)) return answer(fromOutside(text, where));
     // The PC has said that there is more than it could read.
     const isPart = result.data["tell"] === true;
+    const { need } = wish;
+    if (need !== undefined) {
+      const { extract } = this.#parts.helpers;
+      if (text.length <= SMALL_TEXT || !extract) return answer(fromOutside(text.slice(0, SHORT_TEXT), where));
+      const facts = await extract({ text, need, isPart, spent: (provider, usage) => wish.spent("read", provider, usage) }).catch((err: unknown) => void this.#parts.log.warn({ err }, "read.failed"));
+      if (facts) return answer({ ...fromOutside(facts, where), extract: "This is only what was asked for. For anything else in it, read it again." });
+      return { result: not("failed", "The document was opened, but it could not be read just now. Try once more.") };
+    }
+    if (text.length <= SHORT_TEXT && (wantsMore(wish.words) || !this.#parts.helpers.reader)) return answer(fromOutside(text, where));
     const heard = await this.#parts.helpers.reader?.({ text, isPart, question: wish.words, hindi: isHindi(wish.words), spent: (provider, usage) => wish.spent("read", provider, usage) }).catch((err: unknown) => void this.#parts.log.warn({ err }, "read.failed"));
     if (heard) return { ...answer({ ...fromOutside(heard.facts ? `${heard.say}\n${heard.facts}` : heard.say, where), extract: "This is only what answers the question. To know more of it, read it again." }), ...finished(wish.words, heard.say) };
     // Better the beginning than nothing, as long as the model knows that it is not all.

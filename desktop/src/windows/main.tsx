@@ -5,11 +5,14 @@ import { Activity } from "../activity.tsx";
 import { sendNow, Waiting } from "../approval.tsx";
 import {
   addFolder, type AppState, askAgain, cancelSignIn, checkShortcut, type CheckedShortcut, closeMain, type Device, goTo, type Line, maximiseMain, messageOf, minimiseMain, moveHere, type Preferences, type Pressed, recordShortcut,
-  removeFolder, reopenBrowser, saveShortcut, sendCode, setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices, switchFolder,
+  removeFolder, reopenBrowser, saveShortcut, sendCode, setPreference, type ShortcutName, signInWays, type SignInStep, signInWithCode, signInWithGoogle, signOut, soundDevices, switchFolder, type Task,
 } from "../bridge.ts";
 import { CloseIcon, GoogleIcon, MailIcon, MaximiseIcon, MinimiseIcon, WarningIcon } from "../icons.tsx";
-import { OrbView } from "../orb/orb.tsx";
-import { level, useApp } from "../state.ts";
+import { Light } from "../light/light.tsx";
+import { colourOf } from "../light/shine.ts";
+import { ACCENT, OrbView } from "../orb/orb.tsx";
+import { level, modeOf, useApp } from "../state.ts";
+import { FullTask, isOver, SmallTask, stepOf, useKept } from "../task.tsx";
 
 const Note = ({ children }: { children: ComponentChildren }) => <p class="note" role="alert"><WarningIcon /><span>{children}</span></p>;
 
@@ -208,7 +211,7 @@ const Recorder = ({ name, onDone }: { name: ShortcutName; onDone: () => void }) 
 const SHORTCUTS: [ShortcutName, string, string][] = [
   ["talk", "Talk", "Tap it to talk or type. Hold it to speak."],
   ["mute", "Mute microphone", "Switches the microphone off and on."],
-  ["stop", "Stop everything", "Silences the assistant and closes the bar."],
+  ["stop", "Stop everything", "Silences the assistant, closes the bar, and pauses a task."],
 ];
 
 /** The three shortcuts. While one is recorded, the others step aside. */
@@ -344,6 +347,47 @@ const Permissions = ({ state }: { state: AppState }) => (
   </section>
 );
 
+const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.vesper) };
+
+/** What the large words say while there is a task, and the line under them. "Stop" ends only the speaking, so it names the words that end the task (decision 0015). */
+const wordsOf = ({ online, can_talk }: AppState, task: Task): [string, string] => {
+  const step = stepOf(task);
+  const at = (then: string): string => [step && `${step}.`, then].filter(Boolean).join(" ");
+  if (isOver(task)) return [{ done: "Done", stopped: "Stopped", failed: "That did not work" }[task.state as "done"], task.title];
+  if (!online) return ["I'm offline", at("The task waits for the connection.")];
+  const say = can_talk ? "Say" : "Type";
+  if (task.state === "paused") return ["Paused", at(`${say} “Carry on with the task” when you are ready.`)];
+  return [task.state === "waiting_for_answer" ? "I need an answer" : "Working on it", at(`${say} “Cancel the task” to end it.`)];
+};
+
+/** While there is a task, it has the upper part of the window: the orb at work, what is said, all steps, and below them what waits for the user (16.2). */
+const AtWork = ({ state, task }: { state: AppState; task: Task }) => {
+  const { account, card, talking } = state;
+  const [headline, line] = wordsOf(state, task);
+  const kept = useKept();
+  const asks = useRef<HTMLDivElement>(null);
+  // In a low window, the question would begin below its edge.
+  useLayoutEffect(() => asks.current?.scrollIntoView({ block: "nearest" }), [card?.id]);
+  return (
+    <div class="work">
+      <div class="says">
+        <OrbView character={account!.character} mode={modeOf(state)} muted={talking.muted} level={level} size={208} beside={talking.mode === "idle"} />
+        <h1>{headline}</h1>
+        <p class="lead" role="status">{line}</p>
+        {talking.hears && <p class="heard">You said: {talking.hears}</p>}
+        {talking.says && <p class="spoken">{talking.says}</p>}
+      </div>
+      <div class="does">
+        <div class="lit-card" {...kept}>
+          <FullTask key={task.id} state={state} task={task} />
+          <Light rounded={20} colour={COLOUR[account!.character]} on home="bottom right" round={`${task.id} ${isOver(task)}`} />
+        </div>
+        {card && <div key={card.id} ref={asks} class="asks-for"><Waiting card={card} /></div>}
+      </div>
+    </div>
+  );
+};
+
 /** What there is to set in this version. The full window comes in Phase 5. */
 const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   const [recording, setRecording] = useState(false);
@@ -351,8 +395,8 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
   const { account, minutes, can_talk, talking } = state;
   const name = account!.character === "vesper" ? "Vesper" : "Sterling";
   return (
-    <main class={`page${first ? "" : " wide"}`}>
-      <header>
+    <main class={`page${first ? "" : " wide"}${state.task && !first ? " top" : ""}`}>
+      {state.task && !first ? <AtWork state={state} task={state.task} /> : <header>
         <OrbView character={account!.character} mode={talking.mode} muted={talking.muted} level={level} size={!first ? 96 : recording ? 120 : 180} />
         <div>
           <h1>{first ? `How do you want to call ${name}?` : state.online ? `${SHORT_NAME} is ready` : `${SHORT_NAME} is offline`}</h1>
@@ -361,7 +405,7 @@ const Home = ({ state, first }: { state: AppState; first: boolean }) => {
             : !can_talk ? "The voice is not set up on this server yet. You can type."
             : minutes ? `${minutes.left} of ${minutes.of} voice minutes left today.` : "Press the shortcut anywhere in Windows, or click the orb."}</p>
         </div>
-      </header>
+      </header>}
       {first ? <Shortcuts state={state} only="talk" onRecord={setRecording} /> : (
         <div class="columns">
           <div>
@@ -401,6 +445,9 @@ const MainWindow = () => {
   // Who has just signed in gets to know the shortcut first.
   const signedOutBefore = useRef(false);
   if (state && !state.account) signedOutBefore.current = true;
+  const isFirst = signedOutBefore.current;
+  /** On the first page, a task has more room, and what waits for the user stands beside it. */
+  const isAtHome = state?.task && state.page === "home" && !isFirst;
   return (
     <div class="window">
       <header class="titlebar">
@@ -412,10 +459,11 @@ const MainWindow = () => {
         </div>
       </header>
       {state && !state.account && <SignIn signedOut={state.signed_out} />}
-      {state?.account && !signedOutBefore.current && <Tabs state={state} />}
+      {state?.account && !isFirst && <Tabs state={state} />}
       {/* What waits for the user stands above everything else, whichever page is open (10.4). */}
-      {state?.account && state.card && <div key={state.card.id} class="waits"><Waiting card={state.card} /></div>}
-      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} online={state.online} /></main> : <Home state={state} first={signedOutBefore.current} />)}
+      {state?.account && !isAtHome && state.card && <div key={state.card.id} class="waits"><Waiting card={state.card} /></div>}
+      {state?.account && !isAtHome && state.task && !isFirst && <div class="beside-page"><SmallTask key={state.task.id} state={state} task={state.task} /></div>}
+      {state?.account && (state.page === "activity" ? <main class="page wide top"><Activity added={added} online={state.online} /></main> : <Home state={state} first={isFirst} />)}
     </div>
   );
 };

@@ -409,6 +409,23 @@ impl std::fmt::Debug for TaskStep {
     }
 }
 
+/// Something that a task has made.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Created {
+    /// The short name that the PC has given it.
+    pub r#ref: String,
+    /// Its name.
+    pub name: String,
+    /// Whether it is a folder.
+    pub is_folder: bool,
+}
+
+impl std::fmt::Debug for Created {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Created")
+    }
+}
+
 /// Where an answer comes from.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebSource {
@@ -1361,6 +1378,15 @@ pub struct TaskUpdateMessage {
     pub current_step: Option<i64>,
     /// How the task is.
     pub state: TaskUpdateState,
+    /// What there is to read beside the steps: what the user is asked, why the task waits, or what has come of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Files and folders that the task has made, the most important first. A click opens them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<Vec<Created>>,
+    /// What of it can be undone, the last change first. To undo the task, all of them are undone in this order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_ids: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for TaskUpdateMessage {

@@ -11,6 +11,7 @@ import { createAlarms } from "./mail/alarms.ts";
 import { createMailer } from "./mail/mail.ts";
 import { openForTests } from "./plans/plans.ts";
 import { UsageBook } from "./usage/usage.ts";
+import { startPlanning } from "./tasks/start.ts";
 import { startVoices } from "./voice/start.ts";
 
 const log = createLog();
@@ -39,6 +40,10 @@ const start = async (): Promise<void> => {
     changes: (await settings()).helpers, key: config.voiceKeys.openrouter, log, usage,
     onWrongSettings: (what) => alarm("settings of the helpers", what, "the settings of the helpers are wrong", `The changes to the helpers in the table of settings are ignored, and the standard ones count.\n\n${what}`),
   });
+  const planning = startPlanning({
+    changes: (await settings()).tasks, keys: config.voiceKeys, log,
+    onWrongSettings: (what) => alarm("settings of the tasks", what, "the settings of the tasks are wrong", `The changes to the tasks in the table of settings are ignored, and the standard ones count.\n\n${what}`),
+  });
   const voices = startVoices({
     onWrongSettings: (what) => alarm("settings of the voice", what, "the settings of the voice are wrong", `The changes to the voice in the table of settings are ignored, and the voice runs with its standard settings.\n\n${what}`),
     changes: (await settings()).voice, keys: config.voiceKeys, log, usage,
@@ -52,7 +57,7 @@ const start = async (): Promise<void> => {
     },
   });
   const { http, beginStopping } = await createApp({
-    database, log, mailer, voices, helpers, tokenKey: config.tokenKey, google: config.google, build: config.build,
+    database, log, mailer, voices, helpers, planning, tokenKey: config.tokenKey, google: config.google, build: config.build,
     onWrongSettings: (which) => alarm("other settings", which, "some settings are wrong", `These settings in the database can't be used, and the standard counts instead: ${which}.`),
     onCap: (inr) => alarm("money", "used up", "the money for today is used up", `All users together have used up the ₹${inr} that the server may spend on the voice in a day. Until midnight, the assistant answers nobody.`),
   });
