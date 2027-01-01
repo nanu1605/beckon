@@ -1,8 +1,8 @@
 import { Ajv } from "ajv";
 
 /**
- * How tasks are done (9.1 to 9.4, 11.3). The numbers are provisional, and the owner confirms them at Gate 4. What differs from them stands in
- * the table of settings under "tasks", and counts from the next start on.
+ * How tasks are done (9.1 to 9.4, 11.3). The owner has confirmed the planners and the limits for one task (decision 0018). What differs from
+ * them stands in the table of settings under "tasks", and counts from the next start on.
  */
 export interface TaskSettings {
   /** A task is hard when it has more than this of one of them, or has failed so often at the same step (9.3). */

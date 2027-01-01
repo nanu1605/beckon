@@ -7,7 +7,6 @@ Beckon can do longer tasks now: it makes a plan, works through it in the backgro
 | 1. The app | The new version, over the old one | 5 minutes |
 | 2. Three things for the trial | So that there is something to work on | 5 minutes |
 | 3. Try it | Gate 4 | 30 minutes |
-| 4. Three questions | The limits of the plans | 5 minutes |
 
 ## 1. The app
 
@@ -56,13 +55,13 @@ Tap **Alt + Shift + Space** and say the sentence, in your own words if you like.
 
 Then open **Activity**: everything that the tasks have done stands there.
 
-## 4. Three questions
+## 4. Three questions, already answered
 
-My suggestion stands first, with the reason.
+**You agreed with all three on 1 January 2027** ([decision 0018](decisions/0018-longer-tasks-in-the-plans.md)). They stay here so that you can look them up.
 
 1. **How many longer tasks should the plans have?** At Gate 0, I could only guess what a task costs. Now it is measured, and it is much less:
 
-   | | Now | My suggestion |
+   | | Before | My suggestion |
    |---|---|---|
    | Standard, and the free trial: longer tasks a day | 1 | 2 |
    | Premium: longer tasks a day | 3 | 8 |
@@ -74,7 +73,7 @@ My suggestion stands first, with the reason.
 
 3. **Should the limits for one task stay as they are?** I suggest yes: 25 steps, ₹3 and 10 minutes, and for hard tasks 40 steps, ₹20 and 15 minutes. No everyday task came near them.
 
-**Then send me:** the numbers that went wrong and what happened, your three answers, and what you would like to be different.
+**After your trial, send me:** the numbers that went wrong and what happened, and what you would like to be different.
 
 ## If something does not work
 

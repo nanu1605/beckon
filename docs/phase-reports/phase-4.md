@@ -11,7 +11,7 @@
 
 **On a real Windows, the installed app does a whole task:** it runs, pauses, goes on, asks, moves files, and brings them back with Undo. There, the plan was played. So Gate 4 is only passed when you have tried both together: your files and the real planner.
 
-**A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.43 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans can have more of them. That is the first of three questions in [your guide](../guide-phase-4.md).
+**A task costs much less than we had to assume.** An everyday one costs ₹0.08 to ₹0.43 and not ₹1.18, and a hard one ₹2 to ₹6 and not ₹28. So the plans have more of them now: you agreed on the same day ([decision 0018](../decisions/0018-longer-tasks-in-the-plans.md)).
 
 ## What is there now
 
@@ -66,7 +66,7 @@ You hear the first sentence about 3 seconds after you have typed. By voice it ta
 
 What a customer costs in a month who uses up all tasks every day, with OpenRouter's fee:
 
-| | Planned until now | With my suggestion |
+| | Planned until now | With the new limits |
 |---|---|---|
 | Standard | ₹35 for 1 a day | ₹37 for 2 a day, if every fifth is a report. ₹22 if reports are as rare as in my trial |
 | Premium | ₹305 for 3 a day and 7 hard ones a month | ₹271 for 8 a day and 30 hard ones, if every fifth is a report |
@@ -78,7 +78,7 @@ If somebody wanted nothing but reports, it would cost more. The ceiling for each
 | What | How |
 |---|---|
 | With the real models | 14 kinds of tasks, among them a letter with a hidden order, a full disk, and a no on the card. Run again after every change |
-| The server | 596 tests with a real database. One of them plays random stories: somebody starts tasks, pauses, answers, says more, stops, and the PC goes away, all at any moment. 2,100 of them went right |
+| The server | 597 tests with a real database. One of them plays random stories: somebody starts tasks, pauses, answers, says more, stops, and the PC goes away, all at any moment. 2,100 of them went right |
 | What the app decides by itself | 272 tests, some of them with the real server |
 | The pages: card, bar, bubble and main window | 97 tests in a browser |
 | On real Windows | The whole trial of Phase 3 again, and in addition three steps with longer tasks, on Windows 11 and on Windows Server, as an administrator and as a user without such rights |
@@ -89,7 +89,7 @@ The most serious points that they found: a step that had failed could get a tick
 ## What is not finished, or different from the specification
 
 1. **You have not tried it yet.** Real invoices look different from mine, above all scans: Beckon can't read letters out of pictures, and says so.
-2. **The stronger planner is GPT-6.1 Terra at Microsoft, and not Gemini 3.8 Flash.** This is the second question.
+2. **The stronger planner is GPT-6.1 Terra at Microsoft, and not Gemini 3.8 Flash.** You have agreed to that.
 3. **The pages of the web are opened by the search companies and not by your server.** That is safer for the server. But these companies make no promise to forget what was searched. It is the same open point as in Phase 3, and it has to be settled before the privacy policy (Phase 9).
 4. **The reserve at a second company works only with a key for Together AI.** Without it, longer tasks pause while OpenRouter has a failure. This is not urgent.
 5. **The screens for reports and for memory, and the whole new main window, come in Phase 5.** Until then, reports are in Documents, in the folder Beckon, under Reports.
@@ -102,5 +102,4 @@ My tests of this phase have cost about $2.50 of your OpenRouter credit.
 ## What I need from you
 
 1. Install version 0.4.0 and try the 14 points of [your guide](../guide-phase-4.md), and one task of your own.
-2. Your answers to its three questions.
-3. Your go-ahead for Phase 5. I don't begin it before.
+2. Your go-ahead for Phase 5. I don't begin it before.

@@ -22,10 +22,19 @@ test("a code by email creates an account with a trial", async () => {
 
   const me = await call<{ plan: { id: string; ends_at: string; limits: object }; settings: { time_zone: string } }>(server, "GET", "/v1/me", undefined, body.tokens.access_token);
   assert.equal(me.body.plan.id, "trial");
-  assert.deepEqual(me.body.plan.limits, { voice_minutes_a_day: 10, typed_messages_a_day: 15, live_answers_a_day: 1, complex_tasks_a_day: 1, hard_tasks_a_month: 0 });
+  assert.deepEqual(me.body.plan.limits, { voice_minutes_a_day: 10, typed_messages_a_day: 15, live_answers_a_day: 1, complex_tasks_a_day: 2, hard_tasks_a_month: 0 });
   const days = (Date.parse(me.body.plan.ends_at) - Date.now()) / 86_400_000;
   assert.ok(days > 6.99 && days <= 7, `${days} days`);
   assert.equal(me.body.settings.time_zone, "Asia/Kolkata");
+});
+
+test("the plans hold what the owner has decided", async () => {
+  const { rows } = await server.database.query("SELECT id, voice_minutes_a_day AS voice, typed_messages_a_day AS typed, live_answers_a_day AS live, complex_tasks_a_day AS tasks, hard_tasks_a_month AS hard FROM plans ORDER BY voice, id DESC");
+  assert.deepEqual(rows, [
+    { id: "trial", voice: 10, typed: 15, live: 1, tasks: 2, hard: 0 },
+    { id: "standard", voice: 10, typed: 15, live: 1, tasks: 2, hard: 0 },
+    { id: "premium", voice: 20, typed: 50, live: 2, tasks: 8, hard: 30 },
+  ]);
 });
 
 test("the test server gives its users more than a trial, also those who are there already", async () => {
