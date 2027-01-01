@@ -36,7 +36,7 @@ const WORDS: Record<string, string> = {
   "create.document": "Make a Word or PDF document. Write all of it in one call, complete and ready to use.",
   "create.email_draft": "Open a ready-written email in the user's mail app. It never sends. If an address is not known, give the person's name or leave it out. Never guess one.",
   "web.live_answer": "Find out one current fact on the web. You get a short answer and its source. For a report with several sources use web_research_report.",
-  "web.research_report": "Research a topic on the web and write a report with its sources. It searches, reads the pages, writes the report and saves it, all in this one call. You get back where it is and what it says in short.",
+  "web.research_report": "Research a topic on the web and write a report with its sources. It searches, reads the pages, writes the report and saves it, all in this one call, so in your plan it is one single step. You get back where it is and what it says in short.",
 };
 
 const PLAN: ToolDefinition = {

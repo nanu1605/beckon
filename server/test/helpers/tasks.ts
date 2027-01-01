@@ -4,8 +4,8 @@ import { STANDARD_TASKS, type TaskSettings } from "../../src/tasks/settings.ts";
 import type { Planning } from "../../src/tasks/start.ts";
 import { noUsage } from "../../src/voice/provider.ts";
 
-/** One answer of the played planner: what it calls, or what it says, or a mistake. `hold`: it takes so long. */
-export type Answer = { calls?: [name: string, args: Record<string, unknown> | string][]; text?: string; cut?: boolean; fail?: Error; hold?: number; cost?: number };
+/** One answer of the played planner: what it calls, or what it says, or a mistake. `hold`: it takes so long. `thinks`: it has listened when it was asked about a step. */
+export type Answer = { calls?: [name: string, args: Record<string, unknown> | string][]; text?: string; cut?: boolean; fail?: Error; hold?: number; cost?: number; thinks?: true };
 /** Gets what it was asked, so that an answer can depend on a result. */
 export type Script = (Answer | ((asked: PlannerAsked) => Answer))[];
 
@@ -35,7 +35,7 @@ export const playPlanner = (changes: Partial<TaskSettings> = {}, research: Resea
     stopped.catch(() => undefined);
     // It was asked about the steps that it has left out, and stays with it.
     const last = question.messages.findLast(({ role }) => role === "assistant");
-    if (question.messages.at(-1)!.text?.includes("Nothing was done yet for") && last?.role === "assistant") script.unshift({ calls: [[last.calls![0]!.name, last.calls![0]!.arguments]] });
+    if (question.messages.at(-1)!.text?.includes("Nothing was done yet for") && last?.role === "assistant" && !(typeof script[0] === "object" && script[0].thinks)) script.unshift({ calls: [[last.calls![0]!.name, last.calls![0]!.arguments]] });
     const born = age;
     while (script.length === 0 && born === age) await Promise.race([stopped, new Promise<void>((resolve) => waiting.push(resolve))]);
     if (born !== age) throw new Error("This belongs to another test");

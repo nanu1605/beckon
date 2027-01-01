@@ -1077,11 +1077,15 @@ test("the light around the bar follows the sound, draws less at rest, and nothin
   assert.ok(atRest >= 5 && atRest <= 34, `${atRest} pictures a second at rest`);
   await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, mode: "listening", live: true, microphone: true } } });
   await page.waitForTimeout(900);
-  // Two moments can be alike by chance, and several are not.
-  const moments: number[] = [];
-  for (let i = 0; i < 6; i += 1) { moments.push(await light()); await page.waitForTimeout(110); }
+  // The light wanders. How much there is of it in all can be the same at several moments, and where it is can't.
+  const [moments, pictures]: [number[], Set<string>] = [[], new Set()];
+  for (let i = 0; i < 6; i += 1) {
+    moments.push(await light());
+    pictures.add(await page.evaluate(() => document.querySelector<HTMLCanvasElement>(".light")!.toDataURL()));
+    await page.waitForTimeout(110);
+  }
   const silent = Math.max(...moments);
-  assert.ok(silent - Math.min(...moments) > 0.002 * silent, "while nobody speaks yet, it does not stand still");
+  assert.ok(pictures.size >= 3, `while nobody speaks yet, it does not stand still: ${pictures.size} pictures at 6 moments`);
   await fake.tell({ kind: "level", level: 0.9 });
   await page.waitForTimeout(900);
   assert.ok(await light() > silent * 1.5, `${await light()} with a voice, and ${silent} without one`);

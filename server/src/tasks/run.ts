@@ -432,7 +432,10 @@ export class Run {
     // What is done stays done, also if the planner has written it anew.
     task.plan = steps.slice(0, 20).map(({ label, done: was }, i): Step => {
       const old = task.plan[i];
-      return old && old.state !== "waiting" && i < work.step - 1 ? old : { label: cut(label, 120), doing: cut(label, 120), done: cut(was, 120), state: "waiting" };
+      if (old && old.state !== "waiting" && i < work.step - 1) return old;
+      // What has worked in the step that it is at still counts when the plan comes once more.
+      const has = i === work.step - 1 ? { ...(old?.worked ? { worked: old.worked } : {}), ...(old?.failed ? { failed: old.failed } : {}) } : {};
+      return { label: cut(label, 120), doing: cut(label, 120), done: cut(was, 120), state: "waiting", ...has };
     });
     work.step = Math.min(Math.max(work.step, 1), task.plan.length);
     become(task.plan[work.step - 1]!, "running");
@@ -501,7 +504,7 @@ export class Run {
     const untouched = this.#untouched();
     if (complete && !refused && untouched.length > 0 && !this.#reminded) {
       this.#reminded = true;
-      this.#result(call.id, not("failed", `Nothing was done yet for ${untouched.length === 1 ? "this step" : "these steps"} of your plan: ${untouched.map(({ doing }) => doing).join("; ")}. If the goal needs it, do it now. If not, call finish again.`));
+      this.#result(call.id, not("failed", `Nothing was done yet for ${untouched.length === 1 ? "this step" : "these steps"} of your plan: ${untouched.map(({ doing }) => doing).join("; ")}. If the goal needs it, do it now. If another step has done it already, call plan again without it, and then finish. If it is not needed, call finish again.`));
       return this.#parts.save(task);
     }
     const ok = work.failed.length === 0 && (complete || refused);
@@ -720,7 +723,8 @@ export class Run {
     work.report = { call: callId, report };
     await this.#parts.save(task);
     const { title, blocks, sources } = report;
-    const all = [...blocks, { kind: "heading", text: "Sources" }, { kind: "sources", items: sources.map(({ title: name, url }) => `${name}: ${url}`) }];
+    // The address stands behind the name there, so the name of the website is not needed a second time.
+    const all = [...blocks, { kind: "heading", text: "Sources" }, { kind: "sources", items: sources.map(({ title: name, url }) => `${name.replace(/ \([^()\s]+\)$/, "")}: ${url}`) }];
     const saved = await this.#onThePc("create_document", { format, title, blocks: all, save_to: fill("Documents\\{product}\\Reports") }, undefined);
     const { result } = saved;
     if (result.code !== "offline") delete work.report;

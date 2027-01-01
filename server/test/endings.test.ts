@@ -50,6 +50,8 @@ test("whoever wants to stop what waits needs no single right word, spoken or typ
     // The model knows it before it answers.
     if (stopped && answered) assert.equal(acting.results().at(-1)!.code, "cancelled", what);
     if (how === "typed" && !answered) await eventually(() => assert.deepEqual(panels(me), ["All right, I've left it."], what));
+    // Or the answer would be asked of the voice of the next one.
+    if (how === "typed" && answered) await eventually(() => assert.equal(panels(me).at(-1), "All right, it is cancelled.", what));
     acting.fine();
     me.close();
   }

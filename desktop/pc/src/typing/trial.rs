@@ -107,14 +107,16 @@ fn letters_arrive_in_real_apps() {
     let in_a_page = open("Microsoft Edge", page.to_str()).is_none_or(|edge| arrives("a page", &edge));
 
     let file = folder.join("said.txt");
-    let in_a_terminal = open("Command Prompt", None).is_none_or(|terminal| {
+    let types = |terminal: Window| {
         let line = format!("echo kal ki meeting 11 baje hai (100% sure)> {}", file.display());
         let result = type_text(Some(terminal), &line, true, &AtomicBool::new(false));
         let is_there = wait(Duration::from_secs(15), || fs::read(&file).is_ok_and(|text| !text.is_empty()));
         let came = fs::read_to_string(&file);
         println!("a terminal: {}, {is_there}: {came:?}", result.summary);
         came.is_ok_and(|text| text.trim_end() == "kal ki meeting 11 baje hai (100% sure)")
-    });
+    };
+    // Twice a minute, a program of GitHub's own machine opens a window there and is in front. Then nothing is typed, as it should be.
+    let in_a_terminal = (0..3).any(|_| open("Command Prompt", None).is_none_or(types));
     for program in ["msedge.exe", "cmd.exe"] {
         let _ = Command::new("taskkill").args(["/F", "/IM", program]).output();
     }

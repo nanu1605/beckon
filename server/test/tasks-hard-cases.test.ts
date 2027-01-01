@@ -90,9 +90,15 @@ test("a planner that says that all is done is asked about the steps that nobody 
   const [me] = await asks();
   planner.next(does(PLAN(STEPS)), SHEET(2), END("All is done."));
   await reaches(me, "done");
-  assert.match(planner.results().at(-1)!.summary, /Nothing was done yet for these steps of your plan: Reading the letter; Drafting the email/);
+  assert.match(planner.results().at(-1)!.summary, /Nothing was done yet for these steps of your plan: Reading the letter; Drafting the email\. If the goal needs it, do it now\. If another step has done it already, call plan again without it/);
   assert.deepEqual(steps(me), ["skipped: Reading the letter", "done: Built the sheet", "skipped: Drafting the email"]);
   me.close();
+  // One action has done both, so the planner takes the other step out. What has worked still counts.
+  const [other] = await asks();
+  planner.next(does(PLAN([["Building the sheet", "Built the sheet"], ["Saving the sheet", "Saved the sheet"]])), SHEET(1), END("All is done."), { ...does(PLAN([["Building the sheet", "Built the sheet"]])), thinks: true }, END("The sheet is ready."));
+  await reaches(other, "done");
+  assert.deepEqual([steps(other), card(other)!.text], [["done: Built the sheet"], "The sheet is ready."]);
+  other.close();
 });
 
 test("a report that was not written is no success, and \"Activity\" knows it", async () => {
@@ -265,8 +271,9 @@ test("nothing of a document is written down but what the task needs, however sho
   planner.next(does(PLAN(STEPS)), does(["files_read", { ref: "f_1", need: "The rent.", step: 1 }]), does(["ask_user", { question: "Go on?", step: 2 }]));
   await reaches(me, "waiting_for_answer");
   assert.deepEqual(shown, [letter]);
-  const work = JSON.stringify((await rows(me))[0]!["work"]);
-  assert.ok(work.includes("Rent: 35000") && !work.includes("4821") && !work.includes("diabetes"));
+  // Not the number of the device, which is made by chance and can hold any digits.
+  const work = JSON.stringify({ ...(await rows(me))[0]!["work"], device: "" });
+  assert.ok(work.includes("Rent: 35000") && !work.includes("4821") && !work.includes("diabetes"), work);
   press(me, "stop");
   me.close();
 });
@@ -496,6 +503,7 @@ test("a report that could not be saved because the PC was away is saved later, a
   await eventually(() => assert.equal(now()?.state, "done"));
   assert.deepEqual([times, saved.length, saved[0]!["title"]], [1, 1, "Laptops"]);
   assert.match(String(saved[0]!["save_to"]), /Reports$/);
+  assert.deepEqual((saved[0]!["blocks"] as object[]).slice(-2), [{ kind: "heading", text: "Sources" }, { kind: "sources", items: ["News: https://news.example.com/a"] }]);
   line.socket.close();
   await other.server.stop();
 });

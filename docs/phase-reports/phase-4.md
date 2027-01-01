@@ -76,9 +76,9 @@ If somebody wanted nothing but reports, it would cost more. The ceiling for each
 | What | How |
 |---|---|
 | With the real models | 14 kinds of tasks, among them a letter with a hidden order, a full disk, and a no on the card. Run again after every change |
-| The server | {server} tests with a real database |
-| What the app decides by itself | {core} tests |
-| The pages: card, bar, bubble and main window | {pages} tests in a browser |
+| The server | 584 tests with a real database |
+| What the app decides by itself | 272 tests, some of them with the real server |
+| The pages: card, bar, bubble and main window | 95 tests in a browser |
 | On real Windows | The whole trial of Phase 3 again, and in addition three steps with longer tasks, on Windows 11 and on Windows Server, as an administrator and as a user without such rights |
 | By others | Four runs of Claude looked for errors in all of it: in the engine, in the safety, in the app, and in whether everything that was promised is there. They found about 45 points, and nearly all were real. Those are repaired, most with a test that failed before. No person from outside has looked at the code |
 
