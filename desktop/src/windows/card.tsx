@@ -91,13 +91,28 @@ const SmallCard = () => {
     addEventListener("keydown", escape);
     return () => removeEventListener("keydown", escape);
   }, [canClose]);
-  // A click gives this window the keyboard. Whoever has clicked goes on typing where they were, and whoever uses the card with the keyboard,
-  // which makes clicks too, stays in it.
+  // A click gives this window the keyboard. Whoever has clicked goes on typing where they were, but only once nothing is asked any more:
+  // until then Escape and Alt + F4 are a no, and must not reach the window below. Whoever uses the card with the keyboard, which makes
+  // clicks too, stays in it.
+  const asks = card !== undefined;
+  const click = useRef({ asks, waits: false });
+  click.current.asks = asks;
   useEffect(() => {
-    const clicked = (event: MouseEvent): void => { if (event.detail > 0) void leaveCard(); };
+    const clicked = (event: MouseEvent): void => {
+      if (event.detail === 0) return;
+      if (click.current.asks) click.current.waits = true;
+      else void leaveCard();
+    };
+    const typed = (): void => { click.current.waits = false; };
     addEventListener("click", clicked);
-    return () => removeEventListener("click", clicked);
+    addEventListener("keydown", typed);
+    return () => { removeEventListener("click", clicked); removeEventListener("keydown", typed); };
   }, []);
+  useEffect(() => {
+    if (asks || !click.current.waits) return;
+    click.current.waits = false;
+    void leaveCard();
+  }, [asks]);
   const isQuestion = card?.kind === "question";
   const answered = goes !== undefined && goes === id;
   return state && (card || task) ? (

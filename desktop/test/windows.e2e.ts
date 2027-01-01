@@ -1218,7 +1218,7 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   await page.keyboard.press("Escape");
   await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }, { id: "q1", answer: "cancel" }]));
   await page.getByRole("button", { name: "Open in app" }).click();
-  await called(fake, "open_main");
+  await lastCalled(fake, "open_main");
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -2364,10 +2364,15 @@ test("whoever clicks on the card with the mouse gets the keyboard back in their 
   await canPress();
   await fake.page.getByRole("button", { name: "Carry on" }).click();
   await soon(() => assert.equal(given(fake, "leave_card").length, 1));
-  // A question that is answered with the mouse, too.
+  // With a question, too, as soon as it is answered.
   await fake.tell(withTask(taskAt(3, "needs_approval"), { card: QUESTION }));
   await canPress();
+  await fake.page.getByText("This needs your approval").click();
   await fake.page.getByRole("button", { name: "Cancel" }).click();
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "cancel" }]));
+  await fake.page.waitForTimeout(100);
+  assert.equal(given(fake, "leave_card").length, 1, "as long as something is asked, Escape and Alt + F4 belong to the card");
+  await fake.tell(withTask(taskAt(3)));
   await soon(() => assert.equal(given(fake, "leave_card").length, 2));
 });
 

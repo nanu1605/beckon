@@ -49,7 +49,11 @@ fn arrives(place: &str, window: &Window) -> bool {
             press(&[VK_CONTROL, VK_A]);
             press(&[VK_DELETE]);
             sleep(Duration::from_millis(300));
-            whole_field() == NOTHING
+            // An app that is still busy copies nothing either.
+            whole_field() == NOTHING && {
+                sleep(Duration::from_millis(700));
+                whole_field() == NOTHING
+            }
         });
         let mut begin = Instant::now();
         let mut result = type_text(Some(window.clone()), &text, false, &AtomicBool::new(false));
