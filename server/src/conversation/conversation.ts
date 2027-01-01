@@ -220,6 +220,8 @@ export class Conversation {
   #dictatesUntil = 0;
   /** What waits until everything that was typed has its answer. */
   readonly #afterTyped: (() => void)[] = [];
+  /** What has happened while a turn was going on. */
+  readonly #news: string[] = [];
   /** Addresses that the server has found for the user. They may be opened without a question (17.2). */
   readonly #links = new Set<string>();
   /** The app that the user has in front of them. */
@@ -374,6 +376,29 @@ export class Conversation {
       this.#nextTyped();
     }
     this.#touch();
+  }
+
+  /**
+   * Something has happened without a word: the user has brought a file back with a click, or what they have typed was done after their
+   * approval. It stands in the conversation as if the assistant had said it. Otherwise it would go on believing what was so before. False if this
+   * conversation does not know yet what was said, or is over.
+   */
+  happened(what: string): boolean {
+    if (this.#ended || !this.#memory) return false;
+    this.#news.push(what);
+    if (!this.#turn || this.#turn.over) this.#takeNews();
+    return true;
+  }
+
+  /** In the order in which it was said and done. */
+  #takeNews(): void {
+    for (const text of this.#news.splice(0)) {
+      const one: Remembered = { who: "assistant", text };
+      const { said, conversationId } = this.#memory!;
+      said.push(one);
+      this.#write(() => inTransaction(this.#parts.database, (client) => writeDown(client, conversationId, "typed", [one])));
+      this.#voice?.session.happened(text);
+    }
   }
 
   /** Another character, name or language counts from the next words on. */
@@ -532,6 +557,8 @@ export class Conversation {
         if (turn.waited) await usage.writeHeard(turn.id, this.#userId, ...turn.waited, client);
       }));
     }
+
+    if (this.#memory) this.#takeNews();
 
     this.#voiceMsLeft -= turn.voiceInMs + turn.voiceOutMs;
     this.#usage = { ...this.#usage!, voice_seconds_left_today: Math.max(0, Math.floor(this.#voiceMsLeft / 1000)) };
@@ -845,7 +872,11 @@ export class Conversation {
   #tellAnswer({ how, deviceId }: Turn, { result: { ok, code, summary }, say, outside }: Told, kind: "approved" | "finished"): void {
     if (code === "timeout" || this.#ended) return;
     const left = !ok && (code === "denied" || code === "cancelled");
-    if (how === "typed") return this.#answer(deviceId, left ? TEXTS.left : (say ?? forTheUser(summary)));
+    if (how === "typed") {
+      const text = left ? TEXTS.left : (say ?? forTheUser(summary));
+      this.#answer(deviceId, text);
+      return void this.happened(text);
+    }
     this.#parts.announcements?.offer(this.#userId, deviceId, left ? { kind: "denied" } : { kind, result: say ?? summary }, outside);
   }
 

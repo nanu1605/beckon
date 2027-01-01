@@ -14,6 +14,7 @@ use beckon_protocol::{
 };
 
 use super::{
+    index::Entry,
     results::Or,
     scope::{Folders, Known, Refused},
     when::FileTime,
@@ -217,6 +218,8 @@ pub trait Pc: Send + Sync + 'static {
     /// Whether the user may add this folder to the allowed ones, and the path to keep.
     fn may_allow(&self, path: &str) -> Result<String, Refused>;
     fn item(&self, allowed: &Folders, path: &str) -> Result<Item, Refused>;
+    /// Everything that lies directly in a folder now, as the list of files would hold it: without what is hidden or only for programs.
+    fn inside(&self, allowed: &Folders, folder: &str) -> Result<Vec<Entry>, Refused>;
     /// Whether it could be moved, renamed or deleted: the rights are there, no program uses it, and it is no folder that Windows
     /// or the user needs as it is.
     fn could_move(&self, allowed: &Folders, path: &str) -> Result<Item, Refused>;

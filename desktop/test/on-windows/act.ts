@@ -464,9 +464,11 @@ await step("what was deleted and brought back in the window Activity is found ag
   make(join(DOWNLOADS, names[1]!), "%PDF-1.4 made up");
   // As a browser leaves a file from the web.
   for (const name of names) writeFileSync(`${join(DOWNLOADS, name)}:Zone.Identifier`, "[ZoneTransfer]\r\nZoneId=3\r\n");
-  const newest = { where: "downloads", when: "today", sort: "newest", limit: 2 };
-  const files = await until("both downloads", async () => { const { data } = await act("files_find", newest); return (data["files"] ?? []).length === 2 && (data["files"] as { ref: string; name: string }[]); }, 20);
-  assert.deepEqual(files.map(({ name }) => name).sort(), names);
+  const newest = { query: "recently downloaded files", limit: 50 };
+  // At once, before Windows has told the app of them.
+  const { data } = await act("files_find", newest);
+  const files = (data["files"] as { ref: string; name: string }[]).filter(({ name }) => names.includes(name));
+  assert.equal(files.length, 2, JSON.stringify(data));
   const count = ((await control("/results")) as Result[]).length + 1;
   await act("files_delete", { items: files.map(({ ref }) => ref) });
   await until("the card", card, 10);
@@ -474,6 +476,7 @@ await step("what was deleted and brought back in the window Activity is found ag
   const deleted = await later(count);
   assert.equal(deleted.ok, true, deleted.summary);
   assert.equal((await act("files_find", { query: "setup", where: "downloads", when: "today" })).code, "not_found");
+  assert.match(deleted.summary, /in the Recycle Bin/);
   await closeBar();
   const main = await openMain();
   await main.getByRole("button", { name: "Activity" }).click();
@@ -482,7 +485,7 @@ await step("what was deleted and brought back in the window Activity is found ag
   await closeMain();
   for (const pause of [0, 4_000]) {
     await sleep(pause);
-    for (const wish of [{ query: "setup", where: "downloads" }, { query: "Beckon setup" }, { query: names[0]! }, { where: "downloads", sort: "newest", limit: 10 }, newest]) {
+    for (const wish of [{ query: "setup", where: "downloads" }, { query: "Beckon setup" }, { query: names[0]! }, { where: "downloads", when: "recently", limit: 50 }, newest]) {
       const result = await act("files_find", wish);
       assert.ok(result.ok && (result.data["files"] as { name: string }[]).some(({ name }) => name === names[0]), `${JSON.stringify(wish)}: ${result.summary}`);
     }
@@ -687,7 +690,7 @@ await step("the app opens its own pages when it is asked", async () => {
   await typesSoon();
   assert.equal((await act("beckon_control", { op: "open", page: "activity" })).ok, true);
   await until("the main window", mainWindow, 10);
-  await (await page("main")).getByRole("region", { name: "Activity" }).getByText("Today").waitFor();
+  await (await page("main")).getByRole("region", { name: "Activity" }).getByText("Today", { exact: true }).waitFor();
   await picture("own-page");
   assert.equal((await act("beckon_control", { op: "switch_character" })).ok, true);
   await closeBar();

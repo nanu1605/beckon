@@ -2,6 +2,7 @@ import type { AppToServer, PcStatus } from "../../../shared/generated/typescript
 import type { SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import type { Caller } from "../auth/sessions.ts";
 import { Conversation, type ConversationParts } from "./conversation.ts";
+import { addLater } from "./memory.ts";
 
 /** The messages that belong to a conversation. */
 export type Talk = Extract<AppToServer, { type: "session.start" | "speech.end" | "interrupt" | "session.end" | "turn.heard" | "text.input" | "pc.status" }>;
@@ -49,6 +50,12 @@ export class Conversations {
   gone({ userId, deviceId }: Caller): void {
     this.#status.delete(deviceId);
     this.#open.get(userId)?.gone(deviceId);
+  }
+
+  /** Something was done that nobody has talked about: the user has clicked on "Undo" in the app. From now on, the assistant knows it. */
+  async happened(userId: string, what: string): Promise<void> {
+    if (this.#open.get(userId)?.happened(what)) return;
+    await addLater(this.#parts.database, userId, (await this.#parts.settings()).conversation.remember_hours, what);
   }
 
   settingsHaveChanged(userId: string): void { this.#open.get(userId)?.settingsHaveChanged(); }

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use beckon_core::act::{
     documents::{self, Limits, Text, child},
+    index::Entry,
     paths::{join, split},
     pc::Item,
     results::Or,
@@ -69,6 +70,11 @@ pub fn may_allow(path: &str) -> Result<String, Refused> {
 pub fn item(allowed: &Folders, path: &str) -> Result<Item, Refused> {
     let (allowed, path) = (allowed.clone(), path.to_owned());
     ask(move || Ok(scope::Grounds::now(&allowed).existing(&path, scope::Use::Look)?.item))
+}
+
+pub fn inside(allowed: &Folders, folder: &str) -> Result<Vec<Entry>, Refused> {
+    let (allowed, folder) = (allowed.clone(), folder.to_owned());
+    ask(move || scope::Grounds::now(&allowed).inside(&folder))
 }
 
 pub fn could_move(allowed: &Folders, path: &str) -> Result<Item, Refused> {

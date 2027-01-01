@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type About, aboutOf, beginsText, type Claim, claimIn, isAboutAnother } from "../../src/voice/claims.ts";
+import { type About, aboutOf, beginsText, type Claim, claimAfterLooking, claimIn, isAboutAnother, saysItIsBack } from "../../src/voice/claims.ts";
 
 /** Every sentence here is made up. The rule was measured with the recorded answers of Phase 0, which are private. */
 const all = (claim: Claim | undefined, sentences: string[]): void => {
@@ -57,6 +57,15 @@ test("the same holds in Hindi, in its own letters and in Roman ones", () => {
     "File menu खोलिए, फिर Save दबाइए।", "आप Settings में जाकर इसे बंद कर दीजिए।", "PC restart करने से यह ठीक हो जाता है।", "Excel में SUM लिख दीजिए।", "चलिए, शुरू करता हूँ।", "मैं एक कहानी सुना देता हूँ।", "मैं बता देता हूँ।", "मैं सोच रहा हूँ।", "आवाज़ मीठी है।", "दुकान नौ बजे तक खुली है।",
     "Theek hai, boss.", "Main yeh nahin kar sakta.", "Bahut achha.",
   ]);
+});
+
+test("where something is now is no boast, unless the user has asked for just that", () => {
+  const back = ["जी, दोनों files Downloads में वापस आ गई हैं।", "दोनों files वापस आ गई हैं — Beckon का setup और Electricity bill वाला PDF।", "Setup file wapas aa gayi hai, sir.", "Both files are back in Downloads.", "The setup file is in Downloads."];
+  for (const sentence of back) assert.deepEqual([claimIn(sentence), claimAfterLooking(sentence, true)], ["state", undefined], sentence);
+  // Somebody has done it, and that was not seen in a list.
+  for (const sentence of ["एक नई file आ गई है।", "Gaana aa gaya."]) assert.equal(claimAfterLooking(sentence, true), "did", sentence);
+  for (const sentence of [...back.slice(0, 4), "They're back.", "Both have been restored.", "Dono files wapas Downloads mein hain."]) assert.ok(saysItIsBack(sentence), sentence);
+  for (const sentence of ["They are not back yet.", "They are already back in Downloads.", "Shall I bring them back?", "दोनों files वापस नहीं आई हैं।", "The button is at the back.", "It is in Downloads."]) assert.ok(!saysItIsBack(sentence), sentence);
 });
 
 test("what can be made of words alone is no claim as long as there is nothing but talk", () => {

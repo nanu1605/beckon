@@ -292,13 +292,13 @@ pub enum FilesFindParametersSort {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilesFindParameters {
-    /// Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none.
+    /// Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none: 'recent', 'latest' and 'downloaded' are no names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     /// What to look for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<FilesFindParametersKind>,
-    /// When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'.
+    /// When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'. Leave out for 'recently' and 'latest', and sort by newest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// 'downloads', 'desktop', 'documents', 'pictures', or another folder by name or reference. Leave out to search everywhere.

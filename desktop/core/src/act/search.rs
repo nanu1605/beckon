@@ -40,10 +40,104 @@ impl Says {
 
 /// Words that only say which ones of a kind are meant: "all photos", "latest PDF". Beside others, they can belong to a name, as in "New York
 /// photos".
-const WHICH: [&str; 17] = [
-    "all", "any", "every", "some", "latest", "newest", "recent", "last", "new", "sab", "sabhi", "saare", "saari",
-    "sare", "sari", "naye", "nayi",
+const WHICH: [&str; 23] = [
+    "all",
+    "any",
+    "every",
+    "some",
+    "latest",
+    "newest",
+    "recent",
+    "last",
+    "new",
+    "sab",
+    "sabhi",
+    "saare",
+    "saari",
+    "sare",
+    "sari",
+    "naye",
+    "nayi",
+    "recently",
+    "lately",
+    "downloaded",
+    "downloads",
+    "today's",
+    "yesterday's",
 ];
+/// These say nothing else either, but something can be called so. So they are a name as long as there is something of this name.
+const PERHAPS: [&str; 32] = [
+    "just",
+    "most",
+    "first",
+    "two",
+    "both",
+    "few",
+    "these",
+    "those",
+    "i",
+    "have",
+    "i've",
+    "were",
+    "was",
+    "that",
+    "which",
+    "saved",
+    "added",
+    "received",
+    "everything",
+    "anything",
+    "stuff",
+    "items",
+    "things",
+    "ones",
+    "one",
+    "hui",
+    "hue",
+    "kiye",
+    "kiya",
+    "download",
+    "today",
+    "yesterday",
+];
+/// The same, and they also say where: a browser saves into Downloads.
+const DOWNLOADED: [&str; 4] = ["download", "downloads", "downloaded", "downloading"];
+/// The same, and they also say when.
+const DAY: [(&str, &str); 6] = [
+    ("today", "today"),
+    ("today's", "today"),
+    ("aaj", "today"),
+    ("yesterday", "yesterday"),
+    ("yesterday's", "yesterday"),
+    ("kal", "yesterday"),
+];
+
+/// What the words of a search say if they name nothing: "recently downloaded files", "today's downloads", "all my files".
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Which {
+    /// Those in Downloads.
+    pub downloaded: bool,
+    /// A day, as `Days::parse` reads it.
+    pub day: Option<&'static str>,
+}
+
+/// Nothing if one of the words can only be a name, or if none of them says which ones are meant.
+fn which(words: &[&str]) -> Option<Which> {
+    let (mut all, mut says_it) = (Which::default(), false);
+    for word in words {
+        let word = word.trim_matches(['?', '!', '"']).to_lowercase();
+        if DOWNLOADED.contains(&word.as_str()) {
+            all.downloaded = true;
+        } else if let Some((_, day)) = DAY.iter().find(|(said, _)| *said == word) {
+            all.day = Some(day);
+        } else if WHICH.contains(&word.as_str()) || matches!(word.as_str(), "everything" | "anything") {
+            says_it = true;
+        } else if !PERHAPS.contains(&word.as_str()) && !is_filler(&word) {
+            return None;
+        }
+    }
+    (says_it || all.downloaded || all.day.is_some()).then_some(all)
+}
 
 fn says(word: &str) -> Option<Says> {
     const WORD: &[&str] = &["docx", "doc", "docm", "rtf"];
@@ -77,6 +171,8 @@ pub struct Sought {
     pub endings: Vec<String>,
     /// Nothing else is wanted, or, beside a name, these come first.
     pub says: Vec<Says>,
+    /// No word has to be a name. If `name` is there all the same, something can be called so: a folder "New".
+    pub which: Option<Which>,
 }
 
 /// `kind` is the one that was asked for beside the words.
@@ -86,6 +182,10 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
         let ending = word.strip_prefix("*.").or_else(|| word.strip_prefix('.'));
         ending.filter(|ending| !ending.is_empty()).map(str::to_lowercase)
     };
+    // As programs write "everything".
+    if !words.is_empty() && words.iter().all(|word| matches!(*word, "*" | "*.*")) {
+        return Sought { which: Some(Which::default()), ..Sought::default() };
+    }
     // Nothing but endings: ".zip", "*.ppt *.pptx", ".gitignore".
     if !words.is_empty()
         && let Some(endings) = words.iter().map(|word| dotted(word)).collect::<Option<Vec<String>>>()
@@ -123,7 +223,10 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
         }
     }
     let is_kind = !hints.is_empty() || !matches!(kind, Kind::Any | Kind::Folder);
-    if is_kind && name.iter().all(|word| WHICH.contains(&word.to_lowercase().as_str())) {
+    // "Downloads folder" is called so.
+    let is_folder = kind == Kind::Folder || hints.contains(&Says::Kind(Kind::Folder));
+    let which = which(&name).filter(|which| !(is_folder && which.downloaded));
+    if is_kind && which.is_some() && name.iter().all(|word| WHICH.contains(&word.to_lowercase().as_str())) {
         name.clear();
     }
     let query = |words: &[&str]| Some(Query::of(&words.join(" "))).filter(|query| !query.is_empty());
@@ -132,6 +235,7 @@ pub fn sought(said: &str, kind: Kind) -> Sought {
         whole: if hints.is_empty() { None } else { query(&all) },
         endings: Vec::new(),
         says: hints,
+        which,
     }
 }
 
@@ -184,6 +288,25 @@ mod tests {
                 (name, whole, hints, 0),
                 "{said} as {kind:?}"
             );
+        }
+        for (said, kind, name, expected) in [
+            ("recently downloaded files", Kind::Any, "recently downloaded", Some((true, None))),
+            ("latest downloads", Kind::Any, "latest downloads", Some((true, None))),
+            ("files downloaded today", Kind::Any, "downloaded today", Some((true, Some("today")))),
+            ("recently downloaded PDFs", Kind::Any, "", Some((true, None))),
+            ("yesterday's photos", Kind::Image, "", Some((false, Some("yesterday")))),
+            ("all", Kind::Any, "all", Some((false, None))),
+            ("those two", Kind::Any, "those two", None),
+            ("*.*", Kind::Any, "", Some((false, None))),
+            ("setup", Kind::Any, "setup", None),
+            ("download manager", Kind::Any, "download manager", None),
+            ("Downloads folder", Kind::Folder, "downloads", None),
+            ("Downloads folder", Kind::Any, "downloads", None),
+            ("", Kind::Any, "", None),
+        ] {
+            let found = sought(said, kind);
+            let which = found.which.map(|which| (which.downloaded, which.day));
+            assert_eq!((words(found.name.as_ref()).as_str(), which), (name, expected), "{said} as {kind:?}");
         }
         for (said, endings) in [
             (".zip", vec!["zip"]),

@@ -16,7 +16,7 @@ use std::{
 
 use beckon_core::{
     act::{
-        index::{Entry, Index, Wanted},
+        index::{Index, Wanted},
         paths::{self, join},
         pc::{Back, Move, NoBin, Opening},
         scope::{Folders, Known, Refused},
@@ -721,6 +721,36 @@ fn what_comes_back_from_the_bin_is_found_again() {
         thread::sleep(Duration::from_millis(1_500));
         assert!(names.into_iter().all(knows), "restored after {pause} ms, and forgotten again");
     }
+    followed.end();
+}
+
+/// What the disk itself says has to be the same as what the index would hold. Otherwise a search would show what is hidden.
+#[test]
+fn a_look_into_a_folder_shows_what_the_index_knows() {
+    let place = Place::new();
+    place.write(r"Docs\Budget.xlsx", "1");
+    place.write(r"Docs\node_modules\left.js", "1");
+    place.write(r"Docs\Deep\list.txt", "1");
+    place.hide(r"Docs\~$Budget.xlsx");
+    let followed = Followed::new(&place);
+    assert!(wait(SOON, || followed.index.count() == 4));
+    let names = |folder: &str| {
+        let mut all: Vec<_> =
+            inside(&place.allowed, &place.path(folder)).unwrap().into_iter().map(|entry| entry.name).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(names("Docs"), ["Budget.xlsx", "Deep"]);
+    assert!(names(r"Docs\node_modules").is_empty());
+    for (folder, entries) in [("", 1), ("Docs", 2)] {
+        let folder = if folder.is_empty() { place.folder.clone() } else { place.path(folder) };
+        let entries = (inside(&place.allowed, &folder).unwrap(), entries);
+        assert_eq!(entries.0.len(), entries.1, "{folder}");
+        followed.index.learn(&folder, &entries.0).unwrap();
+    }
+    assert_eq!(followed.index.count(), 4, "nothing stands in it twice");
+    assert_eq!(inside(&place.allowed, r"C:\Windows"), Err(Refused::Outside));
+    assert_eq!(inside(&place.allowed, &place.path("Nowhere")), Err(Refused::Gone));
     followed.end();
 }
 

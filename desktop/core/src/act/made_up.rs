@@ -207,6 +207,24 @@ impl MadeUp {
     }
 }
 
+/// What is not hidden in a folder, as Windows lists it.
+fn entries_in(world: &World, folder: &str) -> Vec<Entry> {
+    let inside = world
+        .disk
+        .iter()
+        .filter(|(path, thing)| !thing.hidden && split(path).is_some_and(|(above, _)| above == folder));
+    inside
+        .map(|(path, thing)| Entry {
+            name: split(path).unwrap().1.to_owned(),
+            folder: thing.folder,
+            cloud: false,
+            size: thing.size,
+            changed: thing.changed,
+            created: thing.created,
+        })
+        .collect()
+}
+
 fn item(path: &str, thing: &Thing) -> Item {
     Item {
         path: path.to_owned(),
@@ -335,6 +353,10 @@ impl Pc for MadeUp {
     }
     fn item(&self, allowed: &Folders, path: &str) -> Result<Item, Refused> {
         self.look_at(allowed, path)
+    }
+    fn inside(&self, allowed: &Folders, folder: &str) -> Result<Vec<Entry>, Refused> {
+        let folder = self.look_at(allowed, folder)?.path;
+        Ok(entries_in(&self.world(), &folder))
     }
     fn could_move(&self, allowed: &Folders, path: &str) -> Result<Item, Refused> {
         let item = self.look_at(allowed, path)?;
@@ -597,17 +619,7 @@ impl Desk {
         // Only what lies in the allowed folders, as on a real PC: these themselves are in no folder that is looked through.
         let is_in = |path: &str| roots.iter().any(|root| holds(root, path));
         for (path, _) in world.disk.iter().filter(|(path, thing)| thing.folder && is_in(path)) {
-            let inside = world.disk.iter().filter(|(other, _)| split(other).is_some_and(|(folder, _)| folder == path));
-            let entries: Vec<Entry> = inside
-                .map(|(other, thing)| Entry {
-                    name: split(other).unwrap().1.to_owned(),
-                    folder: thing.folder,
-                    cloud: false,
-                    size: thing.size,
-                    changed: thing.changed,
-                    created: thing.created,
-                })
-                .collect();
+            let entries = entries_in(&world, path);
             self.index.folder(path, &entries).unwrap();
         }
         for which in Known::ALL {

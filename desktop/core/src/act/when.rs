@@ -124,6 +124,38 @@ impl Local {
     }
 }
 
+/// Words that only say that the newest ones are meant. They name no day, so whatever is there can be meant.
+const LATELY: [&str; 12] = [
+    "recent",
+    "recently",
+    "lately",
+    "latest",
+    "newest",
+    "last",
+    "new",
+    "just now",
+    "most recent",
+    "any",
+    "anytime",
+    "any time",
+];
+
+pub fn is_lately(said: &str) -> bool {
+    LATELY.contains(&said.trim().to_lowercase().replace('_', " ").as_str())
+}
+
+const WEEKDAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+fn days_in(unit: &str) -> Option<i64> {
+    Some(match unit {
+        "day" | "days" => 1,
+        "week" | "weeks" => 7,
+        "month" | "months" => 30,
+        "year" | "years" => 365,
+        _ => return None,
+    })
+}
+
 /// From the first day to the last one, both of them whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Days {
@@ -135,6 +167,21 @@ impl Days {
     /// What the user can say, as the model passes it on. Nothing if it is no time that this can read.
     pub fn parse(said: &str, today: Date) -> Option<Self> {
         let said = said.trim().to_lowercase().replace('_', " ");
+        // "from yesterday", "in the last 7 days"
+        let bare = |said: &str| {
+            let front = ["from ", "since ", "on ", "in ", "during ", "within ", "the "].into_iter();
+            front.fold(said.to_owned(), |said, word| said.strip_prefix(word).unwrap_or(&said).to_owned())
+        };
+        if let Some(from) = said.strip_prefix("since ") {
+            let first = Self::one(&bare(from), today)?.first;
+            return (first <= today).then_some(Self { first, last: today });
+        }
+        let said = bare(&said);
+        // "today and yesterday", in any order
+        if let Some((one, other)) = said.split_once(" and ").or_else(|| said.split_once(" or ")) {
+            let (one, other) = (Self::one(&bare(one.trim()), today)?, Self::one(&bare(other.trim()), today)?);
+            return Some(Self { first: one.first.min(other.first), last: one.last.max(other.last) });
+        }
         // "2026-12-01 to 2026-12-07" is written as often as the form that the action list asks for.
         let said = [" to ", " till ", " until ", " - "].iter().fold(said, |said, word| said.replacen(word, "..", 1));
         if let Some((from, to)) = said.split_once("..") {
@@ -160,9 +207,11 @@ impl Days {
         };
         let year = |year: i64| Self { first: Date { year, month: 1, day: 1 }, last: Date { year, month: 12, day: 31 } };
         Some(match said {
-            "today" => day(today),
-            "yesterday" => day(today.plus(-1)),
-            "day before yesterday" => day(today.plus(-2)),
+            "today" | "this morning" | "this afternoon" | "this evening" | "tonight" | "now" | "aaj" => day(today),
+            // Nothing is saved tomorrow, so "kal" is yesterday.
+            "yesterday" | "kal" => day(today.plus(-1)),
+            "last night" => Self { first: today.plus(-1), last: today },
+            "day before yesterday" | "parso" | "parson" => day(today.plus(-2)),
             "this week" => Self { first: monday, last: monday.plus(6) },
             "last week" => Self { first: monday.plus(-7), last: monday.plus(-1) },
             "this month" => month(today.year, today.month),
@@ -183,16 +232,35 @@ impl Days {
                 if let Some(y) = number(said).filter(|y| (1601..3000).contains(y)) {
                     return Some(year(y));
                 }
-                // "last 7 days", "last 3 months"
-                let mut words = said.strip_prefix("last ").or_else(|| said.strip_prefix("past "))?.split(' ');
-                let count = words.next().and_then(number).filter(|count| (1..=1_000).contains(count))?;
-                let days = match words.next()? {
-                    "day" | "days" => count,
-                    "week" | "weeks" => count * 7,
-                    "month" | "months" => count * 30,
-                    "year" | "years" => count * 365,
-                    _ => return None,
+                // The last one of that name, which can be today.
+                let weekday = said.strip_prefix("last ").unwrap_or(said);
+                if let Some(name) = WEEKDAYS.iter().position(|name| *name == weekday) {
+                    let ago = (today.weekday() - i64::try_from(name).ok()?).rem_euclid(7);
+                    return Some(day(today.plus(if ago == 0 && weekday != said { -7 } else { -ago })));
+                }
+                if let Some((count, unit)) = said.strip_suffix(" ago").and_then(|said| said.split_once(' ')) {
+                    let count = if matches!(count, "a" | "one") { 1 } else { number(count)? };
+                    let days = count.checked_mul(days_in(unit)?).filter(|days| *days <= 4_000)?;
+                    return Some(day(today.plus(-days)));
+                }
+                // "last 7 days", "last 3 months", "past week", "last few days", "last 24 hours"
+                let rest = said.strip_prefix("last ").or_else(|| said.strip_prefix("past "))?;
+                let (count, unit) = rest.split_once(' ').unwrap_or(("1", rest));
+                if unit.starts_with("hour") {
+                    // They can reach into the day before.
+                    let hours = if count == "few" { 1 } else { number(count)? };
+                    let days = hours.checked_add(23)?.div_euclid(24);
+                    return (1..=1_000).contains(&days).then(|| Self { first: today.plus(-days), last: today });
+                }
+                let unit = days_in(unit.strip_prefix("of ").unwrap_or(unit))?;
+                let count = match count {
+                    "couple" => 2,
+                    // Nobody counts them. Rather a day too many than the one that was meant missing.
+                    "few" | "several" if unit == 1 => 7,
+                    "few" | "several" => 4,
+                    count => number(count).filter(|count| (1..=1_000).contains(count))?,
                 };
+                let days = count * unit;
                 Self { first: today.plus(1 - days), last: today }
             }
         })
@@ -282,6 +350,25 @@ mod tests {
             ("2025", "2025-01-01..2025-12-31"),
             ("last 7 days", "2026-12-22..2026-12-28"),
             ("past 2 weeks", "2026-12-15..2026-12-28"),
+            ("past week", "2026-12-22..2026-12-28"),
+            ("last day", "2026-12-28..2026-12-28"),
+            ("in the last few days", "2026-12-22..2026-12-28"),
+            ("last couple of days", "2026-12-27..2026-12-28"),
+            ("last 24 hours", "2026-12-27..2026-12-28"),
+            ("last 48 hours", "2026-12-26..2026-12-28"),
+            ("last hour", "2026-12-27..2026-12-28"),
+            ("2 days ago", "2026-12-26..2026-12-26"),
+            ("a week ago", "2026-12-21..2026-12-21"),
+            ("this morning", "2026-12-28..2026-12-28"),
+            ("last night", "2026-12-27..2026-12-28"),
+            ("from yesterday", "2026-12-27..2026-12-27"),
+            ("since yesterday", "2026-12-27..2026-12-28"),
+            ("today and yesterday", "2026-12-27..2026-12-28"),
+            ("from 2026-12-01 to 2026-12-07", "2026-12-01..2026-12-07"),
+            ("kal", "2026-12-27..2026-12-27"),
+            ("on Saturday", "2026-12-26..2026-12-26"),
+            ("monday", "2026-12-28..2026-12-28"),
+            ("last Monday", "2026-12-21..2026-12-21"),
         ] {
             assert_eq!(days(said), expected, "{said}");
         }
@@ -292,12 +379,17 @@ mod tests {
             "2026-13",
             "2026-12-07..2026-12-01",
             "last 0 days",
-            "last few days",
+            "last 9999999999999999999 hours",
+            "9223372036854775807 years ago",
+            "since tomorrow",
+            "last words",
+            "today and soon",
             "26-12-01",
             "-5",
         ] {
             assert_eq!(days(wrong), "?", "{wrong}");
         }
+        assert!(is_lately(" Recently ") && !is_lately("today"));
         let january = Date { year: 2027, month: 1, day: 3 };
         assert_eq!(Days::parse("last month", january).unwrap().first, Date { year: 2026, month: 12, day: 1 });
         assert_eq!(january.weekday(), 6, "a Sunday");

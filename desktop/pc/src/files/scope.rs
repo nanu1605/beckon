@@ -9,6 +9,7 @@ use std::{
 };
 
 use beckon_core::act::{
+    index::Entry,
     paths::{self, LONGEST_FOR_THE_SHELL, holds, join, same, split},
     pc::Item,
     scope::{Folders, Known, Place, Refused, Scope},
@@ -35,10 +36,11 @@ use windows::{
 };
 
 use super::{
-    disk::{self, ALL, exact},
+    disk::{self, ALL, Found, exact},
+    scan::is_for_programs,
     why::{why, why_not_changed},
 };
-use crate::shell;
+use crate::{file_rules::below, shell};
 
 /// Where nothing is ever allowed (10.5).
 const NEVER: [GUID; 7] = [
@@ -254,6 +256,25 @@ impl Grounds {
             drop(disk::open(&path, DELETE, ALL, false).map_err(why_not_changed)?);
         }
         Ok(held)
+    }
+
+    /// Everything directly in a folder that the index may know of.
+    pub fn inside(&self, path: &str) -> Result<Vec<Entry>, Refused> {
+        let Held { item, real, file } = self.existing(path, Use::Look)?;
+        let around = self.names.iter().find(|name| holds(name, &item.path)).map_or("", String::as_str);
+        // To list a folder that is only in the cloud, a server would have to be asked.
+        if item.cloud || below(around, &item.path).split('\\').any(is_for_programs) {
+            return Ok(Vec::new());
+        }
+        let bars = if is_really_far(&real) { bars(true) } else { self.bars.clone() };
+        let found = disk::list(&item.path).map_err(why)?;
+        drop(file);
+        let is_shown = |found: &Found| {
+            let name = &found.entry.name;
+            !(found.hidden || found.link)
+                && !(found.entry.folder && (is_for_programs(name) || bars.barred(&join(&real, name))))
+        };
+        Ok(found.into_iter().filter(is_shown).map(|found| found.entry).collect())
     }
 
     /// Whether a folder may go somewhere else as a whole. Only for this, all folders that somebody needs are asked for.

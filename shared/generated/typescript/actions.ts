@@ -110,11 +110,11 @@ export type FilesFindParametersSort = "newest" | "oldest" | "largest" | "name";
 
 /** Finds files or folders. */
 export interface FilesFindParameters {
-  /** Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none. */
+  /** Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none: 'recent', 'latest' and 'downloaded' are no names. */
   query?: string;
   /** What to look for. */
   kind?: FilesFindParametersKind;
-  /** When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'. */
+  /** When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'. Leave out for 'recently' and 'latest', and sort by newest. */
   when?: string;
   /** 'downloads', 'desktop', 'documents', 'pictures', or another folder by name or reference. Leave out to search everywhere. */
   where?: string;

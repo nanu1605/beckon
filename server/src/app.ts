@@ -88,8 +88,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const checkGoogle = google ? createGoogle(google) : undefined;
   const usage = new UsageBook(database, log, settings, onCap);
   // Without the voice, nobody asks for an action.
-  const actions = voices && createActions({ database, log, usage, helpers, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), resultMs: limits.resultMs });
-  const conversations = voices && new Conversations({
+  const actions = voices && createActions({ database, log, usage, helpers, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), byHand: async (userId, what) => conversations?.happened(userId, what), resultMs: limits.resultMs });
+  const conversations: Conversations | undefined = voices && new Conversations({
     database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes), way: (deviceId) => gateway.way(deviceId),
     desk: actions?.desk, announcements: actions?.announcements,
   });

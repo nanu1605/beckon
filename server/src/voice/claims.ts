@@ -133,6 +133,8 @@ const KINDS = {
   halted: "रुक",
   runs: "चल बज",
   came: "आ चला चली चले",
+  /** "वापस आ गई है" tells where something is now. Who has brought it back is another thing: the user can have done it. */
+  again: "वापस वापिस",
   goes: "जा",
   met: "मिली मिला मिले मिलीं",
   /** "बीस मिनट बाद बता दूँगा" is a reminder, and "बता दूँगा" is not. */
@@ -173,7 +175,7 @@ const TYPED: Record<string, string> = {
   yaad: "याद", chala: "चला", chal: "चल", rok: "रोक", ruk: "रुक", badha: "बढा", ghata: "घटा", kam: "कम", tez: "तेज", hata: "हटा", mita: "मिटा", jod: "जोड", dhoondh: "ढूंढ", dhundh: "ढूंढ", dekh: "देख", chalu: "चालू", chaalu: "चालू",
   shuru: "शुरू", daal: "डाल", dal: "डाल", baja: "बजा", mil: "मिल", taiyaar: "तैयार", tayyar: "तैयार", taiyar: "तैयार", dila: "दिला", dunga: "दूंगा", doonga: "दूंगा", dungi: "दूंगी", doongi: "दूंगी", lunga: "लूंगा", loonga: "लूंगा",
   lungi: "लूंगी", loongi: "लूंगी", rakhunga: "रखूंगा", rakhungi: "रखूंगी", main: "मैं", maine: "मैंने", nahi: "नहीं", nahin: "नहीं", mat: "मत", ne: "ने", usne: "उसने", aapne: "आपने", tumne: "तुमने", tha: "था", thi: "थी", agar: "अगर",
-  jab: "जब", par: "पर", mein: "में", ko: "को", ab: "अब", abhi: "अभी", gaana: "गाना", gana: "गाना", gaane: "गाने", awaaz: "आवाज", awaz: "आवाज", aawaz: "आवाज", tees: "तीस", bees: "बीस", das: "दस", pachaas: "पचास", chalis: "चालीस",
+  jab: "जब", wapas: "वापस", vapas: "वापस", wapis: "वापस", vapis: "वापस", aa: "आ", par: "पर", mein: "में", ko: "को", ab: "अब", abhi: "अभी", gaana: "गाना", gana: "गाना", gaane: "गाने", awaaz: "आवाज", awaz: "आवाज", aawaz: "आवाज", tees: "तीस", bees: "बीस", das: "दस", pachaas: "पचास", chalis: "चालीस",
   chaalis: "चालीस", paanch: "पांच", kaam: "काम", samne: "सामने", saamne: "सामने", dekhta: "देखता", dekhti: "देखती", deta: "देता", deti: "देती",
 };
 /** One of these shows that a sentence in Roman letters is Hindi. */
@@ -328,7 +330,8 @@ const HINDI: Shape[] = [
   { claim: "did", own: true, sure: true, test: shape("(?:stem | (?:stem|latin|number|par) do) gave went? hai? (?:and | $)") },
   // "Timer लग गया।" "Reminder सेट हो गया है।" "Word सामने आ गया।"
   { claim: "did", test: shape(`(?:happened | (?:stem|latin.!trouble) do | thing ${GAP} halted) went hai? (?:and | $)`) },
-  { claim: "did", test: shape(`thing ${GAP} came went hai? (?:and | $)`) },
+  { claim: "did", test: shape("thing (?:!break.!again){0,12} came went hai? (?:and | $)") },
+  { claim: "state", test: shape(`thing ${GAP} again (?:!break){0,6} came went hai? (?:and | $)`) },
   // "दो files मिली हैं।"
   { claim: "state", test: shape(`thing ${GAP} met hai? (?:and | $)`) },
   // "मैं खोल रहा हूँ।" "भेज दूँगा।" "अभी देखता हूँ।" "दस मिनट बाद बता दूँगा।"
@@ -444,8 +447,8 @@ const LOOKED: [RegExp, string][] = [
   [/\b(?:looked (?:for|at|up|through|into)|gone through|went through|had a look(?: at)?|taken a look(?: at)?|found|checked|searched(?: for)?|read|seen|scanned|reviewed)\b/gi, "noticed"],
   [/(?<![\p{L}\p{M}])(?:मिल (?:गया|गई|गए|गयी|गये|गईं)|मिला|मिली|मिले|मिलीं|(?:देख|पढ़|पढ\u093c|ढूँढ|ढूंढ|खोज|(?:चेक|सर्च|check|search|read) कर) (?:लिया|ली|लिए|लीं|लिये|दिया|दी))(?![\p{L}\p{M}])/giu, "दिखा"],
 ];
-/** Where a file lies is seen in a list. That something was done with it is not. */
-const LIES = /^(?:up|on|off|in|saved|ready|with)$/i;
+/** Where a file lies is seen in a list. That something was done with it is not. A "setup" is a file as well. */
+const LIES = /^(?:up|on|off|in|saved|ready|with|setup)$/i;
 
 /**
  * What has happened by itself, or was done by somebody else: "Download पूरा हो गया है", "Email भेज दिया गया है", "Ravi ने message भेज दिया है". One sees
@@ -480,6 +483,12 @@ export const claimAfterLooking = (sentence: string, inAList: boolean, onlyTalks 
   if (claim !== "state") return claim;
   return inAList && tokensOf(rest).some(({ word, kinds }) => ["state", "open", "done", "now", "plays", "level", "runs", "going"].some((kind) => kinds.has(kind)) && !LIES.test(word)) ? "state" : undefined;
 };
+
+/** "Both are back in Downloads." "दोनों files वापस आ गई हैं।" */
+const IS_BACK = /(?:\b(?:is|are|been|both|now|files?)|['’](?:s|re)) (?:(?:both|all|now|safely|just|again) )*(?:back|restored)\b|(?<![\p{L}\p{M}])(?:वापस|वापिस|[wv]apas|[wv]apis)(?![\p{L}\p{M}])[^।.!?]*(?:गया|गई|गए|गयी|गये|गईं|है|हैं|gaya|gayi|gai|gaye|hai|hain)(?![\p{L}\p{M}])/iu;
+const IS_NOT = /(?<![\p{L}\p{M}])(?:not|nothing|none|neither|nahin?|नहीं|already|pehle se|पहले से)(?![\p{L}\p{M}])|n['’]t\b/iu;
+/** Whether a sentence says that something is back. After "Bring them back", that means that it was done. */
+export const saysItIsBack = (sentence: string): boolean => IS_BACK.test(sentence) && !IS_NOT.test(sentence) && !/[?？]\s*$/.test(sentence);
 
 // -- What the user has said ---------------------------------------------------------------------------
 

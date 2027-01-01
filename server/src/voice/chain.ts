@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { setMaxListeners } from "node:events";
 import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
 import type { Log } from "../lib/log.ts";
+import { asksFor } from "../actions/asked.ts";
 import { needsApproval } from "../actions/results.ts";
-import { type About, aboutOf, asksForWords, beginsText, type Claim, claimAfterLooking, claimIn, isAboutAnother, ordersThePc } from "./claims.ts";
+import { type About, aboutOf, asksForWords, beginsText, type Claim, claimAfterLooking, claimIn, isAboutAnother, ordersThePc, saysItIsBack } from "./claims.ts";
 import { Emitter } from "./emitter.ts";
 import { addressed, asksToAct, deservesThanks, inHindiLetters, isGrave, isThanks, isWholeAnswer, kindOf, type Phrase, together, withoutAddress, withoutAnnouncements, withoutRepeat } from "./first-words.ts";
 import { heardPart, type Spoken } from "./heard.ts";
@@ -93,6 +94,8 @@ interface Turn {
   order: boolean;
   /** Something is to be done on the PC, and not only looked at. */
   ordered: boolean;
+  /** Something is to be as it was before: "Undo that." "Bring them back." */
+  wantsBack: boolean;
   /** What the answer can be about. */
   about: About;
   /** The answer is what the user wants to say to somebody, in whatever language. */
@@ -304,6 +307,8 @@ class ChainSession extends Emitter implements VoiceSession {
   /** An action has worked at some time in this conversation, so the model may speak of what it has done. */
   #acted: boolean;
   #messages: Message[];
+  /** What has happened since the last turn. */
+  readonly #news: string[] = [];
   /** What the user has said last without hearing any answer to it: the words, or the sound if there were none yet, and when it was stopped. */
   #unanswered: { words: string; audio: Uint8Array[]; at: number } | undefined;
   /** What has been said since the last turn was committed: the sound, whether there was speech in it, and for how long there has been none since. */
@@ -436,6 +441,12 @@ class ChainSession extends Emitter implements VoiceSession {
     this.emit("assistant-transcript", said, true);
   }
 
+  happened(what: string): void {
+    this.#news.push(what);
+    // "The file is back" can be said from now on.
+    this.#acted = true;
+  }
+
   updateContext(text: string): void {
     if (!this.#context.text) this.#messages.splice(1, 0, this.#context);
     this.#context.text += this.#context.text ? `\n\n${text}` : text;
@@ -478,16 +489,17 @@ class ChainSession extends Emitter implements VoiceSession {
 
   #start(how: Turn["how"], aloud: boolean, text: string, { audio, early, before }: Pick<Turn, "audio" | "early" | "before"> = { audio: [], early: undefined, before: "" }): void {
     const turn: Turn = {
-      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, ordered: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Map(), goOn: () => {}, given: undefined,
+      how, aloud, over: false, stop: new AbortController(), audio, early, before, asked: undefined, hindi: false, order: false, ordered: false, wantsBack: false, about: "anything", forTheUser: false, quoted: false, letter: false, replies: [], sentences: [], book: new Book((job) => this.#count(job)), passing: new Set(), waiting: new Map(), goOn: () => {}, given: undefined,
       rounds: 0, unasked: 0, cut: 0, called: "nothing", failed: false, tells: false, worked: false, did: new Set(), looked: undefined, answered: false, asks: false, untold: [], empty: 0, claims: 0, addressed: false, firstSoundAt: undefined, heardUntil: 0, heardMs: Infinity, said: "", done: Promise.resolve(),
     };
     setMaxListeners(0, turn.stop.signal); // every request of a long reply listens to it
     if (early) turn.book.open(early.job); // from now on the turn has to stop and to count it
     this.#turn = turn;
-    turn.done = this.#run(turn, text);
+    // What happens from now on comes after this turn.
+    turn.done = this.#run(turn, text, this.#news.splice(0));
   }
 
-  async #run(turn: Turn, text: string): Promise<void> {
+  async #run(turn: Turn, text: string, news: string[]): Promise<void> {
     const { signal } = turn.stop;
     try {
       await null; // whoever has begun the turn hears of nothing before the call has returned
@@ -497,6 +509,7 @@ class ChainSession extends Emitter implements VoiceSession {
       turn.hindi = turn.how !== "prompt" && isHindi(words);
       turn.order = asksToAct(words);
       turn.ordered = ordersThePc(words);
+      turn.wantsBack = asksFor("undoing", words);
       const thanked = turn.how === "spoken" && this.#isThanked(words);
       if (turn.how !== "prompt") {
         turn.about = this.#about = aboutOf(words, this.#tools.length > 0, this.#lastAbout());
@@ -505,7 +518,7 @@ class ChainSession extends Emitter implements VoiceSession {
       const message: Message = { role: "user", text: turn.how === "prompt" ? fromTheApp(words) : `${words}\n\n${languageNote(turn.hindi, turn.how === "spoken" && !thanked ? this.#firstWords(turn, words) : undefined, this.#clock?.())}` };
       if (turn.how === "prompt") turn.passing.add(message);
       else turn.asked = { words, message };
-      this.#messages.push(message);
+      this.#messages.push(...news.map((what) => ({ role: "assistant" as const, text: what })), message);
       if (!thanked || !this.#playReady(turn, "thanks")) while (await this.#think(turn));
       await turn.sentences.at(-1)?.out;
       signal.throwIfAborted();
@@ -969,6 +982,7 @@ class ChainSession extends Emitter implements VoiceSession {
     if (turn.letter && ENDS_A_LETTER.test(sentence)) turn.letter = false;
     else if (turn.letter || turn.forTheUser) return undefined;
     const talks = this.#tools.length === 0;
+    if (turn.wantsBack && saysItIsBack(own)) return "did";
     const claim = turn.looked ? claimAfterLooking(own, turn.looked === "list", talks, turn.about, turn.ordered) : claimIn(own, talks, turn.about);
     // What an earlier action has done can still be so. But whoever has just asked for something does not want to hear of an earlier one.
     return claim === "state" && (turn.answered || (this.#acted && !turn.order)) ? undefined : claim;

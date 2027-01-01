@@ -5,8 +5,8 @@ use std::{collections::BTreeSet, time::Duration};
 use beckon_protocol::{
     actions::{
         ActionTier, FilesDeleteParameters, FilesFindParameters, FilesFindParametersKind as Kind,
-        FilesMoveRenameParameters, FilesMoveRenameParametersItemToIs as ToIs, FilesNewFolderParameters,
-        FilesOpenParameters, FilesReadParameters,
+        FilesFindParametersSort as Sort, FilesMoveRenameParameters, FilesMoveRenameParametersItemToIs as ToIs,
+        FilesNewFolderParameters, FilesOpenParameters, FilesReadParameters,
     },
     protocol::{ActionResult, ResultCode},
 };
@@ -15,15 +15,15 @@ use serde_json::{Value, json};
 use super::{
     approval::Kind as Allowed,
     hands::{Act, Content, Ends, Hands, Outside, Request, Shown, Then},
-    index::{Entry, Hit, Wanted},
+    index::{CALLED_SO, Entry, Hit, Wanted},
     kinds::{self, Opens, called},
     names::{Meant, Query, fold, pick},
     paths::{self, folder_of, holds, name_of, same, split},
     pc::{Back, Item, Move, Moved, NoBin, Opening, Pc},
     results::{MOST_BYTES, Or, With, count, done, listed, not, plain, short, whole},
     scope::{Known, Refused, label},
-    search::{Sought, sought},
-    when::{Days, FileTime, Local},
+    search::{Sought, Which, sought},
+    when::{Date, Days, FileTime, Local, is_lately},
 };
 
 /// More than this is no answer to "find". So many can be moved or deleted in one go.
@@ -34,9 +34,24 @@ const MOST_WITH_ALL: usize = 20;
 const MOST_SHOWN: usize = 8;
 /// So many folders with the same name are searched.
 const MOST_FOLDERS: usize = 5;
+/// The disk itself is asked about so many.
+const MOST_LOOKED_INTO: usize = 20;
 /// So long a look into a folder may take: before the question, and right before it is deleted.
 const A_GLANCE: Duration = Duration::from_secs(2);
 const A_LONG_LOOK: Duration = Duration::from_secs(60);
+
+/// What is looked for, and how that is said.
+struct Search<'a> {
+    /// The words from its name.
+    said: &'a str,
+    wanted: Wanted,
+    /// Only what holds all the words in its name.
+    surely: bool,
+    /// " in Downloads"
+    place: String,
+    /// " from today"
+    time: String,
+}
 
 /// "D:", "D drive", "drive D"
 fn drive_said(said: &str) -> Option<String> {
@@ -190,10 +205,8 @@ impl<P: Pc, O: Outside> Hands<P, O> {
 
     /// Until every folder was looked through once, what is not found may still be there.
     fn unfinished(&self) -> &'static str {
-        // Nobody ever looks through a folder that is not there, such as one on a disk that is not plugged in.
-        let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
-        let roots: Vec<String> = self.places().into_iter().map(|(path, _)| path).filter(is_there).collect();
-        if self.index.is_complete(&roots) {
+        // Nobody ever looks through a folder that is not there.
+        if self.index.is_complete(&self.roots()) {
             ""
         } else {
             " The list of files is still being made, so it may be found in a few minutes."
@@ -283,46 +296,180 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         let now = self.pc.now();
         let today = Local::at(now, self.pc.offset(now)).date;
         let kind = wish.kind.unwrap_or(Kind::Any);
-        let said = wish.query.as_deref().map(str::trim).unwrap_or_default();
-        let Sought { name, whole, endings, says } = sought(said, kind);
-        let mut wanted = Wanted { kind: Some(kind), sort: wish.sort, name, whole, endings, says, ..Wanted::default() };
-        let days = match wish.when.as_deref().map(str::trim).filter(|when| !when.is_empty()) {
-            None => None,
-            Some(when) => Some(Days::parse(when, today).ok_or_else(|| {
-                not(ResultCode::Failed, format!("The time \"{}\" is not clear. It can be today, yesterday, this week, or a range such as 2026-12-01..2026-12-07.", short(when)))
-            })?),
-        };
-        wanted.when = days.map(|days| days.moments(|at| self.pc.offset(at)));
-        let mut place = String::new();
-        if let Some(said) = wish.r#where.as_deref().map(str::trim).filter(|said| !said.is_empty()) {
-            let folders = match self.folder_meant(said) {
-                // Whoever may not look there does not know that there is nothing.
-                Ok(folder) => vec![self.item(&folder)?.path],
-                // It may be in any of them.
-                Err(result) if result.code == ResultCode::NeedsChoice => {
-                    self.all_called(said, self.called_exactly(said, Kind::Folder))
+        let most = wish.limit.and_then(|limit| usize::try_from(limit).ok()).unwrap_or(5).clamp(1, MOST_FOUND);
+        let searches = self.searches(wish, kind, today)?;
+        // What is said of a folder has to be true of what is in it now, and not of what was in it a moment ago.
+        searches.iter().for_each(|search| self.look_again(&search.wanted.folders));
+        let mut ends = None;
+        for again in [false, true] {
+            if again {
+                if searches.iter().all(|search| !search.wanted.folders.is_empty()) {
+                    break;
                 }
-                Err(result) => return Err(result),
-            };
-            place = if folders.len() == 1 {
-                format!(" in {}", label(&folders[0], &self.places()))
-            } else {
-                format!(" in the folders called {}", short(said))
-            };
-            wanted.folders = folders;
+                // Before anybody hears that something is nowhere.
+                self.look_again(&self.roots());
+            }
+            for search in &searches {
+                let (total, found, silent) = self.still_there(self.hits(search)?, most);
+                let is_over = silent || !found.is_empty();
+                ends = Some((search, total, found, silent));
+                if is_over {
+                    break;
+                }
+            }
+            if ends.as_ref().is_some_and(|(_, _, found, silent)| *silent || !found.is_empty()) {
+                break;
+            }
         }
+        let Some((search, total, found, silent)) = ends else {
+            return Err(not(ResultCode::Failed, "It is not clear what to look for."));
+        };
+        if found.is_empty() && silent {
+            self.app.found(Vec::new());
+            let why = "The disk or the server with these files does not answer, so nothing could be found. Try again in a moment.";
+            return Ok(not(ResultCode::Timeout, why));
+        }
+        if found.is_empty() {
+            return Ok(self.nearly(search, kind, most, today));
+        }
+        let Search { place, time, .. } = search;
+        let files = self.described(&found);
+        let named = files.len();
+        self.show_found(&found);
+        let folders = if kind == Kind::Any { found.iter().filter(|item| item.folder).count() } else { 0 };
+        // Of very many, only the first ones are looked at.
+        let what = |number: usize| match number - folders.min(number) {
+            _ if folders == 0 || total > found.len() => format!("{number} {}", called(kind, number)),
+            0 => format!("{number} {}", called(Kind::Folder, number)),
+            files => {
+                format!("{files} {} and {folders} {}", called(kind, files), called(Kind::Folder, folders))
+            }
+        };
+        let summary = if total == 1 {
+            format!(
+                "Found 1 {}{time}: {}{}.",
+                called(if found[0].folder { Kind::Folder } else { kind }, 1),
+                short(name_of(&found[0].path)),
+                lies_in(&found[0], &self.places()).map(|folder| format!(" in {folder}")).unwrap_or_default()
+            )
+        } else if total > named {
+            let first =
+                if named == 1 { "This is the first one".to_owned() } else { format!("These are the first {named}") };
+            format!("Found {}{place}{time}. {first}.", what(total))
+        } else {
+            format!("Found {}{place}{time}.", what(total))
+        };
+        Ok(done(summary).with("files", files).with("found", total))
+    }
+
+    /// What the wish can mean, the most likely first.
+    fn searches<'a>(&self, wish: &'a FilesFindParameters, kind: Kind, today: Date) -> Or<Vec<Search<'a>>> {
+        let said = wish.query.as_deref().map(str::trim).unwrap_or_default();
+        let Sought { name, whole, endings, says, which } = sought(said, kind);
+        let when = wish.when.as_deref().map(str::trim).filter(|when| !when.is_empty());
+        // "Recently" is no day. It only says that the newest ones are meant.
+        let lately = when.is_some_and(is_lately);
+        let when = when.filter(|_| !lately).map(|when| {
+            Days::parse(when, today).ok_or_else(|| {
+                not(ResultCode::Failed, format!("The time \"{}\" is not clear. It can be today, yesterday, this week, or a range such as 2026-12-01..2026-12-07.", short(when)))
+            })
+        });
+        let when = when.transpose()?;
+        let sort = wish.sort.or(lately.then_some(Sort::Newest));
+        let (folders, place) = match wish.r#where.as_deref().map(str::trim).filter(|said| !said.is_empty()) {
+            Some(said) => self.place_meant(said)?,
+            None => (Vec::new(), String::new()),
+        };
+        let wanted = Wanted { kind: Some(kind), sort, name, whole, endings, says, when: None, folders };
+        // Words that name nothing, such as "recently downloaded files".
+        let unnamed = which.map(|Which { downloaded, day }| {
+            let (folders, place) = if downloaded && wanted.folders.is_empty() {
+                self.place_meant(Known::Downloads.name())?
+            } else {
+                (wanted.folders.clone(), place.clone())
+            };
+            let days = when.or_else(|| Days::parse(day?, today));
+            Ok(self.at_a_time(Wanted { name: None, whole: None, folders, ..wanted.clone() }, "", place, days, today))
+        });
+        let unnamed = unnamed.transpose()?;
+        // "Downloads" is a folder. With an order or a time, what lies in it is meant.
+        let in_it = which.is_some_and(|which| which.downloaded)
+            && (sort.is_some() || when.is_some())
+            && wanted.name.as_ref().is_some_and(|name| name.words().eq(["downloads"]));
+        // All the same, something can be called so: a folder "New", or a song "Yesterday".
+        let named = (unnamed.is_none() || (wanted.name.is_some() && !in_it)).then(|| Search {
+            // And not only one of the words.
+            surely: unnamed.is_some(),
+            ..self.at_a_time(wanted, said, place, when, today)
+        });
+        Ok(named.into_iter().chain(unnamed).collect())
+    }
+
+    fn at_a_time<'a>(
+        &self,
+        wanted: Wanted,
+        said: &'a str,
+        place: String,
+        days: Option<Days>,
+        today: Date,
+    ) -> Search<'a> {
+        let time = days
+            .map(|days| format!(" from {}", days.spoken(today)))
+            .unwrap_or_default()
+            .replace(" from from ", " from ")
+            .replace(" from until ", " until ");
+        let when = days.map(|days| days.moments(|at| self.pc.offset(at)));
+        Search { said, wanted: Wanted { when, ..wanted }, surely: false, place, time }
+    }
+
+    /// Where to look, and how that is said.
+    fn place_meant(&self, said: &str) -> Or<(Vec<String>, String)> {
+        let folders = match self.folder_meant(said) {
+            // Whoever may not look there does not know that there is nothing.
+            Ok(folder) => vec![self.item(&folder)?.path],
+            // It may be in any of them.
+            Err(result) if result.code == ResultCode::NeedsChoice => {
+                self.all_called(said, self.called_exactly(said, Kind::Folder))
+            }
+            Err(result) => return Err(result),
+        };
+        let words = if folders.len() == 1 {
+            format!(" in {}", label(&folders[0], &self.places()))
+        } else {
+            format!(" in the folders called {}", short(said))
+        };
+        Ok((folders, words))
+    }
+
+    /// The allowed folders that are there now. One can be on a disk that is not plugged in.
+    fn roots(&self) -> Vec<String> {
+        let is_there = |path: &String| self.pc.item(&self.folders(), path).is_ok();
+        self.places().into_iter().map(|(path, _)| path).filter(is_there).collect()
+    }
+
+    /// The list of files follows the disk by itself, but it can be behind: right after the start, or if Windows has told something late. So
+    /// the disk itself is asked what lies in these folders.
+    fn look_again(&self, folders: &[String]) {
+        for folder in folders.iter().take(MOST_LOOKED_INTO) {
+            if let Ok(entries) = self.pc.inside(&self.folders(), folder) {
+                let _ = self.index.learn(folder, &entries);
+            }
+        }
+    }
+
+    /// What fits, the best first.
+    fn hits(&self, Search { said, wanted, surely, .. }: &Search<'_>) -> Or<Vec<Hit>> {
         let mut hits = self
             .index
-            .find(&wanted, now)
+            .find(wanted, self.pc.now())
             .map_err(|_| not(ResultCode::Failed, "The list of files could not be read."))?;
         // The allowed folders themselves lie in none that is looked through.
-        for (path, name) in self.places().into_iter().rev() {
-            let is_meant = is_nearly(&name, said) || Known::meant(said).is_some_and(|known| known.name() == name);
-            if matches!(kind, Kind::Folder | Kind::Any)
-                && wanted.folders.is_empty()
-                && wanted.when.is_none()
-                && is_meant
-            {
+        let may_be_one = !said.is_empty()
+            && matches!(wanted.kind, Some(Kind::Folder | Kind::Any) | None)
+            && wanted.folders.is_empty()
+            && wanted.when.is_none();
+        for (path, name) in self.places().into_iter().rev().filter(|_| may_be_one) {
+            if is_nearly(&name, said) || Known::meant(said).is_some_and(|known| known.name() == name) {
                 let entry = Entry { name, folder: true, cloud: false, size: 0, changed: 0, created: 0 };
                 // Behind those that are called exactly so.
                 let at = hits.iter().take_while(|hit| same(&hit.entry.name, said)).count();
@@ -331,26 +478,82 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         }
         // What only shares a word with the best one is not meant.
         let best = hits.iter().map(|hit| hit.fits).fold(0.0, f32::max);
-        hits.retain(|hit| hit.fits >= best * 0.75);
-        let time = days
-            .map(|days| format!(" from {}", days.spoken(today)))
-            .unwrap_or_default()
-            .replace(" from from ", " from ")
-            .replace(" from until ", " until ");
-        let most = wish.limit.and_then(|limit| usize::try_from(limit).ok()).unwrap_or(5).clamp(1, MOST_FOUND);
-        let (total, found, silent) = self.still_there(hits, most);
-        if found.is_empty() && silent {
+        hits.retain(|hit| hit.fits >= best * 0.75 && (!surely || hit.fits >= CALLED_SO));
+        Ok(hits)
+    }
+
+    /// Nothing fits all of it. But what is called so can be from another day, of another kind or in another folder, and whoever only hears
+    /// "there is none" takes it for lost.
+    fn nearly(&mut self, search: &Search<'_>, kind: Kind, most: usize, today: Date) -> ActionResult {
+        let Search { said, wanted, place, time, .. } = search;
+        let is_called = wanted.name.is_some() || !wanted.endings.is_empty();
+        let what = if is_called { format!(" that fits \"{}\"", short(said)) } else { String::new() };
+        let none = format!("There is no {}{what}{place}{time}.{}", called(kind, 1), self.unfinished());
+        let can_go = (
+            wanted.when.is_some(),
+            is_called && !matches!(kind, Kind::Any | Kind::Folder),
+            is_called && !wanted.folders.is_empty(),
+        );
+        let without = |(time, kind, place): (bool, bool, bool)| {
+            let mut wanted = wanted.clone();
+            if time {
+                wanted.when = None;
+            }
+            if kind {
+                wanted.kind = Some(Kind::Any);
+            }
+            if place {
+                wanted.folders.clear();
+            }
+            // What only sounds alike is nothing that the user has to hear of.
+            let looser = Search { said, wanted, surely: true, place: String::new(), time: String::new() };
+            let (total, found, _) = self.still_there(self.hits(&looser).unwrap_or_default(), most);
+            (!found.is_empty()).then_some((total, found))
+        };
+        let all = [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ];
+        let is_possible = |(time, kind, place): &(bool, bool, bool)| {
+            (can_go.0 || !time) && (can_go.1 || !kind) && (can_go.2 || !place)
+        };
+        // If there is nothing at all of this name, nobody has to look seven times.
+        let nearly = (can_go != (false, false, false) && without(can_go).is_some())
+            .then(|| all.into_iter().filter(is_possible).find_map(|which| Some((which, without(which)?))))
+            .flatten();
+        let Some(((time, kind, place), (total, found))) = nearly else {
             self.app.found(Vec::new());
-            let why = "The disk or the server with these files does not answer, so nothing could be found. Try again in a moment.";
-            return Ok(not(ResultCode::Timeout, why));
-        }
-        if found.is_empty() {
-            self.app.found(Vec::new());
-            let is_called = wanted.name.is_some() || !wanted.endings.is_empty();
-            let what = if is_called { format!(" that fits \"{}\"", short(said)) } else { String::new() };
-            let why = format!("There is no {}{what}{place}{time}.{}", called(kind, 1), self.unfinished());
-            return Ok(not(ResultCode::NotFound, why));
-        }
+            return not(ResultCode::NotFound, none);
+        };
+        let places = self.places();
+        let named = found.iter().take(3).map(|item| {
+            let at = item.changed.max(item.created);
+            let day = Local::at(at, self.pc.offset(at)).date;
+            let day =
+                if time { format!(" from {}", Days { first: day, last: day }.spoken(today)) } else { String::new() };
+            let folder = lies_in(item, &places).filter(|_| place).map(|folder| format!(" in {folder}"));
+            format!("{}{}{day}", short(name_of(&item.path)), folder.unwrap_or_default())
+        });
+        let named: Vec<String> = named.collect();
+        let other: Vec<&str> = [(time, "from another time"), (kind, "of another kind"), (place, "in another folder")]
+            .into_iter()
+            .filter_map(|(is_so, words)| is_so.then_some(words))
+            .collect();
+        let (are, most_of_all) =
+            (if total == 1 { "is" } else { "are" }, if total > named.len() { ", such as " } else { ": " });
+        let summary = format!("{none} But there {are} {total} {}{most_of_all}{}.", other.join(" and "), listed(&named));
+        let others = self.described(&found);
+        self.show_found(&found);
+        done(summary).with("others", others).with("found", 0).telling()
+    }
+
+    /// What the assistant hears of each.
+    fn described(&mut self, found: &[Item]) -> Vec<Value> {
         let places = self.places();
         let one = |hands: &mut Self, item: &Item| {
             let written = Local::at(item.changed.max(item.created), hands.pc.offset(item.changed)).written();
@@ -370,7 +573,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             file
         };
         let mut bytes = 0;
-        let files: Vec<Value> = found
+        found
             .iter()
             .enumerate()
             // Whoever wants all of them moved needs no more of the later ones than what they are called.
@@ -385,33 +588,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 bytes += file.to_string().len();
                 bytes < MOST_BYTES
             })
-            .collect();
-        let named = files.len();
-        self.show_found(&found);
-        let folders = if kind == Kind::Any { found.iter().filter(|item| item.folder).count() } else { 0 };
-        // Of very many, only the first ones are looked at.
-        let what = |number: usize| match number - folders.min(number) {
-            _ if folders == 0 || total > found.len() => format!("{number} {}", called(kind, number)),
-            0 => format!("{number} {}", called(Kind::Folder, number)),
-            files => {
-                format!("{files} {} and {folders} {}", called(kind, files), called(Kind::Folder, folders))
-            }
-        };
-        let summary = if total == 1 {
-            format!(
-                "Found 1 {}{time}: {}{}.",
-                called(if found[0].folder { Kind::Folder } else { kind }, 1),
-                short(name_of(&found[0].path)),
-                lies_in(&found[0], &places).map(|folder| format!(" in {folder}")).unwrap_or_default()
-            )
-        } else if total > named {
-            let first =
-                if named == 1 { "This is the first one".to_owned() } else { format!("These are the first {named}") };
-            format!("Found {}{place}{time}. {first}.", what(total))
-        } else {
-            format!("Found {}{place}{time}.", what(total))
-        };
-        Ok(done(summary).with("files", files).with("found", total))
+            .collect()
     }
 
     /// The first ones that are really there, and how many there are in all. The list can be behind the disk for a moment. The last one says
@@ -425,9 +602,12 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             match self.pc.item(&folders, &hit.path) {
                 Ok(item) => found.push(item),
                 Err(Refused::Silent) => return (total, found, true),
-                Err(_) => {
+                Err(refused) => {
                     total -= 1;
-                    let _ = self.index.gone(&hit.path);
+                    // What only cannot be looked at right now is still there.
+                    if !matches!(refused, Refused::InUse(_) | Refused::NoRight | Refused::Guarded | Refused::Other) {
+                        let _ = self.index.gone(&hit.path);
+                    }
                 }
             }
         }
@@ -955,8 +1135,16 @@ impl<P: Pc, O: Outside> Hands<P, O> {
         if let ([one], 1) = (moved, worked) {
             said.push(format!("{} is back in {}.", short(name_of(&one.from)), self.place(&one.from)));
         } else if worked == moved.len() {
-            let all = if worked == 2 { "Both".to_owned() } else { format!("All {worked}") };
-            said.push(format!("{all} files are back where they were."));
+            let places = self.places();
+            let folders: BTreeSet<String> = moved.iter().map(|one| label(folder_of(&one.from), &places)).collect();
+            let place = match folders.first() {
+                Some(folder) if folders.len() == 1 => format!("back in {folder}"),
+                _ => "back where they were".to_owned(),
+            };
+            // Whoever hears of it later has to know which ones.
+            let names: Vec<String> = moved.iter().map(|one| short(name_of(&one.from))).collect();
+            let all = if worked <= 3 { listed(&names) } else { format!("All {worked} files") };
+            said.push(format!("{all} are {place}."));
         } else if worked > 0 {
             let are = if worked == 1 { "is back where it was" } else { "are back where they were" };
             said.push(format!("{worked} of {} files {are}.", moved.len()));

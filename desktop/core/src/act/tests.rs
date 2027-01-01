@@ -465,7 +465,10 @@ fn moving_asks_once_for_all_and_can_be_undone() {
 
     let worked = desk.pc.world().worked;
     let back = desk.does("undo_last", json!({}));
-    assert_eq!((back.ok, back.summary.as_str()), (true, "Both files are back where they were."));
+    assert_eq!(
+        (back.ok, back.summary.as_str()),
+        (true, "Invoice 0412.pdf and Invoice 0418.pdf are back in Downloads.")
+    );
     assert!(desk.has(r"Downloads\Invoice 0412.pdf") && desk.has(r"Downloads\Invoice 0418.pdf"));
     // The app does not end in the middle of this either, whoever wants it.
     let (tell, hear) = std::sync::mpsc::channel();
@@ -698,6 +701,134 @@ fn the_allowed_folders_themselves_are_found() {
     }
 }
 
+/// At the gate, the owner asked for the "recently downloaded files", and it was looked for something of this name.
+#[test]
+fn words_that_name_nothing_are_no_name() {
+    let mut desk = Desk::new();
+    with(&desk, &[r"Documents\New"], &[r"Music\Yesterday.mp3"]);
+    let newest = ["Invoice 0412.pdf", "setup-printer.exe", "Invoice 0418.pdf", "holiday.mp4"];
+    for wish in [
+        json!({ "query": "recently downloaded files" }),
+        json!({ "query": "recently downloaded files", "where": "downloads" }),
+        json!({ "query": "latest downloads", "sort": "newest" }),
+        json!({ "query": "downloads", "sort": "newest" }),
+        json!({ "query": "downloads", "where": "downloads" }),
+        json!({ "query": "*.*", "where": "downloads" }),
+        json!({ "query": "all my files", "where": "downloads" }),
+        json!({ "where": "downloads", "when": "recently" }),
+    ] {
+        let found = desk.does("files.find", wish.clone());
+        assert_eq!(
+            (names(&found), found.summary.as_str()),
+            (newest.map(str::to_owned).to_vec(), "Found 4 files in Downloads."),
+            "{wish}"
+        );
+    }
+    let week = desk.does("files.find", json!({ "where": "downloads", "when": "past week" }));
+    assert_eq!(week.summary, "Found 4 files in Downloads from 22 December to today.");
+    let yesterday = desk.does("files.find", json!({ "query": "downloaded yesterday" }));
+    assert_eq!(yesterday.summary, "Found 2 files in Downloads from yesterday.");
+    // But something can be called so.
+    for (query, kind, name) in [
+        ("new", "any", "New"),
+        ("yesterday", "audio", "Yesterday.mp3"),
+        ("downloads", "any", "Downloads"),
+        ("my downloads", "folder", "Downloads"),
+    ] {
+        assert_eq!(names(&desk.does("files.find", json!({ "query": query, "kind": kind }))), [name], "{query}");
+    }
+    assert_eq!(desk.does("files.find", json!({ "query": "those two" })).code, ResultCode::NotFound);
+    let pdfs = desk.does("files.find", json!({ "query": "recently downloaded PDFs" }));
+    assert_eq!(pdfs.summary, "Found 2 files in Downloads.");
+}
+
+/// "There is no setup from today" was true, and the user took it for lost.
+#[test]
+fn what_fits_nearly_is_named() {
+    let mut desk = Desk::new();
+    with(&desk, &[], &[r"Documents\Budget 2025.xlsx"]);
+    for (wish, summary) in [
+        (
+            json!({ "query": "setup", "where": "downloads", "when": "today" }),
+            "There is no file that fits \"setup\" in Downloads from today. But there is 1 from another time: setup-printer.exe from yesterday.",
+        ),
+        (
+            json!({ "where": "downloads", "when": "today" }),
+            "There is no file in Downloads from today. But there are 4 from another time, such as Invoice 0412.pdf from yesterday, setup-printer.exe from yesterday and Invoice 0418.pdf from 26 December.",
+        ),
+        (
+            json!({ "query": "setup", "kind": "document", "where": "downloads" }),
+            "There is no document that fits \"setup\" in Downloads. But there is 1 of another kind: setup-printer.exe.",
+        ),
+        (
+            json!({ "query": "notes", "where": "downloads" }),
+            "There is no file that fits \"notes\" in Downloads. But there is 1 in another folder: Notes.txt in Documents.",
+        ),
+        (
+            json!({ "query": "holiday", "kind": "image", "where": "pictures", "when": "today" }),
+            "There is no picture that fits \"holiday\" in Pictures from today. But there is 1 from another time and of another kind and in another folder: holiday.mp4 in Downloads from 23 December.",
+        ),
+    ] {
+        let result = desk.does("files.find", wish);
+        assert_eq!((result.ok, result.summary.as_str()), (true, summary));
+        assert_eq!((&result.data["found"], &result.data["tell"]), (&json!(0), &json!(true)));
+        assert!(result.data.get("files").is_none(), "nobody may take them for what was asked for");
+        let reference = result.data["others"][0]["ref"].as_str().unwrap();
+        assert!(desk.hands.refs.path(reference).is_some());
+        assert_eq!(
+            desk.pc.world().found.len(),
+            result.data["others"].as_array().unwrap().len(),
+            "they are on the screen"
+        );
+    }
+    // What is not there at all, or only sounds alike, is not.
+    for wish in [
+        json!({ "query": "passport", "where": "downloads", "when": "today" }),
+        json!({ "query": "passport", "kind": "pdf" }),
+        json!({ "query": "photos", "kind": "image", "when": "today" }),
+    ] {
+        let result = desk.does("files.find", wish.clone());
+        assert_eq!((result.code, result.summary.contains("But")), (ResultCode::NotFound, false), "{wish}");
+    }
+}
+
+#[test]
+fn nobody_hears_that_something_is_not_there_before_the_disk_was_asked() {
+    let mut desk = Desk::new();
+    // The list has not heard of these yet.
+    desk.pc.world().put(&format!(r"{HOME}\Downloads\Ticket.pdf"), false, 9, 0);
+    desk.pc.world().put(&format!(r"{HOME}\Desktop\Visa form.pdf"), false, 9, 0);
+    desk.pc.world().put(&format!(r"{HOME}\Desktop\secret.pdf"), false, 9, 0);
+    desk.pc.world().disk.get_mut(&format!(r"{HOME}\Desktop\secret.pdf")).unwrap().hidden = true;
+    let today = desk.does("files.find", json!({ "where": "downloads", "when": "today" }));
+    assert_eq!(today.summary, "Found 1 file from today: Ticket.pdf in Downloads.");
+    assert_eq!(names(&desk.does("files.find", json!({ "query": "visa" }))), ["Visa form.pdf"]);
+    assert_eq!(desk.does("files.find", json!({ "query": "secret" })).code, ResultCode::NotFound);
+}
+
+/// Deleted after an approval, brought back in the window "Activity", and looked for again, as the owner did it.
+#[test]
+fn what_was_brought_back_in_the_window_is_found_again() {
+    let mut desk = Desk::new();
+    let items = [desk.find("invoice 0412"), desk.find("setup printer")];
+    let id = desk.ask("files.delete", json!({ "items": items }));
+    desk.answer(Answer::Once);
+    let undo = desk.result(&id).unwrap().undo_id.unwrap();
+    let gone = desk.does("files.find", json!({ "query": "setup", "where": "downloads" }));
+    assert_eq!(gone.code, ResultCode::NotFound);
+    let (tell, hear) = channel();
+    desk.hands.follow(Order::Undo { id: undo, tell });
+    assert!(hear.recv().unwrap().ok);
+    for wish in [
+        json!({ "query": "setup", "where": "downloads" }),
+        json!({ "query": "setup-printer.exe" }),
+        json!({ "query": "recently downloaded files" }),
+    ] {
+        let found = names(&desk.does("files.find", wish.clone()));
+        assert!(found.contains(&"setup-printer.exe".to_owned()), "{wish}: {found:?}");
+    }
+}
+
 #[test]
 fn a_search_finds_what_was_said_and_not_everything() {
     let mut desk = Desk::new();
@@ -918,10 +1049,10 @@ fn deleting_means_the_recycle_bin_and_nothing_else() {
     assert_eq!((result.ok, result.summary.as_str()), (true, "2 files are in the Recycle Bin."));
     let (tell, hear) = channel();
     desk.hands.follow(Order::Undo { id: result.undo_id.unwrap(), tell });
-    assert_eq!(hear.recv().unwrap().summary, "Both files are back where they were.");
+    assert_eq!(hear.recv().unwrap().summary, "Invoice 0412.pdf and Invoice 0418.pdf are back in Downloads.");
     assert_eq!(
         desk.reports(),
-        [("undo_last".to_owned(), "Both files are back where they were.".to_owned())],
+        [("undo_last".to_owned(), "Invoice 0412.pdf and Invoice 0418.pdf are back in Downloads.".to_owned())],
         "a click is written down as well"
     );
     assert!(desk.has(r"Downloads\Invoice 0412.pdf"));

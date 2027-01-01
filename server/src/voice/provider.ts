@@ -140,6 +140,8 @@ export interface VoiceSession {
    * `assistant-transcript` comes once more if it has become shorter, and no `turn-end`.
    */
   cancelReply(heardMs: number): void;
+  /** Something has happened that was not said in any turn. It stands in the conversation in front of the next one. */
+  happened(what: string): void;
   /** Adds to what the model knows, from the next turn on. */
   updateContext(text: string): void;
   close(): Promise<void>;

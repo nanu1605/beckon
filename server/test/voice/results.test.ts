@@ -55,6 +55,19 @@ test("but what a search has found may be said at once, and so may what was looke
   });
 });
 
+test("a file that is back may be said to be back, but not if the user has only just asked for it", async (t) => {
+  for (const [order, line, isTrue] of [
+    ["Check the Downloads folder again.", "Both files are back in Downloads.", true], ["Maine files restore kar di hain. Downloads check karo.", "जी, दोनों files Downloads में वापस आ गई हैं।", true],
+    ["Bring both files back.", "Both files are back in Downloads.", false], ["Dono files wapas le aao.", "जी, दोनों files Downloads में वापस आ गई हैं।", false],
+  ] as const) await t.test(`${order} ${line}`, async (t) => {
+    const { voice, events } = await start(t, { hear: [heard(order)], think: [answered([toolCalls(call("a", "files_find", { where: "downloads" }))]), answered([line]), answered(["I can't do that."])] });
+    answering(voice, { files_find: [FOUND] });
+    sayAndCommit(voice);
+    await events.until("turn-end");
+    assert.equal(events.finals().at(-1)!.endsWith(line), isTrue, events.finals().join(" "));
+  });
+});
+
 test("a result that says more than that it has worked is told, and not the sentence that was ready", async (t) => {
   const { voice, events } = await start(t, {
     hear: [heard("Email the report to Meera.")],

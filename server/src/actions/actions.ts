@@ -16,6 +16,7 @@ import type { Helpers } from "./helpers.ts";
 import { Reminders } from "./reminders.ts";
 import { PerMinute } from "../lib/per-minute.ts";
 import { type Content, Requests } from "./requests.ts";
+import { cut, forTheUser } from "./results.ts";
 import { Routines } from "./routines.ts";
 import { spoken } from "./when.ts";
 
@@ -36,6 +37,8 @@ export interface ActionParts {
   sendNow(deviceId: string, message: Outgoing): string | undefined;
   /** The PC of a user that knows this version of the action list. */
   pcOf(userId: string, catalogue: number): string | undefined;
+  /** The user has done something without the assistant, with a click in the app, and it has to know of it. */
+  byHand?(userId: string, what: string): Promise<void>;
   /** How long a PC may take for a result. Only the tests change it. */
   resultMs?: number | undefined;
 }
@@ -60,7 +63,15 @@ export interface Actions {
   stop(): void;
 }
 
-export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, resultMs }: ActionParts): Actions => {
+/** Before it is said what came of it: what the user has done. */
+const CLICKED: Record<string, string> = {
+  "undo_last": "You have just clicked Undo in the window Activity. ",
+  "files.open": "You have just clicked on a file in the list. ",
+};
+/** An app that somebody has changed must not fill the conversation. */
+const MOST_LETTERS_BY_HAND = 300;
+
+export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, byHand, resultMs }: ActionParts): Actions => {
   const pc = (userId: string): string | undefined => pcOf(userId, CATALOGUE_VERSION);
 
   const tellReminders = async (userId: string): Promise<void> => {
@@ -129,7 +140,9 @@ export const createActions = ({ database, log, usage, helpers, sendNow, pcOf, re
         case "activity.report": {
           // A click is one line. More than this in a minute comes from no person, and would fill the disk.
           if (!reports.allows(userId)) return log.warn({ code: "activity.report" }, "actions.too_many");
-          return activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null }, message.id);
+          const isNew = await activity.write(userId, "app", message.action, { summary: message.summary, code: message.code, undo_id: null }, message.id);
+          if (isNew) await byHand?.(userId, (CLICKED[message.action] ?? "") + cut(forTheUser(message.summary), MOST_LETTERS_BY_HAND));
+          return;
         }
       }
     },

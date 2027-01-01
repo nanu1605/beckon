@@ -292,6 +292,7 @@ fn mistakes(a: &[u8], b: &[u8], most: usize) -> Option<usize> {
 }
 
 /// What the user said, prepared once.
+#[derive(Clone)]
 pub struct Query {
     words: Vec<Word>,
     all: f32,
@@ -301,6 +302,7 @@ pub struct Query {
     shortest_initials: usize,
 }
 
+#[derive(Clone)]
 struct Word {
     text: String,
     sound: Vec<u8>,

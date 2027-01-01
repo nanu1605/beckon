@@ -21,12 +21,16 @@ const MOST_WORD_BY_WORD = 20;
 const LONGEST_HOURS = 24;
 const PAUSE_AFTER_A_DAY = "30 minutes";
 
-/** Goes on with the last conversation if it is not long ago, or begins a new one (8.4). */
-export const recall = async (database: Database, userId: string, hours: number): Promise<Memory> => {
+const lastOne = async (database: Database, userId: string, hours: number): Promise<{ id: string; summary: string | null; outside_text: boolean } | undefined> => {
   const { rows } = await database.query<{ id: string; summary: string | null; outside_text: boolean }>(
     `SELECT id, summary, outside_text FROM conversations WHERE user_id = $1 AND last_at > now() - make_interval(hours => $2)
        AND (started_at > now() - make_interval(hours => $3) OR last_at > now() - interval '${PAUSE_AFTER_A_DAY}') ORDER BY last_at DESC LIMIT 1`, [userId, hours, LONGEST_HOURS]);
-  const last = rows[0];
+  return rows[0];
+};
+
+/** Goes on with the last conversation if it is not long ago, or begins a new one (8.4). */
+export const recall = async (database: Database, userId: string, hours: number): Promise<Memory> => {
+  const last = await lastOne(database, userId, hours);
   if (!last) {
     const { rows: made } = await database.query<{ id: string }>("INSERT INTO conversations (user_id) VALUES ($1) RETURNING id", [userId]);
     return { conversationId: made[0]!.id, summary: "", said: [], outside: false };
@@ -44,6 +48,12 @@ export const writeDown = async (client: Client, conversationId: string, how: "vo
     one.id = rows[0]!.id;
   }
   await client.query("UPDATE conversations SET last_at = now() WHERE id = $1", [conversationId]);
+};
+
+/** Something has happened after the last word of a conversation that may go on later. If it will not go on, nobody has to know. */
+export const addLater = async (database: Database, userId: string, hours: number, what: string): Promise<void> => {
+  const last = await lastOne(database, userId, hours);
+  if (last) await database.query("INSERT INTO messages (conversation_id, role, how, text) VALUES ($1, 'assistant', 'typed', $2)", [last.id, what]);
 };
 
 /** The user has not heard all of it, so it was not all said. */

@@ -4,6 +4,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
 use beckon_core::act::{
     documents::{Limits, Text},
+    index::Entry,
     pc::{App, Back, Closed, Item, Look, Move, Moved, NoBin, Opening, Pc, Program, Size, Window},
     results::Or,
     scope::{Folders, Known, Refused},
@@ -146,6 +147,10 @@ impl<H: Home> Pc for Windows<H> {
 
     fn item(&self, allowed: &Folders, path: &str) -> Result<Item, Refused> {
         files::item(allowed, path)
+    }
+
+    fn inside(&self, allowed: &Folders, folder: &str) -> Result<Vec<Entry>, Refused> {
+        files::inside(allowed, folder)
     }
 
     fn could_move(&self, allowed: &Folders, path: &str) -> Result<Item, Refused> {

@@ -138,6 +138,17 @@ test("the conversation is remembered, and whatever changes stays out of the firs
   }
 });
 
+test("what has happened between two turns stands between them", async (t) => {
+  const { server, voice, events } = await open(t, { think: [answered(["It is in the bin."]), answered(["It is in Downloads."])] });
+  voice.sendText("Where is it?", true);
+  voice.happened("The file is back in Downloads.");
+  await events.until("turn-end");
+  voice.sendText("And now?", true);
+  await events.until("turn-end", 2);
+  assert.deepEqual(talk(server.of("think")[0]!), [["user", "Where is it?"]]);
+  assert.deepEqual(talk(server.of("think")[1]!), [["user", "Where is it?"], ["assistant", "It is in the bin."], ["assistant", "The file is back in Downloads."], ["user", "And now?"]]);
+});
+
 test("what was said before stands in front of the first turn, without the ready-made words", async (t) => {
   const { server, voice, events } = await open(t, { think: [answered(["Quite."])] }, { settings: { first_words: WHOLE.first_words }, options: { address: "sir", history: [
     { who: "assistant", text: "Good morning, sir. What do you have in mind?" }, { who: "user", text: "क्रोर क्या है?" }, { who: "assistant", text: "एक पल, सर। सौ लाख।" },

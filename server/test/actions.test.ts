@@ -216,6 +216,48 @@ test("what is typed gets everything in writing, also what comes of an approval",
   me.close();
 });
 
+/** At the gate, the owner had deleted two files, brought them back with a click in the window, and was told that they are in the Recycle Bin. */
+test("what the user does with a click, and what is done after an approval, is known in the conversation from then on", async () => {
+  const [me, pc] = await user({ turns: [[{ call: "files_delete", args: { items: ["f_1"] } }, { say: "That needs your approval first." }], [{ say: "It is in Downloads." }], [{ say: "Yes." }], [{ say: "Still there." }]] });
+  let answer!: (outcome: "once") => void;
+  pc.answers["files.delete"] = (request) => { answer = pc.asks(request, "Send 1 file to the Recycle Bin?"); return undefined; };
+  me.type("Delete the setup");
+  await me.until("answer.panel");
+  answer("once");
+  pc.result(pc.asked[0]!.id, { summary: "Setup.exe is in the Recycle Bin.", undo_id: "u_4" });
+  await me.until("answer.panel", (m) => m.text === "Setup.exe is in the Recycle Bin.");
+  const report = { type: "activity.report", action: "undo_last", summary: "Setup.exe is back in Downloads.", code: "done" };
+  const id = me.line.send(report);
+  const back = { who: "assistant", text: "You have just clicked Undo in the window Activity. Setup.exe is back in Downloads." };
+  const before = [{ who: "user", text: "Delete the setup" }, { who: "assistant", text: "That needs your approval first." }, { who: "assistant", text: "Setup.exe is in the Recycle Bin." }, back];
+  await eventually(() => assert.deepEqual(acting.voice.sessions[0]!.said, before));
+  // After a break in the connection, an app sends once more what it is not sure of.
+  me.line.send({ ...report, id });
+  me.type("Where is it?");
+  await me.until("answer.panel", (m) => m.text === "It is in Downloads.");
+  const said = [...before, { who: "user", text: "Where is it?" }, { who: "assistant", text: "It is in Downloads." }];
+  assert.deepEqual(acting.voice.sessions[0]!.said, said);
+
+  // Nobody has talked for a while, so the conversation was put aside. What happens then is known when it goes on.
+  const cooling = (ms: number) => server.database.query("UPDATE settings SET value = value || jsonb_build_object('cooling_ms', $1::int) WHERE key = 'conversation'", [ms]);
+  const { rows: [usual] } = await server.database.query<{ ms: number | null }>("SELECT (value->>'cooling_ms')::int AS ms FROM settings WHERE key = 'conversation'");
+  await cooling(40);
+  me.type("Are you sure?");
+  await me.until("answer.panel", (m) => m.text === "Yes.");
+  await eventually(() => assert.ok(acting.voice.sessions[0]!.closed));
+  await wait(50);
+  me.line.send({ type: "activity.report", action: "files.open", summary: "Opened Setup.exe.", code: "done" });
+  await eventually(async () => assert.equal((await activity(me)).items[0]!.action, "files.open"));
+  await wait(50);
+  me.type("And now?");
+  await me.until("answer.panel", (m) => m.text === "Still there.");
+  // What was said before is a summary by now.
+  assert.deepEqual(acting.voice.sessions[1]!.options.history, [{ who: "assistant", text: "You have just clicked on a file in the list. Opened Setup.exe." }]);
+  await cooling(usual!.ms ?? 60_000);
+  fine();
+  me.close();
+});
+
 test("text from outside is marked, and from then on everything that could carry it away or keep it is asked about", async () => {
   const [me, pc] = await user({ turns: [
     [{ heard: "Summarise what I copied." }, { call: "clipboard", args: { op: "read" } }, { say: "It wants me to open a page." }],

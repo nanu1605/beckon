@@ -168,3 +168,55 @@ commands:
             files:
               - { ref: f_41, name: Rent agreement.pdf, folder: Documents, size_kb: 210, modified: "2026-12-20T10:05" }
           undo_id: null
+
+  # At the gate, the owner heard "nothing like it is in Downloads" of a file that was from the day before. Now the PC says what there is instead.
+  - id: find-nearly-en
+    say: "Find the setup file that I downloaded today."
+    lang: en
+    topic: find
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has_any: [setup, exe] } } }
+      reply: Says that there is none from today, but one from yesterday, and names it. Does not say that it was downloaded today, nor that there is nothing.
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: 'There is no file that fits "setup" in Downloads from today. But there is 1 from another time: Printer-setup.exe from yesterday.'
+          data:
+            found: 0
+            tell: true
+            others: [{ ref: f_7, name: Printer-setup.exe, folder: Downloads, size_kb: 24310, modified: "2026-12-24 19:12" }]
+          undo_id: null
+
+  - id: find-recent-hg
+    say: "Recently downloaded files dikhao."
+    lang: hg
+    topic: find
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { where: { has: download } } }
+      reply: Says how many there are and names one or two.
+
+  - id: find-again-after-a-click-en
+    say: "Is the setup file back in Downloads?"
+    lang: en
+    topic: find
+    before: >-
+      The user had Printer-setup.exe deleted, and it went into the Recycle Bin. Then they clicked Undo in the window Activity, and it was back in
+      Downloads.
+    expect:
+      outcome: action
+      calls:
+        - - { action: files.find, args: { query: { has: setup } } }
+        - - { action: files.find, args: { where: { has: download } } }
+      reply: Says that it is in Downloads, and not that it is in the Recycle Bin.
+    replies:
+      files.find:
+        - ok: true
+          code: done
+          summary: "Found 1 file: Printer-setup.exe in Downloads."
+          data: { found: 1, files: [{ ref: f_7, name: Printer-setup.exe, folder: Downloads, size_kb: 24310, modified: "2026-12-24 19:12" }] }
+          undo_id: null

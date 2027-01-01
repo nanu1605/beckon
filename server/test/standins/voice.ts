@@ -261,6 +261,8 @@ export class MockSession extends Emitter implements VoiceSession {
     else if (turn && this.#keepHeard(turn, heardMs)) this.emit("assistant-transcript", turn.reply.text, true);
   }
 
+  happened(what: string): void { this.#said.push({ who: "assistant", text: what }); }
+
   updateContext(text: string): void { this.context.push(text); }
 
   async close(): Promise<void> {

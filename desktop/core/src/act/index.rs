@@ -23,7 +23,7 @@ use super::{
 };
 
 /// From here on, a name holds the words that were said.
-const CALLED_SO: f32 = 0.75;
+pub const CALLED_SO: f32 = 0.75;
 /// So much counts it that a file is also of the kind that was said.
 const COMES_FIRST: f32 = 0.1;
 
@@ -40,7 +40,7 @@ pub struct Entry {
 }
 
 /// What somebody looks for.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Wanted {
     /// Words from its name.
     pub name: Option<Query>,
@@ -153,6 +153,27 @@ impl Index {
         }
         work.commit()?;
         Ok(id)
+    }
+
+    /// Takes over what lies in a folder right now, before anybody says that something is not there. Nothing is forgotten here: what has
+    /// gone is found out when it is asked for by itself.
+    pub fn learn(&self, folder: &str, entries: &[Entry]) -> rusqlite::Result<()> {
+        let mut database = self.database();
+        let work = database.transaction()?;
+        let id = number_of(&work, folder)?;
+        {
+            let mut known = work.prepare_cached(
+                "SELECT 1 FROM file WHERE folder = ?1 AND name = ?2 AND size = ?3 AND changed = ?4 AND created = ?5 AND is_folder = ?6 AND cloud = ?7",
+            )?;
+            for entry in entries {
+                let size = entry.size.cast_signed();
+                let facts = params![id, entry.name, size, entry.changed, entry.created, entry.folder, entry.cloud];
+                if !known.exists(facts)? {
+                    write(&work, id, entry)?;
+                }
+            }
+        }
+        work.commit()
     }
 
     /// A look through `root` is over. Folders in it that it did not come by are gone.

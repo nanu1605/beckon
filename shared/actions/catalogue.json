@@ -210,9 +210,9 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "query": { "type": "string", "description": "Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none." },
+          "query": { "type": "string", "description": "Words from the name, or a file ending like '.zip' or '.pptx'. Leave out if the user gave none: 'recent', 'latest' and 'downloaded' are no names." },
           "kind": { "type": "string", "enum": ["document", "spreadsheet", "pdf", "image", "video", "audio", "folder", "any"], "description": "What to look for." },
-          "when": { "type": "string", "description": "When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'." },
+          "when": { "type": "string", "description": "When it was saved or changed: 'today', 'yesterday', 'this week', or a date range like '2026-12-01..2026-12-07'. Leave out for 'recently' and 'latest', and sort by newest." },
           "where": { "type": "string", "description": "'downloads', 'desktop', 'documents', 'pictures', or another folder by name or reference. Leave out to search everywhere." },
           "sort": { "type": "string", "enum": ["newest", "oldest", "largest", "name"], "description": "Leave out for the best match first." },
           "limit": { "type": "integer", "minimum": 1, "description": "Default 5. Give more when the user means all of them." }
