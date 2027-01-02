@@ -107,6 +107,8 @@ pub trait Body {
     fn go_on(&mut self);
     /// The assistant fell silent because somebody seemed to speak over it, and there was nobody. The ears learn from that.
     fn nobody_spoke(&mut self) {}
+    /// Somebody has spoken over it, and went on when it was silent.
+    fn somebody_spoke(&mut self) {}
     /// Falls silent at once, and forgets the rest. Returns how many milliseconds of the reply were heard.
     fn hush(&mut self) -> u32;
     fn send(&mut self, message: AppToServer);
@@ -726,6 +728,9 @@ impl<B: Body> Talk<B> {
                 self.begin_turn(now);
             }
         } else if session.paused && voiced >= session.enough {
+            if session.broke_in {
+                self.body.somebody_spoke();
+            }
             self.cut();
             self.begin_turn(now);
         } else if found == Some(Found::Ended) || session.finder.silence() >= ONLY_A_COUGH {
@@ -1250,6 +1255,9 @@ mod tests {
         fn nobody_spoke(&mut self) {
             self.note("nobody spoke");
         }
+        fn somebody_spoke(&mut self) {
+            self.note("somebody spoke");
+        }
         fn hush(&mut self) -> u32 {
             self.note("hush");
             std::mem::take(&mut self.heard_ms)
@@ -1691,7 +1699,7 @@ mod tests {
         pc.hear_as(Whose::OverIt, 0.9, 20);
         assert_eq!(pc.notes(), ["pause", "Listening"]);
         pc.hear(0.9, 100);
-        assert_eq!(pc.notes(), ["hush", "heard 1: 1000 None 0", "interrupt 1 at 0"]);
+        assert_eq!(pc.notes(), ["somebody spoke", "hush", "heard 1: 1000 None 0", "interrupt 1 at 0"]);
         let sent = (pc.talk.body().sent.len() - before) * 20;
         assert!((340 + 1_200 + 60..=340 + 1_200 + 120).contains(&sent), "{sent}");
     }

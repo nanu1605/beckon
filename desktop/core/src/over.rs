@@ -17,7 +17,7 @@ use crate::echo::{BANDS, Bands};
 /// In a room, sound fades by this much in a block, in decibels, or faster.
 const FADES: f32 = 0.8;
 /// What is hardly louder than the room itself explains nothing. Its noise can get louder, and that is noticed after a while.
-const OVER_THE_NOISE: f32 = 6.0;
+const OVER_THE_NOISE: f32 = 9.0;
 const NOISE_RISES: f32 = 0.02;
 /// Below this, the assistant is silent, and so is a range of tones below the second one.
 const SPEAKS: f32 = -50.0;
@@ -47,6 +47,19 @@ const MORE_VOICES: u32 = 4;
 const MORE_LEFT: f32 = 0.35;
 const MOST_WRONG: u16 = 3;
 const A_MINUTE: usize = 6_000;
+
+/// Now and then, the canceller loses the way of the echo, and has to find it again: the loudspeaker has started anew, and Windows plays some
+/// thousandths of a second earlier or later. For a second or so, nearly the whole voice of the assistant is left then. That shows in the
+/// bands in which the microphone hears just as much as it always does of this voice: hardly anything is taken away there any more. In
+/// this time, only what the microphone itself hears counts, and there has to be more than this voice explains.
+const AS_ALWAYS: f32 = 6.0;
+const HARDLY_TAKEN: f32 = 4.0;
+const PART_TAKEN: f32 = 0.5;
+const USUALLY_TAKEN: f32 = 4.0;
+const ALMOST_ALL: f32 = 0.75;
+const LATELY: usize = 8;
+/// What was left meanwhile still counts for so many blocks in what was heard last. So it lasts that much longer.
+const FINDS_IT: usize = 40;
 
 /// How much was left that the assistant's voice does not explain, on average over some blocks: a short time for a loud voice, and a longer
 /// one for a soft one.
@@ -121,14 +134,33 @@ impl Usual {
 
 /// What was there a moment ago, until something is learned from it.
 struct Moment {
-    /// How much was left in each band, where that says something.
+    /// How much was left in each band, and how much the microphone heard, where that says something.
     left: [Option<f32>; BANDS],
+    heard: [Option<f32>; BANDS],
     averages: Option<[f32; 2]>,
+    heard_average: f32,
+    /// How much the canceller took away, and whether it had lost the way.
+    taken: Option<Taken>,
+    lost: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Taken {
+    average: f32,
+    few: f32,
 }
 
 pub struct Over {
     usual: [Usual; BANDS],
     looks: [Look; 2],
+    /// The same for the microphone itself, before anything is taken away.
+    usually_heard: [Usual; BANDS],
+    heard: Look,
+    /// How much the canceller takes away of the assistant's voice, and how much it was in the last blocks.
+    usually_taken: Usual,
+    taken: VecDeque<Option<Taken>>,
+    /// For how many more blocks nobody trusts the canceller.
+    lost: usize,
     /// How loud the room is by itself. Nothing as long as nothing was heard.
     noise: Option<Bands>,
     /// How loud what was played can still be in the room.
@@ -147,6 +179,11 @@ impl Default for Over {
         Self {
             usual: [Usual::default(); BANDS],
             looks: [Look::new(16, 0.8, 2.0), Look::new(40, 0.9, 1.3)],
+            usually_heard: [Usual::default(); BANDS],
+            heard: Look::new(16, 0.8, 1.3),
+            usually_taken: Usual::default(),
+            taken: VecDeque::with_capacity(LATELY + 1),
+            lost: 0,
             noise: None,
             rings: [f32::MIN; BANDS],
             lately: VecDeque::with_capacity(LATER + 1),
@@ -170,7 +207,9 @@ impl Over {
         self.rings = [f32::MIN; BANDS];
         self.lately.clear();
         self.looks.iter_mut().for_each(|look| look.last.clear());
-        self.voices = 0;
+        self.heard.last.clear();
+        self.taken.clear();
+        (self.lost, self.voices) = (0, 0);
     }
 
     /// How much was not explained just now, over a short time and a longer one, and how much is enough.
@@ -186,12 +225,25 @@ impl Over {
     fn take_care(&mut self, wrong: u16) {
         (self.wrong, self.wrong_at) = (wrong.min(MOST_WRONG), self.spoken);
         let care = 1.0 + MORE_LEFT * f32::from(self.wrong);
-        self.looks.iter_mut().for_each(|look| look.care = care);
+        self.looks.iter_mut().chain([&mut self.heard]).for_each(|look| look.care = care);
     }
 
-    /// Takes the next block while the assistant speaks: how loud what it says arrives in each band, how loud it is there after the first
-    /// step of the canceller, and whether the speech detection hears a voice. Says whether somebody speaks over it.
-    pub fn hear(&mut self, arrives: &Bands, left: &Bands, voice: bool) -> bool {
+    /// It was somebody after all.
+    pub fn was_right(&mut self) {
+        self.take_care(self.wrong.saturating_sub(1));
+    }
+
+    /// Takes the next block while the assistant speaks: how loud what it says arrives in each band, how loud the microphone is there, how
+    /// loud it is after the first step of the canceller, and whether the speech detection hears a voice. `sounds_like_it` says whether what
+    /// is left goes up and down like what was played. Says whether somebody speaks over the assistant.
+    pub fn hear(
+        &mut self,
+        arrives: &Bands,
+        heard: &Bands,
+        left: &Bands,
+        voice: bool,
+        sounds_like_it: impl FnOnce() -> bool,
+    ) -> bool {
         self.look_at_the_noise(left);
         let noise = self.noise.unwrap_or(*left);
         for (rings, arrives) in self.rings.iter_mut().zip(arrives) {
@@ -204,19 +256,31 @@ impl Over {
         }
         self.voices = self.voices << 1 | u64::from(voice);
 
-        let mut unexplained = 0.0;
-        for band in 0..BANDS {
-            let explained = (self.rings[band] + self.usual[band].most()).max(noise[band] + OVER_THE_NOISE);
-            unexplained += (left[band] - explained).clamp(0.0, MOST_OF_A_BAND);
+        let unexplained = self.unexplained(left, &self.usual, &noise);
+        let heard_average = self.heard.add(self.unexplained(heard, &self.usually_heard, &noise));
+        let says_something =
+            |band: usize| speaks && self.rings[band] > HAS_TONES && arrives[band] > self.rings[band] - FRESH;
+        let over_the_noise = |band: usize, loud: f32| {
+            (says_something(band) && loud > noise[band] + OVER_THE_NOISE).then(|| loud - self.rings[band])
+        };
+        let lefts = std::array::from_fn(|band| over_the_noise(band, left[band]));
+        let heards: [Option<f32>; BANDS] = std::array::from_fn(|band| over_the_noise(band, heard[band]));
+        let taken = self.taken_from(heard, left, &heards);
+        self.taken.push_back(taken);
+        if self.taken.len() > LATELY {
+            self.taken.pop_front();
         }
-        #[expect(clippy::cast_precision_loss, reason = "a small number")]
-        let unexplained = unexplained / BANDS as f32;
+        self.lost = if self.has_lost_the_way() && sounds_like_it() { FINDS_IT } else { self.lost.saturating_sub(1) };
+        let lost = self.lost > 0;
         let limits = [self.looks[0].limit(), self.looks[1].limit()];
         let averages = [self.looks[0].add(unexplained), self.looks[1].add(unexplained)];
         let knows = self.spoken > LEARNS;
         let has_voice =
             (self.voices & ((1 << VOICE_OF) - 1)).count_ones() >= VOICES + MORE_VOICES * u32::from(self.wrong);
-        let over = knows && has_voice && averages.iter().zip(limits).any(|(average, limit)| *average > limit);
+        let over = knows
+            && has_voice
+            && averages.iter().zip(limits).any(|(average, limit)| *average > limit)
+            && (!lost || heard_average > self.heard.limit());
 
         // When somebody is noticed, the assistant falls silent, and what was there just before waits. If it goes on, it was wrong, and learns
         // from that. If not, it was the user, and nothing is learned of them.
@@ -228,25 +292,66 @@ impl Over {
         {
             self.learn(&before);
         }
-        let says_something = |band: usize| {
-            let fresh = self.rings[band] > HAS_TONES && arrives[band] > self.rings[band] - FRESH;
-            (speaks && fresh && left[band] > noise[band] + OVER_THE_NOISE).then(|| left[band] - self.rings[band])
-        };
-        self.lately.push_back(Moment {
-            left: std::array::from_fn(says_something),
-            averages: (speaks && self.spoken > LEARNS).then_some(averages),
-        });
+        let averages = (speaks && self.spoken > LEARNS).then_some(averages);
+        self.lately.push_back(Moment { left: lefts, heard: heards, averages, heard_average, taken, lost });
         over
     }
 
-    fn learn(&mut self, Moment { left, averages }: &Moment) {
-        for (usual, left) in self.usual.iter_mut().zip(left) {
-            if let Some(left) = left {
-                usual.learn(*left);
-            }
+    /// How much more there is than the assistant's voice and the room explain, on average over the bands.
+    #[expect(clippy::cast_precision_loss, reason = "a small number")]
+    fn unexplained(&self, sound: &Bands, usual: &[Usual; BANDS], noise: &Bands) -> f32 {
+        let more = |band: usize| {
+            let explained = (self.rings[band] + usual[band].most()).max(noise[band] + OVER_THE_NOISE);
+            (sound[band] - explained).clamp(0.0, MOST_OF_A_BAND)
+        };
+        (0..BANDS).map(more).sum::<f32>() / BANDS as f32
+    }
+
+    /// How much the canceller takes away in the bands in which the microphone hears as much of the assistant as always, and in which part of
+    /// them that is hardly anything. `heards` is how much it hears there now, compared with what was played.
+    fn taken_from(&self, heard: &Bands, left: &Bands, heards: &[Option<f32>; BANDS]) -> Option<Taken> {
+        let as_always = |band: &usize| {
+            let usual = &self.usually_heard[*band];
+            usual.count >= KNOWN && heards[*band].is_some_and(|now| (now - usual.average).abs() < AS_ALWAYS)
+        };
+        let hardly = HARDLY_TAKEN.max(self.usually_taken.average * PART_TAKEN);
+        let (mut many, mut sum, mut few) = (0.0, 0.0, 0.0);
+        for band in (0..BANDS).filter(as_always) {
+            let taken = (heard[band] - left[band]).max(0.0);
+            (many, sum, few) = (many + 1.0, sum + taken, few + f32::from(u8::from(taken < hardly)));
         }
-        if let Some(averages) = averages {
-            self.looks.iter_mut().zip(averages).for_each(|(look, average)| look.learn(*average));
+        (many >= 2.0).then_some(Taken { average: sum / many, few: few / many })
+    }
+
+    /// Whoever speaks leaves most bands alone, and there the canceller goes on as before. If it has lost the way, it takes away hardly
+    /// anything anywhere.
+    #[expect(clippy::cast_precision_loss, reason = "a small number")]
+    fn has_lost_the_way(&self) -> bool {
+        let (many, few) = self.taken.iter().flatten().fold((0, 0.0), |(many, few), taken| (many + 1, few + taken.few));
+        let usual = &self.usually_taken;
+        many >= LATELY / 4 && usual.count >= KNOWN && usual.average > USUALLY_TAKEN && few / (many as f32) > ALMOST_ALL
+    }
+
+    fn learn(&mut self, moment: &Moment) {
+        let all = |usual: &mut [Usual; BANDS], now: &[Option<f32>; BANDS]| {
+            usual
+                .iter_mut()
+                .zip(now)
+                .filter_map(|(usual, now)| Some((usual, (*now)?)))
+                .for_each(|(usual, now)| usual.learn(now));
+        };
+        all(&mut self.usually_heard, &moment.heard);
+        self.heard.learn(moment.heard_average);
+        // What is left while the canceller looks for the way says nothing about later.
+        if moment.lost {
+            return;
+        }
+        all(&mut self.usual, &moment.left);
+        if let Some(taken) = moment.taken {
+            self.usually_taken.learn(taken.average);
+        }
+        if let Some(averages) = moment.averages {
+            self.looks.iter_mut().zip(averages).for_each(|(look, average)| look.learn(average));
         }
     }
 
@@ -298,12 +403,14 @@ mod tests {
             for block in 0..blocks {
                 self.at += 1;
                 let played = self.says(14, -6.0);
+                let user_is_silent = user.is_none();
                 let user = user.map_or([-90.0; BANDS], |loud| self.says(19, loud));
-                let left = std::array::from_fn(|band| {
-                    let own = played[band] - less + 4.0 * self.dice();
-                    own.max(user[band]).max(-60.0 + self.dice())
-                });
-                if self.over.hear(&played, &left, voice) {
+                let dice = self.dice();
+                let with = |less: f32| -> Bands {
+                    std::array::from_fn(|band| (played[band] - less + 4.0 * dice).max(user[band]).max(-60.0 + dice))
+                };
+                let (heard, left) = (with(1.0), with(less));
+                if self.over.hear(&played, &heard, &left, voice, || user_is_silent) {
                     return Some(block);
                 }
             }
@@ -320,6 +427,24 @@ mod tests {
             let noticed = scene.run(200, less, Some(-14.0), true);
             assert!(noticed.is_some_and(|blocks| blocks < 40), "{less}: {noticed:?}");
         }
+    }
+
+    #[test]
+    fn while_the_canceller_looks_for_the_way_of_the_echo_only_the_microphone_counts() {
+        let mut scene = Scene::new();
+        assert_eq!(scene.run(2_000, 20.0, None, true), None);
+        let limits = scene.over.how_sure().map(|(_, limit)| limit);
+        // Windows plays a little later, and for a second nothing is taken away any more.
+        assert_eq!(scene.run(100, 1.0, None, true), None);
+        assert_eq!(scene.run(1_000, 20.0, None, true), None);
+        assert!(
+            scene.over.how_sure().iter().zip(limits).all(|((_, now), before)| *now <= before),
+            "nothing is learned of that"
+        );
+        // Somebody who is about as loud as the assistant is heard even then.
+        assert_eq!(scene.run(60, 1.0, None, true), None);
+        let noticed = scene.run(200, 1.0, Some(-2.0), true);
+        assert!(noticed.is_some_and(|blocks| blocks < 60), "{noticed:?}");
     }
 
     #[test]
@@ -340,7 +465,8 @@ mod tests {
             for _ in 0..50 {
                 scene.at += 1;
                 let user = scene.says(19, -14.0);
-                scene.over.hear(&[-90.0; BANDS], &user.map(|band| band.max(-60.0)), true);
+                let user = user.map(|band| band.max(-60.0));
+                scene.over.hear(&[-90.0; BANDS], &user, &user, true, || false);
             }
             scene.over.rest(&[-60.0; BANDS]);
             assert_eq!(scene.run(300, 12.0, None, true), None);

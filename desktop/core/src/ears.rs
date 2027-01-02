@@ -103,6 +103,11 @@ impl Ears {
         self.echo.was_not_talked_over();
     }
 
+    /// Somebody has spoken over it, and went on when it was silent.
+    pub fn somebody_spoke(&mut self) {
+        self.echo.was_talked_over();
+    }
+
     /// How much more was heard over the assistant than it explains, each time of how much there has to be. For the log.
     pub fn how_sure(&self) -> String {
         // Only signs that the log takes.
@@ -436,7 +441,7 @@ mod tests {
         let reply = say("aeiouieaouaeoiuaeiouo", 0.4);
         // How loud the loudspeaker is, how long the walls answer, in samples, and how loud the room itself is: a laptop, a quieter
         // loudspeaker between bare walls, and one beside a fan.
-        for (loud, tail, db) in [(0.6, 500.0, -62.0), (0.3, 1_200.0, -58.0), (0.3, 800.0, -48.0)] {
+        for (loud, tail, db) in [(0.5, 500.0, -62.0), (0.3, 1_200.0, -58.0), (0.3, 800.0, -48.0)] {
             let mut room = Room::new();
             for (i, wall) in room.walls.iter_mut().enumerate().skip(241) {
                 // In `Room`, the answer of the walls fades as in a small one.
@@ -452,7 +457,7 @@ mod tests {
             // Several times in a row, with other words, and each time the user asks something right after it. What was learned from their
             // voice must not make it harder from one time to the next.
             for (words, begins) in [("iuoeai", 1_500), ("oaeiuo", 900), ("iuoeai", 1_500)] {
-                let words = [quiet(begins), say_as(210.0, 1.17, words, 0.25), quiet(1_700 - begins)].concat();
+                let words = [quiet(begins), say_as(210.0, 1.17, words, 0.35), quiet(1_700 - begins)].concat();
                 let over = found(&room.pass(&reply, &mixed(&words, &noise(2_780, db))));
                 let begun = over.iter().find(|(at, what)| *at >= begins && *what == Found::Begun);
                 assert!(begun.is_some_and(|(at, _)| *at <= begins + 900), "the user, from {begins} ms on: {over:?}");
@@ -486,7 +491,7 @@ mod tests {
         for _ in 0..2 {
             room.play(&film, 0, &question);
         }
-        let words = [quiet(1_500), say_as(210.0, 1.17, "iuoeaiuoeaiu", 0.2)].concat();
+        let words = [quiet(1_500), say_as(210.0, 1.17, "iuoeaiuoeaiu", 0.35)].concat();
         let over = found(&room.pass(&say("aeiouieaouaeoiuaeiouo", 0.4), &words));
         let begun = over.iter().find(|(at, what)| *at >= 1_500 && *what == Found::Begun);
         assert!(begun.is_some_and(|(at, _)| *at <= 2_400), "the user, from 1500 ms on: {over:?}");

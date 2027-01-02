@@ -32,6 +32,13 @@ const STOP = words("stop", "Wait, please make it shorter.", "Zira");
 const STORY = words("story", "Once upon a time there was a dragon who lived on a hill above a small village and who loved nothing more than a cup of hot tea with milk and ginger while the sun went down behind the mountains and the children of the village came up the path to hear his stories about the sea", "David", 24_000);
 /** How long it takes, in ms. */
 const STORY_MS = (readFileSync(STORY).length - 44) / 48;
+/** From its first sound to its last one, without the silence at both ends of the file. */
+const SPOKEN_MS = ((): number => {
+  const sound = readFileSync(STORY).subarray(44);
+  const samples = new Int16Array(sound.buffer.slice(sound.byteOffset, sound.byteOffset + sound.length - sound.length % 2));
+  const loud = (sample: number): boolean => Math.abs(sample) > 32_768 * 10 ** (-50 / 20);
+  return (samples.findLastIndex(loud) - samples.findIndex(loud)) / 24;
+})();
 
 /** It has to be there before the app listens. */
 const room = new Room();
@@ -141,7 +148,7 @@ await step("the assistant does not hear itself in a room with an echo", async ()
   await room.sounds_like({ echo_db: -6, delay_ms: 120, tail_ms: 200, noise_db: -60 });
   const stops = await cancelled();
   const lengths: number[] = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     await tap();
     await shows("Listening");
     await sleep(300);
@@ -154,7 +161,11 @@ await step("the assistant does not hear itself in a room with an echo", async ()
   }
   measures["answer_with_echo_ms"] = lengths.map(Math.round);
   measures["answer_should_take_ms"] = Math.round(STORY_MS);
+  measures["answer_without_silence_ms"] = Math.round(SPOKEN_MS);
   assert.equal(await cancelled(), stops, "it was never interrupted");
+  // A single break makes an answer longer. Before each one the loudspeaker starts anew, and that is when it used to happen.
+  const broken = lengths.filter((length) => length > Math.min(...lengths, SPOKEN_MS) + 100);
+  assert.deepEqual(broken.map(Math.round), [], "no answer has a break");
 });
 
 await step("whoever talks over the assistant silences it", async () => {

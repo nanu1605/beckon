@@ -63,6 +63,10 @@ impl Body for Talker {
         self.sound.go_on();
     }
 
+    fn somebody_spoke(&mut self) {
+        self.sound.somebody_spoke();
+    }
+
     fn nobody_spoke(&mut self) {
         self.sound.nobody_spoke();
     }

@@ -41,6 +41,10 @@ const LATEST: usize = 50;
 /// As long as the way is not known, it is taken for a short one. What the assistant says arrives within so many blocks.
 const USUAL_WAY: usize = 1;
 const ARRIVES: usize = 4;
+/// Whether the canceller has lost the way is judged by so many blocks of what is left after its first step.
+/// Then it goes up and down just as what was played does. Somebody who speaks over it changes that.
+const COMPARED_FIRST: usize = 16;
+const JUST_LIKE_IT: f32 = 0.8;
 /// How often that is done, and how alike both have to be.
 const EVERY: usize = 10;
 const SURE: f32 = 0.5;
@@ -171,7 +175,7 @@ impl Default for Echo {
             spectrum: Spectrum::new(),
             source: Trail::new(LATEST + LONG),
             heard: Trail::new(LONG),
-            first: Trail::new(1),
+            first: Trail::new(COMPARED_FIRST),
             left: Trail::new(COMPARED),
             way: None,
             found: None,
@@ -320,12 +324,22 @@ impl Echo {
         }
         // While the canceller learns the way anew, a lot more is left than usual, and nobody has to have spoken.
         let knows = self.knows_the_way();
-        self.first.bands.back().is_some_and(|left| self.over.hear(&arrives, left, voice) && knows)
+        let (Some(heard), Some(left)) = (self.heard.bands.back(), self.first.bands.back()) else { return false };
+        let (first, source) = (&self.first, &self.source);
+        let ways = way.saturating_sub(AWAY)..(way + AWAY + 1).min(LATEST + 1);
+        let sounds_like_it =
+            || first.alike(source, COMPARED_FIRST, ways, false).is_some_and(|(_, alike)| alike >= JUST_LIKE_IT);
+        self.over.hear(&arrives, heard, left, voice, sounds_like_it) && knows
     }
 
     /// It was not so, or it was only a cough.
     pub fn was_not_talked_over(&mut self) {
         self.over.was_wrong();
+    }
+
+    /// It was somebody.
+    pub fn was_talked_over(&mut self) {
+        self.over.was_right();
     }
 
     pub fn how_sure(&self) -> [(f32, f32); 2] {

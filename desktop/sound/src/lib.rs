@@ -186,6 +186,10 @@ impl Sound {
         self.0.mouth.go_on();
     }
 
+    pub fn somebody_spoke(&self) {
+        locked(&self.0.ears).somebody_spoke();
+    }
+
     /// The assistant has fallen silent because somebody seemed to speak over it, and then there was nobody.
     pub fn nobody_spoke(&self) {
         locked(&self.0.ears).nobody_spoke();
