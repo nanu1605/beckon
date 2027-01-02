@@ -222,13 +222,15 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     // While one window hands over to the next, there is none for a moment, or the desktop is in front. When the card goes after an approval
     // and the PC is busy, that can take a while, and now and then Windows gives the keyboard to nobody. Then the window that was in front
-    // before gets it from here. Somebody who has clicked on the desktop means no window.
-    let a_window = || !in_front().is_invalid() && !is_desktop_or_taskbar(in_front());
-    if !wait(Duration::from_millis(600), a_window) && in_front().is_invalid() {
-        if let Some(last) = last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last)) {
-            bring_to_front(last);
-        }
-        wait(Duration::from_millis(900), a_window);
+    // before gets it from here, unless the user has gone to the desktop themselves.
+    let nobody = |front: HWND| front.is_invalid() || is_desktop_or_taskbar(front);
+    let somebody = || !nobody(in_front()) && (before.is_some() || !is_ours(in_front(), own));
+    if !wait(Duration::from_millis(600), somebody)
+        && nobody(in_front())
+        && let Some(last) = last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last))
+    {
+        bring_to_front(last);
+        wait(Duration::from_millis(900), somebody);
     }
     let front = in_front();
     let window = match before {

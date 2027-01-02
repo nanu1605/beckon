@@ -31,6 +31,10 @@ On a real Windows at GitHub, with an echo, the recording of the old version has 
 
 In 240 answers in 20 ordinary made-up rooms, its voice broke 90 times with 0.4.1, and never with 0.4.2. It can still happen in three cases: if somebody else talks in the room, in a large, empty hall, and with a microphone that keeps changing its own loudness. **The price:** it stops a little later when you talk over it. In a normal voice, that is mostly after 0.3 seconds (before: 0.2), with a headset too (before: 0.1), and with a soft voice mostly after about 1.2 seconds (before: 0.6). The specification wants 0.15 seconds. Both together are not possible over a loudspeaker. Esc always stops it at once. The numbers are in [decision 0011](../decisions/0011-phase-2-working-choices.md).
 
+On a real Windows at GitHub, with an echo, three recorded answers have no break, and it falls silent 0.17 to 0.26 seconds after somebody begins to speak. Your room can still be another one than all of mine.
+
+There is also a small repair beside the voice: after an approval by mouse, typing could fail on a busy PC ("No window is in front"), because Windows shows the desktop for a blink when the card goes.
+
 Your server now also counts how often Beckon stopped although nobody said a word.
 
 ## What is there now

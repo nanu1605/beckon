@@ -742,7 +742,12 @@ await step("a song in the browser stops and goes on when the user says so", asyn
   try {
     await song("plays");
     await sleep(2_000);
-    const paused = await act("system_media", { command: "pause" }, "Pause the song.");
+    let paused = await act("system_media", { command: "pause" }, "Pause the song.");
+    // On a busy machine, the browser tells Windows of its song only after some seconds.
+    for (let again = 0; again < 3 && paused.code === "not_found"; again += 1) {
+      await sleep(3_000);
+      paused = await act("system_media", { command: "pause" }, "Pause the song.");
+    }
     // What a song is called comes from a stranger.
     assert.deepEqual([paused.ok, paused.data["outside_text"]], [true, "Dragon song by Somebody"], JSON.stringify(paused));
     await song("is silent");

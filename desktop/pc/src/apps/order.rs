@@ -37,6 +37,9 @@ use crate::{
 /// The windows that were in front, the last one first, and when they came there. More than this nobody goes back.
 static USED: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
 const MOST: usize = 200;
+/// When a small window of this app goes, Windows can put the desktop in front for a moment, in milliseconds, before it finds the next one.
+/// Nobody has gone there. Whoever has clicked on the desktop and then held the button of the card was there longer ago.
+const IN_PASSING: u32 = 1_000;
 /// Within this time, "next" goes on from where the last one led.
 const GOES_ON: Duration = Duration::from_secs(20);
 
@@ -106,12 +109,19 @@ pub fn last_but(small: &[isize]) -> Option<HWND> {
 }
 
 fn last_of(counts: impl Fn(HWND) -> bool) -> Option<HWND> {
-    let used = used().clone();
+    let (used, now) = (used().clone(), now());
     let is_desktop = |window: &HWND| ["Progman", "WorkerW"].contains(&class(*window).as_str());
     let comes_between = |window: &HWND| is_part_of_windows(&class(*window), &describe(*window).program);
-    let mut others =
-        used.into_iter().map(|(window, _)| handle(window)).filter(|window| counts(*window) && is_shown(*window));
-    others.find(|window| is_desktop(window) || !is_minimised(*window) && !comes_between(window))
+    let others = used.into_iter().map(|(window, at)| (handle(window), at));
+    let mut others = others.filter(|(window, _)| counts(*window) && is_shown(*window));
+    let is_it = |(window, at): &(HWND, u32)| {
+        if is_desktop(window) {
+            now.wrapping_sub(*at) > IN_PASSING
+        } else {
+            !is_minimised(*window) && !comes_between(window)
+        }
+    };
+    others.find(is_it).map(|(window, _)| window)
 }
 
 fn sorted(mut windows: Vec<Window>) -> Vec<Window> {
