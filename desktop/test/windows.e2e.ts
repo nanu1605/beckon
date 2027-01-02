@@ -991,6 +991,8 @@ test("the orb does not jump when an answer comes quickly", async () => {
   await page.waitForTimeout(80);
   await fake.tell({ kind: "answer", text: "Done." });
   await page.waitForTimeout(500);
+  // A busy machine draws only a few in this time.
+  await page.waitForFunction(() => (window as unknown as { heights: unknown[] }).heights.length > 10);
   const heights = await page.evaluate(() => (window as unknown as { heights: [number, number][] }).heights) as [number, number][];
   // On a busy machine some pictures are left out, and the next one is further away. That is no jump.
   const steps = heights.slice(1).map(([at, height], i) => Math.abs(height - heights[i]![1]) / Math.max(1, (at - heights[i]![0]) / 17));

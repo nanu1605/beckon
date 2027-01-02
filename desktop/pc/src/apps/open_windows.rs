@@ -220,14 +220,15 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
 /// held the button of the card with the mouse is in the card, and means the window that they came from. Nobody works on the desktop or in
 /// the taskbar, and the main window of this app is never touched.
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
-    // While one window hands over to the next, there is none for a moment. When the card goes after an approval and the PC is busy, that can
-    // take a while, and now and then Windows gives the keyboard to nobody. Then the window that was in front before gets it from here.
-    let somebody = || !in_front().is_invalid();
-    if !wait(Duration::from_millis(600), somebody) {
+    // While one window hands over to the next, there is none for a moment, or the desktop is in front. When the card goes after an approval
+    // and the PC is busy, that can take a while, and now and then Windows gives the keyboard to nobody. Then the window that was in front
+    // before gets it from here. Somebody who has clicked on the desktop means no window.
+    let a_window = || !in_front().is_invalid() && !is_desktop_or_taskbar(in_front());
+    if !wait(Duration::from_millis(600), a_window) && in_front().is_invalid() {
         if let Some(last) = last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last)) {
             bring_to_front(last);
         }
-        wait(Duration::from_millis(900), somebody);
+        wait(Duration::from_millis(900), a_window);
     }
     let front = in_front();
     let window = match before {

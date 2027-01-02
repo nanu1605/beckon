@@ -18,9 +18,8 @@ const FAR_AWAY_DB: f32 = WANTED_DB - 26.0;
 const OVER_IT_DB: f32 = WANTED_DB - 14.0;
 /// As long as the canceller still learns, a voice is only a hint, and stops nobody.
 const A_HINT: f32 = 0.6;
-/// The assistant's last word can still be heard in the room for so many blocks: half a second. Bluetooth alone takes a quarter
-/// of a second.
-const RINGS: usize = 50;
+/// The assistant's last word can still be heard in the room for so long: half a second. Bluetooth alone takes a quarter of a second.
+const RINGS: Ticks = 5_000_000;
 /// Only a clear voice says how loud somebody speaks.
 const CLEAR: f32 = 0.8;
 /// The microphone waits up to 40 ms until it is known what was played at the same time.
@@ -44,13 +43,15 @@ pub struct Piece {
     pub ends: Ticks,
 }
 
+#[derive(Default)]
 pub struct Ears {
     converter: Option<Converter>,
     /// Blocks that wait for what was played, whether they are perfect silence, and when they begin.
     waiting: VecDeque<([f32; BLOCK], bool, Ticks)>,
     echo: Echo,
-    /// Blocks since the assistant's voice was played the last time.
-    spoke: usize,
+    /// When the assistant's voice was played the last time, and when the last block was heard. The microphone may have been closed between.
+    spoke: Option<Ticks>,
+    now: Ticks,
     gain: Gain,
     /// The microphone and the loudspeaker for which the two know their way.
     devices: [String; 2],
@@ -61,23 +62,6 @@ pub struct Ears {
     piece: Piece,
     /// The model has heard a voice, whoever it is.
     has_voice: bool,
-}
-
-impl Default for Ears {
-    fn default() -> Self {
-        Self {
-            converter: None,
-            waiting: VecDeque::new(),
-            echo: Echo::default(),
-            spoke: RINGS,
-            gain: Gain::default(),
-            devices: Default::default(),
-            model: Silero::new(),
-            unheard: Vec::new(),
-            piece: Piece::default(),
-            has_voice: false,
-        }
-    }
 }
 
 impl Ears {
@@ -121,8 +105,9 @@ impl Ears {
 
     /// How much more was heard over the assistant than it explains, each time of how much there has to be. For the log.
     pub fn how_sure(&self) -> String {
+        // Only signs that the log takes.
         let [short, long] = self.echo.how_sure().map(|(average, limit)| format!("{average:.1} of {limit:.1}"));
-        format!("{:?} {short}, {long}", self.echo.room())
+        format!("{:?} {short} - {long}", self.echo.room())
     }
 
     /// Takes sound of any length in one channel, with `rate` samples a second. `at` is when the first one was recorded.
@@ -139,7 +124,10 @@ impl Ears {
             && (self.waiting.len() > WAITS || self.echo.is_ready(*at))
             && let Some((block, dead, at)) = self.waiting.pop_front()
         {
-            self.spoke = if speaks { 0 } else { self.spoke.saturating_add(1) };
+            self.now = at;
+            if speaks {
+                self.spoke = Some(at);
+            }
             pieces.extend(self.take(block, dead, at));
         }
         pieces
@@ -203,7 +191,7 @@ impl Ears {
 
     /// Whether the assistant's own voice can be in the microphone.
     fn can_hear_itself(&self) -> bool {
-        self.spoke < RINGS
+        self.spoke.is_some_and(|spoke| self.now.saturating_sub(spoke) < RINGS)
     }
 
     /// Whether it is loud enough for somebody who speaks to the PC.
@@ -471,6 +459,22 @@ mod tests {
                 room.pass(&[], &mixed(&question, &noise(2_700, db)));
             }
         }
+    }
+
+    #[test]
+    fn whoever_speaks_as_soon_as_the_microphone_opens_again_is_heard_at_once() {
+        let mut room = Room::new();
+        room.walls.iter_mut().for_each(|wall| *wall *= 0.3);
+        room.pass(&say("aeiouaeiouaeiou", 0.4), &[]);
+        // It was closed in the middle of a word, and a second later it is opened again.
+        room.ears.begin_anew();
+        room.now += 16_000;
+        let pieces = room.pass(&[], &[quiet(100), say("iuoeai", 0.2)].concat());
+        assert!(pieces.iter().all(|piece| piece.whose == Whose::TheUsers));
+        assert!(found(&pieces).first().is_some_and(|(at, _)| *at < 300));
+        // The log takes what is written down when somebody speaks over the assistant.
+        let sure = room.ears.how_sure();
+        assert!(sure.len() <= 60 && sure.chars().all(|c| c.is_ascii_alphanumeric() || "._- ".contains(c)), "{sure}");
     }
 
     #[test]
