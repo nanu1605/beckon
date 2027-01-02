@@ -123,6 +123,11 @@ pub fn close_task(app: State<'_, App>) {
 #[tauri::command]
 pub async fn leave_card(app: State<'_, App>) -> Result<(), String> {
     app.surfaces.leave_card();
+    // On a slow PC, the same click can give the card the keyboard once more, after it has gone back.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    if !app.asks() {
+        app.surfaces.leave_card();
+    }
     Ok(())
 }
 

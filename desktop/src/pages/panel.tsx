@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Reminder } from "../../../shared/generated/typescript/protocol.ts";
 import { type AppState, goTo, meters, type Meters, phrases, reminders } from "../bridge.ts";
 import { useNow } from "../parts.tsx";
+import { isSeen, onSeen } from "../seen.ts";
 import { clockOf, daysTo, metersOf } from "../words.ts";
 import { useDraft, useList } from "./lists.tsx";
 
@@ -36,11 +37,11 @@ const YourPc = () => {
   const [now, setNow] = useDraft<Meters | undefined>("meters", undefined);
   useEffect(() => {
     let gone = false;
-    const look = (): void => { if (!document.hidden) void meters().then((seen) => { if (!gone) setNow(seen); }, () => undefined); };
+    const look = (): void => { if (isSeen()) void meters().then((seen) => { if (!gone) setNow(seen); }, () => undefined); };
     look();
     const timer = setInterval(look, LOOKS_MS);
-    document.addEventListener("visibilitychange", look);
-    return () => { gone = true; clearInterval(timer); document.removeEventListener("visibilitychange", look); };
+    const deaf = onSeen(look);
+    return () => { gone = true; clearInterval(timer); deaf(); };
   }, []);
   const all = now ? metersOf(now) : [];
   return all.length === 0 ? null : (

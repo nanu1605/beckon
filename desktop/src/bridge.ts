@@ -195,6 +195,10 @@ export interface AppState {
   calm: boolean;
   /** A game or something like it fills the screen (13.7). The bar has no glass and no light then. */
   game: boolean;
+  /** Another window lies over the whole main window, so nobody sees it. */
+  covered: boolean;
+  /** Windows is locked. */
+  locked: boolean;
   /** Whether a graphics card draws. Without one, half of the pictures have to be enough. */
   graphics: boolean;
   /** Why the user has to sign in again. */

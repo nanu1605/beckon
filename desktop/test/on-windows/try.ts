@@ -477,11 +477,9 @@ await step("what the main window needs while one sees it, and behind another win
   try {
     await until("the large window", async () => (await hands<Seen[]>("all_windows")).find((w) => w.title === "A large window"), 15);
     await needs("main_covered", 10);
-    const main = await page("main");
-    // How often its page would draw now.
-    measures["main_covered_draws_in_2_s"] = await main.evaluate("new Promise((done) => { let times = 0; const draw = () => { times += 1; requestAnimationFrame(draw); }; requestAnimationFrame(draw); setTimeout(() => done(times), 2000); })");
-    measures["main_covered_is"] = await main.evaluate("document.visibilityState");
+    assert.ok(await (await page("main")).evaluate("document.documentElement.classList.contains('covered')"), "its page rests while nobody sees it");
   } finally { other.end(); }
+  await until("its page to go on", async () => !(await (await page("main")).evaluate("document.documentElement.classList.contains('covered')")), 5);
   await hands("front", { handle: notepad.handle });
   await closeMain();
 });

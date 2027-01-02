@@ -232,6 +232,9 @@ pub struct View {
     pub calm: bool,
     /// A game or something like it fills the screen (13.7).
     pub game: bool,
+    /// Another window lies over the whole main window, or Windows is locked. Then nobody sees what is drawn (13.10).
+    pub covered: bool,
+    locked: bool,
     /// Whether a graphics card draws. Without one, half of the pictures have to be enough (13.10).
     graphics: bool,
     /// Why the user has to sign in again.
@@ -471,6 +474,8 @@ impl App {
             glass: false,
             calm: false,
             game: false,
+            covered: false,
+            locked: false,
             graphics: win::has_graphics(),
             signed_out: None,
             nudge: None,
@@ -1002,11 +1007,18 @@ impl App {
     /// Windows is locked, or open again.
     pub fn lock(&self, locked: bool) {
         self.locked.store(locked, SeqCst);
+        self.change(|view| view.locked = locked);
         self.look_whether_somebody_looks();
         if locked {
             self.end_the_tries();
         }
         self.talk(Event::Locked(locked));
+    }
+
+    /// Whether something waits for a word or a click of the user.
+    pub fn asks(&self) -> bool {
+        let view = locked(&self.view);
+        view.card.is_some() || view.task.as_ref().is_some_and(Task::needs_the_user)
     }
 
     /// Nobody sees how a task ends while Windows is locked or a game is on. So that waits.

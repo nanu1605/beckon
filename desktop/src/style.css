@@ -496,6 +496,9 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
   .page { padding-left: 20px; padding-right: 20px; }
 }
 
+/* Nobody sees it, so it waits where it is (13.10). */
+.covered *, .covered *::before, .covered *::after { animation-play-state: paused !important; }
+
 /* Where nothing may move, all of the main window stands still (13.12). */
 .calm .window *, .calm .window *::before, .calm .window *::after, .calm .sure::backdrop { animation: none !important; transition: none !important; }
 

@@ -76,7 +76,7 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
   const [fills, setFills] = useState<Phase>("rest");
   const [says, setSays] = useState<"again" | "longer">();
   /** What holds it: the mouse, or a key by its name. `full`: only the key has to be let go. */
-  const held = useRef<{ by: string; full: boolean; timer?: ReturnType<typeof setTimeout> }>(undefined);
+  const held = useRef<{ by: string; full: boolean; since: number; timer?: ReturnType<typeof setTimeout> }>(undefined);
   const firstPress = useRef(0);
   const calm = useCalm();
   useEffect(() => {
@@ -98,19 +98,31 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
     setFills("done");
     onSure(true);
   };
-  const begin = (by: string): void => {
+  /** `since`: when it really was pressed. On a busy PC, the page can hear of that later. */
+  const begin = (by: string, since: number): void => {
     if (fills === "done") return;
     stop();
     keepStill(true);
     setSays(undefined);
     setFills("now");
-    const timer = setTimeout(() => {
-      if (by === "mouse") { sure(); return; }
+    const mine: typeof held.current = { by, full: false, since };
+    mine.timer = setTimeout(() => {
+      if (by === "mouse") {
+        // If the page was stuck, this comes before it hears that the mouse was let go or has left the button. The browser tells it all of
+        // that before it draws the next picture, and two of them are as good as certain.
+        const look = (pictures: number): void => void requestAnimationFrame(() => {
+          if (held.current !== mine) return;
+          if (pictures > 1) look(pictures - 1);
+          else sure();
+        });
+        look(2);
+        return;
+      }
       // With the answer, this window goes. A key that is still down would then type into the window below, again and again.
-      held.current = { by, full: true };
+      held.current = { by, full: true, since };
       setFills("full");
     }, HOLD_MS);
-    held.current = { by, full: false, timer };
+    held.current = mine;
   };
   /** One of two presses. The first one only asks. */
   const press = (): void => {
@@ -123,11 +135,12 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
       onSure(false);
     }
   };
-  const letGo = (by: string): void => {
+  const letGo = (by: string, at: number): void => {
     if (held.current?.by !== by) return;
-    const { full } = held.current;
+    const { full, since } = held.current;
     stop();
-    if (!full) setSays("longer");
+    if (by === "mouse" && at - since >= HOLD_MS) sure();
+    else if (!full) setSays("longer");
     else if (calm) press();
     else sure();
   };
@@ -145,10 +158,10 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
         // The browser ties a finger to what it has touched, also after it has slid off.
         const touched = event.target as Element;
         if (touched.hasPointerCapture(event.pointerId)) touched.releasePointerCapture(event.pointerId);
-        begin("mouse");
+        begin("mouse", event.timeStamp);
       }}
-      onPointerUp={() => letGo("mouse")}
-      onPointerCancel={() => letGo("mouse")}
+      onPointerUp={(event) => letGo("mouse", event.timeStamp)}
+      onPointerCancel={() => letGo("mouse", 0)}
       // Whoever has pressed the wrong button pulls the mouse away.
       onPointerLeave={() => { if (held.current?.by === "mouse") stop(); }}
       // Also when another window comes to the front.
@@ -159,13 +172,13 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
         // The browser would take every repetition of a key for a press.
         event.preventDefault();
         if (event.repeat) return;
-        if (calm) held.current = { by: event.code, full: true };
-        else begin(event.code);
+        if (calm) held.current = { by: event.code, full: true, since: event.timeStamp };
+        else begin(event.code, event.timeStamp);
       }}
       onKeyUp={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        letGo(event.code);
+        letGo(event.code, event.timeStamp);
       }}
       onClick={(event) => {
         // The mouse has to hold it, or to press it twice, and the second click of a double click is no second press. A click without a

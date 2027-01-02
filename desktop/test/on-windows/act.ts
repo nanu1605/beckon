@@ -32,9 +32,9 @@ const front = (): Promise<Seen> => hands<Seen>("foreground");
 /** What the app itself says about why its bar has closed. */
 const lastOfTheBar = (): string => `The log: ${readFileSync(join(DATA, "beckon.log"), "utf8").split("\n").filter((line) => line.includes(" bar.")).slice(-6).join(" | ")}`;
 /** Types a word into the bar, and the played model calls this. Returns what it is told at once. Whoever says "in Hindi" gets Hindi letters. */
-const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40): Promise<Result> => {
+const act = async (tool: string, args: Record<string, unknown> = {}, words = "go", seconds = 40, says = "That was it."): Promise<Result> => {
   const before = ((await control("/results")) as Result[]).length;
-  await control("/next", { steps: [{ call: tool, args }, { say: "That was it." }] });
+  await control("/next", { steps: [{ call: tool, args }, { say: says }] });
   const barPage = await page("quick-bar");
   const field = barPage.getByRole("textbox");
   await field.waitFor({ state: "attached" });
@@ -969,16 +969,17 @@ await step("every page of the main window follows what the assistant does, and o
   await picture("page-talk-answer");
   // A page that is open shows at once what the user has asked the assistant for.
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  /** Text from outside is in play by now, so the assistant has to ask before it keeps something for good. */
-  const agreed = async (tool: string, args: Record<string, unknown>, words: string): Promise<void> => {
-    assert.equal((await act(tool, args, words)).code, "needs_choice");
+  /** Text from outside is in play by now, so the assistant has to ask before it keeps something for good. A yes counts only after exactly that question. */
+  const agreed = async (tool: string, args: Record<string, unknown>, words: string, question: string): Promise<void> => {
+    const asks = await act(tool, args, words, 40, question);
+    assert.ok(asks.code === "needs_choice" && asks.summary.includes(question), asks.summary);
     const result = await act(tool, args, "yes");
     assert.ok(result.ok, result.summary);
   };
   const pages: [string, () => Promise<unknown>, string][] = [
     ["Reminders", () => act("reminders", { op: "create", text: "Call the bank", when: `${tomorrow}T16:00` }, "remind me tomorrow at four to call the bank"), "Call the bank"],
-    ["Memory", () => agreed("memory", { op: "remember", text: "The blue scooter needs new tyres in May." }, "remember that the blue scooter needs new tyres in May"), "The blue scooter"],
-    ["Routines", () => agreed("routines", { op: "create", name: "Before the meeting", phrases: ["good morning"], steps: [{ action: "system_volume", parameters: "{\"level\": 30}" }, { action: "pc_status", parameters: "{}" }] }, "make a routine called before the meeting"), "Before the meeting"],
+    ["Memory", () => agreed("memory", { op: "remember", text: "The blue scooter needs new tyres in May." }, "remember that the blue scooter needs new tyres in May", "Shall I remember this for good? \"The blue scooter needs new tyres in May.\""), "The blue scooter"],
+    ["Routines", () => agreed("routines", { op: "create", name: "Before the meeting", phrases: ["good morning"], steps: [{ action: "system_volume", parameters: "{\"level\": 30}" }, { action: "pc_status", parameters: "{}" }] }, "make a routine called before the meeting", "Shall I save the routine Before the meeting? It also runs when you say \"good morning\". It does this: system volume (level 30); say how the PC is."), "Before the meeting"],
   ];
   for (const [name, asks, shows] of pages) {
     await goTo(main, name);

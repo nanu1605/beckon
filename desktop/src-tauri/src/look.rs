@@ -141,6 +141,10 @@ impl App {
                 other_since.get_or_insert_with(Instant::now);
             }
             busy_since = (self.busy.load(SeqCst) > 0).then(|| busy_since.unwrap_or_else(Instant::now));
+            let covered = self.surfaces.main_is_covered();
+            if locked(&self.view).covered != covered {
+                self.change(|view| view.covered = covered);
+            }
             self.show_or_hide_the_orb(busy_since.is_some_and(|since| since.elapsed() >= LOOKS));
             tokio::select! {
                 () = sleep(LOOKS) => {}
@@ -185,6 +189,7 @@ impl App {
         if page != MAIN {
             return;
         }
+        self.change(|view| view.covered = false);
         // The user can have changed it in Windows since the last time.
         self.look_at_the_start_with_windows();
         if locked(&self.view).glass {

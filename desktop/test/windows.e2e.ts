@@ -64,7 +64,7 @@ const STATE: AppState = {
   rules: { always: [], usual: (["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] as const).map((name) => ({ which: name.toLowerCase() as "desktop", name, on: true })), added: [] },
   page: "talk", group: "assistant", set_up: true, looking: false, found: [], sources: [], suggestions: [],
   plan: { id: "trial", name: "Trial", ends_at: new Date(Date.now() + 4.5 * 86_400_000).toISOString(), limits: { voice_minutes_a_day: 10, typed_messages_a_day: 100, live_answers_a_day: 10, complex_tasks_a_day: 1, hard_tasks_a_month: 0 } },
-  minutes: { left: 9, of: 10 }, glass: true, calm: false, game: false, graphics: true, signed_out: null, nudge: null, outcome: null, hint: null, hints_off: 0, trouble: null, sample: null, tries_microphone: false, card: null, task: null,
+  minutes: { left: 9, of: 10 }, glass: true, calm: false, game: false, covered: false, locked: false, graphics: true, signed_out: null, nudge: null, outcome: null, hint: null, hints_off: 0, trouble: null, sample: null, tries_microphone: false, card: null, task: null,
   version: "Beckon 0.5.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
@@ -1613,6 +1613,34 @@ test("whoever slides off the button has stopped it, with the mouse and with a fi
   await touch("touchStart", await middle("Hold to allow once"));
   await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
   await touch("touchEnd");
+});
+
+test("on a PC that is stuck, the mouse that has left the button in time has stopped it all the same", async () => {
+  for (const goes of ["leaves", "is let go"]) {
+    const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+    const { page } = fake;
+    await settled(fake);
+    const box = await page.getByRole("button", { name: "Hold to allow once" }).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.locator(".holding").waitFor();
+    // From now on, the page does nothing for more than a second, and the mouse moves meanwhile.
+    void page.evaluate(() => { setTimeout(() => { const end = performance.now() + 1_300; while (performance.now() < end); }); });
+    await page.waitForTimeout(150);
+    if (goes === "leaves") void page.mouse.move(200, 40);
+    else void page.mouse.up();
+    await page.waitForTimeout(2_200);
+    assert.deepEqual(answers(fake), [], goes);
+    await page.mouse.up();
+    // And whoever holds it long enough is heard, also if the page learns of it late.
+    if (goes === "leaves") continue;
+    await page.mouse.down();
+    await page.locator(".holding").waitFor();
+    void page.evaluate(() => { setTimeout(() => { const end = performance.now() + 1_300; while (performance.now() < end); }); });
+    await page.waitForTimeout(1_000);
+    void page.mouse.up();
+    await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+  }
 });
 
 test("where nothing may move, two presses take the place of holding", async () => {
@@ -4338,6 +4366,20 @@ test("the main window at rest: the orb draws few pictures, nothing else moves, a
   await page.waitForTimeout(100);
   assert.deepEqual(await second(), { drawn: 0, asked: 0 });
   await hide(false);
+  // The same while another window lies over it, and nobody asks how the PC is doing. Whoever comes back with the mouse wakes it at once.
+  for (const away of [{ covered: true }, { locked: true }]) {
+    await shows(fake, at("talk", { hint: HINT, ...away }));
+    await page.waitForTimeout(100);
+    const before = given(fake, "meters").length;
+    assert.deepEqual(await second(), { drawn: 0, asked: 0 });
+    await page.clock.runFor(11_000);
+    assert.equal(given(fake, "meters").length, before, "nobody looks");
+    await page.mouse.move(300 + before, 300);
+    await page.waitForTimeout(100);
+    assert.ok((await second()).drawn >= 5);
+    await shows(fake, at("talk", { hint: HINT }));
+    await page.waitForTimeout(100);
+  }
   for (const name of ["activity", "memory", "routines", "reminders", "research", "settings"] as const) {
     await shows(fake, at(name));
     await page.waitForTimeout(100);

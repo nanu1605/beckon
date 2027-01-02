@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { Character } from "../../../shared/generated/typescript/protocol.ts";
 import { isCalm, useCalm } from "../calm.ts";
+import { isSeen, onSeen } from "../seen.ts";
 import { type Colour, colourOf } from "../light/shine.ts";
 import { mix, type Mode, type Orb, orbAt, type Shape, spread } from "./geometry.ts";
 import { type Lean, paint } from "./paint.ts";
@@ -109,17 +110,17 @@ export const OrbView = ({ character, mode = "idle", size, mini = false, muted = 
       else next();
     };
 
-    // Nothing is drawn while the window is hidden.
+    // Nothing is drawn while nobody can see it.
     const next = (): void => {
       clearTimeout(rest);
       cancelAnimationFrame(frame);
-      if (!document.hidden) frame = requestAnimationFrame(draw);
+      if (isSeen()) frame = requestAnimationFrame(draw);
     };
     wake.current = next;
-    document.addEventListener("visibilitychange", next);
+    const deaf = onSeen(next);
     next();
     return () => {
-      document.removeEventListener("visibilitychange", next);
+      deaf();
       clearTimeout(rest);
       cancelAnimationFrame(frame);
       // Nobody may wake it any more, or it would go on drawing where nobody sees it.

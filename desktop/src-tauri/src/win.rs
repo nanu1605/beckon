@@ -50,14 +50,14 @@ use windows::{
                 QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState, SIGDN_FILESYSPATH, ShellExecuteW,
             },
             WindowsAndMessaging::{
-                EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
-                GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow,
-                IsWindowVisible, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON, SPI_GETCLIENTAREAANIMATION,
-                SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-                WS_THICKFRAME,
+                EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos,
+                GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+                HWND_TOPMOST, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY, SM_REMOTESESSION, SM_SWAPBUTTON,
+                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, WS_CAPTION,
+                WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+                WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
             },
         },
     },
@@ -186,6 +186,18 @@ pub fn place_of(window: HWND) -> Option<Rect> {
     // SAFETY: Windows writes only into `place`, and checks the handle itself.
     unsafe { GetWindowRect(window, &raw mut place) }.ok()?;
     Some(rect(place))
+}
+
+/// Whether other windows lie over this one at every point of a grid. A gap between them can be missed, and then only a picture stands still.
+pub fn is_covered(window: HWND) -> bool {
+    const POINTS: i32 = 8;
+    let Some(place) = place_of(window) else { return true };
+    let at = |from: i32, to: i32, part: i32| from + 4 + (to - from - 9) * part / (POINTS - 1);
+    (0..POINTS * POINTS).all(|n| {
+        let point = POINT { x: at(place.left, place.right, n % POINTS), y: at(place.top, place.bottom, n / POINTS) };
+        // SAFETY: both calls take a point or a handle and return a handle.
+        unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) != window }
+    })
 }
 
 fn pointer() -> (i32, i32) {

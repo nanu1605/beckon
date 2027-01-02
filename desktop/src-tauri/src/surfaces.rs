@@ -538,6 +538,11 @@ impl Surfaces {
         self.window(MAIN).is_some()
     }
 
+    /// Whether nobody can see anything of the main window, because others lie over it.
+    pub fn main_is_covered(&self) -> bool {
+        self.window(MAIN).is_some_and(|(_, handle)| win::is_covered(handle))
+    }
+
     /// Whether the user works in the main window.
     pub fn main_is_in_front(&self) -> bool {
         self.window(MAIN).is_some_and(|(_, handle)| win::foreground() == handle)
