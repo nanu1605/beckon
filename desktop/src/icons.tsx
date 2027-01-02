@@ -17,6 +17,33 @@ export const MicOffIcon = () => <Icon paths={["M12 19v3", "M15 9.34V5a3 3 0 0 0-
 
 export const UndoIcon = () => <Icon paths={["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"]} />;
 
+export const PencilIcon = () => <Icon paths={["M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z", "m15 5 4 4"]} />;
+export const BinIcon = () => <Icon paths={["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6"]} />;
+export const PlusIcon = () => <Icon paths={["M5 12h14", "M12 5v14"]} />;
+export const CrossIcon = () => <Icon paths={["M18 6 6 18", "m6 6 12 12"]} />;
+export const UpIcon = () => <Icon paths={["m18 15-6-6-6 6"]} />;
+export const DownIcon = () => <Icon paths={["m6 9 6 6 6-6"]} />;
+export const BackIcon = () => <Icon paths={["m12 19-7-7 7-7", "M19 12H5"]} />;
+export const ClockIcon = () => <Icon paths={["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20", "M12 6v6l4 2"]} />;
+export const BulbIcon = () => <Icon paths={["M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5", "M9 18h6", "M10 22h4"]} />;
+export const TickIcon = () => <Icon paths={["M20 6 9 17l-5-5"]} />;
+/** These two are drawn by the design (16.4). */
+export const PlayIcon = () => <Icon size={18} paths={["M8 5.5v13l10-6.5z"]} />;
+export const PauseIcon = () => <Icon size={18} paths={["M9 6v12M15 6v12"]} />;
+
+/** The pages of the main window, as the design draws them. */
+const PageIcon = ({ paths, size = 22 }: { paths: string[]; size?: number }) => (
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{paths.map((d) => <path key={d} d={d} />)}</svg>
+);
+type Sized = { size?: number };
+export const TalkIcon = (props: Sized) => <PageIcon {...props} paths={["M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5 11a7 7 0 0 0 14 0M12 18v3"]} />;
+export const ActivityIcon = (props: Sized) => <PageIcon {...props} paths={["M4 6h16M4 12h16M4 18h10"]} />;
+export const MemoryIcon = (props: Sized) => <PageIcon {...props} paths={["M6 4h12v16l-6-4-6 4z"]} />;
+export const RoutinesIcon = (props: Sized) => <PageIcon {...props} paths={["M13 3 5 13h6l-1 8 8-10h-6z"]} />;
+export const RemindersIcon = (props: Sized) => <PageIcon {...props} paths={["M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"]} />;
+export const ResearchIcon = (props: Sized) => <PageIcon {...props} paths={["M11 5a6 6 0 1 0 0 12 6 6 0 1 0 0-12", "m20 20-4.5-4.5"]} />;
+export const SettingsIcon = (props: Sized) => <PageIcon {...props} paths={["M4 7h10M18 7h2M4 17h2M10 17h10", "M16 5a2 2 0 1 0 0 4 2 2 0 1 0 0-4", "M8 15a2 2 0 1 0 0 4 2 2 0 1 0 0-4"]} />;
+
 /** The three buttons of the title bar, as the design draws them. */
 const WindowIcon = ({ d }: { d: string }) => (
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d={d} /></svg>

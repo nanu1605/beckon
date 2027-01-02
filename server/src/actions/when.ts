@@ -22,9 +22,22 @@ const read = (local: string): Date | undefined => {
 };
 const write = (at: Date): string => at.toISOString().slice(0, 16);
 
+/** To make one of these takes a hundred times as long as to ask it. With 200 reminders that come every day, the whole server would stand still for a second. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+/** There are more names than zones, because small and capital letters are the same. */
+const MOST_CLOCKS = 100;
+const clockOf = (timeZone: string): Intl.DateTimeFormat => {
+  const known = clocks.get(timeZone);
+  if (known) return known;
+  const made = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (clocks.size >= MOST_CLOCKS) clocks.delete(clocks.keys().next().value!);
+  clocks.set(timeZone, made);
+  return made;
+};
+
 /** What the clocks in this time zone show at a moment, as numbers that can be calculated with. */
 const shown = (moment: Date, timeZone: string): Date => {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(moment);
+  const parts = clockOf(timeZone).formatToParts(moment);
   const part = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((one) => one.type === type)!.value);
   return new Date(Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second")));
 };

@@ -3,14 +3,16 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest, LogController } from "fastify";
-import type { ActivityPage, AppConfig, ChangeSettings, DeviceKind, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me, MoveDevice, Refresh, SignInResult, Tokens } from "../../shared/generated/typescript/protocol.ts";
+import type { ActivityPage, AppConfig, ChangeReminder, ChangeSettings, DeviceKind, Devices, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, FactsPage, GoogleSignIn, Me, MoveDevice, NewReminder, Refresh, RoutinesPage, SignInResult, Tokens, WriteFact, WriteRoutine } from "../../shared/generated/typescript/protocol.ts";
 import { PROTOCOL_VERSION } from "../../shared/generated/typescript/protocol.ts";
 import { type Actions, createActions } from "./actions/actions.ts";
 import type { Helpers } from "./actions/helpers.ts";
+import type { Lists } from "./actions/lists.ts";
 import type { Planning } from "./tasks/start.ts";
 import { createCodes } from "./auth/codes.ts";
 import { createGoogle, type GoogleSettings } from "./auth/google.ts";
 import { type Caller, createSessions } from "./auth/sessions.ts";
+import { Briefing } from "./conversation/briefing.ts";
 import type { VoiceChooser } from "./conversation/conversation.ts";
 import { Conversations } from "./conversation/conversations.ts";
 import { type Client, type Database, inTransaction } from "./db/database.ts";
@@ -50,7 +52,7 @@ export interface Parts {
   onWrongSettings?: (which: string) => void;
   build: string;
   /** Only the tests change these. */
-  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number; usageMs?: number; resultMs?: number };
+  limits?: { perAddress?: number; signIns?: number; codesADay?: number; refreshes?: number; perUser?: number; silentMs?: number; closeMs?: number; settingsMs?: number; usageMs?: number; resultMs?: number; routineMs?: number; changes?: number; looks?: number | undefined };
 }
 
 export interface App {
@@ -91,10 +93,11 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const checkGoogle = google ? createGoogle(google) : undefined;
   const usage = new UsageBook(database, log, settings, onCap);
   // Without the voice, nobody asks for an action.
-  const actions = voices && createActions({ database, log, usage, helpers, planning, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), byHand: async (userId, what, outside) => conversations?.happened(userId, what, outside), resultMs: limits.resultMs });
+  const actions = voices && createActions({ database, log, usage, helpers, planning, sendNow: (deviceId, message) => gateway.sendNow(deviceId, message), pcOf: (userId, catalogue) => gateway.pcOf(userId, catalogue), byHand: async (userId, what, outside) => conversations?.happened(userId, what, outside), knowsAnew: (userId) => conversations?.knowsAnew(userId), resultMs: limits.resultMs, routineMs: limits.routineMs });
+  const briefing = new Briefing({ helpers, log, pay: (userId, provider, used) => void usage.writeCost(userId, undefined, "greeting", provider, used).catch((err: unknown) => log.error({ err }, "greeting.not_paid")) });
   const conversations: Conversations | undefined = voices && new Conversations({
     database, log, settings, usage, voices, send: (deviceId, message) => gateway.send(deviceId, message), sendSound: (deviceId, bytes) => gateway.sendSound(deviceId, bytes), way: (deviceId) => gateway.way(deviceId),
-    desk: actions?.desk, announcements: actions?.announcements,
+    desk: actions?.desk, announcements: actions?.announcements, briefing, forgetWords: async (userId) => actions?.forgetWords(userId),
   });
   /** What a feature needs has to be there too, not only its switch. */
   const featuresNow = async (): Promise<Record<string, boolean>> => {
@@ -183,6 +186,8 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
   const codesADay = limit(limits.codesADay ?? 20, 24 * 60 * MINUTE);
   const refreshes = limit(limits.refreshes ?? 60, 10 * MINUTE);
   const perUser = limit(limits.perUser ?? 120, MINUTE, (request) => request.caller!.userId);
+  // Nobody changes more than this by hand in a minute, and each change leaves something in the database.
+  const changes = limit(limits.changes ?? 60, MINUTE, (request) => request.caller!.userId);
 
   http.addHook("onRequest", limit(limits.perAddress ?? 300, MINUTE));
   http.addHook("onRequest", async (request, reply) => {
@@ -321,6 +326,62 @@ export const createApp = async ({ database, log, mailer, tokenKey, google, voice
 
   http.get<{ Querystring: { before?: number } }>("/v1/activity", { schema: { querystring: { type: "object", properties: { before: { type: "integer", minimum: 1 } } }, response: { 200: body("activity_page") } } }, async ({ caller, query }): Promise<ActivityPage> =>
     actions?.activity(caller!.userId, query.before) ?? { items: [], more: false });
+
+  http.delete("/v1/activity", async ({ caller }, reply) => {
+    await actions?.forgetActivity(caller!.userId);
+    return reply.code(204).send();
+  });
+
+  // Reminders, routines, what is remembered, and what was used stay as they are. A longer task that is still open keeps what it was asked for until it is over.
+  http.delete("/v1/conversations", async ({ caller }, reply) => {
+    await conversations?.forget(caller!.userId);
+    return reply.code(204).send();
+  });
+
+  // The user's own lists (13.4). Nobody can reach those of somebody else: an id that is not among one's own is not there.
+  const lists = (): Lists => {
+    if (!actions) throw new Problem(503, "not_yet", "This does not work here yet: the assistant is not set up on this server.");
+    return actions.lists;
+  };
+  const one = { params: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } };
+  /** What comes in, and what goes out. */
+  const schemaOf = (takes: string | undefined, gives: string): object => ({ ...(takes ? { body: body(takes) } : {}), response: { 200: body(gives) } });
+  type One = { Params: { id: string } };
+
+  /** To read a whole list is work for the server, and a page asks for it only when something has changed. */
+  const looks = (most: number): ReturnType<typeof limit> => limit(limits.looks ?? most, MINUTE, (request) => request.caller!.userId);
+
+  http.get("/v1/reminders", { preHandler: looks(60), schema: schemaOf(undefined, "reminders_page") }, ({ caller }) => lists().reminders(caller!.userId));
+  http.post<{ Body: NewReminder }>("/v1/reminders", { preHandler: changes, schema: schemaOf("new_reminder", "reminder") }, ({ caller, body: b }) => lists().addReminder(caller!.userId, b));
+  http.patch<One & { Body: ChangeReminder }>("/v1/reminders/:id", { preHandler: changes, schema: { ...one, ...schemaOf("change_reminder", "reminder") } }, ({ caller, params, body: b }) => lists().changeReminder(caller!.userId, params.id, b));
+  http.delete<One>("/v1/reminders/:id", { preHandler: changes, schema: one }, async ({ caller, params }, reply) => {
+    await lists().deleteReminder(caller!.userId, params.id);
+    return reply.code(204).send();
+  });
+
+  http.get("/v1/memories", { preHandler: looks(60), schema: schemaOf(undefined, "facts_page") }, async ({ caller }): Promise<FactsPage> => ({ facts: await lists().facts(caller!.userId) }));
+  http.post<{ Body: WriteFact }>("/v1/memories", { preHandler: changes, schema: schemaOf("write_fact", "fact") }, ({ caller, body: b }) => lists().addFact(caller!.userId, b.text));
+  http.patch<One & { Body: WriteFact }>("/v1/memories/:id", { preHandler: changes, schema: { ...one, ...schemaOf("write_fact", "fact") } }, ({ caller, params, body: b }) => lists().changeFact(caller!.userId, params.id, b.text));
+  http.delete("/v1/memories", { preHandler: changes }, async ({ caller }, reply) => {
+    await lists().deleteFacts(caller!.userId);
+    return reply.code(204).send();
+  });
+  http.delete<One>("/v1/memories/:id", { preHandler: changes, schema: one }, async ({ caller, params }, reply) => {
+    await lists().deleteFact(caller!.userId, params.id);
+    return reply.code(204).send();
+  });
+
+  http.get("/v1/routines", { preHandler: looks(30), schema: schemaOf(undefined, "routines_page") }, async ({ caller }): Promise<RoutinesPage> => ({ routines: await lists().routines(caller!.userId) }));
+  http.post<{ Body: WriteRoutine }>("/v1/routines", { preHandler: changes, schema: schemaOf("write_routine", "routine") }, ({ caller, body: b }) => lists().writeRoutine(caller!.userId, b));
+  http.put<One & { Body: WriteRoutine }>("/v1/routines/:id", { preHandler: changes, schema: { ...one, ...schemaOf("write_routine", "routine") } }, ({ caller, params, body: b }) => lists().writeRoutine(caller!.userId, b, params.id));
+  http.delete<One>("/v1/routines/:id", { preHandler: changes, schema: one }, async ({ caller, params }, reply) => {
+    await lists().deleteRoutine(caller!.userId, params.id);
+    return reply.code(204).send();
+  });
+  http.post<One>("/v1/routines/:id/run", { preHandler: changes, schema: { ...one, ...schemaOf(undefined, "routine_ran") } }, async ({ caller, params }) => {
+    if (!(await featuresNow())["actions"]) throw new Problem(503, "not_now", "I can't do anything on the PC at the moment. Try again later.");
+    return lists().run(caller!.userId, params.id);
+  });
 
   http.get("/v1/connect", { websocket: true }, (socket, request) => gateway.accept(socket, request.caller!, placeOfCloudflare(request)));
 

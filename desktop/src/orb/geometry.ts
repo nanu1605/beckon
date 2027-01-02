@@ -90,7 +90,20 @@ const between = (a: number, b: number, k: number): number => a + (b - a) * k;
 
 const blend = <T extends object>(a: T, b: T, k: number): T => Object.fromEntries(Object.keys(a).map((key) => [key, between(a[key as keyof T] as number, b[key as keyof T] as number, k)])) as T;
 
-/** The orb on its way from one state to the next: 0 is the first, 1 the second. Both need the same marks. */
+/** So many places for a mark there are around the large orb: as many as it has ticks. */
+const PLACES = 72;
+/**
+ * The same orb with as many marks as there are places, so that ticks can become petals and petals ticks (15.6). Four ticks make three petals:
+ * two of them lie on the same one, and only one of these two can be seen.
+ */
+export const spread = (orb: Orb): Orb => {
+  const count = orb.marks.length;
+  if (count === 0 || count === PLACES) return orb;
+  const places = Array.from({ length: PLACES }, (_, i) => Math.round((i * count) / PLACES) % count);
+  return { ...orb, marks: places.map((place, i) => ({ ...orb.marks[place]!, ...(place === places[i - 1] ? { opacity: 0 } : {}) })) };
+};
+
+/** The orb on its way from one state to the next, or from one character to the other: 0 is the first, 1 the second. Both need the same number of marks. */
 export const mix = (a: Orb, b: Orb, k: number): Orb => ({
   marks: a.marks.map((mark, i) => blend(mark, b.marks[i]!, k)),
   arcs: a.arcs.map((arc, i) => blend(arc, b.arcs[i]!, k)),

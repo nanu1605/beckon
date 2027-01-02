@@ -336,6 +336,21 @@
         },
         "greeting": {
           "$ref": "common.json#/definitions/greeting_mode"
+        },
+        "reply_length": {
+          "$ref": "common.json#/definitions/reply_length"
+        },
+        "greeting_weather": {
+          "type": "boolean",
+          "description": "The first greeting of the day may speak of the weather, if the city is known (7.4)."
+        },
+        "greeting_news": {
+          "type": "boolean",
+          "description": "It may speak of one headline."
+        },
+        "greeting_pc": {
+          "type": "boolean",
+          "description": "It may say that something about the PC needs attention."
         }
       },
       "required": [],
@@ -513,6 +528,352 @@
       "required": [
         "items",
         "more"
+      ],
+      "additionalProperties": false
+    },
+    "reminder": {
+      "type": "object",
+      "description": "A reminder or a timer on the page \"Reminders\" (13.4).",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "kind": {
+          "$ref": "common.json#/definitions/reminder_kind"
+        },
+        "text": {
+          "type": "string",
+          "description": "What it is about. Empty for a timer without a name.",
+          "maxLength": 500
+        },
+        "due_at": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "when": {
+          "type": "string",
+          "description": "Date and time by the clock of the user, such as 2026-12-25T16:00. The next time of one that comes again.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"
+        },
+        "repeat": {
+          "$ref": "common.json#/definitions/repeat"
+        },
+        "state": {
+          "type": "string",
+          "description": "Whether it is still to come.",
+          "enum": [
+            "waiting",
+            "done",
+            "cancelled"
+          ]
+        },
+        "seconds": {
+          "type": "integer",
+          "description": "How long a timer runs in all.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text",
+        "due_at",
+        "when",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "reminders_page": {
+      "type": "object",
+      "description": "GET /v1/reminders.",
+      "properties": {
+        "coming": {
+          "type": "array",
+          "description": "Those that are still to come, the next one first.",
+          "items": {
+            "$ref": "#/definitions/reminder"
+          },
+          "maxItems": 200
+        },
+        "past": {
+          "type": "array",
+          "description": "Those of the last 30 days that have come, the newest first.",
+          "items": {
+            "$ref": "#/definitions/reminder"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "coming",
+        "past"
+      ],
+      "additionalProperties": false
+    },
+    "new_reminder": {
+      "type": "object",
+      "description": "POST /v1/reminders. With \"when\" it is a reminder, and with \"seconds\" a timer.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "What it is about.",
+          "maxLength": 500
+        },
+        "when": {
+          "type": "string",
+          "description": "Date and time by the clock of the user, such as 2026-12-25T16:00.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"
+        },
+        "repeat": {
+          "$ref": "common.json#/definitions/repeat"
+        },
+        "seconds": {
+          "type": "integer",
+          "description": "How long the timer runs.",
+          "minimum": 1,
+          "maximum": 604800
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "change_reminder": {
+      "type": "object",
+      "description": "PATCH /v1/reminders/ID. Only what changes.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "What it is about.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "when": {
+          "type": "string",
+          "description": "Date and time by the clock of the user, such as 2026-12-25T16:00.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"
+        },
+        "repeat": {
+          "type": "string",
+          "description": "How often it comes from now on.",
+          "enum": [
+            "never",
+            "daily",
+            "weekdays",
+            "weekly",
+            "monthly",
+            "yearly"
+          ]
+        },
+        "snooze_minutes": {
+          "type": "integer",
+          "description": "Puts it off by this much: from now on if it has come, and from its own time on if it is still to come.",
+          "minimum": 1,
+          "maximum": 10080
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "fact": {
+      "type": "object",
+      "description": "Something that the assistant remembers about the user.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "text": {
+          "type": "string",
+          "description": "In one short sentence.",
+          "maxLength": 300
+        },
+        "created_at": {
+          "$ref": "common.json#/definitions/time"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "facts_page": {
+      "type": "object",
+      "description": "GET /v1/memories.",
+      "properties": {
+        "facts": {
+          "type": "array",
+          "description": "The newest first.",
+          "items": {
+            "$ref": "#/definitions/fact"
+          },
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "facts"
+      ],
+      "additionalProperties": false
+    },
+    "write_fact": {
+      "type": "object",
+      "description": "POST /v1/memories, and PATCH /v1/memories/ID.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "In one short sentence.",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "routine_step": {
+      "type": "object",
+      "description": "One action of a routine.",
+      "properties": {
+        "action": {
+          "$ref": "common.json#/definitions/action_name"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Its parameters, as the action list describes them.",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "action",
+        "parameters"
+      ],
+      "additionalProperties": false
+    },
+    "routine": {
+      "type": "object",
+      "description": "A named set of actions (10.3).",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/id"
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name.",
+          "maxLength": 80
+        },
+        "phrases": {
+          "type": "array",
+          "description": "What the user says to run it, besides its name.",
+          "items": {
+            "type": "string",
+            "description": "In the words of the user.",
+            "maxLength": 120
+          },
+          "maxItems": 10
+        },
+        "steps": {
+          "type": "array",
+          "description": "What it does, one after another.",
+          "items": {
+            "$ref": "#/definitions/routine_step"
+          },
+          "maxItems": 20
+        },
+        "schedule": {
+          "type": "string",
+          "description": "When it runs by itself: \"daily 09:00\", \"weekdays 09:00\", \"mon,thu 18:30\", or once at a date and time.",
+          "maxLength": 60
+        },
+        "next_run": {
+          "$ref": "common.json#/definitions/time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "phrases",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "routines_page": {
+      "type": "object",
+      "description": "GET /v1/routines.",
+      "properties": {
+        "routines": {
+          "type": "array",
+          "description": "By name.",
+          "items": {
+            "$ref": "#/definitions/routine"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "routines"
+      ],
+      "additionalProperties": false
+    },
+    "write_routine": {
+      "type": "object",
+      "description": "POST /v1/routines, and PUT /v1/routines/ID.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phrases": {
+          "type": "array",
+          "description": "What the user says to run it, besides its name.",
+          "items": {
+            "type": "string",
+            "description": "In the words of the user.",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "maxItems": 10
+        },
+        "steps": {
+          "type": "array",
+          "description": "What it does, one after another.",
+          "items": {
+            "$ref": "#/definitions/routine_step"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "schedule": {
+          "type": "string",
+          "description": "When it runs by itself. Missing if it runs only when the user says so.",
+          "maxLength": 60
+        }
+      },
+      "required": [
+        "name",
+        "phrases",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "routine_ran": {
+      "type": "object",
+      "description": "POST /v1/routines/ID/run. If it waits for an approval or takes long, this says so, and the page \"Activity\" says later how it has ended.",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Whether it has done what it is there for."
+        },
+        "summary": {
+          "type": "string",
+          "description": "What came of it, in one plain sentence.",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "ok",
+        "summary"
       ],
       "additionalProperties": false
     }

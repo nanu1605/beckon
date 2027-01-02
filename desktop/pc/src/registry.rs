@@ -1,4 +1,5 @@
-//! Reads settings of Windows, and only those that every user may read. Nothing is ever written.
+//! Reads settings of Windows, and only those that every user may read. Nothing is written here. Only `system::with_windows` and `toast`
+//! write, and only the entries of this app.
 
 use windows::{
     Win32::{

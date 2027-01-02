@@ -20,7 +20,7 @@ await build({
   entryPoints: Object.fromEntries(Object.keys(WINDOWS).map((name) => [name, join(HERE, "src/windows", `${name}.tsx`)])),
   outdir: OUT, bundle: true, minify: true, format: "esm", target: "chrome120", jsx: "automatic", jsxImportSource: "preact", legalComments: "eof", logLevel: "warning",
 });
-await build({ entryPoints: [join(HERE, "src/style.css")], outdir: OUT, bundle: true, minify: true, external: ["fonts/*"], logLevel: "warning" });
+await build({ entryPoints: [join(HERE, "src/style.css")], outdir: OUT, bundle: true, minify: true, external: ["fonts/*", "arrow.svg"], logLevel: "warning" });
 for (const [name, title] of Object.entries(WINDOWS)) {
   writeFileSync(join(OUT, `${name}.html`), `<!doctype html>
 <html lang="en">
@@ -36,3 +36,5 @@ for (const [name, title] of Object.entries(WINDOWS)) {
 }
 for (const font of FONTS) copyFileSync(join(HERE, "node_modules/@fontsource/outfit/files", `outfit-${font}-normal.woff2`), join(OUT, "fonts", `outfit-${font}-normal.woff2`));
 copyFileSync(join(HERE, "../brand/wordmark/beckon-wordmark-for-dark-background.svg"), join(OUT, "wordmark.svg"));
+// The arrow of a list of choices. A page may not load a picture that stands in its own style (17.5), so it is a file.
+writeFileSync(join(OUT, "arrow.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B9C6BC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>\n`);

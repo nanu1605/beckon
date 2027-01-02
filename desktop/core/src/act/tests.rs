@@ -1880,6 +1880,44 @@ fn reports_have_a_folder_of_their_own_that_is_made_when_it_is_needed() {
 }
 
 #[test]
+fn the_page_research_lists_the_reports_that_are_there_and_makes_no_folder_for_it() {
+    let mut desk = Desk::new();
+    let reports = |desk: &mut Desk| {
+        let (tell, hear) = std::sync::mpsc::channel();
+        desk.hands.follow(Order::Reports(tell));
+        hear.try_recv().unwrap()
+    };
+    assert!(reports(&mut desk).is_empty());
+    assert!(!desk.has(&format!(r"Documents\{SHORT_NAME}")));
+    let folder = format!(r"Documents\{SHORT_NAME}\Reports");
+    for (title, format) in [("Laptops", "docx"), ("Phones", "pdf")] {
+        let made = json!({ "format": format, "title": title, "blocks": [{ "kind": "paragraph", "text": "Hello" }], "save_to": folder });
+        assert!(desk.does("create.document", made).ok);
+    }
+    // One of them was written later.
+    desk.pc.world().disk.get_mut(&format!(r"{HOME}\{folder}\Phones.pdf")).unwrap().changed += 10_000_000;
+    let sheet =
+        json!({ "title": "Prices", "sheets": [{ "name": "a", "columns": ["b"], "rows": [["1"]] }], "save_to": folder });
+    assert!(desk.does("create.spreadsheet", sheet).ok);
+    desk.done();
+    let all = reports(&mut desk);
+    assert_eq!(all.iter().map(|one| one.name.as_str()).collect::<Vec<_>>(), ["Phones.pdf", "Laptops.docx"]);
+    assert!(all[0].at.starts_with("20") && all[0].at.ends_with('Z') && all[0].bytes > 0 && all[0].folder == folder);
+    desk.hands.follow(Order::Open(all[1].reference.clone()));
+    desk.hands.follow(Order::Show(all[1].reference.clone()));
+    assert_eq!(desk.done(), [format!(r"open \{folder}\Laptops.docx"), format!(r"show \{folder}\Laptops.docx")]);
+    // Downloads is counted for a nudge, and only if the assistant may look there.
+    let count = |desk: &mut Desk| {
+        let (tell, hear) = std::sync::mpsc::channel();
+        desk.hands.follow(Order::Downloads(tell));
+        hear.try_recv().unwrap()
+    };
+    assert!(count(&mut desk).is_some_and(|many| many > 0));
+    set_folders(&desk.settings, &Folders { added: Vec::new(), removed: vec![Known::Documents, Known::Downloads] });
+    assert_eq!((reports(&mut desk).len(), count(&mut desk)), (0, None));
+}
+
+#[test]
 fn an_email_is_opened_and_never_sent() {
     let mut desk = Desk::new();
     let invoice = desk.find("invoice 0412");

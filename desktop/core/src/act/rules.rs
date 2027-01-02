@@ -9,10 +9,11 @@ use super::{
     history, remind,
     scope::Known,
 };
-use crate::{secret::hash, settings::Settings};
+use crate::{nudges, secret::hash, settings::Settings};
 
 /// Whose settings these are. Only a hash of it is kept.
 pub const WHOSE: &str = "whose";
+const SET_UP: &str = "set_up";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Allowed {
@@ -86,7 +87,7 @@ pub fn belongs_to(settings: &Settings, email: &str) -> bool {
     if before.as_ref() == Some(&who) {
         return false;
     }
-    for key in [ALWAYS, FOLDERS, MAIL] {
+    for key in [ALWAYS, FOLDERS, MAIL, nudges::KEY] {
         let put_away = |who: &str| format!("{key} of {who}");
         if let (Some(before), Some(value)) = (&before, settings.get(key)) {
             settings.set(&put_away(before), &value);
@@ -103,6 +104,26 @@ pub fn belongs_to(settings: &Settings, email: &str) -> bool {
     }
     settings.set(WHOSE, &who);
     before.is_some()
+}
+
+/// Who has been through the first run on this PC (13.5). Several people can take turns here.
+fn through(settings: &Settings) -> Vec<String> {
+    settings.get(SET_UP).and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default()
+}
+
+pub fn is_through(settings: &Settings, email: &str) -> bool {
+    through(settings).contains(&hash(&email.trim().to_lowercase()))
+}
+
+pub fn goes_through(settings: &Settings, email: &str) {
+    if is_through(settings, email) {
+        return;
+    }
+    let mut all = through(settings);
+    all.push(hash(&email.trim().to_lowercase()));
+    if let Ok(text) = serde_json::to_string(&all) {
+        settings.set(SET_UP, &text);
+    }
 }
 
 #[cfg(test)]
@@ -156,5 +177,29 @@ mod tests {
         );
         belongs_to(&settings, "rahul@example.com");
         assert_eq!((always_allowed(&settings), folders(&settings).added), (vec![], vec![r"D:\Films".to_owned()]));
+    }
+
+    #[test]
+    fn what_somebody_does_not_want_to_hear_again_is_there_when_they_come_back() {
+        let settings = Settings::in_memory();
+        belongs_to(&settings, "asha@example.com");
+        settings.set(nudges::KEY, "{}");
+        belongs_to(&settings, "rahul@example.com");
+        assert_eq!(settings.get(nudges::KEY), None);
+        belongs_to(&settings, "asha@example.com");
+        assert_eq!(settings.get(nudges::KEY).as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn two_people_can_take_turns_and_each_goes_through_the_first_run_once() {
+        let settings = Settings::in_memory();
+        assert!(!is_through(&settings, "asha@example.com"));
+        goes_through(&settings, "asha@example.com");
+        goes_through(&settings, " Asha@Example.com");
+        assert!(is_through(&settings, "ASHA@example.com") && !is_through(&settings, "rahul@example.com"));
+        goes_through(&settings, "rahul@example.com");
+        assert!(is_through(&settings, "asha@example.com") && is_through(&settings, "rahul@example.com"));
+        let saved = settings.get(SET_UP).unwrap();
+        assert!(!saved.contains("asha") && through(&settings).len() == 2, "{saved}");
     }
 }

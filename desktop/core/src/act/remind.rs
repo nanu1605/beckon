@@ -7,7 +7,7 @@ use beckon_protocol::protocol::{ReminderKind, UpcomingReminder};
 use serde::{Deserialize, Serialize};
 
 use super::when::{FileTime, Local, to_unix};
-use crate::{link::written, settings::Settings};
+use crate::{link::written, nudges::Soon, settings::Settings};
 
 pub(super) const KEY: &str = "reminders";
 const SECOND: FileTime = 10_000_000;
@@ -109,6 +109,20 @@ impl Reminders {
         self.settings.remove(KEY);
     }
 
+    /// The reminders of the next hours, for a nudge before the first of them (13.8). A timer needs none. `offset` is as in [`Self::due`].
+    pub fn soon(&self, now: FileTime, offset: i64) -> Vec<Soon> {
+        const HOURS: FileTime = 3 * 3_600 * SECOND;
+        let coming = self.kept.waiting.iter().filter(|one| !one.timer && (now..now + HOURS).contains(&one.at));
+        coming
+            .map(|one| Soon {
+                key: format!("{} {}", one.id, one.due_at),
+                in_seconds: (one.at - now) / SECOND,
+                clock: Local::at(one.at, offset).clock(),
+                text: one.text.clone(),
+            })
+            .collect()
+    }
+
     /// When the next one is due.
     pub fn next(&self) -> Option<FileTime> {
         self.kept.waiting.iter().map(|one| one.at).min()
@@ -182,6 +196,20 @@ mod tests {
 
     fn at(seconds: i64) -> FileTime {
         from_unix(NOW + seconds)
+    }
+
+    #[test]
+    fn the_ones_of_the_next_hours_are_known_and_no_timer() {
+        let mut all = Reminders::new(Settings::in_memory());
+        let told = [
+            one("tea", ReminderKind::Timer, "", 300),
+            one("bank", ReminderKind::Reminder, "Call the bank", 1_800),
+            one("rent", ReminderKind::Reminder, "Pay the rent", 86_400),
+        ];
+        all.hear(&told, at(0));
+        let soon = all.soon(at(60), INDIA);
+        assert_eq!((soon.len(), soon[0].in_seconds, soon[0].text.as_str()), (1, 1_740, "Call the bank"));
+        assert_eq!(soon[0].clock, "4:00 PM");
     }
 
     #[test]

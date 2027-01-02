@@ -79,6 +79,8 @@ export interface Work {
   folders: Record<string, string>;
   /** What has not worked, and was not made up for. */
   failed: string[];
+  /** The user has deleted what was said since it has begun (13.6). When it is over, nothing of it stays. */
+  forgotten?: true;
   /** What had been used up when it was carried on after a limit. */
   from: { actions: number; workedMs: number; costInr: number };
 }
@@ -107,15 +109,19 @@ export class Store {
   }
 
   async save(task: Task): Promise<void> {
+    if (isOver(task) && task.work.forgotten) return void (await this.#database.query("DELETE FROM tasks WHERE id = $1", [task.id]));
     await this.#database.query(
       `UPDATE tasks SET state = $2, why = $3, title = $4, plan = $5, lane = $6, hard = $7, result = $8, made = $9, outside_text = $10, work = $11, actions = $12, worked_ms = $13, cost_inr = $14,
          changed_at = now(), finished_at = CASE WHEN $15 THEN coalesce(finished_at, now()) END WHERE id = $1`,
       [task.id, task.state, task.why, plain(task.title), json(task.plan), task.lane, task.hard, plain(task.result), json(task.made), task.outside, isOver(task) ? null : json(task.work), task.actions, Math.round(task.workedMs), task.costInr, isOver(task)]);
   }
 
-  /** One thing that it has done. */
+  /** Only what the planner has to know is another now. It has not gone on, so it does not wait any longer than before (11.6). */
+  async saveWork({ id, work }: Task): Promise<void> { await this.#database.query("UPDATE tasks SET work = $2 WHERE id = $1 AND finished_at IS NULL", [id, json(work)]); }
+
+  /** One thing that it has done. If nothing of the task is there any more, neither is this. */
   async did(task: Task, action: string, summary: string, state: string): Promise<void> {
-    await this.#database.query("INSERT INTO task_steps (task_id, number, step, label, action, summary, state) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+    await this.#database.query("INSERT INTO task_steps (task_id, number, step, label, action, summary, state) SELECT id, $2, $3, $4, $5, $6, $7 FROM tasks WHERE id = $1 ON CONFLICT DO NOTHING",
       [task.id, task.actions, task.work.step, plain(task.plan[task.work.step - 1]?.label ?? ""), action, plain(summary), state]);
   }
 

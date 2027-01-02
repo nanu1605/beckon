@@ -12,6 +12,8 @@ voice-lab/data/
 *.wav
 *.pcm
 *.opus
+# These two are no recordings of anybody: the voices of the product itself say one sentence each, and it is part of the app (13.5)
+!/desktop/core/samples/*.pcm
 
 # Build output and dependencies
 node_modules/

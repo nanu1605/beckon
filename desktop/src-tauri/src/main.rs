@@ -5,7 +5,12 @@
 mod act;
 mod app;
 mod commands;
+mod glass;
+mod hints;
 mod hotkeys;
+mod look;
+mod mine;
+mod set_up;
 mod surfaces;
 mod talker;
 mod tasks;
@@ -16,7 +21,7 @@ mod win;
 use std::time::Duration;
 
 use beckon_core::act::documents;
-use beckon_pc::toast::STARTED_BY_A_CLICK;
+use beckon_pc::{system::with_windows::BY_WINDOWS, toast::STARTED_BY_A_CLICK};
 use tauri::{
     Manager, RESTART_EXIT_CODE, RunEvent, WindowEvent,
     async_runtime::{spawn, spawn_blocking},
@@ -32,12 +37,16 @@ fn main() {
     win::ends_late();
     // Windows starts the app for a click on a notification that is older than this run of it. Nobody expects a window then.
     let for_a_click = |arguments: &[String]| arguments.iter().any(|argument| argument == STARTED_BY_A_CLICK);
-    let quietly = for_a_click(&std::env::args().collect::<Vec<_>>());
+    let arguments = std::env::args().collect::<Vec<_>>();
+    let quietly = for_a_click(&arguments);
+    let by_windows = |arguments: &[String]| arguments.iter().any(|argument| argument == BY_WINDOWS);
+    let hidden = by_windows(&arguments);
     tauri::Builder::default()
         // It has to be the first one. A second start only brings the first one to the front.
         .plugin(tauri_plugin_single_instance::init(move |handle, arguments, _| {
             if let Some(app) = handle.try_state::<App>()
                 && !for_a_click(&arguments)
+                && !by_windows(&arguments)
             {
                 app.open_main();
             }
@@ -60,6 +69,34 @@ fn main() {
             commands::leave_card,
             commands::undo_task,
             commands::go_to,
+            commands::talk_here,
+            commands::copy_text,
+            commands::answer_hint,
+            commands::all_hints,
+            commands::meters,
+            commands::phrases,
+            commands::hear_sample,
+            commands::try_microphone,
+            commands::finish_set_up,
+            commands::show_licences,
+            mine::reminders,
+            mine::add_reminder,
+            mine::change_reminder,
+            mine::delete_reminder,
+            mine::memories,
+            mine::add_memory,
+            mine::change_memory,
+            mine::delete_memory,
+            mine::forget_everything,
+            mine::routines,
+            mine::add_routine,
+            mine::change_routine,
+            mine::delete_routine,
+            mine::run_routine,
+            mine::reports,
+            mine::show_in_folder,
+            mine::clear_activity,
+            mine::delete_conversations,
             commands::activity,
             commands::undo,
             commands::ask_again,
@@ -109,8 +146,12 @@ fn main() {
             spawn(async move { clock.state::<App>().watch_the_clock().await });
             let tasks = handle.clone();
             spawn(async move { tasks.state::<App>().watch_the_tasks().await });
+            let look = handle.clone();
+            spawn(async move { look.state::<App>().watch_the_look().await });
+            let hints = handle.clone();
+            spawn(async move { hints.state::<App>().watch_for_hints().await });
             let handle = handle.clone();
-            spawn(async move { handle.state::<App>().start(quietly).await });
+            spawn(async move { handle.state::<App>().start(quietly, hidden).await });
             Ok(())
         })
         .build(tauri::generate_context!())

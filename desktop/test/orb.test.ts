@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { type Mode, mix, orbAt, type Shape } from "../src/orb/geometry.ts";
+import { type Mode, mix, orbAt, type Shape, spread } from "../src/orb/geometry.ts";
 
 /** The drawing code of the design file itself, so that the orb is compared with the original and not with a copy. */
 interface Design { ticks: { d: string; o: string; w: number }[]; arcs: { d: string; o: number; w: number }[]; ringD: string; ringW: number; bars: Record<"x" | "y" | "w" | "h" | "r", string>[]; halo: string }
@@ -57,4 +57,20 @@ test("the small orb shows in every state whether the microphone is open", () => 
     assert.ok(seen(true) >= 0.45, mode);
     if (mode !== "listening") assert.equal(seen(true), 0.45, "it does not move with the assistant's voice");
   }
+});
+
+test("ticks become petals and petals ticks: every mark has a near one to go to, and at the end nothing is there twice", () => {
+  const moment = { mode: "idle", mini: false, time: 3, level: 0 } as const;
+  const [ticks, petals] = [orbAt({ ...moment, shape: "ticks" }), orbAt({ ...moment, shape: "petals" })];
+  const spreadOut = spread(petals);
+  assert.equal(spread(ticks), ticks);
+  assert.equal(spreadOut.marks.length, 72);
+  assert.deepEqual(spreadOut.marks.filter(({ opacity }) => opacity > 0), petals.marks, "what one sees are the petals of the design");
+  const step = (Math.PI * 2) / 54;
+  for (const [i, mark] of ticks.marks.entries()) assert.ok(Math.abs(mark.angle - spreadOut.marks[i]!.angle) <= step / 2 + 1e-9, `mark ${i}`);
+  // Half way, a mark is half as curved, and none is further away than it ever was.
+  const half = mix(ticks, spreadOut, 0.5);
+  assert.ok(half.marks.every(({ twist }) => Math.abs(twist - 0.07) < 1e-9));
+  const mini = orbAt({ ...moment, mini: true, shape: "petals" });
+  assert.equal(spread(mini), mini, "the small orb has no marks");
 });

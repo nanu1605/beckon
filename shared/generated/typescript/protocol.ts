@@ -281,7 +281,7 @@ export interface Listening {
   follow_up_ms: number;
 }
 
-/** Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting. */
+/** Settings of the user that are the same on all devices (13.6). An older server does not name all of them. */
 export interface Settings {
   character: Character;
   /** How the assistant addresses the user. Empty means not at all. */
@@ -295,6 +295,13 @@ export interface Settings {
   humour: Humour;
   hindi_script: HindiScript;
   greeting?: GreetingMode;
+  reply_length?: ReplyLength;
+  /** The first greeting of the day may speak of the weather, if the city is known (7.4). */
+  greeting_weather?: boolean;
+  /** It may speak of one headline. */
+  greeting_news?: boolean;
+  /** It may say that something about the PC needs attention. */
+  greeting_pc?: boolean;
 }
 
 /** Which of the two. */
@@ -325,6 +332,12 @@ export interface ActivityItem {
   undo_id: string | null;
 }
 
+/** How much the assistant says when nobody asks for more. */
+export type ReplyLength = "short" | "normal";
+
+/** How often a reminder comes again. */
+export type Repeat = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
 /** The first message after connecting. From the PC and the phone. */
 export interface HelloMessage {
   id: MessageId;
@@ -342,8 +355,8 @@ export interface HelloMessage {
   last_message_id?: MessageId;
 }
 
-/** What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names. */
-export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone" | "app_start" | "announcement";
+/** What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names. */
+export type SessionStartTrigger = "hotkey" | "wake_word" | "orb" | "typed" | "phone" | "app_start" | "announcement" | "first_run";
 
 /** A conversation begins. */
 export interface SessionStartMessage {
@@ -352,7 +365,7 @@ export interface SessionStartMessage {
   v: Version;
   ts: Time;
   session_id: SessionId;
-  /** What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names. */
+  /** What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names. */
   trigger: SessionStartTrigger;
   codec: Codec;
   /** True while the key is held to talk. */
@@ -806,6 +819,19 @@ export interface ActivityAddedMessage {
   item: ActivityItem;
 }
 
+/** Which of their lists. */
+export type PersonalChangedWhat = "reminders" | "memories" | "routines";
+
+/** Something of the user is not as it was any more, for example because they have asked the assistant for it. A page that shows it asks for it again. */
+export interface PersonalChangedMessage {
+  id: MessageId;
+  type: "personal.changed";
+  v: Version;
+  ts: Time;
+  /** Which of their lists. */
+  what: PersonalChangedWhat;
+}
+
 /** What the server sends to the apps */
 export type ServerToApp =
   | WelcomeMessage
@@ -825,6 +851,7 @@ export type ServerToApp =
   | ReminderFireMessage
   | RemindersUpcomingMessage
   | ActivityAddedMessage
+  | PersonalChangedMessage
   | PcStatusMessage
   | TransferReadyMessage
   | ErrorMessage
@@ -942,6 +969,13 @@ export interface ChangeSettings {
   humour?: Humour;
   hindi_script?: HindiScript;
   greeting?: GreetingMode;
+  reply_length?: ReplyLength;
+  /** The first greeting of the day may speak of the weather, if the city is known (7.4). */
+  greeting_weather?: boolean;
+  /** It may speak of one headline. */
+  greeting_news?: boolean;
+  /** It may say that something about the PC needs attention. */
+  greeting_pc?: boolean;
 }
 
 /** GET /v1/me. */
@@ -1003,6 +1037,126 @@ export interface ActivityPage {
   items: ActivityItem[];
   /** Whether there are older ones. */
   more: boolean;
+}
+
+/** Whether it is still to come. */
+export type ReminderState = "waiting" | "done" | "cancelled";
+
+/** A reminder or a timer on the page "Reminders" (13.4). */
+export interface Reminder {
+  id: Id;
+  kind: ReminderKind;
+  /** What it is about. Empty for a timer without a name. */
+  text: string;
+  due_at: Time;
+  /** Date and time by the clock of the user, such as 2026-12-25T16:00. The next time of one that comes again. */
+  when: string;
+  repeat?: Repeat;
+  /** Whether it is still to come. */
+  state: ReminderState;
+  /** How long a timer runs in all. */
+  seconds?: number;
+}
+
+/** GET /v1/reminders. */
+export interface RemindersPage {
+  /** Those that are still to come, the next one first. */
+  coming: Reminder[];
+  /** Those of the last 30 days that have come, the newest first. */
+  past: Reminder[];
+}
+
+/** POST /v1/reminders. With "when" it is a reminder, and with "seconds" a timer. */
+export interface NewReminder {
+  /** What it is about. */
+  text?: string;
+  /** Date and time by the clock of the user, such as 2026-12-25T16:00. */
+  when?: string;
+  repeat?: Repeat;
+  /** How long the timer runs. */
+  seconds?: number;
+}
+
+/** How often it comes from now on. */
+export type ChangeReminderRepeat = "never" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
+/** PATCH /v1/reminders/ID. Only what changes. */
+export interface ChangeReminder {
+  /** What it is about. */
+  text?: string;
+  /** Date and time by the clock of the user, such as 2026-12-25T16:00. */
+  when?: string;
+  /** How often it comes from now on. */
+  repeat?: ChangeReminderRepeat;
+  /** Puts it off by this much: from now on if it has come, and from its own time on if it is still to come. */
+  snooze_minutes?: number;
+}
+
+/** Something that the assistant remembers about the user. */
+export interface Fact {
+  id: Id;
+  /** In one short sentence. */
+  text: string;
+  created_at: Time;
+}
+
+/** GET /v1/memories. */
+export interface FactsPage {
+  /** The newest first. */
+  facts: Fact[];
+}
+
+/** POST /v1/memories, and PATCH /v1/memories/ID. */
+export interface WriteFact {
+  /** In one short sentence. */
+  text: string;
+}
+
+/** One action of a routine. */
+export interface RoutineStep {
+  action: ActionName;
+  /** Its parameters, as the action list describes them. */
+  parameters: Record<string, unknown>;
+}
+
+/** A named set of actions (10.3). */
+export interface Routine {
+  id: Id;
+  /** Its name. */
+  name: string;
+  /** What the user says to run it, besides its name. */
+  phrases: string[];
+  /** What it does, one after another. */
+  steps: RoutineStep[];
+  /** When it runs by itself: "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once at a date and time. */
+  schedule?: string;
+  next_run?: Time;
+}
+
+/** GET /v1/routines. */
+export interface RoutinesPage {
+  /** By name. */
+  routines: Routine[];
+}
+
+/** POST /v1/routines, and PUT /v1/routines/ID. */
+export interface WriteRoutine {
+  /** Its name. */
+  name: string;
+  /** What the user says to run it, besides its name. */
+  phrases: string[];
+  /** What it does, one after another. */
+  steps: RoutineStep[];
+  /** When it runs by itself. Missing if it runs only when the user says so. */
+  schedule?: string;
+}
+
+/** POST /v1/routines/ID/run. If it waits for an approval or takes long, this says so, and the page "Activity" says later how it has ended. */
+export interface RoutineRan {
+  /** Whether it has done what it is there for. */
+  ok: boolean;
+  /** What came of it, in one plain sentence. */
+  summary: string;
 }
 
 /** The answer to a sign-in. */

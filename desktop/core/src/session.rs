@@ -5,11 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use beckon_protocol::protocol::{ActivityPage, ChangeSettings, Character, Me, SignedIn, User};
+use beckon_protocol::protocol::{
+    ActivityPage, ChangeReminder, ChangeSettings, Character, Fact, Me, NewReminder, Reminder, RemindersPage, Routine,
+    RoutineRan, SignedIn, User, WriteRoutine,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::api::{Api, ApiError, ApiResult, Belongs};
+use crate::api::{Api, ApiError, ApiResult, Belongs, Mine};
 
 /// A safe place of the system for secrets. On Windows that is the Credential Manager (spec 13.9).
 pub trait Vault: Send + Sync {
@@ -154,6 +157,52 @@ impl Session {
     /// What the assistant has done (13.4).
     pub async fn activity(&self, before: Option<i64>) -> ApiResult<ActivityPage> {
         self.ask(|access| async move { self.api.activity(&access, before).await }).await
+    }
+
+    // The user's own lists (13.4).
+
+    pub async fn reminders(&self) -> ApiResult<RemindersPage> {
+        self.ask(|access| async move { self.api.reminders(&access).await }).await
+    }
+
+    pub async fn add_reminder(&self, new: &NewReminder) -> ApiResult<Reminder> {
+        self.ask(|access| async move { self.api.add_reminder(&access, new).await }).await
+    }
+
+    pub async fn change_reminder(&self, id: &str, change: &ChangeReminder) -> ApiResult<Reminder> {
+        self.ask(|access| async move { self.api.change_reminder(&access, id, change).await }).await
+    }
+
+    pub async fn memories(&self) -> ApiResult<Vec<Fact>> {
+        self.ask(|access| async move { self.api.memories(&access).await }).await
+    }
+
+    pub async fn add_memory(&self, text: &str) -> ApiResult<Fact> {
+        self.ask(|access| async move { self.api.add_memory(&access, text).await }).await
+    }
+
+    pub async fn change_memory(&self, id: &str, text: &str) -> ApiResult<Fact> {
+        self.ask(|access| async move { self.api.change_memory(&access, id, text).await }).await
+    }
+
+    pub async fn routines(&self) -> ApiResult<Vec<Routine>> {
+        self.ask(|access| async move { self.api.routines(&access).await }).await
+    }
+
+    pub async fn add_routine(&self, routine: &WriteRoutine) -> ApiResult<Routine> {
+        self.ask(|access| async move { self.api.add_routine(&access, routine).await }).await
+    }
+
+    pub async fn change_routine(&self, id: &str, routine: &WriteRoutine) -> ApiResult<Routine> {
+        self.ask(|access| async move { self.api.change_routine(&access, id, routine).await }).await
+    }
+
+    pub async fn run_routine(&self, id: &str) -> ApiResult<RoutineRan> {
+        self.ask(|access| async move { self.api.run_routine(&access, id).await }).await
+    }
+
+    pub async fn delete(&self, what: &Mine) -> ApiResult<()> {
+        self.ask(|access| async move { self.api.delete(&access, what).await }).await
     }
 
     /// Takes something to the server that belongs to one of its requests.

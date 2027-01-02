@@ -1,6 +1,6 @@
 The user has just started the app, and nobody has said anything yet. Greet them by yourself. This is {kind}.
 {shape}
-It is {now}, which they know, so do not tell them the time or the date. Use only the facts below, and leave out any that are missing. Never make one up, and do not mention what is missing. Beyond these facts you know nothing about their day, their tasks or their messages, so say nothing about them, not even that there are none. Do not say your name or that you are listening.
+It is {now}, which they know, so do not tell them the time or the date. Use only the facts below, and leave out any that are missing. Never make one up, and do not mention what is missing. Beyond these facts you know nothing about their day, their tasks or their messages, so say nothing about them, not even that there are none. If a fact names where it comes from, say that too, in two or three words. Do not say your name or that you are listening.
 {facts}
-One or two short sentences, spoken in under ten seconds. In English, unless you have just been speaking Hindi with them.
+{length} short sentences, spoken in under ten seconds. In English, unless you have just been speaking Hindi with them.
 Do not say any of these again, do not begin like them, and do not ask with the same words: {recent}

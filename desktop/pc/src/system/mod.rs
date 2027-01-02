@@ -15,6 +15,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod volume;
+pub mod with_windows;
 
 use std::time::Duration;
 
@@ -29,7 +30,10 @@ use beckon_protocol::{
 use tokio::{runtime, time::timeout};
 use windows::{Win32::Foundation::ERROR_TIMEOUT, core::Result};
 
-pub use self::clock::{now, offset, time_zone};
+pub use self::{
+    clock::{now, offset, time_zone},
+    status::{Meters, meters},
+};
 use crate::{
     readings::{VolumeWish, Wish},
     shell::{with_com, with_shell},

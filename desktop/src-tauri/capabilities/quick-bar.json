@@ -15,6 +15,7 @@
     "allow-mute",
     "allow-help",
     "allow-open-found",
-    "allow-open-source"
+    "allow-open-source",
+    "allow-copy-text"
   ]
 }

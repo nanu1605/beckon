@@ -1,10 +1,9 @@
-import type { ActionResult, ActivityPage, AppToServer } from "../../../shared/generated/typescript/protocol.ts";
+import type { ActionResult, ActivityPage, AppToServer, PersonalChangedWhat } from "../../../shared/generated/typescript/protocol.ts";
 import type { Caller } from "../auth/sessions.ts";
 import { Announcements } from "../conversation/announcements.ts";
 import type { Database } from "../db/database.ts";
 import type { Outgoing } from "../gateway/outbox.ts";
 import type { Log } from "../lib/log.ts";
-import { romanise } from "../lib/romanise.ts";
 import type { UsageBook } from "../usage/usage.ts";
 import { planOf } from "../plans/plans.ts";
 import { Store } from "../tasks/store.ts";
@@ -17,6 +16,8 @@ import { Clock } from "./clock.ts";
 import { Desk } from "./desk.ts";
 import { Facts } from "./facts.ts";
 import type { Helpers } from "./helpers.ts";
+import { Lists } from "./lists.ts";
+import { inRoman, inTurns } from "./reader.ts";
 import { Reminders } from "./reminders.ts";
 import { PerMinute } from "../lib/per-minute.ts";
 import { type Content, Requests } from "./requests.ts";
@@ -45,8 +46,11 @@ export interface ActionParts {
   pcOf(userId: string, catalogue: number): string | undefined;
   /** The user has done something without the assistant, with a click in the app, and it has to know of it. */
   byHand?(userId: string, what: string, outside?: boolean): Promise<void>;
-  /** How long a PC may take for a result. Only the tests change it. */
+  /** What the assistant remembers about a user, or their routines, are others now. A conversation that is going on has to know the new ones. */
+  knowsAnew?(userId: string): void;
+  /** How long a PC may take for a result, and how long a page waits for a routine. Only the tests change them. */
   resultMs?: number | undefined;
+  routineMs?: number | undefined;
 }
 
 /** Everything about actions in one place: what they are, who runs them, and what comes of them (12.1, "tools"). */
@@ -58,6 +62,12 @@ export interface Actions {
   /** Takes a text or a picture that belongs to a request. False if nobody has asked this device for it. */
   content(caller: Caller, requestId: string, content: Content): Promise<boolean>;
   activity(userId: string, before?: number): Promise<ActivityPage>;
+  /** The user has deleted everything that was said, and their longer tasks that are still open forget what came before them. */
+  forgetWords(userId: string): Promise<void>;
+  /** Empties the page "Activity" of this user. */
+  forgetActivity(userId: string): Promise<void>;
+  /** The user's own lists, which the pages of the app show and change. */
+  lists: Lists;
   /** An app has connected, and learns what is due. */
   ready(caller: Caller): Promise<void>;
   /** The device was signed out. */
@@ -82,7 +92,7 @@ const CLICKED: Record<string, string> = {
 /** An app that somebody has changed must not fill the conversation. */
 const MOST_LETTERS_BY_HAND = 300;
 
-export const createActions = ({ database, log, usage, helpers, planning, sendNow, pcOf, byHand, resultMs }: ActionParts): Actions => {
+export const createActions = ({ database, log, usage, helpers, planning, sendNow, pcOf, byHand, knowsAnew, resultMs, routineMs }: ActionParts): Actions => {
   const pc = (userId: string): string | undefined => pcOf(userId, OLDEST_CATALOGUE);
   const pcWithTasks = (userId: string): string | undefined => pcOf(userId, WITH_TASKS);
 
@@ -90,15 +100,22 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
     const device = pc(userId);
     if (!device) return;
     const [reminders, { settings }] = await Promise.all([all.upcoming(userId), readUser(database, userId)]);
-    sendNow(device, { type: "reminders.upcoming", reminders: reminders.map((one) => ({ ...one, text: settings.hindi_script === "roman" ? romanise(one.text) : one.text })) });
+    const shown = await inTurns(reminders, (one) => ({ ...one, text: settings.hindi_script === "roman" ? inRoman(one.text) : one.text }));
+    sendNow(device, { type: "reminders.upcoming", reminders: shown });
   };
   const soon = (work: Promise<unknown>): void => void work.catch((err: unknown) => log.error({ err }, "actions.failed"));
 
   /** After a break, an app tells of several things in one go. The PC hears the end of it, and nothing from in between. */
   const changed = new Map<string, NodeJS.Timeout>();
-  const all = new Reminders(database, (userId) => {
-    clearTimeout(changed.get(userId));
-    changed.set(userId, setTimeout(() => { changed.delete(userId); soon(tellReminders(userId)); }, SETTLES_MS));
+  const settle = (key: string, tell: () => void): void => {
+    clearTimeout(changed.get(key));
+    changed.set(key, setTimeout(() => { changed.delete(key); tell(); }, SETTLES_MS));
+  };
+  /** A page that shows this list asks for it again. Whoever opens one later gets the new one anyway. */
+  const personal = (userId: string, what: PersonalChangedWhat): void => settle(`${what} ${userId}`, () => { const device = pc(userId); if (device) sendNow(device, { type: "personal.changed", what }); });
+  const all = new Reminders(database, (userId, pcKnows) => {
+    personal(userId, "reminders");
+    if (!pcKnows) settle(userId, () => soon(tellReminders(userId)));
   });
   const activity = new Activity(database, (userId, item) => { const device = pc(userId); if (device) sendNow(device, { type: "activity.added", item }); });
   /** The PC has done something for which nobody waits any more. Its line in the page "Activity" is corrected, and the user hears of it if they have only just asked for it. */
@@ -109,9 +126,21 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
     if (userId && line && line.ageMs < STILL_NEWS_MS) announcements.offer(userId, deviceId, { kind: "finished", result: result.summary });
   };
   const requests = new Requests({ send: sendNow, onLate: (...told) => soon(late(...told)), resultMs, goesOnMs: resultMs });
-  const routines = new Routines(database, () => void clock.look());
-  const facts = new Facts(database);
+  const routines = new Routines(database, (userId, what) => {
+    personal(userId, "routines");
+    if (what === "changed") void clock.look();
+    // It was to run only once, and nobody can ask for it any more.
+    if (what === "gone") knowsAnew?.(userId);
+  });
+  const facts = new Facts(database, (userId) => personal(userId, "memories"));
   const desk: Desk = new Desk({ log, requests, pcOf: pc, activity, reminders: all, facts, routines, helpers, tasks: (userId) => (pcWithTasks(userId) ? tasks : undefined) });
+  const lists = new Lists({
+    database, log, usage, desk, reminders: all, facts, routines, waitMs: routineMs,
+    async byHand(userId, what, known) {
+      await byHand?.(userId, what);
+      if (known) knowsAnew?.(userId);
+    },
+  });
   const announcements = new Announcements({
     sendNow,
     async reminder(userId, id) {
@@ -154,7 +183,7 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
   const reports = new PerMinute(60);
 
   return {
-    desk, announcements,
+    desk, announcements, lists,
     async hear({ userId, deviceId }, message, sentAt = new Date()) {
       switch (message.type) {
         case "action.result": return requests.result(deviceId, message);
@@ -176,6 +205,8 @@ export const createActions = ({ database, log, usage, helpers, planning, sendNow
     },
     content: ({ deviceId }, requestId, content) => requests.content(deviceId, requestId, content),
     activity: (userId, before) => activity.page(userId, before),
+    forgetWords: async (userId) => tasks?.forget(userId),
+    forgetActivity: (userId) => activity.empty(userId),
     async ready({ userId, deviceId }) {
       if (pc(userId) !== deviceId) return;
       connected.add(userId);

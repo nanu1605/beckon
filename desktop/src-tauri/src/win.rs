@@ -1,6 +1,13 @@
 //! What the app asks of Windows directly. No other program is ever started for it (spec 10.1).
 
-use std::{ffi::c_void, mem::size_of, sync::LazyLock};
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+};
 
 use beckon_core::place::{BAR, BAR_GAP, EDGE, Rect, SOFT, Screen};
 use beckon_protocol::protocol::{Battery, PcStatus};
@@ -26,7 +33,12 @@ use windows::{
             Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
             Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW, GetSystemWindowsDirectoryW},
-            Threading::{GetCurrentProcessId, SetProcessShutdownParameters},
+            Threading::{
+                BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentProcessId, NORMAL_PRIORITY_CLASS,
+                PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+                SetProcessShutdownParameters,
+            },
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
@@ -34,8 +46,8 @@ use windows::{
             Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput, VK_LBUTTON, VK_RBUTTON},
             Shell::{
                 FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-                QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_QUIET_TIME, SHQueryUserNotificationState,
-                SIGDN_FILESYSPATH, ShellExecuteW,
+                QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME,
+                QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState, SIGDN_FILESYSPATH, ShellExecuteW,
             },
             WindowsAndMessaging::{
                 EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
@@ -237,13 +249,38 @@ pub fn screen_of(window: HWND) -> Option<Screen> {
 
 /// All windows of this app that stand by themselves, also those that Tauri knows nothing of, such as the glow.
 pub fn windows_of_this_app() -> Vec<isize> {
+    all_windows().into_iter().filter(|window| is_ours(*window)).map(|window| window.0 as isize).collect()
+}
+
+fn is_ours(window: HWND) -> bool {
     // SAFETY: the calls take nothing or a handle, and write only into `owner`.
-    let is_own = |window: HWND| unsafe {
+    unsafe {
         let mut owner = 0;
         GetWindowThreadProcessId(window, Some(&raw mut owner));
         owner == GetCurrentProcessId()
+    }
+}
+
+/// Lets the app step back while a game is on (13.7): Windows gives it less power and a place behind the game. Never while it talks or
+/// does something, or the sound would break, and what it starts would be slow too.
+pub fn hold_back(on: bool) {
+    static HOLDS: AtomicBool = AtomicBool::new(false);
+    if HOLDS.swap(on, SeqCst) == on {
+        return;
+    }
+    let throttled = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: if on { throttled } else { 0 },
+        StateMask: if on { throttled } else { 0 },
     };
-    all_windows().into_iter().filter(|window| is_own(*window)).map(|window| window.0 as isize).collect()
+    let size = u32::try_from(size_of_val(&state)).unwrap_or_default();
+    // SAFETY: the handle stands for this process and need not be closed, and Windows reads exactly the bytes of `state`.
+    unsafe {
+        let this = GetCurrentProcess();
+        let _ = SetPriorityClass(this, if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS });
+        let _ = SetProcessInformation(this, ProcessPowerThrottling, (&raw const state).cast(), size);
+    }
 }
 
 /// Whether the user wants nothing to move: the switch "Animation effects" of Windows (15.7).
@@ -330,16 +367,27 @@ pub fn open_microphone_settings() -> bool {
     open("ms-settings:privacy-microphone")
 }
 
+/// Opens the page in the settings of Windows that says what starts with it.
+pub fn open_startup_settings() -> bool {
+    open("ms-settings:startupapps")
+}
+
+/// Opens the texts of the licences, which the installer has put beside the app.
+pub fn open_licences(file: &std::path::Path) -> bool {
+    file.is_file() && open(&file.to_string_lossy())
+}
+
 /// Why nothing should speak by itself now, if so: a game or another full-screen app is in front, somebody gives a presentation,
 /// or the user does not want to be disturbed (7.4). It is a word and the number that Windows has for it.
 pub fn wants_quiet() -> Option<String> {
     // SAFETY: the call takes nothing and returns a number.
     let state = unsafe { SHQueryUserNotificationState() }.unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
     let busy = match state {
-        // The first hour of a new user is quiet too, but whoever starts this app then wants to see what it does.
-        QUNS_ACCEPTS_NOTIFICATIONS | QUNS_QUIET_TIME => false,
-        // On some machines, Windows says so although nothing fills the screen.
-        QUNS_BUSY => something_fills_a_screen(),
+        // The first hour of a new user is quiet too, but whoever starts this app then wants to see what it does. Windows also says "free"
+        // while some games run that have a window without a frame.
+        QUNS_ACCEPTS_NOTIFICATIONS | QUNS_QUIET_TIME => fills_the_screen(foreground()) == Some(true),
+        // On some machines, Windows says so although nothing fills the screen. The second one only means that an app of the Store runs.
+        QUNS_BUSY | QUNS_APP => something_fills_a_screen(),
         _ => true,
     };
     if busy {
@@ -349,6 +397,33 @@ pub fn wants_quiet() -> Option<String> {
     let mode = ToastNotificationManager::GetDefault().and_then(|notifications| notifications.NotificationMode());
     let mode = mode.ok().filter(|mode| *mode != ToastNotificationMode::Unrestricted);
     mode.map(|mode| format!("do-not-disturb {}", mode.0))
+}
+
+/// Whether a game, a film or a presentation is in front (13.7). Nothing if a window of this app is, for example the bar over a game: then
+/// it is still as it was.
+pub fn a_game_is_on() -> Option<bool> {
+    // SAFETY: the call takes nothing and returns a number.
+    let state = unsafe { SHQueryUserNotificationState() }.unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
+    if matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE) {
+        return Some(true);
+    }
+    fills_the_screen(foreground())
+}
+
+/// Whether a window covers its whole screen and has no frame. One that is only maximised has one, also if the taskbar hides itself. Nothing
+/// if it belongs to this app, or if there is none.
+fn fills_the_screen(window: HWND) -> Option<bool> {
+    if window.is_invalid() || is_ours(window) {
+        return None;
+    }
+    // SAFETY: Windows checks the handle itself, and returns a number.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) };
+    let framed = style & WS_CAPTION.0 as isize == WS_CAPTION.0 as isize || style & WS_THICKFRAME.0 as isize != 0;
+    let covers = || {
+        let (place, screen) = (place_of(window)?, screen_of(window)?);
+        Some(place.covers(&screen.all))
+    };
+    Some(!framed && is_looked_at(window) && covers().unwrap_or(false))
 }
 
 /// Whether a window covers a whole screen, as a film, a game or a presentation does. It need not be in front: the app has
@@ -468,8 +543,11 @@ pub fn microphone_is_allowed() -> bool {
 /// Whether a see-through window can do without a picture of its own in Windows. From Windows 11 22H2 on it can, and then no
 /// old pixels shine through when it grows. Before, the browser part may still need it to draw at all.
 pub fn needs_no_picture_of_its_own() -> bool {
-    build() >= 22_621
+    build() >= WITH_GLASS
 }
+
+/// Windows 11 22H2. From here on, Windows draws glass behind a whole window.
+const WITH_GLASS: u32 = 22_621;
 
 fn personal_setting(name: windows::core::PCWSTR) -> Option<u32> {
     let (mut value, mut size) = (0_u32, u32::try_from(size_of::<u32>()).ok()?);
@@ -493,10 +571,8 @@ pub fn taskbar_is_light() -> bool {
     personal_setting(w!("SystemUsesLightTheme")) == Some(1)
 }
 
-/// The frosted glass of the main window belongs to Phase 5, and until then the window is solid. On the owner's Windows 11,
-/// plain white lay behind the tint instead of the blurred desktop, and small text was hard to read. No machine for the tests
-/// can show real glass, so it needs a look at a PC. The spec review says what is known about it.
-pub const GLASS: bool = false;
+/// Windows 11 saves energy with another switch than the battery saver of before, and only says so to whoever has asked (`listen`).
+static SAVES_ENERGY: AtomicBool = AtomicBool::new(false);
 
 /// Whether Windows draws without a graphics card. It shows white then, where there should be glass.
 static DRAWN_BY_THE_PROCESSOR: LazyLock<bool> = LazyLock::new(|| {
@@ -514,8 +590,9 @@ pub fn has_graphics() -> bool {
     !*DRAWN_BY_THE_PROCESSOR && unsafe { GetSystemMetrics(SM_REMOTESESSION) } == 0
 }
 
-/// Whether the main window has to be solid, because Windows shows no glass at the moment (13.3).
-pub fn no_glass() -> bool {
+/// Whether the main window has to be solid, because Windows shows no glass at the moment (13.3). `anyway`: a machine for tests has no
+/// graphics card, and is to try it all the same.
+pub fn no_glass(anyway: bool) -> bool {
     let mut contrast =
         HIGHCONTRASTW { cbSize: u32::try_from(size_of::<HIGHCONTRASTW>()).unwrap_or_default(), ..Default::default() };
     let mut power = SYSTEM_POWER_STATUS::default();
@@ -533,12 +610,12 @@ pub fn no_glass() -> bool {
             GetSystemMetrics(SM_REMOTESESSION) != 0,
         )
     };
-    !GLASS
+    build() < WITH_GLASS
         || high_contrast
         || saver
-        || remote
-        || *DRAWN_BY_THE_PROCESSOR
+        || SAVES_ENERGY.load(SeqCst)
         || personal_setting(w!("EnableTransparency")) == Some(0)
+        || !anyway && (remote || *DRAWN_BY_THE_PROCESSOR)
 }
 
 /// Looks after the browser processes behind a window. If the one that draws its page fails, the page is loaded anew. If the one behind
@@ -640,18 +717,23 @@ pub mod listen {
             Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM},
             System::{
                 LibraryLoader::GetModuleHandleW,
-                Power::RegisterSuspendResumeNotification,
+                Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification, RegisterSuspendResumeNotification},
                 RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             },
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, PBT_APMPOWERSTATUSCHANGE,
-                PBT_APMRESUMEAUTOMATIC, PostMessageW, RegisterClassW, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
-                WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
-                WTS_SESSION_UNLOCK,
+                PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PostMessageW, RegisterClassW, WM_DISPLAYCHANGE,
+                WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
-        core::w,
+        core::{GUID, w},
     };
+
+    use super::{SAVES_ENERGY, SeqCst};
+
+    /// "Energy saver" of Windows 11 24H2: 0 is off. The older battery saver says nothing of it, and a PC without a battery has it too.
+    static ENERGY_SAVER: GUID = GUID::from_u128(0x550e_8400_e29b_41d4_a716_4466_5544_0000);
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Change {
@@ -715,6 +797,12 @@ pub mod listen {
             let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
             // Laptops that never sleep completely may not tell all windows that they have woken up, but those that have asked for it.
             let _ = RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE);
+            // Windows answers at once with how it is now. An older one does not know it.
+            let _ = RegisterPowerSettingNotification(
+                HANDLE(window.0),
+                &raw const ENERGY_SAVER,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            );
         }
         Ok(())
     }
@@ -725,6 +813,12 @@ pub mod listen {
                 Some(Change::Desktop)
             }
             (WM_POWERBROADCAST, Ok(PBT_APMRESUMEAUTOMATIC)) => Some(Change::Awake),
+            (WM_POWERBROADCAST, Ok(PBT_POWERSETTINGCHANGE)) => {
+                // SAFETY: with this message, Windows sends the address of this structure, which lives until the message is answered.
+                let setting = unsafe { (l.0 as *const POWERBROADCAST_SETTING).as_ref() };
+                let saves = setting.filter(|one| one.PowerSetting == ENERGY_SAVER).map(|one| one.Data[0] != 0);
+                saves.filter(|saves| SAVES_ENERGY.swap(*saves, SeqCst) != *saves).map(|_| Change::Desktop)
+            }
             (WM_WTSSESSION_CHANGE, Ok(WTS_SESSION_LOCK)) => Some(Change::Locked(true)),
             (WM_WTSSESSION_CHANGE, Ok(WTS_SESSION_UNLOCK)) => Some(Change::Locked(false)),
             _ => None,

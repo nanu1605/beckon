@@ -2,12 +2,13 @@
 //   node --test test/windows.e2e.ts
 // With PICTURES=folder it also saves a picture of every step.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import type { Fact, Reminder, Routine } from "../../shared/generated/typescript/protocol.ts";
 import type { AppEvent, AppState } from "../src/bridge.ts";
 
 /** Playwright is installed on the machine and not a package of this project, so its types are not known here. */
@@ -55,16 +56,25 @@ const keys = (...keys: string[]) => ({ keys, problem: null });
 const QUIET: AppState["talking"] = { mode: "idle", muted: false, live: false, microphone: false, hears: "", says: "" };
 const STATE: AppState = {
   account: null, online: true, can_talk: true, talking: QUIET, shortcuts: { talk: keys("Alt", "Shift", "Space"), mute: keys("Ctrl", "Alt", "Shift", "M"), stop: keys("Ctrl", "Alt", "Shift", "Backspace") },
-  preferences: { character: "sterling", address: "sir", name: "Asha", greeting: "spoken", hindi_script: "roman", city: "", follow_up: true, sounds: true, microphone: null, speaker: null, email: "program" },
+  preferences: {
+    character: "sterling", address: "sir", name: "Asha", humour: "light", reply_length: "normal", hindi_script: "roman", greeting: "spoken", greeting_weather: true, greeting_news: false, greeting_pc: true, city: "",
+    follow_up: true, sounds: true, approval_sounds: true, volume: 80, microphone: null, speaker: null, email: "program", glass: true, orb: "always", follow_mouse: true, captions: true, reduce_motion: false,
+    nudges: true, nudges_a_day: 3, quiet_hours: true, quiet_from: "22:00", quiet_to: "08:00", quiet_mode: false, game: "automatic", start_with_windows: false,
+  },
   rules: { always: [], usual: (["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] as const).map((name) => ({ which: name.toLowerCase() as "desktop", name, on: true })), added: [] },
-  page: "home", looking: false, found: [], sources: [],
-  minutes: { left: 9, of: 10 }, glass: true, graphics: true, signed_out: null, nudge: null, outcome: null, card: null, task: null, version: "Beckon 0.3.0, protocol 1, specification 1.1",
+  page: "talk", group: "assistant", set_up: true, looking: false, found: [], sources: [], suggestions: [],
+  plan: { id: "trial", name: "Trial", ends_at: new Date(Date.now() + 4.5 * 86_400_000).toISOString(), limits: { voice_minutes_a_day: 10, typed_messages_a_day: 100, live_answers_a_day: 10, complex_tasks_a_day: 1, hard_tasks_a_month: 0 } },
+  minutes: { left: 9, of: 10 }, glass: true, calm: false, game: false, graphics: true, signed_out: null, nudge: null, outcome: null, hint: null, hints_off: 0, trouble: null, sample: null, tries_microphone: false, card: null, task: null,
+  version: "Beckon 0.5.0, protocol 1, specification 1.1",
 };
 const signedIn: AppState = { ...STATE, account: { email: "asha@example.com", character: "sterling" } };
+/** One group of the settings. */
+const settings = (group: AppState["group"], more: Partial<AppState> = {}): AppState => ({ ...signedIn, page: "settings", group, ...more });
+/** What the lists of the user hold if a test does not say anything else. */
+const NOTHING = { sound_devices: { microphones: [], speakers: [] }, reminders: { coming: [], past: [] }, memories: [], routines: [], reports: [], phrases: [], meters: { battery: null, memory: null, disk: null }, activity: { items: [], more: false, old: false } };
 
 const open = async (name: string, state: AppState, size: { width: number; height: number }, answers: Record<string, unknown> = {}, options: { reducedMotion?: "reduce"; forcedColors?: "active"; colorScheme?: "light"; hasTouch?: true } = {}): Promise<Fake> => {
-  // The program always knows this, and the settings can't be drawn without it.
-  answers = { sound_devices: { microphones: [], speakers: [] }, ...answers };
+  answers = { ...NOTHING, ...answers };
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: PICTURES ? 2 : 1, ...options });
   const page = await context.newPage();
   const complaints: string[] = [];
@@ -102,10 +112,27 @@ const open = async (name: string, state: AppState, size: { width: number; height
   return { page, calls, complaints, answers: (command, answer) => { answers[command] = answer; }, tell: (event) => page.evaluate((e: AppEvent) => (window as unknown as { tell(e: unknown): void }).tell(e), event) };
 };
 
-const picture = async ({ page }: Fake, name: string): Promise<void> => {
+/** The main window over the desktop of the design, with the glass that Windows draws, so that one can lay it beside the pictures of the design. */
+const onTheDesktop = async ({ page }: Fake): Promise<Buffer> => {
+  const window = (await page.screenshot({ omitBackground: true })) as Buffer;
+  const { width, height } = page.viewportSize();
+  const around = width <= 1120 && height <= 720 ? { width: 1440, height: 900, left: (1440 - width) / 2, top: height === 720 ? 62 : 120 } : { width, height, left: 0, top: 0 };
+  const desk = await page.context().newPage();
+  await desk.setViewportSize({ width: around.width, height: around.height });
+  const image = (data: Buffer): string => `data:image/png;base64,${data.toString("base64")}`;
+  await desk.setContent(`<style>body { margin: 0; background: url(${image(readFileSync(join(import.meta.dirname, "../../docs/design/screens/Desktop.png")))}) 0 0 / cover; }
+    div { position: absolute; left: ${around.left}px; top: ${around.top}px; width: ${width}px; height: ${height}px; border-radius: 8px; overflow: hidden; backdrop-filter: blur(44px) saturate(1.3); } img { display: block; width: 100%; }</style><div><img src="${image(window)}"></div>`);
+  await desk.waitForFunction(() => document.images[0]!.complete);
+  const all = (await desk.screenshot()) as Buffer;
+  await desk.close();
+  return all;
+};
+const picture = async (fake: Fake, name: string): Promise<void> => {
   if (!PICTURES) return;
+  const { page } = fake;
   await page.waitForTimeout(350);
-  // A colourful desktop behind the window, because the glass lets it through.
+  if (await page.locator(".window").count()) { writeFileSync(join(PICTURES, `${name}.png`), await onTheDesktop(fake)); return; }
+  // A colourful desktop behind the small windows, because their glass lets a little of it through.
   await page.evaluate(() => { document.documentElement.style.background = "linear-gradient(120deg, #234a9a, #0f172a 40%, #7c3f1d 75%, #f97316)"; });
   await page.screenshot({ path: join(PICTURES, `${name}.png`) });
   await page.evaluate(() => { document.documentElement.style.background = ""; });
@@ -198,12 +225,9 @@ test("signing in with a code, with a wrong one first, and then moving Beckon to 
   await picture(fake, "5-move");
   fake.answers("move_here", { step: "done" });
   await page.getByRole("button", { name: "Move it to this PC" }).click();
-  await fake.tell({ kind: "state", state: signedIn });
-  await page.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor();
-  await picture(fake, "6-first-time");
-  await page.getByRole("button", { name: "Done" }).click();
-  await lastCalled(fake, "close_main");
-  assert.deepEqual(commands(fake), ["sign_in_ways", "send_code", "sign_in_with_code", "sign_in_with_code", "move_here", "close_main"]);
+  await fake.tell({ kind: "state", state: { ...signedIn, set_up: false } });
+  await page.getByRole("heading", { name: "Who would you like to work with?" }).waitFor();
+  assert.deepEqual(commands(fake), ["sign_in_ways", "send_code", "sign_in_with_code", "sign_in_with_code", "move_here"]);
   assert.deepEqual(fake.calls.find((call) => call.command === "sign_in_with_code")!.given, { code: "123456" });
   assert.deepEqual(fake.complaints, []);
 });
@@ -219,7 +243,7 @@ test("without the server, the first page says so and can try again", async () =>
 });
 
 test("the recorder shows the keys, warns about a conflict, and saves", async () => {
-  const fake = await open("main", signedIn, MAIN, {
+  const fake = await open("main", settings("shortcuts"), MAIN, {
     check_shortcut: (given: Record<string, unknown>) => {
       const { code } = given["pressed"] as { code: string };
       if (code === "KeyM") return { saved: "ctrl+alt+KeyM", keys: ["Ctrl", "Alt", "M"], verdict: { kind: "careful", text: "Word also uses this shortcut. It would then always go to Beckon." } };
@@ -229,9 +253,8 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
     save_shortcut: new Error("Another app already uses this shortcut. Choose another one."),
   });
   const { page } = fake;
-  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
-  await page.getByText("asha@example.com").waitFor();
-  await picture(fake, "8-home");
+  await page.getByRole("heading", { name: "Shortcuts" }).waitFor();
+  await picture(fake, "8-shortcuts");
   await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   const save = page.getByRole("button", { name: "Use this shortcut" });
   await page.keyboard.down("Control");
@@ -263,7 +286,7 @@ test("the recorder shows the keys, warns about a conflict, and saves", async () 
 });
 
 test("the recorder notices a shortcut that another app has, although Windows hides the key", async () => {
-  const fake = await open("main", signedIn, MAIN, {
+  const fake = await open("main", settings("shortcuts"), MAIN, {
     check_shortcut: (given: Record<string, unknown>) => {
       const { code } = given["pressed"] as { code: string };
       if (code === "Pause") return { saved: null, keys: ["Ctrl", "Alt"], verdict: { kind: "refused", text: "This key can't be used. Choose another one." } };
@@ -290,25 +313,29 @@ test("the recorder notices a shortcut that another app has, although Windows hid
 });
 
 test("the recorder says when it does not hear", async () => {
-  const fake = await open("main", signedIn, MAIN);
+  const fake = await open("main", settings("shortcuts"), MAIN);
   const { page } = fake;
   await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.getByText("Press the new shortcut", { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Beckon is ready" }).click();
+  await page.getByRole("heading", { name: "Shortcuts" }).click();
   await page.getByText("Click here, then press the new shortcut").click();
   await page.getByText("Press the new shortcut", { exact: true }).waitFor();
   assert.deepEqual(fake.complaints, []);
 });
 
 test("Escape leaves the recorder, and a problem with the shortcut is shown", async () => {
-  const fake = await open("main", { ...signedIn, online: false, shortcuts: { ...STATE.shortcuts, talk: { keys: ["Alt", "Shift", "Space"], problem: "Alt + Shift + Space is used by another app. Choose a different shortcut." } } }, MAIN);
+  const broken = { ...STATE.shortcuts, talk: { keys: ["Alt", "Shift", "Space"], problem: "Alt + Shift + Space is used by another app. Choose a different shortcut." } };
+  const fake = await open("main", settings("shortcuts", { online: false, shortcuts: broken }), MAIN);
   const { page } = fake;
-  await page.getByRole("heading", { name: "Beckon is offline" }).waitFor();
-  await page.getByText("I'm offline.").waitFor();
   await page.getByText("Alt + Shift + Space is used by another app").waitFor();
   await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Change the shortcut for Talk" }).waitFor();
+  // A shortcut that does not work is not named on the page Talk either.
+  await fake.tell({ kind: "state", state: { ...signedIn, shortcuts: broken } });
+  await page.getByText("Click the orb, or type.").waitFor();
+  await fake.tell({ kind: "state", state: settings("general") });
+  await page.getByText("asha@example.com").waitFor();
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByRole("button", { name: "Close to tray" }).click();
   await lastCalled(fake, "close_main");
@@ -736,35 +763,79 @@ test("the floating orb shows what the assistant does, also in words", async () =
   await picture(fake, "25-orb-muted");
 });
 
-test("the settings of the assistant: each one is sent by itself, and what is not there now is still shown", async () => {
-  const fake = await open("main", { ...signedIn, preferences: { ...STATE.preferences, microphone: { id: "gone", name: "Old headset" } } }, MAIN, {
+test("the settings: each one is sent by itself, and what is not there now is still shown", async () => {
+  const mine = { ...STATE.preferences, microphone: { id: "gone", name: "Old headset" } };
+  const fake = await open("main", settings("voice", { preferences: mine }), MAIN, {
     sound_devices: { microphones: [{ id: "mic-1", name: "Headset (USB Audio)" }], speakers: [{ id: "speaker-1", name: "Speakers (Realtek)" }] },
   });
   const { page } = fake;
-  await page.getByText("9 of 10 voice minutes left today.").waitFor();
+  const changes = (): unknown[] => given(fake, "set_preference").map((one) => one["change"]);
+  const group = (name: AppState["group"]): Promise<void> => fake.tell({ kind: "state", state: settings(name, { preferences: mine }) });
   await page.getByRole("combobox", { name: "Microphone" }).getByRole("option", { name: "Headset (USB Audio)" }).waitFor({ state: "attached" });
   assert.equal(await page.getByRole("combobox", { name: "Microphone" }).evaluate((element: HTMLSelectElement) => element.selectedOptions[0]!.text), "Old headset, not connected");
-  await picture(fake, "26-settings");
-  await page.getByText("Vesper", { exact: true }).click();
-  await page.getByLabel("How to address me").selectOption("Asha");
-  await page.getByLabel("Greeting").selectOption("Text only");
-  await page.getByLabel("Hindi in writing").selectOption("devanagari");
+  await picture(fake, "26-settings-voice");
   await page.getByRole("combobox", { name: "Microphone" }).selectOption("");
   await page.getByRole("combobox", { name: "Speaker" }).selectOption("speaker-1");
   await page.getByRole("switch", { name: "Keep listening after a reply" }).click();
   await page.getByRole("switch", { name: "Sounds" }).click();
-  await soon(() => assert.deepEqual(fake.calls.filter((call) => call.command === "set_preference").map((call) => call.given["change"]), [
-    { character: "vesper" }, { address: "Asha" }, { greeting: "text" }, { hindi_script: "devanagari" }, { microphone: null }, { speaker: { id: "speaker-1", name: "Speakers (Realtek)" } }, { follow_up: false }, { sounds: false },
+  // The number follows at once, and only the last one is sent.
+  const volume = page.getByRole("slider", { name: "My volume" });
+  await volume.evaluate((slider: HTMLInputElement) => { for (const value of ["40", "60"]) { slider.value = value; slider.dispatchEvent(new Event("input", { bubbles: true })); } });
+  await page.getByText("60%").waitFor();
+  await volume.evaluate((slider: HTMLInputElement) => { slider.value = "75"; slider.dispatchEvent(new Event("input", { bubbles: true })); slider.dispatchEvent(new Event("change", { bubbles: true })); });
+  await page.getByRole("switch", { name: "Mute microphone" }).click();
+  await called(fake, "mute");
+  await group("assistant");
+  await page.getByText("Vesper", { exact: true }).click();
+  await page.getByLabel("How to address me").selectOption({ label: "My first name, Asha" });
+  await page.getByLabel("Humour").selectOption("playful");
+  await page.getByLabel("How much I say").selectOption("short");
+  await page.getByLabel("Hindi in writing").selectOption("devanagari");
+  await group("greeting");
+  await page.getByRole("combobox", { name: "Greeting" }).selectOption("Text only");
+  await page.getByRole("switch", { name: "Weather" }).click();
+  await page.getByRole("switch", { name: "One headline from the news" }).click();
+  await page.getByRole("switch", { name: "How the PC is doing" }).click();
+  await group("appearance");
+  await page.getByRole("switch", { name: "Glass" }).click();
+  await page.getByLabel("Floating orb").selectOption("active");
+  await page.getByRole("switch", { name: "The large orb follows the mouse" }).click();
+  await page.getByRole("switch", { name: "Live captions" }).click();
+  await page.getByRole("switch", { name: "Reduce motion" }).click();
+  await group("nudges");
+  await page.getByRole("switch", { name: "Nudges" }).click();
+  await page.getByLabel("At most").selectOption("1");
+  await page.getByLabel("Quiet from").fill("21:30");
+  await page.getByLabel("Quiet until").fill("07:00");
+  await page.getByLabel("Quiet until").fill("");
+  await page.keyboard.press("Tab");
+  await page.getByRole("switch", { name: "Quiet hours" }).click();
+  await page.getByRole("switch", { name: "Quiet mode" }).click();
+  await group("game");
+  await page.getByText("Off", { exact: true }).click();
+  await group("permissions");
+  await page.getByRole("switch", { name: "Sound when I need your approval" }).click();
+  await group("email");
+  await page.getByRole("combobox", { name: "Write emails in" }).selectOption("gmail");
+  await group("general");
+  await page.getByRole("switch", { name: "Start with Windows" }).click();
+  await soon(() => assert.deepEqual(changes(), [
+    { microphone: null }, { speaker: { id: "speaker-1", name: "Speakers (Realtek)" } }, { follow_up: false }, { sounds: false }, { volume: 75 }, { character: "vesper" }, { address: "Asha" }, { humour: "playful" },
+    { reply_length: "short" }, { hindi_script: "devanagari" }, { greeting: "text" }, { greeting_weather: false }, { greeting_news: true }, { greeting_pc: false }, { glass: false }, { orb: "active" }, { follow_mouse: false },
+    { captions: false }, { reduce_motion: true }, { nudges: false }, { nudges_a_day: 1 }, { quiet_from: "21:30" }, { quiet_to: "07:00" }, { quiet_hours: false }, { quiet_mode: true }, { game: "off" }, { approval_sounds: false },
+    { email: "gmail" }, { start_with_windows: true },
   ]));
   fake.answers("set_preference", new Error("I'm offline. I'll be back when the connection returns."));
-  await page.getByLabel("Greeting").selectOption("Off");
+  await group("greeting");
+  await page.getByRole("combobox", { name: "Greeting" }).selectOption("Off");
   await page.getByRole("alert").getByText("I'm offline.").waitFor();
+  await picture(fake, "26-settings-failed");
   assert.deepEqual(fake.complaints, []);
 });
 
 test("the main window sees a headset that is plugged in while it is open, and a microphone that is switched off", async () => {
   const devices = { microphones: [] as { id: string; name: string }[], speakers: [] };
-  const fake = await open("main", signedIn, MAIN, { sound_devices: () => devices });
+  const fake = await open("main", settings("voice"), MAIN, { sound_devices: () => devices });
   const { page } = fake;
   const choices = (): Promise<string[]> => page.getByRole("combobox", { name: "Microphone" }).locator("option").allTextContents();
   await page.getByRole("combobox", { name: "Microphone" }).waitFor();
@@ -774,7 +845,11 @@ test("the main window sees a headset that is plugged in while it is open, and a 
   await page.getByRole("combobox", { name: "Microphone" }).locator("option", { hasText: "Headset" }).waitFor({ state: "attached" });
   await fake.tell({ kind: "state", state: { ...signedIn, talking: { ...QUIET, muted: true } } });
   await page.getByRole("img", { name: "Microphone muted" }).waitFor();
+  await page.getByText("Your microphone is off.").waitFor();
+  await page.getByRole("button", { name: "Switch the microphone on" }).click();
+  await lastCalled(fake, "mute");
   // The ring of the focus is not cut off.
+  await fake.tell({ kind: "state", state: settings("assistant") });
   await page.getByRole("radio", { name: "Sterling" }).focus();
   await page.keyboard.press("ArrowRight");
   const ring = await page.getByRole("radiogroup").evaluate((element: Element) => getComputedStyle(element).outlineStyle);
@@ -818,21 +893,10 @@ test("who was signed out elsewhere learns why", async () => {
   await lastCalled(fake, "maximise_main");
 });
 
-test("in a small window, everything can still be reached", async () => {
-  const fake = await open("main", signedIn, { width: 960, height: 460 });
-  const { page } = fake;
-  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
-  await page.keyboard.press("Tab");
-  const orb = page.getByRole("img", { name: "Ready" });
-  await orb.scrollIntoViewIfNeeded();
-  assert.ok((await orb.boundingBox()).y >= 48, "the top is not cut off");
-  await page.getByText("specification 1.1").scrollIntoViewIfNeeded();
-  assert.ok((await page.getByText("specification 1.1").boundingBox()).y < 440);
-});
 
 test("the settings of the assistant: whoever is quicker than the server loses nothing", async () => {
   let state = { ...signedIn, preferences: { ...STATE.preferences, microphone: { id: "old", name: "Microphone (USB Audio)" } } };
-  const fake: Fake = await open("main", state, MAIN, {
+  const fake: Fake = await open("main", { ...state, page: "settings", group: "voice" }, MAIN, {
     sound_devices: { microphones: [{ id: "new", name: "Microphone (2- USB Audio)" }], speakers: [] },
     set_preference: async ({ change }: Record<string, unknown>) => {
       await new Promise((resolve) => { setTimeout(resolve, 120); });
@@ -845,25 +909,29 @@ test("the settings of the assistant: whoever is quicker than the server loses no
   const microphone = page.getByRole("combobox", { name: "Microphone" });
   await microphone.getByRole("option", { name: "2- USB Audio" }).waitFor({ state: "attached" });
   assert.equal(await microphone.evaluate((element: HTMLSelectElement) => element.selectedOptions[0]!.text), "Microphone (2- USB Audio)", "in another socket, it is still the same one");
+  state = { ...state, page: "settings", group: "assistant" };
+  await fake.tell({ kind: "state", state });
   // Two steps down with the arrow keys, and at once something else.
   const how = page.getByLabel("How to address me");
   await how.focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await page.getByRole("switch", { name: "Sounds" }).click();
-  assert.deepEqual([await how.inputValue(), await page.getByRole("switch", { name: "Sounds" }).isChecked()], ["boss", false]);
-  await soon(() => assert.deepEqual([state.preferences.address, state.preferences.sounds], ["boss", false]));
-  assert.deepEqual(fake.calls.filter((call) => call.command === "set_preference").map((call) => call.given["change"]), [{ address: "ma'am" }, { address: "boss" }, { sounds: false }]);
+  const humour = page.getByLabel("Humour");
+  await humour.selectOption("playful");
+  assert.deepEqual([await how.inputValue(), await humour.inputValue()], ["boss", "playful"]);
+  await soon(() => assert.deepEqual([state.preferences.address, state.preferences.humour], ["boss", "playful"]));
+  assert.deepEqual(fake.calls.filter((call) => call.command === "set_preference").map((call) => call.given["change"]), [{ address: "ma'am" }, { address: "boss" }, { humour: "playful" }]);
   await page.waitForTimeout(100);
-  assert.deepEqual([await how.inputValue(), await page.getByRole("switch", { name: "Sounds" }).isChecked()], ["boss", false]);
+  assert.deepEqual([await how.inputValue(), await humour.inputValue()], ["boss", "playful"]);
   assert.equal(await page.getByRole("alert").count(), 0);
 });
 
 test("what is being typed or chosen stays, whatever else changes in the app", async () => {
-  const fake = await open("main", signedIn, MAIN);
+  const fake = await open("main", settings("greeting"), MAIN);
   const { page } = fake;
   let left = 9;
-  const something = (): Promise<void> => fake.tell({ kind: "state", state: { ...signedIn, minutes: { left: (left -= 1), of: 10 }, nudge: "Good morning, sir." } });
+  let group: AppState["group"] = "greeting";
+  const something = (): Promise<void> => fake.tell({ kind: "state", state: settings(group, { minutes: { left: (left -= 1), of: 10 }, nudge: "Good morning, sir." }) });
   const city = page.getByRole("textbox", { name: "My city, for the weather" });
   await city.click();
   await page.keyboard.type("Benga");
@@ -876,7 +944,7 @@ test("what is being typed or chosen stays, whatever else changes in the app", as
   await page.keyboard.press("Enter");
   await soon(() => assert.deepEqual(given(fake, "set_preference"), [{ change: { city: "Bengaluru" } }]));
   // Whoever takes back what they have typed sees again what counts.
-  await fake.tell({ kind: "state", state: { ...signedIn, preferences: { ...STATE.preferences, city: "Bengaluru" } } });
+  await fake.tell({ kind: "state", state: settings("greeting", { preferences: { ...STATE.preferences, city: "Bengaluru" } }) });
   await city.fill("Pune");
   await city.fill("Bengaluru");
   await page.keyboard.press("Tab");
@@ -884,7 +952,7 @@ test("what is being typed or chosen stays, whatever else changes in the app", as
   assert.equal(await city.inputValue(), "");
 
   // A list of choices that is open stays open, and keeps the choice that somebody is at.
-  const greeting = page.getByLabel("Greeting");
+  const greeting = page.getByRole("combobox", { name: "Greeting" });
   await greeting.focus();
   await page.keyboard.press("Alt+ArrowDown");
   await page.keyboard.press("ArrowDown");
@@ -894,6 +962,8 @@ test("what is being typed or chosen stays, whatever else changes in the app", as
   await page.keyboard.press("Enter");
   await soon(() => assert.deepEqual(given(fake, "set_preference").at(-1), { change: { greeting: "off" } }));
   // Nor does somebody lose the shortcut that they are about to press.
+  group = "shortcuts";
+  await something();
   await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await something();
   assert.ok(await page.getByRole("textbox", { name: "Press the new shortcut" }).evaluate((box: Element) => box === document.activeElement));
@@ -954,7 +1024,7 @@ test("the floating orb: click, double click and dragging", async () => {
 test("the title bar is one that Windows knows, except for its buttons", async () => {
   const fake = await open("main", signedIn, MAIN);
   const { page } = fake;
-  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
+  await page.getByText("Trial, 5 days left").waitFor();
   const region = (selector: string) => page.locator(selector).evaluate((element: Element) => getComputedStyle(element).getPropertyValue("app-region") || getComputedStyle(element).getPropertyValue("-webkit-app-region"));
   assert.deepEqual([await region(".titlebar"), await region(".titlebar div")], ["drag", "no-drag"]);
   for (const [name, command] of [["Minimise", "minimise_main"], ["Maximise", "maximise_main"], ["Close to tray", "close_main"]]) {
@@ -964,12 +1034,12 @@ test("the title bar is one that Windows knows, except for its buttons", async ()
 });
 
 test("with high contrast, the logo and the lines can be seen", async () => {
-  const fake = await open("main", signedIn, MAIN, {}, { forcedColors: "active", colorScheme: "light" });
+  const fake = await open("main", settings("assistant"), MAIN, {}, { forcedColors: "active", colorScheme: "light" });
   const { page } = fake;
-  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
+  await page.getByRole("heading", { name: "Assistant" }).waitFor();
   const style = (selector: string, name: string) => page.locator(selector).first().evaluate((element: Element, property: string) => getComputedStyle(element).getPropertyValue(property), name);
   assert.equal(await style(".window", "background-color"), "rgb(12, 31, 26)");
-  assert.deepEqual([await style("h1", "color"), await style(".button", "border-top-color")], ["rgb(244, 241, 232)", "rgb(244, 241, 232)"]);
+  assert.deepEqual([await style("h1", "color"), await style(".choose", "border-top-color")], ["rgb(244, 241, 232)", "rgb(244, 241, 232)"]);
   await picture(fake, "17-high-contrast");
 });
 
@@ -1036,8 +1106,8 @@ test("under reduced motion the orb stands still, and yet shows at once what happ
   assert.equal(await look(), before);
   await page.getByRole("textbox").fill("Hello");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  assert.notEqual(await look(), before, "it is working");
+  // A busy machine shows its next picture a little later.
+  for (let waited = 0; (await look()) === before; waited += 1) { assert.ok(waited < 60, "it is working"); await page.waitForTimeout(50); }
 });
 
 /** How much of the window's own edge is covered, from 0 to 255. Windows cuts there, along whole pixels. */
@@ -1123,24 +1193,37 @@ test("the light around the bar follows the sound, draws less without a graphics 
   assert.deepEqual(fake.complaints.filter((text) => !text.includes("willReadFrequently")), []);
 });
 
+/** What the browser says of an animation that changes nothing on the screen (kCompositorPropertyAnimationsHaveNoEffect). */
+const UNSEEN = 1 << 17;
 /** Every animation that begins while `work` runs, and why the graphics card can't do it alone, if it can't. */
 const animated = async ({ page }: Fake, work: () => Promise<void>): Promise<{ name: string; slow: string | undefined }[]> => {
+  // The browser writes down one thing at a time, and for all of its pages. So the tests take turns, and each of them looks only at its own page.
+  const before = turn;
+  let done: () => void = () => undefined;
+  turn = new Promise((resolve) => { done = resolve; });
+  await before;
+  try { return await traced(page, work); } finally { done(); }
+};
+let turn: Promise<void> = Promise.resolve();
+const traced = async (page: Page, work: () => Promise<void>): Promise<{ name: string; slow: string | undefined }[]> => {
   const session = await page.context().newCDPSession(page);
-  interface Traced { name: string; ph: string; ts: number; id2?: { local?: string }; args?: { data?: { name?: string; displayName?: string; compositeFailed?: number; unsupportedProperties?: string[] } } }
+  interface Traced { name: string; ph: string; ts: number; pid: number; id2?: { local?: string }; args?: { data?: { name?: string; displayName?: string; compositeFailed?: number; unsupportedProperties?: string[] } } }
   const all: Traced[] = [];
   session.on("Tracing.dataCollected", ({ value }: { value: Traced[] }) => all.push(...value));
-  await session.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline", "blink.animations"] } });
+  await session.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline", "blink.animations", "blink.user_timing"] } });
+  await page.evaluate(() => { performance.mark("the page that is meant"); });
   await work();
   const over = new Promise((resolve) => { session.once("Tracing.tracingComplete", resolve); });
   await session.send("Tracing.end");
   await over;
+  const mine = all.find(({ name }) => name === "the page that is meant")!.pid;
   // The browser uses the number of one that is over again.
   const [animations, now] = [[] as { name: string; slow: string | undefined }[], new Map<string, { name: string; slow: string | undefined }>()];
-  for (const { ph, id2, args } of all.filter(({ name }) => name === "Animation").sort((a, b) => a.ts - b.ts)) {
+  for (const { ph, id2, args } of all.filter(({ name, pid }) => name === "Animation" && pid === mine).sort((a, b) => a.ts - b.ts)) {
     const [id, data] = [id2?.local ?? "", args?.data];
     if (ph === "b") animations.push(now.set(id, { name: data?.displayName ?? "", slow: undefined }).get(id)!);
-    // One that had begun before is not among them.
-    else if (data?.compositeFailed && now.has(id)) now.get(id)!.slow = `${data.compositeFailed} ${data.unsupportedProperties?.join(" ") ?? ""}`;
+    // One that had begun before is not among them, and neither is one that nobody saw because its page had gone at once.
+    else if (data?.compositeFailed && !(data.compositeFailed & UNSEEN) && now.has(id)) now.get(id)!.slow = `${data.compositeFailed} ${data.unsupportedProperties?.join(" ") ?? ""}`;
   }
   return animations;
 };
@@ -1275,7 +1358,28 @@ test("everything can be reached with the keyboard, and every control has a name"
   assert.ok(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle !== "none"), "one sees where one is");
 });
 
+const GROUPS = ["assistant", "voice", "shortcuts", "greeting", "appearance", "nudges", "game", "permissions", "folders", "email", "plan", "privacy", "general"] as const;
+const HINT: NonNullable<AppState["hint"]> = { id: 7, text: "Your C: drive is 91% full. Shall I take a look?", button: "Yes, take a look", warns: true, may_end: true };
 const CARD = { width: 400 + 2 * EDGE, height: 460 + 2 * EDGE };
+
+/** By the clock of the user, like "2027-01-02T16:00". */
+const clockAt = (at: Date): string => new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+const later = (minutes: number): Date => new Date(Date.now() + minutes * 60_000);
+const reminder = (id: string, text: string, at: Date, more: Partial<Reminder> = {}): Reminder => ({ id, kind: "reminder", text, due_at: at.toISOString(), when: clockAt(at), state: "waiting", ...more });
+const FACTS: Fact[] = ["My car is due for service in March.", "You like your coffee without sugar.", "“Hisaab” is the app Tally."].map((text, i) => ({ id: `f${i}`, text, created_at: later(-i * 3 * 1_440).toISOString() }));
+const WORK: Routine = {
+  id: "r1", name: "Start my work day", phrases: ["Let's work"], schedule: "weekdays 09:00", next_run: later(1_440).toISOString(),
+  steps: [{ action: "app.open", parameters: { name: "Outlook" } }, { action: "create.note", parameters: { title: "Diary", text: "Begun." } }, { action: "system.volume", parameters: { level: 30 } }],
+};
+const NIGHT: Routine = { id: "r2", name: "Good night", phrases: [], steps: [{ action: "system.media", parameters: { command: "pause" } }, { action: "system.sleep", parameters: {} }] };
+/** Something in every list. */
+const LISTS = {
+  reminders: { coming: [reminder("t1", "", later(50), { kind: "timer", seconds: 3_600 }), reminder("m1", "Call the bank", later(1_440)), reminder("m2", "Water the plants", later(3 * 1_440), { repeat: "weekly" })], past: [reminder("p1", "Dentist", later(-2 * 1_440), { state: "done" })] },
+  memories: FACTS, routines: [NIGHT, WORK], phrases: ["What is on my screen?", "Play some lo-fi on YouTube", "Research the best laptops under 80,000 rupees and write a report"],
+  reports: [{ reference: "d1", name: "Best laptops under 80,000 rupees.docx", folder: "Documents\\Reports", at: later(-60).toISOString(), bytes: 48_000 }],
+  meters: { battery: { percent: 82, charging: false }, memory: 61, disk: { name: "C:", percent: 91 } },
+  activity: { items: [{ activity_id: 1, at: later(-5).toISOString(), source: "voice", action: "files.move_rename", summary: "Moved it.", code: "done", undo_id: "u", can_undo: true }], more: true, old: true },
+};
 const QUESTION: AppState["card"] = {
   kind: "question", id: "q1", text: "Move 6 files from Downloads into Documents\\Invoices?", details: Array.from({ length: 6 }, (_, i) => `Invoice 04${12 + i}.pdf`),
   always: "Moving and renaming files", note: null, dangerous: false,
@@ -1658,6 +1762,7 @@ test("what was done stands in the page Activity, and what can be undone has a bu
   const list = page.getByRole("region", { name: "Activity" });
   await list.getByText("Moved 2 files").waitFor();
   assert.deepEqual(await list.getByRole("heading").allTextContents().then((all: string[]) => all.slice(0, 2)), ["Today", "Yesterday"]);
+  assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Activity");
   assert.equal(await list.getByRole("button", { name: /^Undo/ }).count(), 1);
   assert.match(await list.getByRole("listitem").nth(1).textContent(), /Typed, not done/);
   await picture(fake, "20-activity");
@@ -1678,7 +1783,7 @@ test("what was done stands in the page Activity, and what can be undone has a bu
   await soon(() => assert.deepEqual(fake.calls.filter(({ command }) => command === "undo").map(({ given }) => given), [{ id: "u_1_x" }]));
   await page.waitForFunction(() => !document.querySelector("[aria-label^='Undo']"));
   await page.getByRole("button", { name: "Settings" }).click();
-  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "go_to", given: { page: "home" } }));
+  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "go_to", given: { page: "settings" } }));
   assert.deepEqual(fake.complaints, []);
 });
 
@@ -1786,11 +1891,12 @@ test("without a connection, Activity shows what was there, and says when there i
 
 test("the folders and what is always allowed: everything can be changed and taken back", async () => {
   const usual = signedIn.rules.usual.map((one) => (one.which === "music" ? { ...one, on: false } : one));
-  const fake = await open("main", { ...signedIn, rules: { always: [{ kind: "move", covers: "Moving and renaming files" }], usual, added: ["D:\\Work\\Invoices and everything else that has to do with them"] } }, MAIN, { add_folder: new Error("The Windows folder can't be allowed."), sound_devices: { microphones: [], speakers: [] } });
+  const rules: AppState["rules"] = { always: [{ kind: "move", covers: "Moving and renaming files" }], usual, added: ["D:\\Work\\Invoices and everything else that has to do with them"] };
+  const fake = await open("main", settings("folders", { rules }), MAIN, { add_folder: new Error("The Windows folder can't be allowed.") });
   const { page } = fake;
   await page.getByRole("switch", { name: "Music" }).waitFor();
   assert.deepEqual([await page.getByRole("switch", { name: "Music" }).isChecked(), await page.getByRole("switch", { name: "Desktop" }).isChecked()], [false, true]);
-  await picture(fake, "21-settings");
+  await picture(fake, "21-folders");
   await page.getByRole("switch", { name: "Pictures" }).click();
   await lastCalled(fake, "switch_folder");
   assert.deepEqual(fake.calls.at(-1)!.given, { which: "pictures", on: false });
@@ -1798,29 +1904,31 @@ test("the folders and what is always allowed: everything can be changed and take
   await lastCalled(fake, "remove_folder");
   await page.getByRole("button", { name: "Add" }).click();
   await page.getByRole("alert").getByText("can't be allowed").waitFor();
+  await fake.tell({ kind: "state", state: settings("permissions", { rules }) });
+  await picture(fake, "21-permissions");
   await page.getByRole("switch", { name: "Moving and renaming files" }).click();
   await lastCalled(fake, "ask_again");
   assert.deepEqual(fake.calls.at(-1)!.given, { kind: "move" });
-  await fake.tell({ kind: "state", state: signedIn });
+  await fake.tell({ kind: "state", state: settings("permissions") });
   await page.getByText("Nothing. I ask before I move, delete or shut down.").waitFor();
 
+  await fake.tell({ kind: "state", state: settings("greeting") });
   const city = page.getByRole("textbox", { name: "My city, for the weather" });
   await city.fill("  Pune ");
   await city.press("Enter");
   await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "set_preference", given: { change: { city: "Pune" } } }));
-  await page.getByRole("combobox", { name: "Write emails in" }).selectOption("gmail");
-  await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "set_preference", given: { change: { email: "gmail" } } }));
   assert.deepEqual(fake.complaints, []);
 });
 
 test("an approval stands in the main window too, whichever page is open", async () => {
   const card = { kind: "question" as const, id: "q-1", text: "Move 2 files from Downloads into Documents\\Invoices?", details: ["a", "b"], always: "Moving and renaming files", note: null, dangerous: false } satisfies AppState["card"];
-  for (const page of ["home", "activity"] as const) {
+  for (const page of ["talk", "activity", "memory", "routines", "reminders", "research", "settings"] as const) {
     const fake = await open("main", { ...signedIn, page, card }, MAIN, { activity: { items: [], more: false, old: false } });
     await fake.page.getByRole("alertdialog", { name: "This needs your approval" }).waitFor();
     await picture(fake, `22-approval-${page}`);
+    assert.ok(await inSight(fake.page.getByRole("button", { name: "Hold to allow once" })));
     await fake.page.getByRole("button", { name: "Cancel" }).click();
-    await soon(() => assert.deepEqual(fake.calls.at(-1), { command: "answer_question", given: { id: "q-1", answer: "cancel" } }));
+    await soon(() => assert.deepEqual(given(fake, "answer_question"), [{ id: "q-1", answer: "cancel" }]));
     await fake.tell({ kind: "state", state: { ...signedIn, page } });
     await fake.page.getByRole("alertdialog").waitFor({ state: "detached" });
   }
@@ -1828,15 +1936,17 @@ test("an approval stands in the main window too, whichever page is open", async 
 
 test("in a low main window, a question with a long list keeps its buttons", async () => {
   // So large is the window on 1920 x 1080 at 200 %.
-  const fake = await open("main", { ...signedIn, card: { ...QUESTION, details: Array.from({ length: 200 }, (_, i) => `Photo ${i}.jpg`) } as AppState["card"] }, { width: 960, height: 492 });
-  const { page } = fake;
-  await page.getByText("Show all 200").click();
-  assert.ok(await inSight(page.locator(".asks")));
-  await page.mouse.move(480, 140);
-  await page.mouse.wheel(0, 2_000);
-  await page.waitForFunction(() => { const box = document.querySelector(".waits")!; return box.scrollTop + box.clientHeight >= box.scrollHeight - 1; });
-  for (const last of [page.getByRole("button", { name: "Cancel" }), page.getByText("Always allow covers")]) assert.ok(await inSight(last));
-  await picture(fake, "41-low-window");
+  for (const [at, x] of [["settings", 480], ["talk", 760]] as const) {
+    const fake = await open("main", { ...signedIn, page: at, card: { ...QUESTION, details: Array.from({ length: 200 }, (_, i) => `Photo ${i}.jpg`) } as AppState["card"] }, { width: 960, height: 492 });
+    const { page } = fake;
+    await page.getByText("Show all 200").click();
+    assert.ok(await inSight(page.locator(".asks")));
+    await page.mouse.move(x, 140);
+    await page.mouse.wheel(0, 2_000);
+    await page.waitForFunction(() => { const box = document.querySelector(".beside-it")!; return box.scrollTop + box.clientHeight >= box.scrollHeight - 1; });
+    for (const last of [page.getByRole("button", { name: "Cancel" }), page.getByText("Always allow covers")]) assert.ok(await inSight(last));
+    await picture(fake, `41-low-window-${at}`);
+  }
 });
 
 test("the quick bar shows what was found and where an answer comes from, and a click opens it", async () => {
@@ -1932,13 +2042,27 @@ test("what one can click on is large enough for a finger", async () => {
   await settled(bar);
   assert.deepEqual(await tooSmall(bar.page.locator(".answer button")), []);
   const rules = { always: [{ kind: "move" as const, covers: "Moving and renaming files" }], usual: signedIn.rules.usual, added: ["D:\\Work"] };
-  const main = await open("main", { ...signedIn, rules, card: QUESTION }, MAIN, { activity: { items: [line(1, "Moved it.", { undo_id: "u", can_undo: true })], more: true, old: true } });
-  await main.page.getByRole("switch", { name: "Music" }).waitFor();
-  // Beside a switch, its words can be clicked as well.
-  assert.deepEqual(await tooSmall(main.page.locator("button, summary, select, .field, label:has([type=checkbox], [type=radio])")), []);
-  await main.tell({ kind: "state", state: { ...signedIn, page: "activity" } });
-  await main.page.getByText("Moved it.").waitFor();
-  assert.deepEqual(await tooSmall(main.page.locator("button")), []);
+  const main = await open("main", { ...signedIn, rules, card: QUESTION, hints_off: 2 }, MAIN, LISTS);
+  await main.page.getByRole("alertdialog").waitFor();
+  /** Beside a switch, its words can be clicked as well. */
+  const all = "button, summary, select, .field, .writes input, [type=range], label:has([type=checkbox], [type=radio])";
+  assert.deepEqual(await tooSmall(main.page.locator(all)), []);
+  await main.tell({ kind: "state", state: { ...signedIn, hint: HINT, suggestions: [{ label: "Yes", say: "Yes" }], sources } });
+  await main.page.getByText("Not now").waitFor();
+  await settled(main);
+  assert.deepEqual(await tooSmall(main.page.locator(all)), [], "talk");
+  for (const page of ["activity", "memory", "routines", "reminders", "research"] as const) {
+    await main.tell({ kind: "state", state: { ...signedIn, page } });
+    await main.page.locator(".rows, .activity ul").first().waitFor();
+    await settled(main);
+    assert.deepEqual(await tooSmall(main.page.locator(all)), [], page);
+  }
+  for (const group of GROUPS) {
+    await main.tell({ kind: "state", state: settings(group, { rules, hints_off: 2 }) });
+    await main.page.locator(`.group-of .card`).waitFor();
+    await settled(main);
+    assert.deepEqual(await tooSmall(main.page.locator(all)), [], group);
+  }
 });
 
 test("while the assistant looks at the screen, a chip says so, with the name of the character", async () => {
@@ -1966,7 +2090,18 @@ const anywhere = { high: 2_000 };
 /** The buttons of a task take nothing for half a second after something has changed around them, because a second click may still be on its way. */
 const buttonsListen = async ({ page, calls }: Fake): Promise<void> => {
   // On a busy machine, the window of the card follows late, and then the half second begins anew.
-  for (let seen = -1; seen !== calls.length;) { seen = calls.length; await page.waitForTimeout(600); }
+  for (let seen = -1; seen !== calls.length;) {
+    seen = calls.length;
+    // So long nothing has changed its size, and the page has been drawn since.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const begin = (): void => { clearTimeout(timer); timer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (performance.now() - last < 600) return; removeEventListener("resize", again); resolve(); })), 600); };
+      let last = performance.now();
+      const again = (): void => { last = performance.now(); begin(); };
+      addEventListener("resize", again);
+      begin();
+    }));
+  }
 };
 const names = (page: Page): Promise<string[]> => page.getByRole("button").evaluateAll((all: Element[]) => all.map((one) => one.getAttribute("aria-label") ?? one.textContent));
 const focused = ({ page }: Fake): Promise<string> => page.evaluate(() => (document.activeElement === document.body ? "nothing" : (document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent)!));
@@ -2234,7 +2369,7 @@ test("the main window shows all steps of a task, what was said, and below them w
   await page.getByText("Certainly, sir.").waitFor();
   assert.deepEqual(await page.locator(".steps li").allTextContents(), ["Done: Found 6 invoices", "Left out: Renaming them", "Did not work: Reading the totals", "Now: Building the Excel sheet", "Later: Drafting the email"]);
   assert.equal(await page.locator("[aria-current=step]").textContent(), "Now: Building the Excel sheet");
-  assert.equal(await page.locator(".work .orb").getAttribute("aria-label"), "Working");
+  assert.equal(await page.locator(".talk .orb").getAttribute("aria-label"), "Working");
   await settled(fake);
   await picture(fake, "60-main-task");
   await buttonsListen(fake);
@@ -2274,7 +2409,7 @@ test("the main window shows all steps of a task, what was said, and below them w
   await soon(() => assert.deepEqual(given(fake, "keep_task").at(-1), { on: true }));
   // What goes from under the mouse says so, or the next one would stay for ever.
   await fake.tell(withTask(null));
-  await page.getByRole("heading", { name: "Beckon is ready" }).waitFor();
+  await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), sir\.$/ }).waitFor();
   await soon(() => assert.deepEqual(given(fake, "keep_task").at(-1), { on: false }));
   assert.deepEqual(fake.complaints, []);
 });
@@ -2290,12 +2425,12 @@ test("on the other page a task is small, and a low window keeps the buttons of a
   await low.page.getByRole("alertdialog").waitFor();
   for (const one of [low.page.locator(".asks"), low.page.getByRole("button", { name: "Hold to allow once" }), low.page.getByRole("button", { name: "Cancel" })]) assert.ok(await inSight(one));
   await picture(low, "64-low-task");
-  // Who has just signed in gets to know the shortcut first.
+  // Who has just signed in goes through the first run before anything else.
   const first = await open("main", STATE, MAIN, { sign_in_ways: { google: true, email: true } });
   await first.page.getByRole("heading", { name: "Welcome to Beckon" }).waitFor();
-  await first.tell(withTask(taskAt(3, "paused")));
-  await first.page.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor();
-  assert.equal(await first.page.locator(".task").count(), 0);
+  await first.tell(withTask(taskAt(3, "paused"), { set_up: false, card: QUESTION }));
+  await first.page.getByRole("heading", { name: "Who would you like to work with?" }).waitFor();
+  assert.equal(await first.page.locator(".task, .approval").count(), 0);
 });
 
 test("the bubble of a task has buttons for what was made and for Undo, and its words still open the main window", async () => {
@@ -2382,7 +2517,7 @@ test("what one can click on in a task is large enough for a finger", async () =>
     assert.deepEqual(await tooSmall(card.page.locator("button")), [], task.state);
     const main = await open("main", { ...signedIn, task }, MAIN);
     await main.page.locator(".steps").waitFor();
-    assert.deepEqual(await tooSmall(main.page.locator(".work button")), [], task.state);
+    assert.deepEqual(await tooSmall(main.page.locator(".stage button")), [], task.state);
   }
 });
 
@@ -2439,8 +2574,10 @@ test("whoever clicks twice on Cancel stops no task, which lies under the mouse w
   });
   await buttonsListen(fake);
   await atOnce(async () => {
+    // A busy machine tells the page a little later than the test that its window has another size.
+    await page.evaluate(() => { addEventListener("resize", () => { (window as unknown as { resized: boolean }).resized = true; }, { once: true }); });
     await page.setViewportSize({ width: CARD.width, height: 300 });
-    await page.waitForTimeout(50);
+    await page.waitForFunction(() => (window as unknown as { resized?: boolean }).resized);
   });
   await page.waitForTimeout(100);
   assert.ok(controls().length <= 1 + late, `${controls().length} times stopped, and ${late} clicks were late`);
@@ -2560,7 +2697,7 @@ test("in the main window, a button that is held stays held when a task comes or 
       if (by === "mouse") await page.mouse.up();
       // Then everything comes to its place.
       await fake.tell(withTask(after));
-      await page.getByRole("heading", { name: after === null ? "Beckon is ready" : after.state === "done" ? "Done" : "Working on it", exact: true }).waitFor();
+      await page.getByRole("heading", { level: 1, name: after === null ? /^Good / : after.state === "done" ? /^Done$/ : /^Working on it$/ }).waitFor();
       await page.context().close();
     }
   }
@@ -2570,10 +2707,32 @@ test("in the main window, a button that is held stays held when a task comes or 
   await fake.page.getByRole("button", { name: "Hold to allow once" }).focus();
   for (const task of [taskAt(1), null, taskAt(2)]) {
     await fake.tell(withTask(task, { card: QUESTION }));
-    await fake.page.getByRole("heading", { name: task ? "Working on it" : "Beckon is ready" }).waitFor();
+    await fake.page.getByRole("heading", { level: 1, name: task ? "Working on it" : /^Good / }).waitFor();
     assert.equal(await focused(fake), "Hold to allow once");
     assert.ok(await fake.page.getByText("Invoice 0417.pdf").isVisible());
   }
+});
+
+test("in the main window, a question stays the same one when another page opens", async () => {
+  const fake = await open("main", { ...signedIn, card: QUESTION }, MAIN, LISTS);
+  const { page } = fake;
+  await page.getByText("Show all 6").click();
+  await page.getByRole("button", { name: "Hold to allow once" }).focus();
+  for (const at of ["memory", "talk", "settings", "activity", "talk"] as const) {
+    await fake.tell({ kind: "state", state: { ...signedIn, page: at, card: QUESTION } });
+    await page.locator(at === "talk" ? ".talk" : ".page").waitFor();
+    assert.equal(await focused(fake), "Hold to allow once", at);
+    assert.ok(await page.getByText("Invoice 0417.pdf").isVisible());
+  }
+  // While its button is held, the page does not change under it.
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(150);
+  await fake.tell({ kind: "state", state: { ...signedIn, page: "memory", card: QUESTION } });
+  await page.getByRole("button", { name: "Let go to allow once" }).waitFor();
+  assert.equal(await page.locator(".talk").count(), 1);
+  await page.keyboard.up("Enter");
+  await soon(() => assert.deepEqual(answers(fake), [{ id: "q1", answer: "once" }]));
+  await page.locator(".page").waitFor();
 });
 
 test("on the small card, a task that comes or goes moves no button that is held", async () => {
@@ -2663,6 +2822,1353 @@ test("why a task has paused can take two sentences, and everything still has its
     await picture(fake, `72-task-limit-${Math.round(high)}`);
     await page.context().close();
   }
+});
+
+// -- The main window ------------------------------------------------------------------------------------
+
+const at = (page: AppState["page"], more: Partial<AppState> = {}): AppState => ({ ...signedIn, page, ...more });
+const shows = (fake: Fake, state: AppState): Promise<void> => fake.tell({ kind: "state", state });
+const OFFLINE = "I'm offline. I'll be back when the connection returns.";
+
+test("the page Talk says what goes on, and its hint names the real shortcut and no wake word", async () => {
+  const fake = await open("main", at("talk", { hint: HINT }), MAIN, LISTS);
+  const { page } = fake;
+  const line = page.locator(".headline .lead");
+  await page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening), sir\.$/ }).waitFor();
+  assert.equal(await line.textContent(), "Press Alt + Shift + Space, or click the orb.");
+  await picture(fake, "80-talk");
+  for (const [change, title, says] of [
+    [{ preferences: { ...STATE.preferences, address: "" } }, /^Good \w+\.$/, "Press Alt + Shift + Space, or click the orb."],
+    [{ talking: { ...QUIET, mode: "listening", live: true, microphone: true } }, "Listening", "Say what you need. Esc ends it."],
+    [{ talking: { ...QUIET, mode: "working", live: true } }, "Working on it", "One moment."],
+    [{ talking: { ...QUIET, mode: "speaking", live: true, microphone: true } }, "Sterling is speaking", "Speak at any time to interrupt."],
+    [{ talking: { ...QUIET, mode: "speaking", live: true } }, "Sterling is speaking", "Press Esc to stop."],
+    [{ online: false }, "I'm offline", "I'll be back when the connection returns."],
+    [{ can_talk: false }, /^Good/, "The voice is not set up on this server yet. You can type."],
+    [{ shortcuts: { ...STATE.shortcuts, talk: keys("Ctrl", "F9") } }, /^Good/, "Press Ctrl + F9, or click the orb."],
+  ] as [Partial<AppState>, string | RegExp, string][]) {
+    await shows(fake, at("talk", change));
+    await page.getByRole("heading", { level: 1, name: title }).waitFor();
+    assert.equal(await line.textContent(), says);
+  }
+  await shows(fake, at("talk", { can_talk: false }));
+  assert.equal(await page.locator(".composer .mic").count(), 0, "without a voice there is nothing to open");
+  assert.equal(await page.getByText("Hey").count(), 0);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("Talk: what is typed is sent and answered there, and what could not be sent comes back", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS);
+  const { page } = fake;
+  const field = page.getByRole("textbox", { name: "Message" });
+  await field.waitFor();
+  // One can type without a click, and no letter gets lost.
+  await page.keyboard.type("Find the invoices");
+  assert.equal(await field.inputValue(), "Find the invoices");
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "Working on it" }).waitFor();
+  await page.getByText("You wrote: Find the invoices").waitFor();
+  await soon(() => assert.deepEqual(given(fake, "ask"), [{ text: "Find the invoices" }]));
+  // Whoever goes on typing meanwhile keeps that, and Enter does not send it into the middle of the first answer.
+  await page.keyboard.type("and then");
+  await page.keyboard.press("Enter");
+  assert.equal(await field.inputValue(), "and then");
+  const found = [{ reference: "f_1", name: "Invoice 0412.pdf", folder: "Downloads", is_folder: false }];
+  const sources = [{ title: "Rates", url: "https://www.example.com/rates" }];
+  await shows(fake, at("talk", { found, sources, suggestions: [{ label: "Show my reminders", say: "Open my reminders" }] }));
+  await fake.tell({ kind: "answer", text: `I found one PDF, sir. ${"It is the newest of them. ".repeat(4)}` });
+  await page.getByText("I found one PDF, sir.").waitFor();
+  await page.getByRole("heading", { name: /^Good / }).waitFor();
+  await picture(fake, "81-answer");
+  await page.getByRole("button", { name: "File Invoice 0412.pdf" }).click();
+  await page.getByRole("button", { name: "example.com" }).click();
+  await soon(() => assert.deepEqual([given(fake, "open_found"), given(fake, "open_source")], [[{ reference: "f_1" }], [{ address: "https://www.example.com/rates" }]]));
+  await page.getByRole("button", { name: "Copy the answer" }).click();
+  await page.getByText("Copied").waitFor();
+  assert.match(String(given(fake, "copy_text")[0]!["text"]), /^I found one PDF, sir\. It is/);
+  await page.getByRole("button", { name: "Show my reminders" }).dblclick();
+  await soon(() => assert.deepEqual(given(fake, "ask").slice(1), [{ text: "Open my reminders" }]));
+  assert.equal(await field.inputValue(), "and then", "a click on a suggestion leaves the field alone");
+
+  // It fails, and nothing else stands in the field.
+  await fake.tell({ kind: "answer", text: "Done." });
+  fake.answers("ask", new Error("You have used up your messages of today."));
+  await field.fill("One more");
+  await page.keyboard.press("Enter");
+  await page.getByText("You have used up your messages of today.").waitFor();
+  assert.equal(await field.inputValue(), "One more");
+  // The connection breaks while somebody waits. The answer comes all the same, later.
+  fake.answers("ask", null);
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "Working on it" }).waitFor();
+  await shows(fake, at("talk", { online: false }));
+  await page.getByText(OFFLINE).waitFor();
+  assert.equal(await field.inputValue(), "One more");
+  await shows(fake, at("talk"));
+  await fake.tell({ kind: "answer", text: "Here it is." });
+  await page.getByText("Here it is.").waitFor();
+  await page.getByText("You wrote: One more").waitFor();
+  assert.equal(await field.inputValue(), "", "nobody has to send it again");
+  // A message that nobody has asked for does not stand under the last question.
+  await fake.tell({ kind: "answer", text: "Your microphone is muted." });
+  await page.getByText("Your microphone is muted.").waitFor();
+  assert.equal(await page.getByText("You wrote:").count(), 0);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("what was begun stays, whichever page one looks at meanwhile, and belongs to one user", async () => {
+  const fake = await open("main", at("talk"), MAIN, { ...LISTS, sign_in_ways: { google: true, email: true } });
+  const { page } = fake;
+  const begun = [
+    ["talk", page.getByRole("textbox", { name: "Message" }), "half a sentence", undefined], ["memory", page.getByRole("textbox", { name: "Something that I should remember" }), "I like tea", undefined],
+    ["reminders", page.getByLabel("What shall I remind you of?"), "The tea", "Reminder"], ["routines", page.getByRole("textbox", { name: "Name" }), "Tea time", "New routine"],
+  ] as const;
+  for (const [name, field, text, button] of begun) {
+    await shows(fake, at(name));
+    if (button) await page.locator(".top").getByRole("button", { name: button, exact: true }).click();
+    await field.fill(text);
+  }
+  for (const [name, field, text] of begun) {
+    await shows(fake, at(name));
+    assert.equal(await field.inputValue(), text, name);
+  }
+  // Somebody else signs in.
+  await shows(fake, { ...STATE });
+  await page.getByRole("heading", { name: "Welcome to Beckon" }).waitFor();
+  fake.answers("memories", () => new Promise(() => undefined));
+  const other = { account: { email: "ravi@example.com", character: "sterling" as const } };
+  await shows(fake, at("memory", other));
+  assert.equal(await begun[1][1].inputValue(), "");
+  assert.equal(await page.getByText("coffee").count(), 0, "nor does anybody see what another user has in a list");
+  await shows(fake, at("talk", other));
+  assert.equal(await begun[0][1].inputValue(), "");
+});
+
+test("Talk: the orb and the button open the microphone, a second click or Escape ends it, and a double click is one click", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS);
+  const { page } = fake;
+  const talks = (): number => given(fake, "talk_here").length;
+  await page.getByRole("button", { name: "Talk to Sterling" }).dblclick();
+  await soon(() => assert.equal(talks(), 1));
+  await page.locator(".composer .mic").dblclick();
+  await page.waitForTimeout(100);
+  assert.equal(talks(), 2);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
+  assert.equal(talks(), 2, "nothing goes on, so there is nothing to end");
+  await shows(fake, at("talk", { talking: { ...QUIET, mode: "listening", live: true, microphone: true, hears: "What is the" } }));
+  await page.locator(".composer .mic.open").waitFor();
+  await page.getByRole("button", { name: "End the conversation" }).click();
+  await soon(() => assert.equal(talks(), 3));
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await soon(() => assert.equal(talks(), 4));
+  await page.keyboard.press("Escape");
+  await soon(() => assert.equal(talks(), 5));
+  assert.deepEqual(given(fake, "talk_here").map((one) => (one as { on?: boolean }).on), [true, true, false, false, false], "what has just ended by itself does not begin again");
+  // Whoever begins to type closes the microphone, and that is said once.
+  await page.getByRole("textbox", { name: "Message" }).focus();
+  await page.keyboard.type("Hello");
+  await soon(() => assert.equal(given(fake, "typing").length, 1));
+  assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "Hello");
+});
+
+test("Talk: what is said stands there while captions are on, and without them only what was typed is answered in writing", async () => {
+  const talks = { ...QUIET, mode: "speaking" as const, live: true, microphone: true, hears: "What is the time?", says: "It is four, sir." };
+  const fake = await open("main", at("talk", { talking: talks }), MAIN, LISTS);
+  const { page } = fake;
+  await page.getByText("You said: What is the time?").waitFor();
+  await page.getByText("It is four, sir.").waitFor();
+  const silent = { preferences: { ...STATE.preferences, captions: false } };
+  await shows(fake, at("talk", { talking: talks, ...silent }));
+  await page.getByText("You said:").waitFor({ state: "detached" });
+  assert.equal(await page.getByText("It is four, sir.").count(), 0);
+  await shows(fake, at("talk", silent));
+  await page.getByRole("textbox", { name: "Message" }).fill("And the day?");
+  await page.keyboard.press("Enter");
+  await fake.tell({ kind: "answer", text: "It is Saturday." });
+  await page.getByText("It is Saturday.").waitFor();
+
+  // A long reply scrolls in its place, and its end stays in sight while it is spoken. The field does not move.
+  await shows(fake, at("talk"));
+  const before = (await page.locator(".composer").boundingBox())!;
+  await shows(fake, at("talk", { talking: { ...talks, says: `${"A long sentence follows the next one. ".repeat(40)}And this is the end.` } }));
+  await page.getByText("And this is the end.").waitFor();
+  await settled(fake);
+  assert.deepEqual(await page.locator(".composer").boundingBox(), before);
+  assert.ok(await page.locator(".said-here").evaluate((box: Element) => box.scrollHeight > box.clientHeight && box.scrollTop + box.clientHeight >= box.scrollHeight - 1));
+});
+
+test("Talk: what is wrong has a button that helps, and what is offered has its answers", async () => {
+  const fake = await open("main", at("talk", { trouble: { kind: "microphone", text: "I can't hear you. Check the microphone.", help: "microphone" }, hint: HINT }), MAIN, LISTS);
+  const { page } = fake;
+  await page.getByText("I can't hear you.").waitFor();
+  assert.equal(await page.getByText("Shall I take a look?").count(), 0, "one thing at a time");
+  await page.getByRole("button", { name: "Choose a microphone" }).click();
+  await soon(() => assert.deepEqual(given(fake, "help"), [{ what: "microphone" }]));
+  for (const [help, name] of [["folders", "Choose the folders"], ["shortcuts", "Change the shortcut"], ["privacy", "Open Windows settings"]] as const) {
+    await shows(fake, at("talk", { trouble: { kind: "microphone", text: "Something is wrong.", help } }));
+    await page.getByRole("button", { name }).waitFor();
+  }
+  await shows(fake, at("talk", { trouble: { kind: "plan_ended", text: "Your plan has ended. Choose a plan to carry on.", help: null } }));
+  await page.getByText("Your plan has ended.").waitFor();
+  assert.equal(await page.locator(".offers button").count(), 0);
+
+  for (const [id, name, answer] of [[1, "Yes, take a look", "yes"], [2, "Not now", "later"], [3, "Don't show this again", "never"]] as const) {
+    await shows(fake, at("talk", { hint: { ...HINT, id } }));
+    await page.getByRole("button", { name }).dblclick();
+    await soon(() => assert.deepEqual(given(fake, "answer_hint").at(-1), { id, answer }));
+    await page.waitForTimeout(50);
+    assert.equal(given(fake, "answer_hint").length, id, "one answer is enough");
+  }
+  await shows(fake, at("talk", { hint: { ...HINT, id: 4, button: null, may_end: false } }));
+  await page.getByRole("button", { name: "OK" }).waitFor();
+  assert.equal(await page.locator(".offers button").count(), 1);
+  // It waits while somebody talks, and as long as a new answer is read.
+  await shows(fake, at("talk", { hint: HINT, talking: { ...QUIET, mode: "listening", live: true, microphone: true } }));
+  await page.getByText("Shall I take a look?").waitFor({ state: "detached" });
+  await shows(fake, at("talk", { hint: HINT, talking: { ...QUIET, says: "Done, sir." } }));
+  await page.getByText("Done, sir.").waitFor();
+  assert.equal(await page.getByText("Shall I take a look?").count(), 0);
+});
+
+test("beside the orb: the next reminders of today, how the PC is doing, and what to say", async () => {
+  // Late in the evening, there is no later time today.
+  const today = (minutes: number): Date => new Date(Math.min(later(minutes).getTime(), new Date().setHours(23, 59, 59, 0)));
+  const coming = [reminder("a", "Call the bank", today(1)), ...[2, 3, 4, 5].map((i) => reminder(`b${i}`, `Number ${i}`, today(i))), reminder("t", "Tomorrow", later(1_441))];
+  const lists = { ...LISTS, reminders: { coming: [reminder("o", "Has just come", later(-1)), ...coming], past: [] } };
+  const fake = await open("main", at("talk"), MAIN, lists);
+  const { page } = fake;
+  const now = page.getByRole("region", { name: "Today" });
+  await now.getByText("Call the bank").waitFor();
+  assert.deepEqual(await now.getByRole("listitem").locator("span").allTextContents(), ["Call the bank", "Number 2", "Number 3", "Number 4"]);
+  await now.getByRole("button", { name: "1 more today" }).click();
+  await soon(() => assert.deepEqual(given(fake, "go_to"), [{ page: "reminders" }]));
+  // Somebody has changed the list by voice.
+  fake.answers("reminders", { coming: [], past: [] });
+  await fake.tell({ kind: "personal", what: "reminders" });
+  await now.getByText("Nothing planned. Say “remind me…”").waitFor();
+  const pc = page.getByRole("region", { name: "Your PC" });
+  await pc.getByText("91%, nearly full").waitFor();
+  assert.deepEqual(await pc.getByRole("meter").evaluateAll((all: Element[]) => all.map((one) => `${one.getAttribute("aria-label")} ${one.getAttribute("aria-valuetext")}`)), ["Battery 82%", "Memory 61%", "C: drive 91%, nearly full"]);
+  assert.equal(await pc.locator(".warns").count(), 1);
+  await page.getByText("9 of 10 voice minutes left today").waitFor();
+  // A long phrase takes the lines that it needs.
+  assert.ok((await page.getByRole("button", { name: /Research the best laptops/ }).boundingBox())!.height > 50);
+  await page.getByRole("button", { name: "“What is on my screen?”" }).click();
+  await soon(() => assert.deepEqual(given(fake, "ask"), [{ text: "What is on my screen?" }]));
+  assert.deepEqual(fake.complaints, []);
+
+  // It looks every five seconds, and not while nobody sees it.
+  const other = await open("main", at("memory"), MAIN, { ...lists, meters: { battery: null, memory: 40, disk: { name: "C:", percent: 50 } } });
+  const hide = (hidden: boolean): Promise<void> => other.page.evaluate((is: boolean) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => is }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+  await other.page.clock.install();
+  await shows(other, at("talk"));
+  await other.page.getByRole("meter", { name: "Memory" }).waitFor();
+  assert.equal(await other.page.getByRole("meter", { name: "Battery" }).count(), 0);
+  const looks = async (ms: number): Promise<number> => { const many = given(other, "meters").length; await other.page.clock.runFor(ms); await other.page.waitForTimeout(50); return given(other, "meters").length - many; };
+  assert.equal(await looks(20_000), 4);
+  await hide(true);
+  assert.equal(await looks(20_000), 0);
+  await shows(other, at("memory"));
+  await hide(false);
+  assert.equal(await looks(20_000), 0, "on another page nobody sees it either");
+});
+
+test("the rail opens every page, each of them has one heading of the first rank, and the light behind it glides", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS);
+  const { page } = fake;
+  const rail = page.getByRole("navigation", { name: "Pages" });
+  assert.deepEqual(await rail.getByRole("button").allTextContents(), ["Talk", "Activity", "Memory", "Routines", "Reminders", "Research", "Settings"]);
+  const place = (selector: string): Promise<number[]> => page.locator(selector).evaluate((one: Element) => { const box = one.getBoundingClientRect(); return [box.x, box.y, box.width, box.height].map(Math.round); });
+  for (const [name, title] of [["activity", "Activity"], ["memory", "Memory"], ["routines", "Routines"], ["reminders", "Reminders"], ["research", "Research"], ["settings", "Settings"]] as const) {
+    await rail.getByRole("button", { name: title }).click();
+    await soon(() => assert.deepEqual(given(fake, "go_to").at(-1), { page: name }));
+    await shows(fake, at(name));
+    await page.getByRole("heading", { level: 1, name: title }).waitFor();
+    assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
+    await settled(fake);
+    assert.deepEqual(await place(".rail > .glider"), await place(".rail [aria-current=page]"), title);
+    // Nothing touches what stands above it.
+    if (name !== "settings") {
+      const boxes = await page.locator(".page > *").evaluateAll((all: Element[]) => all.map((one) => { const { top, bottom } = one.getBoundingClientRect(); return [top, bottom] as const; })) as [number, number][];
+      for (const [i, [top]] of boxes.entries()) if (i > 0) assert.ok(top - boxes[i - 1]![1] >= 17, `${title}: ${JSON.stringify(boxes)}`);
+    }
+    await picture(fake, `82-page-${name}`);
+  }
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("every empty page says what it is for, and its example can be tried with a click", async () => {
+  const fake = await open("main", at("memory"), MAIN);
+  const { page } = fake;
+  for (const [name, phrase] of [
+    ["memory", "Remember that my car is due for service in March"], ["routines", "Create a routine called Start my work day"], ["reminders", "Remind me in 20 minutes to stretch"],
+    ["research", "Research the best laptops under 80,000 rupees and write a report"], ["activity", "Open the calculator"],
+  ] as const) {
+    await shows(fake, at(name));
+    fake.calls.length = 0;
+    await picture(fake, `83-empty-${name}`);
+    await page.getByRole("button", { name: `“${phrase}”` }).click();
+    await soon(() => assert.deepEqual([given(fake, "go_to"), given(fake, "ask")], [[{ page: "talk" }], [{ text: phrase }]]));
+    await fake.tell({ kind: "answer", text: "Done." });
+  }
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("without a connection, every list shows what was there and can't be changed, and it asks again when the connection is back", async () => {
+  const fake = await open("main", at("memory"), MAIN, LISTS);
+  const { page } = fake;
+  for (const [name, command, text, buttons] of [
+    ["memory", "memories", "You like your coffee without sugar.", /^(Change|Forget)/], ["routines", "routines", "Good night", /^(Change|Delete|New routine)/], ["reminders", "reminders", "Call the bank", /^(Change|Delete|Remind me later|Reminder$|Timer$)/],
+  ] as const) {
+    await shows(fake, at(name));
+    const old = page.locator(".page").getByText(text).first();
+    await old.waitFor();
+    fake.answers(command, new Error(OFFLINE));
+    await shows(fake, at(name, { online: false }));
+    await page.getByText("so this is what was here the last time").waitFor();
+    assert.ok(await old.isVisible());
+    const all = page.locator(".page").getByRole("button", { name: buttons });
+    assert.ok(await all.count() > 2 && (await all.evaluateAll((every: HTMLButtonElement[]) => every.every((one) => one.disabled))), name);
+    await picture(fake, `84-offline-${name}`);
+    // The server does not answer yet. That is said above the list, with a button, and the list stays.
+    await shows(fake, at(name));
+    await page.getByRole("alert").getByText(OFFLINE).waitFor();
+    assert.ok(await old.isVisible());
+    fake.answers(command, (LISTS as Record<string, unknown>)[command]);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("alert").waitFor({ state: "detached" });
+    assert.equal(await page.getByText("the last time").count(), 0);
+  }
+  // Whoever has never seen the list hears that as well.
+  const first = await open("main", at("memory", { online: false }), MAIN, { memories: new Error(OFFLINE) });
+  await first.page.getByText("What I remember will be here when the connection returns.").waitFor();
+  assert.deepEqual(given(first, "memories"), [], "and nobody asks for it in vain");
+  // What lies on this PC needs no connection.
+  const reports = await open("main", at("research", { online: false }), MAIN, LISTS);
+  await reports.page.getByRole("button", { name: /^Open Best laptops/ }).click();
+  await soon(() => assert.deepEqual(given(reports, "open_found"), [{ reference: "d1" }]));
+  await reports.page.getByRole("button", { name: /^Show in folder: Best/ }).click();
+  await soon(() => assert.deepEqual(given(reports, "show_in_folder"), [{ reference: "d1" }]));
+  reports.answers("show_in_folder", new Error("This file is not there any more."));
+  await reports.page.waitForTimeout(600);
+  await reports.page.getByRole("button", { name: /^Show in folder: Best/ }).click();
+  await reports.page.getByRole("listitem").getByText("not there any more").waitFor();
+});
+
+test("Memory: a fact is added, changed where it stands and forgotten, and what did not work stays", async () => {
+  const facts = [...FACTS];
+  const now = new Date().toISOString();
+  const adds = (id: string) => ({ text }: { text: string }): Fact => { const fact = { id, text, created_at: now }; facts.unshift(fact); return fact; };
+  const where = (id: string): number => facts.findIndex((one) => one.id === id);
+  const fake = await open("main", at("memory"), MAIN, {
+    memories: () => facts, add_memory: adds("n1"),
+    change_memory: ({ id, text }: { id: string; text: string }) => { const fact = { ...facts[where(id)]!, text }; facts.splice(where(id), 1, fact); return fact; },
+    delete_memory: ({ id }: { id: string }) => { facts.splice(where(id), 1); return null; },
+  });
+  const { page } = fake;
+  const list = page.getByRole("list", { name: "What I remember" });
+  await list.getByText("without sugar").waitFor();
+  const field = page.getByRole("textbox", { name: "Something that I should remember" });
+  await field.fill("  My shoes have size 42. ");
+  await page.keyboard.press("Enter");
+  await list.getByText("My shoes have size 42.").waitFor();
+  assert.deepEqual([await field.inputValue(), (await list.locator(".what > p:first-child").allTextContents())[0]], ["", "My shoes have size 42."]);
+  fake.answers("add_memory", new Error("I never keep passwords. Nothing was saved."));
+  await field.fill("My password is 1234");
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").getByText("I never keep passwords.").waitFor();
+  assert.equal(await field.inputValue(), "My password is 1234");
+
+  // While one changes a fact, the list becomes another one. What is typed stays, and so does the keyboard.
+  await list.getByRole("button", { name: /^Change: You like your coffee/ }).click();
+  const change = page.getByRole("textbox", { name: "Change what I remember" });
+  await change.press("End");
+  await page.keyboard.type(" And black");
+  facts.unshift({ id: "v1", text: "Said by voice.", created_at: now });
+  await fake.tell({ kind: "personal", what: "memories" });
+  await list.getByText("Said by voice.").waitFor();
+  await page.keyboard.type(".");
+  assert.equal(await change.inputValue(), "You like your coffee without sugar. And black.");
+  await picture(fake, "85-memory-changes");
+  await page.keyboard.press("Enter");
+  await list.getByText("without sugar. And black.").waitFor();
+  assert.deepEqual(given(fake, "change_memory"), [{ id: "f1", text: "You like your coffee without sugar. And black." }]);
+  assert.equal(await focused(fake), "Change: You like your coffee without sugar. And black.", "the keyboard goes back to where it was");
+  // Escape leaves everything as it was, and so does saving the same text.
+  await page.keyboard.press("Enter");
+  await change.fill("Nonsense");
+  await page.keyboard.press("Escape");
+  await list.getByRole("button", { name: /^Change: My car/ }).click();
+  await page.keyboard.press("Enter");
+  await change.waitFor({ state: "detached" });
+  assert.equal(given(fake, "change_memory").length, 1);
+
+  // It is deleted by voice while somebody still writes. Nothing is lost, and saving remembers it anew.
+  await list.getByRole("button", { name: /^Change: “Hisaab”/ }).click();
+  await change.fill("Hisaab is Tally Prime.");
+  facts.splice(where("f2"), 1);
+  await fake.tell({ kind: "personal", what: "memories" });
+  await page.getByText("This was deleted meanwhile.").waitFor();
+  assert.ok(await change.evaluate((element: Element) => element === document.activeElement));
+  fake.answers("add_memory", adds("again"));
+  await page.keyboard.press("Enter");
+  await list.getByText("Hisaab is Tally Prime.").waitFor();
+
+  // A double click forgets one thing, and not the next one as well.
+  const before = facts.length;
+  const first = (await list.getByRole("button", { name: /^Forget/ }).first().boundingBox())!;
+  await page.mouse.dblclick(first.x + 20, first.y + 20);
+  await page.waitForTimeout(400);
+  assert.equal(facts.length, before - 1);
+  fake.answers("delete_memory", new Error("The server doesn't answer."));
+  await list.getByRole("button", { name: /^Forget/ }).first().click();
+  await list.getByRole("listitem").first().getByText("The server doesn't answer.").waitFor();
+
+  // All of it only after a second question.
+  const all = page.getByRole("button", { name: "Forget everything" }).first();
+  await all.click();
+  const dialog = page.getByRole("dialog", { name: "Forget everything?" });
+  await dialog.waitFor();
+  assert.equal(await focused(fake), "Cancel");
+  await picture(fake, "86-sure");
+  for (let i = 0; i < 4; i += 1) { await page.keyboard.press("Tab"); assert.ok(await page.evaluate(() => document.activeElement === document.body || document.querySelector("dialog")!.contains(document.activeElement)), "the keyboard stays in the dialog"); }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await focused(fake), "Forget everything", "and goes back to where it came from");
+  fake.answers("forget_everything", new Error("The server doesn't answer."));
+  await all.click();
+  await dialog.getByRole("button", { name: "Forget everything" }).click();
+  await dialog.getByRole("alert").getByText("The server doesn't answer.").waitFor();
+  fake.answers("forget_everything", () => { facts.length = 0; return null; });
+  await page.waitForTimeout(600);
+  await dialog.getByRole("button", { name: "Forget everything" }).click();
+  await page.getByRole("heading", { name: "Nothing yet" }).waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("Reminders: added, changed, put off and deleted, and a time that has passed is refused", async () => {
+  const known = [LISTS.reminders.coming[0]!, LISTS.reminders.coming[1]!, LISTS.reminders.coming[2]!, LISTS.reminders.past[0]!];
+  let number = 0;
+  const fake = await open("main", at("reminders"), MAIN, {
+    ...LISTS,
+    add_reminder: ({ reminder: one }: { reminder: { text?: string; when?: string; seconds?: number; repeat?: Reminder["repeat"] } }) => reminder(`n${(number += 1)}`, one.text ?? "", one.when ? new Date(one.when) : later(one.seconds! / 60), { ...(one.seconds ? { kind: "timer", seconds: one.seconds } : {}), ...(one.repeat ? { repeat: one.repeat } : {}) }),
+    change_reminder: ({ id, change }: { id: string; change: { text?: string; snooze_minutes?: number } }) => { const old = known.find((one) => one.id === id)!; return { ...old, ...(change.text ? { text: change.text } : {}), state: "waiting", due_at: change.snooze_minutes ? later(change.snooze_minutes).toISOString() : old.due_at }; },
+  });
+  const { page } = fake;
+  await page.getByText("Call the bank").waitFor();
+  await page.getByRole("heading", { level: 2, name: "Tomorrow" }).waitFor();
+  const left = (): Promise<string> => page.locator("time").first().textContent();
+  const now = await left();
+  assert.match(now, /^\d\d:\d\d$/);
+  await page.waitForTimeout(1_200);
+  assert.notEqual(await left(), now, "a timer counts down");
+  await page.getByRole("button", { name: "Reminder", exact: true }).click();
+  const text = page.getByLabel("What shall I remind you of?");
+  assert.ok(await text.evaluate((element: Element) => element === document.activeElement));
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").getByText("Write what it is about.").waitFor();
+  await text.fill("Buy milk");
+  const [day, time] = clockAt(later(-60)).split("T") as [string, string];
+  await page.getByLabel("Day", { exact: true }).fill(day);
+  await page.getByLabel("Time", { exact: true }).fill(time);
+  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("alert").getByText("That time has already passed.").waitFor();
+  assert.deepEqual(given(fake, "add_reminder"), []);
+  await picture(fake, "87-reminder-new");
+  const other = clockAt(later(2 * 1_440)).slice(0, 10);
+  await page.getByLabel("Day", { exact: true }).fill(other);
+  await page.getByRole("combobox", { name: "How often" }).selectOption("weekdays");
+  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByText("Buy milk").waitFor();
+  assert.deepEqual(given(fake, "add_reminder"), [{ reminder: { text: "Buy milk", when: `${other}T${time}`, repeat: "weekdays" } }]);
+
+  // Only what was changed is sent, and a list that comes meanwhile takes nothing away.
+  await page.getByRole("button", { name: "Change: Call the bank" }).click();
+  await text.fill("Call the bank about the card");
+  await fake.tell({ kind: "personal", what: "reminders" });
+  await page.waitForTimeout(50);
+  assert.equal(await text.inputValue(), "Call the bank about the card");
+  await page.keyboard.press("Enter");
+  await text.waitFor({ state: "detached" });
+  assert.deepEqual(given(fake, "change_reminder").at(-1), { id: "m1", change: { text: "Call the bank about the card" } });
+  await page.getByRole("button", { name: "Change: Water the plants" }).click();
+  await page.getByRole("combobox", { name: "How often" }).selectOption("never");
+  await page.getByRole("button", { name: "Save" }).click();
+  await soon(() => assert.deepEqual(given(fake, "change_reminder").at(-1), { id: "m2", change: { repeat: "never" } }));
+
+  await page.getByRole("button", { name: "Remind me later: Dentist" }).click();
+  await page.getByRole("button", { name: "1 hour", exact: true }).click();
+  await soon(() => assert.deepEqual(given(fake, "change_reminder").at(-1), { id: "p1", change: { snooze_minutes: 60 } }));
+  await page.getByRole("button", { name: "Change: Dentist" }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Have come" }).count(), 0, "it waits again");
+
+  await page.getByRole("button", { name: "Timer", exact: true }).click();
+  await page.getByLabel("Minutes", { exact: true }).fill("nine");
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").getByText("Write how many minutes.").waitFor();
+  await page.getByLabel("Minutes", { exact: true }).fill("2.5");
+  await page.getByLabel("What it is for").fill("Eggs");
+  await page.keyboard.press("Enter");
+  await page.getByText("Eggs").waitFor();
+  assert.deepEqual(given(fake, "add_reminder").at(-1), { reminder: { seconds: 150, text: "Eggs" } });
+  await page.getByRole("button", { name: "Delete: Eggs" }).dblclick();
+  await page.getByText("Eggs").waitFor({ state: "detached" });
+  assert.equal(given(fake, "delete_reminder").length, 1);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("Routines: one is made step by step, and what can't run at a set time is refused", async () => {
+  const fake = await open("main", at("routines"), MAIN, { ...LISTS, add_routine: ({ routine }: { routine: object }) => ({ id: "new", ...routine }) });
+  const { page } = fake;
+  const list = page.getByRole("list", { name: "Routines" });
+  await list.getByText("Every weekday at 9:00 AM. The next time is tomorrow").waitFor();
+  assert.deepEqual(await list.locator('[data-routine="r1"] ol li').allTextContents(), ["Open Outlook", "Write the note “Diary”", "Volume at 30%"]);
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByRole("heading", { level: 1, name: "New routine" }).waitFor();
+  const save = page.getByRole("button", { name: "Save" });
+  await save.click();
+  await page.getByRole("alert").getByText("Give it a name.").waitFor();
+  await page.getByRole("textbox", { name: "Name" }).fill("Film night");
+  await page.getByLabel("What else you say to start it").fill("Time for a film");
+  await page.keyboard.press("Enter");
+  await page.getByText("“Time for a film”").waitFor();
+  // One that stands in the field counts too, although nobody has pressed Add.
+  await page.keyboard.type("Film time");
+  await save.click();
+  await page.getByRole("alert").getByText("Add at least one step.").waitFor();
+  const add = page.getByRole("combobox", { name: "Add a step" });
+  await add.selectOption("open_app");
+  assert.equal(await focused(fake), "App", "one can type at once");
+  await save.click();
+  await page.getByRole("alert").getByText("Open an app: something is missing here.").waitFor();
+  await page.getByRole("textbox", { name: "App" }).fill("VLC");
+  await add.selectOption("volume");
+  await page.getByRole("textbox", { name: "Percent" }).fill("60");
+  await add.selectOption("screenshot");
+  await add.selectOption("power");
+  await page.getByRole("combobox", { name: "What", exact: true }).selectOption("restart");
+  // The steps in another order, with the keyboard.
+  await page.getByRole("button", { name: "Earlier: Volume at 60%" }).focus();
+  await page.keyboard.press("Enter");
+  assert.match(await focused(fake), /^(Later: Volume at 60%|Percent)$/, "the keyboard stays on the step that was moved");
+  await page.getByRole("combobox", { name: "When" }).selectOption("days");
+  await page.getByText("Thu", { exact: true }).click();
+  await page.getByLabel("Time", { exact: true }).fill("20:15");
+  await save.click();
+  await page.getByRole("alert").getByText("At a set time, nobody may be at the PC.").waitFor();
+  assert.equal(await page.getByText("it can't run at a set time").count(), 2);
+  await picture(fake, "88-routine-refused");
+  assert.deepEqual(given(fake, "add_routine"), []);
+  for (const name of ["Take away: Take a screenshot", "Take away: Restart the PC"]) { await page.getByRole("button", { name }).click(); await page.waitForTimeout(600); }
+  // The server can refuse it too. Everything that was typed stays.
+  const saves = ({ routine }: { routine: object }): object => ({ id: "new", ...routine });
+  fake.answers("add_routine", new Error("This routine is too long. Make two of it."));
+  await save.click();
+  await page.getByRole("alert").getByText("This routine is too long.").waitFor();
+  assert.deepEqual([await page.getByRole("textbox", { name: "Name" }).inputValue(), await page.getByRole("textbox", { name: "App" }).inputValue(), await page.getByLabel("Time", { exact: true }).inputValue()], ["Film night", "VLC", "20:15"]);
+  fake.calls.length = 0;
+  fake.answers("add_routine", saves);
+  await save.click();
+  await page.getByRole("heading", { level: 1, name: "Routines" }).waitFor();
+  assert.deepEqual(given(fake, "add_routine"), [{ routine: {
+    name: "Film night", phrases: ["Time for a film", "Film time"], schedule: "mon,thu 20:15", steps: [{ action: "system.volume", parameters: { level: 60 } }, { action: "app.open", parameters: { name: "VLC" } }],
+  } }]);
+  assert.deepEqual(await list.getByRole("heading").allTextContents(), ["Film night", "Good night", "Start my work day"]);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("Routines: a step made by voice stays as it is, a run says what came of it, and nobody loses what they have written", async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  const fake = await open("main", at("routines"), MAIN, { ...LISTS, change_routine: ({ id, routine }: { id: string; routine: object }) => ({ id, ...routine }), run_routine: () => new Promise((resolve) => { finish = resolve; }) });
+  const { page } = fake;
+  const runs = page.getByRole("button", { name: "Run now: Good night" });
+  await runs.dblclick();
+  await soon(() => assert.deepEqual(given(fake, "run_routine"), [{ id: "r2" }]));
+  await runs.getByText("Running").waitFor();
+  await runs.evaluate((button: HTMLElement) => button.click());
+  finish({ ok: false, summary: "Spotify is not open, so nothing was paused. The PC goes to sleep." });
+  await page.getByRole("status").getByText("Spotify is not open").waitFor();
+  assert.equal(given(fake, "run_routine").length, 1);
+  await page.getByRole("button", { name: "Change: Start my work day" }).click();
+  await page.getByText("You have set this up by voice.").waitFor();
+  await page.getByRole("button", { name: "Later: Write the note “Diary”" }).click();
+  // The list becomes another one while somebody writes.
+  await fake.tell({ kind: "personal", what: "routines" });
+  await page.getByRole("combobox", { name: "When" }).selectOption("never");
+  await page.getByRole("button", { name: "Save" }).click();
+  await soon(() => assert.deepEqual(given(fake, "change_routine"), [{ id: "r1", routine: { name: WORK.name, phrases: WORK.phrases, steps: [WORK.steps[0], WORK.steps[2], WORK.steps[1]] } }]));
+  await page.getByRole("heading", { level: 1, name: "Routines" }).waitFor();
+  assert.equal(await focused(fake), "Change: Start my work day");
+
+  // Whoever has written something is asked before it is thrown away, and whoever has not simply goes back.
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  await page.getByRole("button", { name: "New routine" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Half a routine");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  const leave = page.getByRole("dialog", { name: "Leave it unsaved?" });
+  await leave.getByRole("button", { name: "Cancel" }).click();
+  await leave.waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("textbox", { name: "Name" }).inputValue(), "Half a routine");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await leave.getByRole("button", { name: "Throw it away" }).click();
+  await page.getByRole("button", { name: "Delete: Good night" }).click();
+  await page.getByRole("dialog", { name: "Delete “Good night”?" }).getByRole("button", { name: "Delete it" }).click();
+  await soon(() => assert.deepEqual(given(fake, "delete_routine"), [{ id: "r2" }]));
+  await page.getByRole("heading", { name: "Good night" }).waitFor({ state: "detached" });
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("Activity can be seen day by day, and is cleared only after a second question", async () => {
+  const items = [line(99, "Opened Notepad.", { at: later(0).toISOString() }), line(98, "Opened Excel.", { at: later(-1_440).toISOString() }), line(97, "Locked the PC.", { at: later(-5 * 1_440).toISOString() })];
+  const fake = await open("main", at("activity"), MAIN, { activity: { items, more: true, old: false } });
+  const { page } = fake;
+  const list = page.getByRole("region", { name: "Activity" });
+  const days = page.getByRole("radiogroup", { name: "Which day" });
+  const shown = (): Promise<string[]> => list.locator("li p:first-child").allTextContents();
+  await list.getByText("Opened Notepad.").waitFor();
+  for (const [choose, lines] of [["Today", ["Opened Notepad."]], ["Yesterday", ["Opened Excel."]], ["All", ["Opened Notepad.", "Opened Excel.", "Locked the PC."]]] as const) {
+    await days.getByText(choose).click();
+    assert.deepEqual(await shown(), lines);
+  }
+  await page.getByRole("combobox", { name: "An earlier day" }).selectOption({ index: 1 });
+  assert.deepEqual(await shown(), ["Locked the PC."]);
+  await list.getByRole("button", { name: "Show older ones" }).waitFor();
+  await picture(fake, "89-activity-day");
+  // What comes now belongs to another day.
+  await fake.tell({ kind: "activity", line: line(100, "Opened Word.") as never });
+  assert.deepEqual(await shown(), ["Locked the PC."]);
+  await days.getByText("Today").click();
+  assert.deepEqual(await shown(), ["Opened Word.", "Opened Notepad."]);
+
+  await page.getByRole("button", { name: "Clear activity" }).click();
+  const dialog = page.getByRole("dialog", { name: "Clear the whole list?" });
+  await dialog.getByText("the longer tasks that are over go with it").waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(given(fake, "clear_activity"), []);
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Clear activity" }).click();
+  await dialog.getByRole("button", { name: "Clear activity" }).click();
+  await page.getByText("Nothing yet.").waitFor();
+  assert.equal(given(fake, "clear_activity").length, 1);
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the settings open one group at a time, and the program decides which", async () => {
+  const fake = await open("main", settings("plan"), MAIN);
+  const { page } = fake;
+  await page.locator(".group-of").getByText("Trial, 5 days left").waitFor();
+  await page.getByText(/^Until \d+ \w+ \d{4}$/).waitFor();
+  await page.getByText("9 of 10", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".limits dd").allTextContents(), ["10 minutes a day", "100 a day", "10 a day", "1 a day", "None"]);
+  const names = ["Assistant", "Voice and sound", "Shortcuts", "Greeting", "Appearance", "Nudges", "Game mode", "Permissions", "Folders", "Email", "Plan", "Privacy", "General"];
+  const list = page.getByRole("navigation", { name: "Groups of settings" });
+  assert.deepEqual(await list.getByRole("button").allTextContents(), names);
+  for (const [i, group] of GROUPS.entries()) {
+    await list.getByRole("button", { name: names[i]!, exact: true }).click();
+    await soon(() => assert.deepEqual(given(fake, "go_to").at(-1), { page: "settings", group }));
+    await shows(fake, settings(group, { hints_off: 2 }));
+    await page.getByRole("heading", { level: 2, name: names[i]!, exact: true }).waitFor();
+    assert.equal(await page.locator(".group-of").count(), 1);
+    // What can't be there yet is not shown, because a switch that does nothing would be a lie.
+    assert.doesNotMatch(await page.locator(".group-of").innerText(), /wake word|\bphone|crash|update|download my data|top-up/i, group);
+    await picture(fake, `90-settings-${group}`);
+  }
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await called(fake, "show_licences");
+  await shows(fake, settings("nudges", { hints_off: 2 }));
+  await page.getByRole("button", { name: "Show all kinds again" }).click();
+  await called(fake, "all_hints");
+  await shows(fake, settings("nudges"));
+  assert.equal(await page.getByRole("button", { name: "Show all kinds again" }).count(), 0);
+  await shows(fake, settings("plan", { plan: { ...STATE.plan!, id: "none", name: "None" }, minutes: null }));
+  await page.getByText("Your plan has ended.").waitFor();
+  await page.locator(".titlebar").getByText("No plan").waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the settings: the name is a form of address too, and both change together", async () => {
+  let state = settings("assistant", { preferences: { ...STATE.preferences, name: null } });
+  const fake: Fake = await open("main", state, MAIN, {
+    set_preference: async ({ change }: Record<string, unknown>) => { state = { ...state, preferences: { ...state.preferences, ...(change as object) } }; await shows(fake, state); return null; },
+  });
+  const { page } = fake;
+  const changes = (): unknown[] => given(fake, "set_preference").map((one) => one["change"]);
+  const how = page.getByLabel("How to address me");
+  const name = page.getByLabel("My name");
+  const chosen = (): Promise<string> => how.evaluate((list: HTMLSelectElement) => list.selectedOptions[0]!.text);
+  // Nobody has said the name yet.
+  await how.selectOption({ label: "My first name" });
+  await page.getByText("Type your first name here").waitFor();
+  assert.deepEqual(changes(), []);
+  await name.fill("Asha");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.deepEqual(changes(), [{ name: "Asha" }, { address: "Asha" }]));
+  await page.waitForTimeout(100);
+  assert.equal(await chosen(), "My first name, Asha");
+  await name.fill("आशा");
+  await page.keyboard.press("Tab");
+  await soon(() => assert.deepEqual(changes().slice(2), [{ name: "आशा" }, { address: "आशा" }]));
+  await how.selectOption("sir");
+  await name.fill("Asha");
+  await page.keyboard.press("Enter");
+  await soon(() => assert.deepEqual(changes().slice(4), [{ address: "sir" }, { name: "Asha" }]));
+  // A form of address that was said by voice stays in the list.
+  await shows(fake, settings("assistant", { preferences: { ...STATE.preferences, address: "captain" } }));
+  assert.equal(await chosen(), "captain");
+});
+
+test("Privacy: both lists are deleted only after a second question, and not without a connection", async () => {
+  const fake = await open("main", settings("privacy", { online: false }), MAIN);
+  const { page } = fake;
+  const card = page.locator(".group-of .card");
+  await page.getByText("are deleted after 30 days. The sound of your voice is never stored.").waitFor();
+  assert.ok(await card.getByRole("button", { name: "Delete now" }).isDisabled());
+  await shows(fake, settings("privacy"));
+  for (const [button, title, yes, command] of [["Delete now", "Delete all conversations?", "Delete them", "delete_conversations"], ["Clear activity", "Clear the whole list?", "Clear activity", "clear_activity"]] as const) {
+    const says = command === "clear_activity" ? "the longer tasks that are over go with it" : "one that is still open keeps what you have asked for until it is over";
+    await card.getByRole("button", { name: button }).click();
+    const dialog = page.getByRole("dialog", { name: title });
+    await dialog.getByText(says).waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await card.getByRole("button", { name: button }).click();
+    // The second click of a double click is no answer to the question.
+    await dialog.getByRole("button", { name: yes }).dispatchEvent("click", { detail: 2 });
+    await page.waitForTimeout(50);
+    assert.ok(!commands(fake).includes(command));
+    await dialog.getByRole("button", { name: yes }).click();
+    await called(fake, command);
+    await dialog.waitFor({ state: "detached" });
+  }
+  assert.equal(await page.getByText("Deleted", { exact: true }).count(), 2);
+});
+
+const NEW: AppState = { ...signedIn, set_up: false, preferences: { ...STATE.preferences, address: "", name: null } };
+test("the first run: who, how and by which shortcut, back and forward, and then it greets", async () => {
+  let state = NEW;
+  const fake: Fake = await open("main", state, MAIN, {
+    set_preference: async ({ change }: Record<string, unknown>) => {
+      const preferences = { ...state.preferences, ...(change as object) };
+      state = { ...state, preferences, account: { ...state.account!, character: preferences.character } };
+      await shows(fake, state);
+      return null;
+    },
+  });
+  const { page } = fake;
+  const changes = (): unknown[] => given(fake, "set_preference").map((one) => one["change"]);
+  await page.getByRole("heading", { level: 1, name: "Who would you like to work with?" }).waitFor();
+  await page.getByText("Step 1 of 3. Next: how they should address you.").waitFor();
+  assert.deepEqual([await page.getByRole("navigation").count(), await page.getByRole("button", { name: "Minimise" }).count(), await page.getByRole("button", { name: "Close to tray" }).count()], [0, 0, 1]);
+  assert.equal(await page.locator(".who.chosen").getAttribute("aria-label"), "Sterling");
+  const vesper = page.getByRole("region", { name: "Vesper" });
+  await vesper.getByRole("button", { name: "Hear Vesper" }).dblclick();
+  await soon(() => assert.deepEqual(given(fake, "hear_sample"), [{ who: "vesper" }]));
+  await shows(fake, { ...state, sample: "vesper" });
+  await fake.tell({ kind: "level", level: 0.8 });
+  await vesper.getByRole("img", { name: "Speaking" }).waitFor();
+  await page.getByRole("region", { name: "Sterling" }).getByRole("img", { name: "Ready" }).waitFor();
+  await picture(fake, "91-first-run-who");
+  await vesper.getByRole("button", { name: "Stop the sample" }).click();
+  await soon(() => assert.deepEqual(given(fake, "hear_sample").at(-1), { who: null }));
+  await vesper.getByRole("button", { name: "Choose Vesper" }).click();
+
+  await page.getByRole("heading", { level: 1, name: "How should Vesper address you?" }).waitFor();
+  assert.deepEqual(changes(), [{ character: "vesper" }]);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset["character"]), "vesper");
+  await page.getByText(/^“Good \w+\.”$/).waitFor();
+  await page.getByText("Ma'am", { exact: true }).click();
+  await page.getByText(/^“Good \w+, ma'am\.”$/).waitFor();
+  await page.getByText("My first name").click();
+  const next = page.getByRole("button", { name: "Next" });
+  assert.ok(await next.isDisabled(), "without a name, there is nothing to say");
+  await page.keyboard.type("Priya");
+  await page.getByText(/^“Good \w+, Priya\.”$/).waitFor();
+  await picture(fake, "92-first-run-how");
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("heading", { level: 1, name: "Who would you like to work with?" }).waitFor();
+  assert.equal(await page.locator(".who.chosen").getAttribute("aria-label"), "Vesper");
+  await vesper.getByRole("button", { name: "Choose Vesper" }).click();
+  await page.getByText("My first name").click();
+  await page.keyboard.type("Priya");
+  await page.keyboard.press("Enter");
+
+  await page.getByRole("heading", { level: 1, name: "How do you want to call Vesper?" }).waitFor();
+  assert.deepEqual(changes().slice(2), [{ name: "Priya" }, { address: "Priya" }]);
+  assert.equal(await page.getByText("Hey").count(), 0, "no wake word yet");
+  const tries = page.getByRole("button", { name: "Try the microphone" });
+  fake.answers("try_microphone", ({ on }: { on: boolean }) => (on ? new Error("Your microphone is muted. Switch it on first.") : null));
+  await tries.click();
+  await page.getByRole("alert").getByText("Your microphone is muted.").waitFor();
+  fake.answers("try_microphone", null);
+  fake.calls.length = 0;
+  await page.waitForTimeout(600);
+  await tries.click();
+  await page.getByText("Your microphone is muted.").waitFor({ state: "detached" });
+  await soon(() => assert.deepEqual(given(fake, "try_microphone"), [{ on: true }]));
+  await shows(fake, { ...state, tries_microphone: true });
+  await page.getByRole("img", { name: "Listening" }).waitFor();
+  await page.getByText("The orb moves with your voice.").waitFor();
+  await picture(fake, "93-first-run-call");
+  // It ends by itself after a while, and can be tried again.
+  await shows(fake, state);
+  await tries.waitFor();
+  await page.getByText("Nothing of it is sent.").waitFor();
+  await shows(fake, { ...state, trouble: { kind: "microphone", text: "Windows does not let me use the microphone.", help: "privacy" } });
+  await page.getByText("Windows does not let me use the microphone.").waitFor();
+  await page.getByRole("button", { name: "Open Windows settings" }).click();
+  await soon(() => assert.deepEqual(given(fake, "help"), [{ what: "privacy" }]));
+  await shows(fake, state);
+  const starts = page.getByRole("switch", { name: "Start Beckon when Windows starts" });
+  assert.ok(await starts.isChecked());
+  await starts.click();
+  await page.getByRole("button", { name: "Change the shortcut for Talk" }).click();
+  assert.equal(await page.getByRole("button", { name: "Finish" }).count(), 0, "one thing at a time");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back" }).click();
+  // What was chosen is still chosen.
+  await page.getByText(/^“Good \w+, Priya\.”$/).waitFor();
+  await soon(() => assert.deepEqual(given(fake, "try_microphone").at(-1), { on: false }, "nobody listens any more"));
+  await next.click();
+  assert.equal(await starts.isChecked(), false);
+  await starts.click();
+
+  // Windows does not let it start by itself. That keeps nobody here.
+  fake.answers("set_preference", ({ change }: Record<string, unknown>) => ("start_with_windows" in (change as object) ? new Error("Windows does not allow that on this PC.") : null));
+  await page.getByRole("button", { name: "Finish" }).click();
+  await page.getByRole("alert").getByText("Windows does not allow that").waitFor();
+  assert.ok(!commands(fake).includes("finish_set_up"));
+  fake.answers("set_preference", null);
+  await page.getByRole("button", { name: "Finish" }).click();
+  await called(fake, "finish_set_up");
+  assert.deepEqual(changes().at(-1), { start_with_windows: false });
+  await shows(fake, { ...state, set_up: true });
+  await page.getByRole("navigation", { name: "Pages" }).waitFor();
+  assert.deepEqual(fake.complaints, []);
+});
+
+test("the first run: whoever has a form of address already finds it chosen, and an error does not take the step", async () => {
+  const fake = await open("main", { ...NEW, preferences: { ...STATE.preferences, character: "vesper", address: "Asha" } }, MAIN, { set_preference: new Error(OFFLINE) });
+  const { page } = fake;
+  assert.equal(await page.locator(".who.chosen").getAttribute("aria-label"), "Vesper");
+  await page.getByRole("button", { name: "Choose Vesper" }).click();
+  await page.getByRole("alert").getByText(OFFLINE).waitFor();
+  fake.answers("set_preference", null);
+  await page.getByRole("button", { name: "Choose Vesper" }).click();
+  await page.getByText(/^“Good \w+, Asha\.”$/).waitFor();
+  assert.ok(await page.getByRole("radio", { name: "My first name" }).isChecked());
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("heading", { name: "How do you want to call Vesper?" }).waitFor();
+  assert.deepEqual(given(fake, "set_preference").slice(2), [{ change: { address: "Asha" } }], "the name was known");
+});
+
+test("the first run goes on where it was when the app starts itself anew, and begins at the beginning for the next one", async () => {
+  const fake = await open("main", NEW, MAIN, { sign_in_ways: { google: true, email: true } });
+  const { page } = fake;
+  const title = (text: string): Promise<void> => page.getByRole("heading", { level: 1, name: text }).waitFor();
+  const [who, how, call] = ["Who would you like to work with?", "How should Sterling address you?", "How do you want to call Sterling?"];
+  const anew = async (): Promise<void> => { await page.reload(); await page.waitForFunction(() => (window as unknown as { listens?: true }).listens); };
+  const goOn = async (): Promise<void> => { await page.getByRole("button", { name: "Choose Sterling" }).click(); await title(how); };
+  await goOn();
+  await anew();
+  await title(how);
+  await page.getByRole("button", { name: "Next" }).click();
+  await title(call);
+  // The user has allowed the microphone in Windows.
+  await anew();
+  await title(call);
+  // It did not work, so they are still here the next time as well.
+  fake.answers("finish_set_up", new Error("Something went wrong. Try again."));
+  await page.getByRole("button", { name: "Finish" }).click();
+  await page.getByRole("alert").getByText("Something went wrong.").waitFor();
+  await anew();
+  await title(call);
+  fake.answers("finish_set_up", null);
+  await page.getByRole("button", { name: "Finish" }).click();
+  await page.waitForFunction(() => localStorage.length === 0);
+  await anew();
+  await title(who);
+  // Somebody signs out in the middle of it, and somebody else signs in.
+  await goOn();
+  await shows(fake, STATE);
+  await title("Welcome to Beckon");
+  await shows(fake, { ...NEW, account: { email: "ravi@example.com", character: "sterling" } });
+  await title(who);
+  // Where the browser keeps nothing, it begins at the beginning.
+  await goOn();
+  await page.addInitScript(() => { Object.defineProperty(window, "localStorage", { get: () => { throw new Error("no"); } }); });
+  await anew();
+  await title(who);
+  await goOn();
+  assert.deepEqual(fake.complaints, []);
+});
+
+/** A clock of its own shows the page every picture, however busy the machine is. Before, the orb has to have been there once. */
+const ownClock = async ({ page }: Fake): Promise<void> => {
+  await page.waitForFunction(() => { const orb = document.querySelector<HTMLCanvasElement>(".orb")!; return orb.getContext("2d")!.getImageData(Math.round(orb.width / 2), Math.round(orb.height / 2), 1, 1).data[3]! > 0; });
+  await page.clock.install();
+  // What the page has asked for with the old clock still has to come, and only then it goes by the new one.
+  const look = (): Promise<string> => page.evaluate(() => document.querySelector<HTMLCanvasElement>(".orb")!.toDataURL());
+  for (let waited = 0, goes = false; !goes; waited += 1) {
+    assert.ok(waited < 100, "the orb does not go by the clock");
+    await page.waitForTimeout(100);
+    const before = await look();
+    await page.clock.runFor(400);
+    goes = (await look()) !== before;
+  }
+  await page.clock.runFor(1_000);
+};
+
+test("whoever switches the character sees ticks become petals and jade become apricot, and nothing jumps", async () => {
+  for (const name of ["main", "orb", "quick-bar"] as const) {
+    const fake = await open(name, at("talk"), name === "main" ? MAIN : BAR, LISTS);
+    const { page } = fake;
+    if (name === "quick-bar") await fake.tell({ kind: "opened", longest_answer: 220 });
+    await ownClock(fake);
+    await page.clock.runFor(700);
+    // The colour of the bars, and how many marks there are, in each picture.
+    await page.evaluate(() => {
+      const w = window as unknown as { seen: [at: number, colour: string, marks: number][] };
+      w.seen = [];
+      const context = document.querySelector<HTMLCanvasElement>(".orb")!.getContext("2d")!;
+      const [clear, move, round] = [context.clearRect.bind(context), context.moveTo.bind(context), context.roundRect.bind(context)];
+      let marks = 0;
+      context.clearRect = (...area) => { marks = 0; clear(...area); };
+      context.moveTo = (x, y) => { marks += 1; move(x, y); };
+      context.roundRect = ((...box: [number, number, number, number, number]) => { w.seen.push([performance.now(), String(context.fillStyle), marks]); round(...box); }) as typeof context.roundRect;
+    });
+    const vesper = { account: { ...signedIn.account!, character: "vesper" as const } };
+    await shows(fake, at("talk", vesper));
+    await page.waitForTimeout(100);
+    await page.clock.runFor(1_000);
+    const seen = await page.evaluate(() => (window as unknown as { seen: unknown[] }).seen) as [number, string, number][];
+    const red = (colour: string): number => parseInt(colour.slice(1, 3), 16);
+    const between = seen.filter(([, colour]) => red(colour) > 0x2f && red(colour) < 0xff);
+    assert.ok(between.length >= 3 * 30, `${name}: ${between.length / 3} pictures on the way`);
+    const lasts = between.at(-1)![0] - between[0]![0];
+    assert.ok(lasts > 450 && lasts < 650, `${name}: about 600 ms, and it was ${lasts.toFixed(0)}`);
+    const steps = between.slice(1).map(([, colour], i) => red(colour) - red(between[i]![1]));
+    assert.ok(Math.max(...steps) < 20, `no jump: ${Math.max(...steps)} of 208`);
+    for (const [i, [, colour]] of between.slice(1).entries()) assert.ok(red(colour) >= red(between[i]![1]), "it goes one way");
+    assert.equal(seen.at(-1)![1], "#ffb48a");
+    if (name === "main") assert.equal(seen.at(-1)![2], 54, "as many petals as in the design");
+    // The rest of the page goes the same way, by the style.
+    for (let waited = 0, now = ""; now !== "rgb(255, 180, 138)"; waited += 1) {
+      assert.ok(waited < 200, now);
+      now = await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--accent)"; document.body.append(probe); const { color } = getComputedStyle(probe); probe.remove(); return color; }) as string;
+      await page.waitForTimeout(20);
+    }
+    // Whoever opens the app with Vesper never sees the colour of Sterling.
+    const other = await open(name, at("talk", vesper), MAIN, LISTS);
+    assert.equal(await other.page.evaluate(() => document.documentElement.classList.contains("morphs")), false);
+  }
+});
+
+test("the large orb leans towards the mouse, goes back, and stands still if the user wants that", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS);
+  const { page } = fake;
+  await page.getByRole("button", { name: "Talk to Sterling" }).waitFor();
+  await ownClock(fake);
+  const moves = async (x: number, y: number): Promise<void> => { await page.mouse.move(x, y); await page.waitForTimeout(50); await page.clock.runFor(1_300); };
+  /** Where the middle bar is, on a drawing of 440, and how far it moves from one picture to the next. */
+  await page.evaluate(() => {
+    const w = window as unknown as { bar: { x: number; y: number }; moves: number[] };
+    [w.bar, w.moves] = [{ x: 0, y: 0 }, []];
+    const context = document.querySelector<HTMLCanvasElement>(".orb")!.getContext("2d")!;
+    const round = context.roundRect.bind(context);
+    let count = 0;
+    context.roundRect = ((x: number, y: number, width: number, height: number, radii: number) => {
+      if (count % 3 === 1) { const now = { x: x + width / 2 - 220, y: y + height / 2 - 226 }; w.moves.push(Math.hypot(now.x - w.bar.x, now.y - w.bar.y)); w.bar = now; }
+      count += 1;
+      round(x, y, width, height, radii);
+    }) as typeof context.roundRect;
+  });
+  const bar = (): Promise<{ x: number; y: number }> => page.evaluate(() => (window as unknown as { bar: { x: number; y: number } }).bar);
+  const box = (await page.locator(".large-orb").boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await moves(x + 440, y);
+  const right = await bar();
+  assert.ok(right.x > 8 && right.x < 16 && Math.abs(right.y) < 1, `a few pixels: ${JSON.stringify(right)}`);
+  await moves(x, y);
+  assert.ok(Math.hypot((await bar()).x, (await bar()).y) < 1);
+  const steps = await page.evaluate(() => (window as unknown as { moves: number[] }).moves) as number[];
+  assert.ok(steps.length > 60 && Math.max(...steps) < 3, `it eases, in ${steps.length} pictures: ${Math.max(...steps)}`);
+  for (const more of [{ preferences: { ...STATE.preferences, follow_mouse: false } }, { calm: true }]) {
+    await shows(fake, at("talk", more));
+    await moves(x + 400, y);
+    assert.ok(Math.abs((await bar()).x) < 0.2, JSON.stringify(await bar()));
+  }
+});
+
+test("the main window at rest: the orb draws few pictures, nothing else moves, and a hidden window draws nothing", async () => {
+  const fake = await open("main", at("talk", { hint: HINT }), MAIN, LISTS);
+  const { page } = fake;
+  await page.getByText("Not now").waitFor();
+  await settled(fake);
+  await ownClock(fake);
+  await page.evaluate(() => {
+    const w = window as unknown as { drawn: number; asked: number };
+    w.drawn = w.asked = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...area) { w.drawn += 1; clear.apply(this, area); };
+    const request = requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (work) => { w.asked += 1; return request(work); };
+  });
+  const hide = (hidden: boolean): Promise<void> => page.evaluate((is: boolean) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => is }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+  const second = async (): Promise<{ drawn: number; asked: number }> => {
+    await page.evaluate(() => { const w = window as unknown as { drawn: number; asked: number }; w.drawn = w.asked = 0; });
+    await page.clock.runFor(1_000);
+    return page.evaluate(() => { const { drawn, asked } = window as unknown as { drawn: number; asked: number }; return { drawn, asked }; });
+  };
+  const rest = await second();
+  assert.ok(rest.drawn >= 5 && rest.drawn <= 14 && rest.asked <= 15, JSON.stringify(rest));
+  assert.deepEqual(await page.evaluate(() => document.getAnimations().map((one) => (one as CSSAnimation).animationName ?? "a transition")), []);
+  await hide(true);
+  await page.waitForTimeout(100);
+  assert.deepEqual(await second(), { drawn: 0, asked: 0 });
+  await hide(false);
+  for (const name of ["activity", "memory", "routines", "reminders", "research", "settings"] as const) {
+    await shows(fake, at(name));
+    await page.waitForTimeout(100);
+    await settled(fake);
+    await page.clock.runFor(500);
+    assert.deepEqual([await second(), await page.evaluate(() => document.getAnimations().length)], [{ drawn: 0, asked: 0 }, 0], name);
+  }
+});
+
+test("the pages, the light of the rail, the orb that makes room and a dialog are moved by the graphics card alone", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS);
+  const { page } = fake;
+  const came = await animated(fake, async () => {
+    for (const name of ["memory", "routines", "settings", "reminders", "activity", "talk"] as const) { await shows(fake, at(name)); await page.waitForTimeout(350); }
+    await shows(fake, at("talk", { task: taskAt(3) }));
+    await page.waitForTimeout(450);
+    await shows(fake, settings("voice"));
+    await shows(fake, settings("game"));
+    await page.waitForTimeout(350);
+    await shows(fake, at("memory"));
+    await page.getByRole("button", { name: "Forget everything" }).click();
+    await page.waitForTimeout(300);
+  });
+  for (const name of ["comes-in", "asks-again", "transform"]) assert.ok(came.some((one) => one.name === name), `${name} is missing: ${[...new Set(came.map((one) => one.name))].join(", ")}`);
+  const small = ["color", "background-color", "border-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "box-shadow", "drawn"];
+  assert.deepEqual(came.filter(({ name, slow }) => slow && !small.includes(name)), []);
+});
+
+test("where nothing may move, because Windows, the user or a game wants it, every page stands still", async () => {
+  const still = ({ page }: Fake): Promise<string[]> => page.evaluate(() => document.getAnimations().map((one) => (one as CSSAnimation).animationName ?? (one as CSSTransition).transitionProperty ?? "a motion"));
+  for (const [more, options] of [[{}, { reducedMotion: "reduce" }], [{ calm: true }, {}], [{ game: true }, {}]] as const) {
+    const fake = await open("main", at("talk", more), MAIN, LISTS, options);
+    assert.ok(await fake.page.evaluate(() => document.documentElement.classList.contains("calm")));
+    for (const state of [at("memory", more), at("routines", more), at("talk", { ...more, hint: HINT }), at("talk", { ...more, task: taskAt(3) }), at("talk", { ...more, talking: { ...QUIET, mode: "listening", live: true, microphone: true } }), settings("voice", more), settings("game", more), at("activity", more)]) {
+      await shows(fake, state);
+      await fake.page.waitForTimeout(40);
+      assert.deepEqual(await still(fake), [], `${state.page} ${state.group}`);
+    }
+    assert.equal(await fake.page.locator(".page").evaluate((one: Element) => getComputedStyle(one).opacity), "1");
+  }
+  // It can be switched while the window is open, and back. The button for an approval follows as well.
+  const fake = await open("card", { ...signedIn, card: QUESTION }, CARD);
+  await fake.page.getByRole("button", { name: "Hold to allow once" }).waitFor();
+  await shows(fake, { ...signedIn, card: QUESTION, calm: true });
+  await fake.page.getByRole("button", { name: "Press to allow once" }).waitFor();
+  assert.deepEqual(await still(fake), []);
+  assert.ok(await fake.page.evaluate(() => { const light = document.querySelector<HTMLCanvasElement>(".light")!; return light.getContext("2d")!.getImageData(0, 0, light.width, light.height).data.every((one) => one === 0); }));
+  await shows(fake, { ...signedIn, card: QUESTION });
+  await fake.page.getByRole("button", { name: "Hold to allow once" }).waitFor();
+});
+
+test("while a game is on, the bar has no glass, no light and no shadow, and still answers", async () => {
+  const fake = await open("quick-bar", { ...signedIn, game: true, calm: true }, BAR);
+  const { page } = fake;
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await shows(fake, { ...signedIn, game: true, calm: true, talking: { ...QUIET, mode: "speaking", live: true, microphone: true, says: "It is four." } });
+  await page.getByText("It is four.").waitFor();
+  await page.waitForTimeout(400);
+  const style = (selector: string, name: string) => page.locator(selector).evaluate((element: Element, property: string) => getComputedStyle(element).getPropertyValue(property), name);
+  assert.deepEqual([await style(".pane", "background-image"), await style(".pane", "background-color"), await style(".answer", "background-image"), await style(".bar > .shade", "box-shadow"), await style(".answer", "box-shadow")], ["none", "rgb(12, 31, 26)", "none", "none", "none"]);
+  assert.ok(await page.evaluate(() => [".tip", ".light"].every((one) => { const canvas = document.querySelector<HTMLCanvasElement>(one)!; return canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data.every((part) => part === 0); })));
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  await picture(fake, "94-bar-in-a-game");
+  await shows(fake, signedIn);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".pane")!).backgroundImage !== "none");
+});
+
+test("the quick bar: what one may want next stands under the answer, and a long answer can be copied", async () => {
+  const suggestions = [{ label: "Switch to the editor", say: "Switch to VS Code" }, { label: "Search the web for more", say: "Search the web for missing brackets" }];
+  const says = "Line 14 in your editor is missing a closing bracket, sir. That is why the build fails.";
+  const fake = await open("quick-bar", signedIn, { ...BAR, height: 512 });
+  const { page } = fake;
+  const buttons = (): Promise<string[]> => page.locator(".next button").allTextContents();
+  await fake.tell({ kind: "opened", longest_answer: 380 });
+  await shows(fake, { ...signedIn, suggestions: suggestions.slice(0, 1), talking: { ...QUIET, mode: "speaking", live: true, says } });
+  await page.getByRole("button", { name: "Copy the answer" }).waitFor();
+  assert.deepEqual(await buttons(), ["Switch to the editor", "Copy the answer"]);
+  await settled(fake);
+  await picture(fake, "95-bar-suggestions");
+  const look = (name: string): Promise<[string, number]> => page.getByRole("button", { name }).evaluate((one: HTMLElement) => [getComputedStyle(one).backgroundColor, one.offsetHeight]);
+  assert.deepEqual([await look("Switch to the editor"), (await look("Copy the answer"))[1]], [["rgb(47, 224, 160)", 44], 44]);
+  await page.getByRole("button", { name: "Copy the answer" }).click();
+  await page.getByText("Copied").waitFor();
+  await soon(() => assert.deepEqual(given(fake, "copy_text"), [{ text: says }]));
+  await shows(fake, { ...signedIn, suggestions, talking: { ...QUIET, says } });
+  assert.deepEqual(await buttons(), suggestions.map(({ label }) => label), "there is room for two");
+  await shows(fake, { ...signedIn, talking: { ...QUIET, says: "It is four." } });
+  assert.deepEqual(await buttons(), [], "a short answer needs no button");
+  await shows(fake, { ...signedIn, suggestions, talking: { ...QUIET, says: "Done." } });
+  await page.getByRole("button", { name: "Search the web for more" }).dblclick();
+  await soon(() => assert.deepEqual(given(fake, "ask"), [{ text: "Search the web for missing brackets" }]));
+  await page.getByRole("img", { name: "Working" }).waitFor();
+  assert.deepEqual(await buttons(), [], "those of the last answer are gone");
+  await fake.tell({ kind: "answer", text: "Here you are." });
+  await page.getByText("Here you are.").waitFor();
+});
+
+test("the quick bar without captions shows nothing of what is spoken, answers what was typed, and still closes by itself", async () => {
+  const silent = { ...signedIn, preferences: { ...STATE.preferences, captions: false } };
+  const fake = await open("quick-bar", silent, BAR);
+  const { page } = fake;
+  await page.clock.install();
+  await fake.tell({ kind: "opened", longest_answer: 220 });
+  await shows(fake, { ...silent, talking: { ...QUIET, mode: "speaking", live: true, hears: "What is the time?", says: "It is four, sir." } });
+  await page.getByRole("img", { name: "Speaking" }).waitFor();
+  assert.deepEqual([await page.locator(".caption").count(), await page.locator(".answer").count()], [0, 0]);
+  await shows(fake, silent);
+  await page.getByRole("textbox").fill("And the day?");
+  await page.keyboard.press("Enter");
+  await fake.tell({ kind: "answer", text: "It is Saturday." });
+  await page.getByText("It is Saturday.").waitFor();
+  await shows(fake, { ...silent, talking: { ...QUIET, mode: "speaking", live: true, says: "It is four, sir." } });
+  await shows(fake, { ...silent, talking: { ...QUIET, says: "It is four, sir." } });
+  await page.clock.runFor(8_000);
+  await called(fake, "close_quick_bar");
+});
+
+test("the bubble offers something: its words in one line, its answers below them, and one of them is enough", async () => {
+  const fake = await open("nudge", { ...signedIn, nudge: HINT.text, hint: HINT }, { width: 92, height: 92 });
+  const { page } = fake;
+  await called(fake, "size_nudge");
+  const { width, height } = given(fake, "size_nudge").at(-1) as { width: number; height: number };
+  assert.ok(width > 340 && width < 520 && height < 116, `${width} x ${height}`);
+  await page.setViewportSize({ width, height });
+  assert.ok((await page.locator(".words > span").boundingBox())!.height <= 21, "one line");
+  await picture(fake, "96-bubble-hint");
+  assert.deepEqual(await tooSmall(page.getByRole("button")), []);
+  assert.ok(await atTheEdge(fake) <= 12);
+  for (const [id, name, answer] of [[1, "Yes, take a look", "yes"], [2, "Not now", "later"], [3, "Don't show this again", "never"]] as const) {
+    await shows(fake, { ...signedIn, nudge: HINT.text, hint: { ...HINT, id } });
+    await page.getByRole("button", { name }).click();
+    await page.getByRole("button", { name }).evaluate((button: HTMLElement) => button.click());
+    await soon(() => assert.deepEqual(given(fake, "answer_hint").at(-1), { id, answer }));
+    await page.waitForTimeout(50);
+    assert.equal(given(fake, "answer_hint").length, id);
+  }
+  // Nothing to do about it, and it can't be switched off.
+  const tip = { ...HINT, id: 9, text: "Your free trial ends on Friday. Nothing is charged by itself.", button: null, warns: false, may_end: false };
+  await shows(fake, { ...signedIn, nudge: tip.text, hint: tip });
+  await page.getByRole("button", { name: "OK" }).waitFor();
+  assert.equal(await page.getByRole("button").count(), 2);
+  // However long it is, it ends somewhere.
+  const long = { ...HINT, id: 10, text: "A very long hint about a folder. ".repeat(9) };
+  await shows(fake, { ...signedIn, nudge: long.text, hint: long });
+  await soon(() => { const last = given(fake, "size_nudge").at(-1) as { width: number; height: number }; assert.ok(last.width <= 620 && last.height > 120 && last.height <= 220, JSON.stringify(last)); });
+  // A reminder comes while something is still offered on the page Talk.
+  await shows(fake, { ...signedIn, nudge: "Reminder: call the bank", hint: tip });
+  await page.getByText("Reminder: call the bank").waitFor();
+  assert.equal(await page.getByRole("button").count(), 1);
+  assert.deepEqual(fake.complaints.filter((text) => !text.includes("willReadFrequently")), []);
+});
+
+interface Text { text: string; colour: number[]; size: number; box: [x: number, y: number, width: number, height: number] }
+/** Every text that one sees and that can't be read well, with its contrast to what really lies behind it: the page is painted once without its texts, over pure white (15.2). */
+const faint = async ({ page }: Fake): Promise<string[]> => {
+  const texts = await page.evaluate(() => {
+    document.documentElement.style.background = "#fff";
+    const all: Text[] = [];
+    const painter = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+    const numbers = (colour: string): number[] => { painter.clearRect(0, 0, 1, 1); painter.fillStyle = colour; painter.fillRect(0, 0, 1, 1); return [...painter.getImageData(0, 0, 1, 1).data]; };
+    const put = (element: Element, text: string, box: DOMRect, colour = getComputedStyle(element).color): void => {
+      let seen = 1;
+      for (let around: Element | null = element; around; around = around.parentElement) {
+        // What can't be used at the moment is not meant by the rule.
+        if (around.matches(":disabled, [aria-disabled=true], .unseen") || !around.checkVisibility()) return;
+        seen *= Number(getComputedStyle(around).opacity);
+      }
+      if (getComputedStyle(element).visibility === "hidden" || box.width < 2 || box.height < 2 || box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) return;
+      const [r = 0, g = 0, b = 0, a = 255] = numbers(colour);
+      all.push({ text: text.trim().slice(0, 40), colour: [r, g, b, (a / 255) * seen], size: parseFloat(getComputedStyle(element).fontSize), box: [box.left, box.top, box.width, box.height] });
+    };
+    /** What has been scrolled out of its box is not seen. */
+    const inSight = (element: Element, box: DOMRect): boolean => {
+      const around = element.closest(".page, .group-of, .groups, .panel, .beside-it, .said-here, .rail, .welcome")?.getBoundingClientRect();
+      return !around || (box.top >= around.top && box.bottom <= around.bottom);
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement!;
+      if (!node.textContent?.trim() || parent.closest("select")) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const box of range.getClientRects()) if (inSight(parent, box)) put(parent, node.textContent, box);
+    }
+    for (const field of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input:not([type=checkbox], [type=radio], [type=range]), select, textarea")) {
+      const box = field.getBoundingClientRect();
+      if (!inSight(field, box)) continue;
+      const isEmpty = field instanceof HTMLInputElement && !field.value;
+      put(field, isEmpty ? field.placeholder : field.value, new DOMRect(box.left + 12, box.top + 12, 60, 20), isEmpty ? getComputedStyle(field, "::placeholder").color : undefined);
+    }
+    // The page may have no style of its own in it (17.5), so this one goes in as a sheet.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("*, *::before, *::after, ::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; caret-color: transparent !important; transition: none !important; } .says { background: none !important; } .list-marker, summary::marker { color: transparent !important; }");
+    document.adoptedStyleSheets = [sheet];
+    return all;
+  }) as Text[];
+  const picture = (await page.screenshot()) as Buffer;
+  const found = await page.evaluate(async ([data, every]: [string, Text[]]) => {
+    document.adoptedStyleSheets = [];
+    document.documentElement.style.background = "";
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0))], { type: "image/png" }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(image, 0, 0);
+    const k = image.width / innerWidth;
+    const light = (colour: number[]): number => { const [r, g, b] = colour.map((part) => { const c = part / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    return every.flatMap(({ text, colour: [r = 0, g = 0, b = 0, a = 1], size, box: [x, y, width, height] }) => {
+      const { data: dots } = context.getImageData(Math.round(x * k), Math.round(y * k), Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k)));
+      let worst = Infinity;
+      for (let i = 0; i < dots.length; i += 4 * 5) {
+        const ground = [dots[i]!, dots[i + 1]!, dots[i + 2]!];
+        const [front, back] = [light([r, g, b].map((part, n) => part * a + ground[n]! * (1 - a))), light(ground)];
+        worst = Math.min(worst, (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05));
+      }
+      return worst < (size >= 24 ? 3 : 4.5) ? [`${text}: ${worst.toFixed(2)} at ${size} px`] : [];
+    });
+  }, [picture.toString("base64"), texts]) as string[];
+  assert.ok(texts.length > 8, `${texts.length} texts`);
+  return found;
+};
+
+test("over a white window, every text of every page can be read, for both characters", async () => {
+  const rules = { always: [{ kind: "move" as const, covers: "Moving and renaming files" }], usual: signedIn.rules.usual, added: ["D:\\Work"] };
+  const sources = [{ title: "A page", url: "https://www.example.com/" }];
+  // A white page that is laid over white has to fail, or this test would say nothing.
+  const proof = await open("main", at("memory"), MAIN, LISTS);
+  await proof.page.evaluate(() => { document.querySelector<HTMLElement>(".window")!.style.background = "rgba(12, 31, 26, 0.5)"; });
+  assert.ok((await faint(proof)).length > 3);
+  await Promise.all((["sterling", "vesper"] as const).map(async (character) => {
+    const mine = { account: { ...signedIn.account!, character }, preferences: { ...STATE.preferences, character } };
+    const fake = await open("main", at("talk", mine), MAIN, LISTS);
+    const { page } = fake;
+    const states: [string, AppState][] = [
+      ["a hint", at("talk", { ...mine, hint: HINT })], ["trouble", at("talk", { ...mine, trouble: { kind: "microphone", text: "I can't hear you.", help: "microphone" } })],
+      ["what was said", at("talk", { ...mine, talking: { ...QUIET, hears: "What is the time?", says: "It is four, sir." }, sources, suggestions: [{ label: "Show my reminders", say: "x" }] })],
+      ["a task", at("talk", { ...mine, task: taskAt(4, "needs_approval"), card: QUESTION })], ["a question", at("activity", { ...mine, task: taskAt(3, "paused"), card: QUESTION })],
+      ...(["activity", "memory", "routines", "reminders", "research"] as const).flatMap((name): [string, AppState][] => [[name, at(name, mine)], [`${name}, offline`, at(name, { ...mine, online: false })]]),
+      ...GROUPS.map((group): [string, AppState] => [group, settings(group, { ...mine, rules, hints_off: 1 })]), ["first run", { ...NEW, ...mine, set_up: false }],
+    ];
+    for (const [name, state] of states) {
+      await shows(fake, state);
+      await page.waitForTimeout(60);
+      await settled(fake);
+      assert.deepEqual(await faint(fake), [], `${character}, ${name}`);
+    }
+    // What opens on a page.
+    await shows(fake, at("routines", mine));
+    await page.getByRole("button", { name: "Change: Start my work day" }).click();
+    await page.getByRole("combobox", { name: "Add a step" }).selectOption("power");
+    await settled(fake);
+    assert.deepEqual(await faint(fake), [], "the editor");
+    await shows(fake, at("reminders", mine));
+    await page.getByRole("button", { name: "Reminder", exact: true }).click();
+    await page.getByRole("button", { name: "Remind me later: Call the bank" }).click();
+    await settled(fake);
+    assert.deepEqual(await faint(fake), [], "a new reminder");
+    await shows(fake, { ...NEW, ...mine, set_up: false });
+    await page.getByRole("button", { name: character === "vesper" ? "Choose Vesper" : "Choose Sterling" }).click();
+    await page.getByRole("button", { name: "Next" }).waitFor();
+    await settled(fake);
+    assert.deepEqual(await faint(fake), [], "the second step");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Finish" }).waitFor();
+    await settled(fake);
+    assert.deepEqual(await faint(fake), [], "the third step");
+  }));
+});
+
+test("nothing leaves its place: in every window from a small to a very large one, with long names and with Hindi", async () => {
+  const hindi = "अनिरुद्धप्रसादनारायणक्षत्रियविश्वनाथचतुर्वेदी";
+  const word = "Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbauunterbeamtengesellschaft"; // 81 letters
+  const long = {
+    ...LISTS, memories: [{ id: "x", text: `${word} ${hindi}`, created_at: FACTS[0]!.created_at }, ...FACTS], phrases: [`Remember ${word}`, hindi, "Open Gmail"],
+    routines: [{ ...WORK, name: word, phrases: [hindi, word], steps: [...WORK.steps, { action: "web.open", parameters: { url: `https://example.com/${word}` } }] }],
+    reminders: { coming: [reminder("l", `${word} ${hindi}`, later(30)), ...LISTS.reminders.coming], past: [] }, reports: [{ ...LISTS.reports[0]!, name: `${word} ${hindi}.docx`, folder: word }],
+    activity: { items: [line(5, `Moved ${word}.pdf.`, { can_undo: true, undo_id: "u" })], more: false, old: false },
+  };
+  const mine = { preferences: { ...STATE.preferences, name: word.slice(0, 80), address: word.slice(0, 40), city: word }, rules: { always: [], usual: signedIn.rules.usual, added: [`D:\\${word}`] }, account: { email: `${word}@example.com`, character: "vesper" as const } };
+  const states: [string, AppState][] = [
+    ["talk", at("talk", { ...mine, hint: { ...HINT, text: `${word} is full.`, button: "Yes, take a very long look at it" } })],
+    ["said", at("talk", { ...mine, talking: { ...QUIET, hears: `${word} ${hindi}`, says: `${hindi} ${word}` }, suggestions: [{ label: `Switch to ${word}`, say: "x" }] })],
+    ["task", at("talk", { ...mine, task: taskAt(4, "needs_approval", { title: `${word} ${hindi}` }), card: { ...QUESTION, text: `Move ${word}.pdf?` } as AppState["card"] })],
+    ...(["activity", "memory", "routines", "reminders", "research"] as const).map((one): [string, AppState] => [one, at(one, mine)]), ...GROUPS.map((group): [string, AppState] => [group, settings(group, { ...mine, hints_off: 1 })]),
+    ["first run", { ...signedIn, ...mine, set_up: false }],
+  ];
+  /** What is wider than its place, or stands outside of the window. */
+  const loose = (page: Page): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".window *")].flatMap((one) => {
+    const style = getComputedStyle(one);
+    if (one.closest("canvas, svg, .glider, .fill, .unseen, option") || style.display === "none") return [];
+    const box = one.getBoundingClientRect();
+    const says = `${one.tagName.toLowerCase()}.${one.className}: ${(one.textContent ?? "").slice(0, 30)}`;
+    if (box.width > 1 && (box.right > innerWidth + 1 || box.left < -1)) return [`outside: ${says}`];
+    return ["auto", "scroll"].includes(style.overflowX) && one.scrollWidth > one.clientWidth + 1 ? [`scrolls sideways: ${says}`] : [];
+  }));
+  await Promise.all([[[1120, 720], [640, 340]], [[960, 600], [960, 340]], [[1920, 1000], [2560, 1400]]].map(async (sizes) => {
+    const fake = await open("main", at("talk", mine), MAIN, long);
+    const { page } = fake;
+    for (const [width = 0, height = 0] of sizes) {
+      await page.setViewportSize({ width, height });
+      for (const [what, state] of states) {
+        await shows(fake, state);
+        await page.waitForTimeout(60);
+        assert.deepEqual(await loose(page), [], `${what} at ${width} x ${height}`);
+        // And everything can be reached: the last thing on each page comes into sight, below the title bar.
+        const last = page.locator(":is(.stage, .welcome) :is(button, select):visible").last();
+        await last.scrollIntoViewIfNeeded();
+        const box = (await last.boundingBox())!;
+        assert.ok(box.y >= 49 && box.y + box.height <= height + 1, `${what} at ${width} x ${height}: ${JSON.stringify(box)}`);
+        if (width === 640 && ["talk", "task", "routines", "voice"].includes(what)) await picture(fake, `98-small-${what}`);
+      }
+      // The first run is the last of them, and its other steps have to fit as well.
+      await page.getByRole("button", { name: "Choose Vesper" }).click();
+      for (const button of ["Next", "Finish"]) {
+        const on = page.getByRole("button", { name: button });
+        await on.scrollIntoViewIfNeeded();
+        assert.deepEqual(await loose(page), [], `${button} at ${width} x ${height}`);
+        if (button === "Next") await on.click();
+      }
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.getByRole("button", { name: "Back" }).click();
+      await shows(fake, at("settings", mine));
+      await page.locator(".rail button").last().scrollIntoViewIfNeeded();
+      assert.ok(await inSight(page.locator(".rail button").last()));
+    }
+    assert.deepEqual(fake.complaints, []);
+  }));
+});
+
+test("with high contrast, the pages are solid and every box has a line", async () => {
+  const fake = await open("main", at("talk"), MAIN, LISTS, { forcedColors: "active", colorScheme: "light" });
+  const { page } = fake;
+  const style = (selector: string, name: string) => page.locator(selector).first().evaluate((element: Element, property: string) => getComputedStyle(element).getPropertyValue(property), name);
+  await page.locator(".today li").first().waitFor();
+  await picture(fake, "97-high-contrast-talk");
+  for (const selector of [".today li", ".phrase", ".writes input"]) assert.equal(await style(selector, "border-top-color"), "rgb(244, 241, 232)", selector);
+  for (const name of ["memory", "routines", "reminders", "research"] as const) {
+    await shows(fake, at(name));
+    await page.locator(".rows > li").first().waitFor();
+    assert.deepEqual([await style(".rows > li", "border-top-color"), await style(".rows > li", "background-color")], ["rgb(244, 241, 232)", "rgb(12, 31, 26)"], name);
+  }
+  await picture(fake, "97-high-contrast-research");
 });
 
 test("before the PC sleeps, there are a few seconds to stop it", async () => {

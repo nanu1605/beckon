@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, TurnHeardMessage, Usage } from "../../../shared/generated/typescript/protocol.ts";
+import type { Character, InterruptMessage, PcStatus, SessionStartMessage, Settings as UserSettings, SpeechEndMessage, Suggestion, TurnHeardMessage, Usage, WebSource } from "../../../shared/generated/typescript/protocol.ts";
 import { packSound, type SoundFrame } from "../../../shared/generated/typescript/sound.ts";
 import type { Desk, Outcome, Told, Wish } from "../actions/desk.ts";
 import { plainAddress } from "../actions/address.ts";
@@ -17,10 +17,12 @@ import { readUser } from "../users/users.ts";
 import { heardPart } from "../voice/heard.ts";
 import { type ErrorKind, INPUT_RATE, OUTPUT_RATE, type ProviderError, type ProviderUsage, SPEAKS_ON_MS, type ToolCall, VoiceFailure, type VoiceProvider, type VoiceSession } from "../voice/provider.ts";
 import type { Announcements } from "./announcements.ts";
+import type { Briefing } from "./briefing.ts";
 import { beforeTheEnd, beginsDictation, endsDictation } from "./dictation.ts";
 import { addLater, keepSummary, lastGreetings, markOutside, type Memory, recall, type Remembered, shorten, writeDown, writeGreeting } from "./memory.ts";
-import { contextFor, greetingFor, instructionsFor, SUMMARY_ORDER } from "./prompt.ts";
+import { contextFor, factsFor, firstGreetingFor, greetingFor, instructionsFor, SUMMARY_ORDER } from "./prompt.ts";
 import { cancels, isNo, isStop, stopsAll } from "./stop-words.ts";
+import { firstOfThem, suggestionsFor } from "./suggestions.ts";
 
 /** Which voice speaks now, and what it is told about it (8.7). */
 export interface VoiceChooser {
@@ -46,6 +48,10 @@ export interface ConversationParts {
   /** Runs what the assistant wants done. A server without it can only talk. */
   desk?: Desk | undefined;
   announcements?: Announcements | undefined;
+  /** Finds the weather and a headline for a greeting. */
+  briefing?: Briefing | undefined;
+  /** What a user has said is deleted, also where longer tasks keep it. */
+  forgetWords?(userId: string): Promise<void>;
 }
 
 /** What the user reads when there is nothing to hear. */
@@ -63,6 +69,7 @@ const TEXTS = {
   left: "All right, I've left it.",
   quiet: "All right.",
   all_stopped: "All right. Everything is stopped, also the task.",
+  forgotten: "I have left that, because you have just deleted what was said.",
   /** After what was done. */
   no_voice: "My voice has failed for a moment, so you read it here.",
 } as const;
@@ -81,6 +88,10 @@ const KEEP_WORD_BY_WORD = 6;
 const LETTERS_A_TOKEN = 3;
 /** "Type what I say" holds for so long after the last sentence, also when the microphone has closed in between. */
 const DICTATES_MS = 10 * 60_000;
+/** These begin without a word of the user. Nobody has asked for them, so nobody has to hear why there is none. */
+const BY_ITSELF: ReadonlySet<SessionStartMessage["trigger"]> = new Set(["app_start", "first_run", "announcement"]);
+/** So many pages can stand under an answer. */
+const MOST_SOURCES = 10;
 /** Something that the assistant says by itself waits so long for the answer to what the user has typed. */
 const TYPED_FIRST_MS = 30_000;
 /** Another try cannot help with these: nobody said anything, or the request itself was not wanted. */
@@ -162,13 +173,18 @@ interface Turn {
   /** When the first action of this turn was done: here, and as the PC has measured it (8.8). */
   actedMs?: number;
   heardActedMs?: number;
-  /** A hello, and nothing else that the assistant says by itself. */
-  isHello?: true;
+  /** A hello, and nothing else that the assistant says by itself. `headline`: a stranger's words are in it. */
+  isHello?: { headline: boolean };
   /** What was said has been typed. Whoever goes on at once begins a new sentence, and does not mean this one again. */
   dictated?: true;
   /** What it has done, for the user, and how much of it is still going on. The sentence must not be given to a voice once more then. */
   did: string[];
   doing: number;
+  /** For the screen: where the answer comes from, and what the user may want next after each action, in the order in which they were called. */
+  sources: WebSource[];
+  suggestions: Suggestion[][];
+  /** The app that the user had in front of them when it began. */
+  front: string;
   /** Who worked on it, and whether that was the reserve. */
   provider: string;
   backup: boolean;
@@ -185,6 +201,7 @@ export class Conversation {
   readonly #parts: ConversationParts;
   readonly #userId: string;
   readonly #onEnd: () => void;
+  readonly #handOn: (what: string, outside: boolean) => Promise<void>;
   #mine: UserSettings | undefined;
   #plan: Awaited<ReturnType<UsageBook["left"]>>["plan"] | undefined;
   #usage: Usage | undefined;
@@ -199,10 +216,12 @@ export class Conversation {
   #turn: Turn | undefined;
   /** The turns that the voice works on, the oldest first. */
   #working: Turn[] = [];
-  #typed: { text: string; deviceId: string; stopped: string[] }[] = [];
+  #typed: { text: string; deviceId: string; stopped: string[]; front: string }[] = [];
   /** The turns of this session by their number, for what the app says about them later. */
   readonly #recent = new Map<number, string>();
   #settingsHaveChanged = false;
+  /** The voice was told of facts and routines that are others now. */
+  #knowsOld = false;
   #summing = false;
   #toldBackup = false;
   #toldUsedUp = false;
@@ -211,6 +230,8 @@ export class Conversation {
   /** Counts up whenever something happens, so that a timer that is only being prepared knows that it is too late. */
   #moves = 0;
   #ended = false;
+  /** The user has deleted what was said, so nothing of it may be written down any more. */
+  #forgotten = false;
   /** One turn takes the place of another. */
   #changing = false;
   /** Actions that wait for the user's approval, or that take long. */
@@ -233,10 +254,12 @@ export class Conversation {
   /** Turns of the last minute, and when it began. */
   #begun = { count: 0, since: 0 };
 
-  constructor(parts: ConversationParts, userId: string, onEnd: () => void) {
+  /** `handOn` gets what has happened after the end of this conversation, and what the next one has to know. */
+  constructor(parts: ConversationParts, userId: string, onEnd: () => void, handOn: (what: string, outside: boolean) => Promise<void>) {
     this.#parts = parts;
     this.#userId = userId;
     this.#onEnd = onEnd;
+    this.#handOn = handOn;
   }
 
   // -- What the app says ------------------------------------------------------------------------
@@ -260,19 +283,27 @@ export class Conversation {
     if (this.#place !== place) return;
     if (why) {
       place.refused = true;
-      // Nobody has asked for a greeting, so nobody has to hear why there is none.
-      if (trigger !== "app_start" && trigger !== "announcement") this.#notice(why === "cap" ? "voice_down" : why, TEXTS[why]);
+      if (!BY_ITSELF.has(trigger)) this.#notice(why === "cap" ? "voice_down" : why, TEXTS[why]);
       this.#state("idle");
       return this.#touch();
     }
-    if (trigger === "app_start" || trigger === "announcement") {
-      // Whoever has just typed something wants to read the answer to it first.
-      await this.#typedIsAnswered();
-      if (this.#place !== place) return;
-      return trigger === "app_start" ? this.#greet(place, status) : this.#announce(place, about ?? "");
+    if (BY_ITSELF.has(trigger)) {
+      // Nobody waits for it here: what the app says next would wait as well, and the user can begin to talk, or the PC report what it has done.
+      return void this.#byItself(place, trigger, about ?? "", status).catch((err: unknown) => {
+        this.#parts.log.error({ err }, "conversation.not_greeted");
+        if (this.#place === place) this.#state("idle", 0);
+        this.#touch();
+      });
     }
     this.#with(() => this.#ready(place));
     this.#touch();
+  }
+
+  async #byItself(place: Place, trigger: SessionStartMessage["trigger"], about: string, status: PcStatus | undefined): Promise<void> {
+    // Whoever has just typed something wants to read the answer to it first.
+    await this.#typedIsAnswered();
+    if (this.#place !== place) return;
+    return trigger === "announcement" ? this.#announce(place, about) : this.#greet(place, status, trigger === "first_run");
   }
 
   /** A piece of what the user says. */
@@ -356,7 +387,7 @@ export class Conversation {
   }
 
   /** Something typed. It is answered in writing (8.9). */
-  async typed(text: string, deviceId: string): Promise<void> {
+  async typed(text: string, deviceId: string, front = ""): Promise<void> {
     this.#rest();
     const calls: string[] = [];
     const stopped = this.#stopsWith(text, calls);
@@ -373,9 +404,10 @@ export class Conversation {
     if (plan.id === "none") this.#answer(deviceId, TEXTS.plan_ended);
     else if (await usage.capReached(this.#userId)) this.#answer(deviceId, TEXTS.cap);
     else if (!(await usage.takeTyped(this.#userId, plan.limits.typed_messages_a_day))) this.#answer(deviceId, TEXTS.typed_used_up);
+    else if (this.#forgotten) this.#leave(deviceId);
     else {
       this.#countTyped(-1);
-      this.#typed.push({ text, deviceId, stopped: calls });
+      this.#typed.push({ text, deviceId, stopped: calls, front });
       this.#nextTyped();
     }
     this.#touch();
@@ -416,6 +448,29 @@ export class Conversation {
   /** Another character, name or language counts from the next words on. */
   settingsHaveChanged(): void { this.#settingsHaveChanged = true; }
 
+  /** The user has changed by hand what the assistant remembers about them, or their routines. It counts from the next turn on. */
+  knowsAnew(): void { this.#knowsOld = true; }
+
+  /** The user has deleted what was said. What is going on ends. Returns when nothing of it is on its way into the database any more. */
+  async forget(): Promise<void> {
+    [this.#forgotten, this.#ended] = [true, true];
+    this.#rest();
+    this.#news.length = 0;
+    for (const { deviceId } of this.#typed.splice(0)) this.#leave(deviceId);
+    this.#stop(0);
+    this.#state("idle");
+    this.#place = undefined;
+    this.#close();
+    for (const goOn of this.#afterTyped.splice(0)) goOn();
+    await this.#writes;
+  }
+
+  /** Something typed gets no answer any more, and does not count. */
+  #leave(deviceId: string): void {
+    this.#write(() => this.#parts.usage.returnTyped(this.#userId));
+    this.#answer(deviceId, TEXTS.forgotten);
+  }
+
   /** The server stops. */
   async end(): Promise<void> {
     this.#ended = true;
@@ -434,9 +489,11 @@ export class Conversation {
     this.#changing = true;
     this.#stop(0);
     this.#changing = false;
+    // What the next one is told when it is connected is what counts now, with everything that was said.
+    if (this.#knowsOld) this.#close();
     const turn: Turn = {
       id: randomUUID(), how, aloud: how !== "typed", number, place, deviceId, from: performance.now(), silenceMs: 0, voiceInMs: 0, voiceOutMs: 0, recording: [], hasAll: false, before: "", heard: "", said: "", firstWords: "",
-      held: false, committed: false, over: false, interrupted: undefined, failed: [], given: false, session: undefined, soundMs: 0, provider: "none", backup: false, did: [], doing: 0,
+      held: false, committed: false, over: false, interrupted: undefined, failed: [], given: false, session: undefined, soundMs: 0, provider: "none", backup: false, did: [], doing: 0, sources: [], suggestions: [], front: this.#front,
     };
     this.#turn = turn;
     this.#rest();
@@ -560,9 +617,11 @@ export class Conversation {
     // An empty try, such as a key that was only tapped, is not worth a row.
     if (this.#memory && (turn.committed || turn.voiceInMs >= NO_WORD_MS)) {
       const { conversationId } = this.#memory;
+      // The voice still has in mind what was read earlier in this conversation, and can speak of it in a greeting too.
+      const hasOutside = turn.isHello?.headline || this.#memory.outside;
       this.#write(() => inTransaction(this.#parts.database, async (client: Client) => {
-        if (said.length) await writeDown(client, conversationId, how, said);
-        if (turn.isHello && turn.said) await writeGreeting(client, this.#userId, turn.said);
+        if (said.length && !this.#forgotten) await writeDown(client, conversationId, how, said);
+        if (turn.isHello && turn.said && !this.#forgotten) await writeGreeting(client, this.#userId, turn.said, hasOutside);
         await usage.writeTurn({
           id: turn.id, userId: this.#userId, how, provider, backup, voiceInMs: turn.voiceInMs, voiceOutMs: turn.voiceOutMs, wordsMs: turn.wordsMs, firstSoundMs: turn.firstSoundMs,
           answerMs: turn.answerMs, doneMs, interrupted: turn.interrupted !== undefined, failed: failure && `${failure.kind}.${failure.code}`, way: turn.way, actedMs: turn.actedMs, heardActedMs: turn.heardActedMs,
@@ -576,18 +635,23 @@ export class Conversation {
     this.#voiceMsLeft -= turn.voiceInMs + turn.voiceOutMs;
     this.#usage = { ...this.#usage!, voice_seconds_left_today: Math.max(0, Math.floor(this.#voiceMsLeft / 1000)) };
 
+    // What comes next is only offered after an answer that has come to its end.
+    const under = { sources: turn.sources.slice(0, MOST_SOURCES), suggestions: isAnswered(turn) && !failure && !turn.interrupted ? firstOfThem(turn.suggestions.flat()) : [] };
     if (how === "typed") {
       // Whoever has begun to talk instead does not want to read anything. It counts all the same, because it was asked and paid for.
-      if (turn.said) this.#answer(turn.deviceId, turn.said);
+      if (turn.said) this.#answer(turn.deviceId, turn.said, under);
       // Nothing has come of the answer, but something was done, or still will be.
-      else if (turn.did.length > 0) this.#answer(turn.deviceId, turn.did.join(" "));
+      else if (turn.did.length > 0) this.#answer(turn.deviceId, turn.did.join(" "), under);
       else if ((!turn.interrupted || this.#ended) && turn.doing === 0) {
         this.#countTyped(1);
         this.#write(() => usage.returnTyped(this.#userId));
-        this.#answer(turn.deviceId, notWanted ? TEXTS.not_wanted : TEXTS.typed_failed);
+        if (this.#forgotten) this.#answer(turn.deviceId, TEXTS.forgotten);
+        else this.#answer(turn.deviceId, notWanted ? TEXTS.not_wanted : TEXTS.typed_failed, under);
       }
       this.#parts.send(turn.deviceId, { type: "usage", usage: this.#usage });
     } else if (turn.place === this.#place && turn.place) {
+      // The pages were shown when they were found. Now they come once more together with the buttons, so that an app can take the newest as it is.
+      if (under.suggestions.length > 0) this.#parts.send(turn.deviceId, { type: "answer.panel", session_id: turn.place.sessionId, text: "", sources: under.sources, suggestions: this.#inTheirLetters(under.suggestions) });
       // Whoever has heard nothing would say it again, although it was done. If it is still going on, how it ends is told later.
       const message = turn.did.length > 0 ? cut(`${turn.did.join(" ")} ${TEXTS.no_voice}`, 500) : turn.doing > 0 ? undefined : notWanted ? TEXTS.not_wanted : TEXTS.failed;
       if (failure && failure.kind !== "nothing_heard" && how === "voice" && !turn.place.refused && message) this.#parts.send(turn.deviceId, { type: "error", code: notWanted ? "not_wanted" : "voice_failed", message });
@@ -638,22 +702,38 @@ export class Conversation {
     this.#state("idle");
   }
 
-  async #greet(place: Place, status: PcStatus | undefined): Promise<void> {
-    const { database } = this.#parts;
-    const { greeting } = this.#mine!;
+  async #greet(place: Place, status: PcStatus | undefined, isVeryFirst: boolean): Promise<void> {
+    const mine = this.#mine!;
+    const { greeting } = mine;
     if (greeting === "off") {
       this.#state("idle", 0);
       return this.#touch();
     }
     await this.#writes; // the last greeting may only just have been said
-    const [{ first, recent }, today] = await Promise.all([lastGreetings(database, this.#userId), this.#mayAct ? this.#parts.desk!.today(this.#userId, this.#mine!.time_zone) : []]);
-    if (this.#place !== place) return;
-    const resume = this.#mayAct ? this.#parts.desk?.tasksOf(this.#userId)?.forTheGreeting(this.#userId) : undefined;
-    const order = greetingFor({ first, settings: this.#mine!, now: new Date(), facts: [...today, ...attention(status)], recent, resume });
-    this.#with(() => this.#ready(place));
+    const made = isVeryFirst ? { order: firstGreetingFor({ settings: mine, now: new Date(), acts: this.#mayAct }), headline: false } : await this.#welcome(place, mine, status);
+    if (!made || this.#place !== place) return;
+    const { order, headline } = made;
+    // A headline is a text from outside, like everything that was looked up in the conversation.
+    this.#with(() => { if (headline) this.#markOutside(); this.#ready(place); });
     const turn = this.#begin("greeting", 0, place);
-    [turn.order, turn.aloud, turn.isHello] = [order, greeting === "spoken", true];
+    [turn.order, turn.aloud, turn.isHello] = [order, greeting === "spoken", { headline }];
     this.#commit(turn, (voice) => voice.prompt(order, turn.aloud));
+  }
+
+  /** The order for a greeting at the start of the app, or nothing if it comes too late by now. Only the first one of a day has something to tell (7.4). */
+  async #welcome(place: Place, mine: UserSettings, status: PcStatus | undefined): Promise<{ order: string; headline: boolean } | undefined> {
+    const { database, desk, briefing, settings } = this.#parts;
+    const { first, recent } = await lastGreetings(database, this.#userId);
+    const { greeting_waits_ms } = (await settings()).conversation;
+    const [found, reminders] = first ? await Promise.all([briefing?.for(this.#userId, mine, greeting_waits_ms), this.#mayAct ? desk!.today(this.#userId, mine.time_zone) : undefined]) : [];
+    // The user may have typed something in the meantime, such as "carry on", or begun to talk.
+    await this.#typedIsAnswered();
+    if (this.#place !== place) return undefined;
+    // From here on, the task counts as asked about, and nobody asks a second time. So nothing may come in between any more.
+    const resume = this.#mayAct ? desk?.tasksOf(this.#userId)?.forTheGreeting(this.#userId) : undefined;
+    const { facts, headline } = factsFor({ ...found, reminders, task: resume !== undefined, pc: first && mine.greeting_pc !== false ? attention(status) : undefined });
+    // An earlier greeting can hold a headline of its day. The model sees it again only where such a text is in play anyway.
+    return { order: greetingFor({ first, settings: mine, now: new Date(), facts, recent: recent.filter(({ outside }) => !outside || headline || this.#memory?.outside).map(({ text }) => text), resume }), headline };
   }
 
   /** Something that the assistant says by itself, now that the app has said that it suits. */
@@ -679,7 +759,7 @@ export class Conversation {
     const next = this.#typed.shift();
     if (!next) return;
     const turn = this.#begin("typed", -1, undefined, next.deviceId);
-    turn.heard = next.text;
+    [turn.heard, turn.front] = [next.text, next.front];
     this.#commit(turn, (voice) => {
       voice.sendText(next.text, false);
       for (const callId of next.stopped) voice.stopped(callId, STOPPED);
@@ -851,13 +931,19 @@ export class Conversation {
     const tool = desk.tools(this.#tasks).find((one) => one.name === name);
     const changes = tool !== undefined && !onlyLooks(tool, parameters);
     if (changes) turn.doing += 1;
+    const next: Suggestion[] = [];
+    turn.suggestions.push(next);
     const { result, later, waits, say, outside, sources, waitedMs } = await this.#run(turn, name, parameters, unreadable ? { unreadable } : {});
     if (outside) this.#markOutside();
-    if (sources?.length) {
-      for (const { url } of sources) this.#links.add(plainAddress(url));
-      // What is said does not hold any address, so they are shown.
-      this.#parts.send(turn.deviceId, { type: "answer.panel", ...(turn.place ? { session_id: turn.place.sessionId } : {}), text: "", sources, suggestions: [] });
+    for (const { url } of sources ?? []) this.#links.add(plainAddress(url));
+    const fresh = (sources ?? []).filter(({ url }) => !turn.sources.some((one) => one.url === url)); // a second try finds the same
+    turn.sources.push(...fresh);
+    // What is said does not hold any address, so the pages are shown as soon as they are found. Later, the user can have gone on to something else,
+    // and they would stand under the next answer. What was typed gets them together with its answer.
+    if (fresh.length > 0 && !this.#ended && (turn.how === "typed" ? turn.over : this.#turn === turn)) {
+      this.#parts.send(turn.deviceId, { type: "answer.panel", ...(turn.place ? { session_id: turn.place.sessionId } : {}), text: "", sources: turn.sources.slice(0, MOST_SOURCES), suggestions: [] });
     }
+    if (!later) next.push(...suggestionsFor({ tool: name, parameters, words: turn.heard, front: turn.front }, result));
     if (result.ok && turn.actedMs === undefined) {
       turn.actedMs = performance.now() - turn.from;
       if (waitedMs !== undefined) turn.heardActedMs = waitedMs;
@@ -870,10 +956,10 @@ export class Conversation {
       turn.did.push(forTheUser(result.summary));
       return this.#endsLater(session, callId, turn, later, result.data["still_going_on"] ? "finished" : "approved", waits ?? (() => false));
     }
-    if (!changes || !isActivity(result)) return;
+    if (!changes || (!isActivity(result) && !this.#forgotten)) return;
     turn.did.push(forTheUser(result.summary));
-    // The voice has failed while it was done.
-    if (turn.over && turn.failure) this.#tellAnswer(turn, { result, ...(say ? { say } : {}), ...(outside ? { outside } : {}) }, "finished");
+    // The voice has failed while it was done, or the user has deleted the conversation.
+    if (turn.over && (turn.failure || this.#forgotten)) this.#tellAnswer(turn, { result, ...(say ? { say } : {}), ...(outside ? { outside } : {}) }, "finished");
   }
 
   /** The PC does it in a few seconds. Until then, the user can stop it. */
@@ -900,12 +986,14 @@ export class Conversation {
 
   /** What has come of something that the user had to approve, or that has taken long. When they have not answered, nobody is there to hear it. */
   #tellAnswer({ how, deviceId }: Turn, { result: { ok, code, summary }, say, outside }: Told, kind: "approved" | "finished"): void {
-    if (code === "timeout" || this.#ended) return;
+    // What was said is deleted, and not what was wanted: the user still waits to hear how it has ended.
+    if (code === "timeout" || (this.#ended && !this.#forgotten)) return;
     const left = !ok && (code === "denied" || code === "cancelled");
     if (how === "typed") {
       const text = left ? TEXTS.left : (say ?? forTheUser(summary));
       this.#answer(deviceId, text);
-      return void this.happened(text);
+      if (!this.happened(text)) void this.#handOn(text, outside ?? false).catch((err: unknown) => this.#parts.log.error({ err }, "conversation.not_handed_on"));
+      return;
     }
     this.#parts.announcements?.offer(this.#userId, deviceId, left ? { kind: "denied" } : { kind, result: say ?? summary }, outside);
   }
@@ -982,6 +1070,7 @@ export class Conversation {
       const { provider, backup } = choice;
       const { desk } = this.#parts;
       const [acts, withTasks] = [this.#mayAct, this.#mayAct && this.#mayTask];
+      this.#knowsOld = false;
       const known = acts ? await desk!.known(this.#userId) : undefined;
       try {
         const session = await provider.connect({
@@ -1153,9 +1242,12 @@ export class Conversation {
     if (place && place === this.#place) this.#parts.send(place.deviceId, { type: "caption", session_id: place.sessionId, turn: number, who, text: this.#shown(after ? `${after} ${text}` : text), final });
   }
 
-  #answer(deviceId: string, text: string): void {
-    this.#parts.send(deviceId, { type: "answer.panel", text: this.#shown(text), sources: [], suggestions: [] });
+  #answer(deviceId: string, text: string, { sources, suggestions }: { sources: WebSource[]; suggestions: Suggestion[] } = { sources: [], suggestions: [] }): void {
+    this.#parts.send(deviceId, { type: "answer.panel", text: this.#shown(text), sources, suggestions: this.#inTheirLetters(suggestions) });
   }
+
+  /** Roman letters need more room, and a button and what it sends have a limit (shared/protocol). */
+  #inTheirLetters(all: Suggestion[]): Suggestion[] { return all.map(({ label, say }) => ({ label: cut(this.#shown(label), 60), say: cut(this.#shown(say), 500) })); }
 
   /** The voices read Hindi in its own script. Whoever reads it sees the letters that they have chosen (7.3). */
   #shown(text: string): string { return this.#mine?.hindi_script === "devanagari" ? text : romanise(text); }
@@ -1169,10 +1261,10 @@ export class Conversation {
 /** What about the PC is worth a word in a greeting (7.4). */
 const FULL_DISK = 90;
 const LOW_BATTERY = 20;
-const attention = (status: PcStatus | undefined): string[] => {
+const attention = (status: PcStatus | undefined): string => {
   const { disk_percent: disk, battery } = status ?? {};
   return [
     ...(disk !== undefined && disk >= FULL_DISK ? [`The system drive of the PC is ${Math.round(disk)} percent full.`] : []),
     ...(battery && !battery.charging && battery.percent <= LOW_BATTERY ? [`The battery of the PC is at ${Math.round(battery.percent)} percent, and it is not charging.`] : []),
-  ];
+  ].join(" ");
 };

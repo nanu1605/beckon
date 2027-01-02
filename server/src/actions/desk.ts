@@ -18,7 +18,7 @@ import type { Tasks } from "../tasks/tasks.ts";
 import { wantsMore } from "./more.ts";
 import type { Reminders } from "./reminders.ts";
 import type { Answer, Content, Requests } from "./requests.ts";
-import { again, count, cut, done, isActivity, needsApproval, not, telling } from "./results.ts";
+import { again, count, cut, done, forTheUser, isActivity, needsApproval, not, telling } from "./results.ts";
 import type { Routine, Routines } from "./routines.ts";
 import { addressOf, isKnownSite, isTheirOwn } from "./sites.ts";
 
@@ -120,8 +120,15 @@ const finished = (words: string, say: string): { say?: string } => (wantsMore(wo
 /** Of these, a routine that has run by itself tells the user something. */
 const TELLS = new Set(["web.live_answer", "reminders", "memory", "pc.status", "pc.slow", "files.find"]);
 
+/** Nobody has said anything, so a routine that runs by itself or by a click belongs to no conversation. */
+const withoutWords = ({ user_id }: Routine, user: Pick<Wish, "timeZone" | "city" | "roman" | "spent">): Omit<Wish, "tool" | "parameters"> =>
+  ({ ...user, userId: user_id, conversationId: `routine-${randomUUID()}`, source: "routine", words: "", before: "", replied: "", outside: false, links: new Set() });
+
 /** More than this in a minute is no wish of a user (17.4). */
 const MOST_IN_A_MINUTE = 60;
+/** A routine runs as often as somebody clicks on it, and each search for a video is paid for. After so many in a day, it opens the results on YouTube. */
+const MOST_VIDEOS_OF_ROUTINES = 20;
+const DAY_MS = 24 * 60 * 60_000;
 /** Nobody listens to a longer question, and half a question is none. */
 const LONGEST_QUESTION = 700;
 /** What the user has been asked, before something is remembered while text from outside is in play, counts for this long. */
@@ -133,6 +140,7 @@ const SHORT_TEXT = 6_000;
 export class Desk {
   readonly #parts: DeskParts;
   readonly #wishes = new PerMinute(MOST_IN_A_MINUTE);
+  readonly #videos = new PerMinute(MOST_VIDEOS_OF_ROUTINES, DAY_MS);
   /** What a user was asked, by conversation, and in which words. */
   readonly #asked = new Map<string, { what: string; question: string; at: number }>();
   /** When a user has said stop. A routine that has begun before does nothing more. */
@@ -149,7 +157,7 @@ export class Desk {
   mayAct(userId: string): boolean { return this.#parts.pcOf(userId) !== undefined; }
 
   /** What there is to say about today in a greeting (7.4). */
-  today(userId: string, timeZone: string): Promise<string[]> { return this.#parts.reminders.today(userId, timeZone); }
+  today(userId: string, timeZone: string): Promise<string | undefined> { return this.#parts.reminders.today(userId, timeZone); }
 
   /** What the assistant has to know in every conversation (A.4). */
   async known(userId: string): Promise<{ facts: string[]; routines: { name: string; phrases: string[] }[]; tasks: string[] }> {
@@ -272,12 +280,27 @@ export class Desk {
       await this.didNotRun(routine, "the PC was not connected at its time");
       return undefined;
     }
-    const first = await this.routine(routine, { ...user, userId: routine.user_id, conversationId: `routine-${randomUUID()}`, source: "routine", words: "", before: "", replied: "", outside: false, links: new Set(), alone: true });
+    const first = await this.routine(routine, { ...withoutWords(routine, user), alone: true });
     // Something that takes minutes is only written down when it is known how it has ended.
     const { result, outside = false } = (await first.later) ?? first;
     await activity.write(routine.user_id, "routine", "routines", result);
     const worthTelling = (result.data["results"] as { action: string; ok: boolean }[]).filter(({ action, ok }) => !ok || TELLS.has(action));
     return worthTelling.length > 0 ? { text: JSON.stringify(worthTelling), outside } : undefined;
+  }
+
+  /**
+   * The user has clicked on a routine. It runs as if they had said its name, and they are there to approve something. `over` comes when it is
+   * known how all of it has ended. `brought` is what they wanted to know, such as the weather: they read it, because nobody says it.
+   */
+  async byAClick(routine: Routine, user: Pick<Wish, "timeZone" | "city" | "roman" | "spent">): Promise<{ first: ActionResult; brought: string[]; over: Promise<ActionResult> }> {
+    const { activity, log } = this.#parts;
+    const first = await this.routine(routine, withoutWords(routine, user));
+    const over = (first.later ?? Promise.resolve(first)).then(async ({ result }) => {
+      await activity.write(routine.user_id, "routine", "routines", result).catch((err: unknown) => log.error({ err }, "actions.not_written"));
+      return result;
+    });
+    const all = (first.result.data["results"] ?? []) as { action: string; ok: boolean; summary: string; data?: Record<string, unknown> }[];
+    return { first: first.result, brought: all.filter(({ action, ok }) => ok && TELLS.has(action)).map(({ summary, data }) => (typeof data?.["outside_text"] === "string" ? data["outside_text"] : forTheUser(summary))), over };
   }
 
   /** Nobody was there who could have told the user, so it stands in the page "Activity". */
@@ -423,7 +446,7 @@ export class Desk {
   async #play(pc: string, wish: Wish): Promise<Outcome> {
     const { query, where, play } = wish.parameters as { query: string; where: string; play: boolean };
     const { video } = this.#parts.helpers;
-    if (!play || (where !== "youtube" && where !== "youtube_music") || !video) return this.#ask(pc, "web.search_play", wish, wish.parameters);
+    if (!play || (where !== "youtube" && where !== "youtube_music") || !video || (wish.source === "routine" && !this.#videos.allows(wish.userId))) return this.#ask(pc, "web.search_play", wish, wish.parameters);
     const found = await video({ query, music: where === "youtube_music", spent: (provider, usage) => wish.spent("live", provider, usage) }).catch(() => undefined);
     if (!found) {
       const search = await this.#ask(pc, "web.search_play", wish, { query, where, play: false });

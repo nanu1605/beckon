@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 use crate::{
     app::{App, Help, OFFLINE},
     surfaces::Surfaces,
+    win,
 };
 
 const NO_MICROPHONE: &str = "I can't hear you. This PC has no microphone, or it is not connected.";
@@ -40,6 +41,8 @@ impl Talker {
 
 impl Body for Talker {
     fn listen(&mut self) {
+        // Over a game, the sound needs all the power it can get.
+        win::hold_back(false);
         self.sound.listen();
     }
 
@@ -48,6 +51,7 @@ impl Body for Talker {
     }
 
     fn speak(&mut self, sound: &[u8], ready: bool) {
+        win::hold_back(false);
         self.sound.speak(sound, ready);
     }
 
@@ -135,6 +139,6 @@ impl Body for Talker {
         if why == Deaf::Blocked {
             self.app().wait_for_the_microphone();
         }
-        self.app().inform_next(text, Some(help));
+        self.app().deaf(text, help);
     }
 }

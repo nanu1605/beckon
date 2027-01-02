@@ -145,7 +145,7 @@
         },
         "trigger": {
           "type": "string",
-          "description": "What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what \"about\" names.",
+          "description": "What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what \"about\" names.",
           "enum": [
             "hotkey",
             "wake_word",
@@ -153,7 +153,8 @@
             "typed",
             "phone",
             "app_start",
-            "announcement"
+            "announcement",
+            "first_run"
           ]
         },
         "codec": {

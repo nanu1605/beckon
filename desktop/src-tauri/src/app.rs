@@ -21,6 +21,7 @@ use beckon_core::{
     api::Api,
     link::{Link, LinkCommand, LinkEvent, clock_is_right, envelope},
     log::Log,
+    nudges::{Hint, Nudges},
     preferences::{Change, Preferences},
     session::{Account, Session},
     settings::Settings,
@@ -28,13 +29,18 @@ use beckon_core::{
     sign_in::{Failure, SignIn, Step, Ways},
     talk::{self, Event, Mode, Talk},
     tasks::{Outcome, Task, Tasks},
+    version::is_older,
 };
-use beckon_pc::{system, toast::Listening as Clicks};
+use beckon_pc::{
+    system::{self, with_windows},
+    toast::Listening as Clicks,
+};
 use beckon_protocol::{
     identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
-        AppToServer, Character, DeviceInfo, DeviceKind, PROTOCOL_VERSION, PcStatusMessage, Platform,
-        ReminderAnswerMessage, ServerToApp, TextInputMessage, Usage, WebSource, WelcomeMessage,
+        AppToServer, Character, DeviceInfo, DeviceKind, NoticeKind, PROTOCOL_VERSION, PcStatusMessage,
+        PersonalChangedWhat, Plan, PlanId, Platform, ReminderAnswerMessage, ServerToApp, Suggestion, TextInputMessage,
+        Usage, WebSource, WelcomeMessage,
     },
     short_name,
 };
@@ -77,6 +83,12 @@ const WITH_ITS_WINDOW: &str = "with_its_window";
 pub struct Person {
     email: String,
     character: &'static str,
+}
+
+impl Person {
+    pub fn email(&self) -> &str {
+        &self.email
+    }
 }
 
 impl From<Account> for Person {
@@ -133,27 +145,75 @@ impl Minutes {
     }
 }
 
-/// The pages of the main window. The others come in Phase 5 (13.4).
+/// The pages of the main window (13.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Page {
-    Home,
+    Talk,
     Activity,
+    Memory,
+    Routines,
+    Reminders,
+    Research,
+    Settings,
+}
+
+/// The groups of the settings (13.6). What can't do anything yet comes with its phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    Assistant,
+    Voice,
+    Shortcuts,
+    Greeting,
+    Appearance,
+    Nudges,
+    Game,
+    Permissions,
+    Folders,
+    Email,
+    Plan,
+    Privacy,
+    General,
+}
+
+/// What is wrong, for as long as it is (13.13). Being offline is not one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wrong {
+    Microphone,
+    PlanEnded,
+    MinutesUsedUp,
+    VoiceDown,
+    UpdateRequired,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Trouble {
+    kind: Wrong,
+    text: String,
+    help: Option<Help>,
 }
 
 /// Everything that the pages show. They get it anew whenever something changes.
 #[derive(Clone, PartialEq, Serialize)]
+#[expect(clippy::struct_excessive_bools, reason = "each of them is something else that the pages show")]
 pub struct View {
-    account: Option<Person>,
+    pub account: Option<Person>,
     pub online: bool,
     /// Whether the assistant can talk. Without that, one can only type.
     pub can_talk: bool,
     pub talking: talk::View,
     shortcuts: Shortcuts,
-    preferences: Preferences,
+    pub preferences: Preferences,
     /// What the user has always allowed, and the folders.
     pub rules: Rules,
     pub page: Page,
+    /// The part of the settings that is open.
+    pub group: Group,
+    /// False until the user has gone through the first run on this PC (13.5).
+    pub set_up: bool,
+    pub plan: Option<Plan>,
     /// What waits for the user, beside the orb.
     pub card: Option<Card>,
     /// The longer task that one sees, on the same card and in the main window.
@@ -163,24 +223,54 @@ pub struct View {
     /// What the last answer is about: files that were found, and the pages from which it comes.
     pub found: Vec<Shown>,
     pub sources: Vec<WebSource>,
+    /// What the user may want next, at most two.
+    suggestions: Vec<Suggestion>,
     minutes: Option<Minutes>,
     /// Whether the main window may let the desktop shine through (13.3).
-    glass: bool,
+    pub glass: bool,
+    /// Nothing may move (13.12).
+    pub calm: bool,
+    /// A game or something like it fills the screen (13.7).
+    pub game: bool,
     /// Whether a graphics card draws. Without one, half of the pictures have to be enough (13.10).
     graphics: bool,
     /// Why the user has to sign in again.
     signed_out: Option<&'static str>,
     /// A few words beside the orb.
-    nudge: Option<String>,
+    pub nudge: Option<String>,
     /// If they say what has come of a task: what one can do with it there.
-    outcome: Option<Outcome>,
+    pub outcome: Option<Outcome>,
+    /// If they offer something (13.8).
+    pub hint: Option<Hint>,
+    /// How many kinds of these the user never wants to see again.
+    pub hints_off: usize,
+    pub trouble: Option<Trouble>,
+    /// Whose sample is being heard, and whether the microphone is being tried, both in the first run.
+    pub sample: Option<Character>,
+    pub tries_microphone: bool,
     version: String,
+}
+
+impl Trouble {
+    /// What the server says about the plan and about this version.
+    fn at_the_server(plan: &Plan, at_least: &str) -> Option<Self> {
+        let trouble = |kind, text: &str| Some(Self { kind, text: text.to_owned(), help: None });
+        if is_older(VERSION, at_least) {
+            return trouble(Wrong::UpdateRequired, "This version is out of date. Install the new one to carry on.");
+        }
+        if plan.id == PlanId::None {
+            return trouble(Wrong::PlanEnded, "Your plan has ended. Choose a plan to carry on.");
+        }
+        None
+    }
 }
 
 impl View {
     /// Whether there is something for the card beside the orb (13.2).
     pub fn has_a_card(&self) -> bool {
-        self.card.is_some() || self.task.as_ref().is_some_and(|task| !task.closed)
+        // Over a game, a task is only to be seen if it can't go on without the user (13.7).
+        let is_seen = |task: &Task| !task.closed && (!self.game || task.needs_the_user());
+        self.card.is_some() || self.task.as_ref().is_some_and(is_seen)
     }
 }
 
@@ -211,16 +301,22 @@ pub enum AppEvent {
     Activity {
         line: Box<Line>,
     },
+    /// One of the user's own lists has changed.
+    Personal {
+        what: PersonalChangedWhat,
+    },
 }
 
 /// What a button under a message can do.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Help {
     /// Opens the privacy settings of Windows.
     Privacy,
-    /// Opens the main window, where one can choose the microphone.
+    /// These open the part of our own settings where one can do something about it.
     Microphone,
+    Folders,
+    Shortcuts,
 }
 
 /// What the recorder has to know about the keys that were pressed.
@@ -256,7 +352,7 @@ pub struct App {
     talk: mpsc::UnboundedSender<Event>,
     pub sound: Sound,
     /// Counts the bubbles, so that the end of one does not end the next.
-    nudges: AtomicU32,
+    bubbles: AtomicU32,
     greeting: Mutex<Greeting>,
     /// The orb is to pulse as soon as its page is there.
     pulses: AtomicBool,
@@ -291,6 +387,19 @@ pub struct App {
     pub windows_waits: AtomicBool,
     /// The app is about to start again by itself.
     starts_again: AtomicBool,
+    pub nudges: Mutex<Nudges>,
+    /// Something happens, or has happened at this time. The orb stays for a while after it (13.2).
+    pub happened_at: Mutex<Instant>,
+    /// The orb may have to come or to go, or a game has to be looked for.
+    pub look_changes: Notify,
+    /// The glass of the main window does not work on this PC, as the app has seen (`glass.rs`).
+    pub glass_fails: AtomicBool,
+    /// Here it has come only by the second way, so from now on that one is taken at once.
+    pub glass_reaches: AtomicBool,
+    /// Counts the looks at the glass, so that a new one ends the one before.
+    pub glass_looks: AtomicU32,
+    /// Counts the samples and the tries of the microphone, so that the end of one does not end the next.
+    pub tries: AtomicU32,
 }
 
 pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -315,7 +424,8 @@ impl App {
         let chosen = Name::ALL.map(|name| {
             settings.get(name.key()).and_then(|saved| Shortcut::parse(&saved)).unwrap_or_else(|| name.standard())
         });
-        let preferences = Preferences::open(&settings);
+        let mut preferences = Preferences::open(&settings);
+        preferences.start_with_windows = with_windows::starts(SHORT_NAME);
         let muted = settings.get(MUTED).is_some();
 
         let start = Instant::now();
@@ -333,6 +443,7 @@ impl App {
             }
         };
         let sound = Sound::new(Chosen::from(&preferences), start, talk.clone(), show_level, note);
+        sound.set_volume(preferences.volume);
         let conversation = Talk::new(Talker::new(handle, sound.clone()), preferences.follow_up, muted);
         spawn(talk::run(conversation, events, start));
 
@@ -344,18 +455,29 @@ impl App {
             shortcuts: Shortcuts::new(&chosen),
             preferences,
             rules: Rules::open(&settings),
-            page: Page::Home,
+            page: Page::Talk,
+            group: Group::Assistant,
+            set_up: false,
+            plan: None,
             card: None,
             task: None,
             looking: false,
             found: Vec::new(),
             sources: Vec::new(),
+            suggestions: Vec::new(),
             minutes: None,
-            glass: !win::no_glass(),
+            glass: false,
+            calm: false,
+            game: false,
             graphics: win::has_graphics(),
             signed_out: None,
             nudge: None,
             outcome: None,
+            hint: None,
+            hints_off: 0,
+            trouble: None,
+            sample: None,
+            tries_microphone: false,
             version: format!(
                 "{SHORT_NAME} {VERSION}{}, protocol {PROTOCOL_VERSION}, specification {SPECIFICATION}",
                 BUILD.map(|build| format!(", build {build}")).unwrap_or_default()
@@ -368,6 +490,7 @@ impl App {
             }
         });
         let reminders = Mutex::new(Reminders::new(settings.clone()));
+        let nudges = Mutex::new(Nudges::new(settings.clone()));
         Ok(Self {
             surfaces: Surfaces::new(handle),
             settings,
@@ -381,7 +504,7 @@ impl App {
             link: Mutex::default(),
             talk,
             sound,
-            nudges: AtomicU32::new(0),
+            bubbles: AtomicU32::new(0),
             greeting: Mutex::default(),
             pulses: AtomicBool::new(false),
             locked: AtomicBool::new(false),
@@ -401,22 +524,33 @@ impl App {
             ends: AtomicBool::new(false),
             windows_waits: AtomicBool::new(false),
             starts_again: AtomicBool::new(false),
+            nudges,
+            happened_at: Mutex::new(start),
+            look_changes: Notify::new(),
+            glass_fails: AtomicBool::new(false),
+            glass_reaches: AtomicBool::new(false),
+            glass_looks: AtomicU32::new(0),
+            tries: AtomicU32::new(0),
         })
     }
 
-    /// Shows what there is to show at the start, and lets the assistant say hello (7.4).
-    pub async fn start(&self, quietly: bool) {
+    /// Shows what there is to show at the start, and lets the assistant say hello (7.4). `by_windows`: Windows has started the app, and then
+    /// no window opens (13.2).
+    pub async fn start(&self, quietly: bool, by_windows: bool) {
+        self.look_at_the_windows();
+        self.look_at_the_start_with_windows();
         // When the app has started again by itself, nobody expects to be greeted, nor a window that was not there. When Windows has
         // started it for a click on a notification, neither.
         let again = self.settings.get(AGAIN).or(quietly.then(String::new));
         self.settings.remove(AGAIN);
         if let Some(account) = self.session.account().await {
-            if again.is_none() {
+            // Whoever has not finished the first run is greeted when they have.
+            if again.is_none() && self.is_set_up_for(&account.email) {
                 self.talk(Event::Started);
             }
             self.enter(account).await;
         }
-        if again.is_none_or(|how| how == WITH_ITS_WINDOW) {
+        if again.map_or(!by_windows, |how| how == WITH_ITS_WINDOW) {
             self.surfaces.open_main();
         }
     }
@@ -500,6 +634,7 @@ impl App {
             let _ = channel.send(AppEvent::State { state: Box::new(view.clone()) });
             locked(&self.watchers).insert(page.to_owned(), channel);
         }
+        self.main_has_come(page);
         match page {
             ORB_WINDOW => {
                 self.surfaces.place_orb();
@@ -522,7 +657,12 @@ impl App {
         // A page that is closed while it records a shortcut says nothing more. The next time, the window begins at its first page.
         if page == MAIN {
             self.record_shortcut(false);
-            self.go_to(Page::Home);
+            self.go_to(Page::Talk, None);
+            self.end_the_tries();
+            // What was offered there goes with it, unless it still stands beside the orb.
+            if locked(&self.view).nudge.is_none() {
+                self.end_nudge();
+            }
         }
     }
 
@@ -604,6 +744,7 @@ impl App {
     /// Somebody is signed in: the orb and the quick bar come, the shortcut works, and the connection is made.
     async fn enter(&self, account: Account) {
         rules::belongs_to(&self.settings, &account.email);
+        locked(&self.nudges).open_again();
         // Taking stock of the apps and files takes a moment, and nothing here waits for it.
         self.doing.get_or_init(|| Doing::new(&self.handle, self.start));
         self.follow_the_folders();
@@ -614,6 +755,7 @@ impl App {
             view.signed_out = None;
             view.online = true;
         });
+        self.begin_the_first_run();
         if self.surfaces.create_small().is_err() {
             self.log.event("window.small_failed");
         }
@@ -651,17 +793,19 @@ impl App {
         self.change(|view| {
             view.account = None;
             view.can_talk = false;
-            view.minutes = None;
-            (view.nudge, view.outcome) = (None, None);
-            view.page = Page::Home;
-            (view.found, view.sources) = (Vec::new(), Vec::new());
+            (view.minutes, view.plan, view.trouble) = (None, None, None);
+            (view.nudge, view.outcome, view.hint) = (None, None, None);
+            view.page = Page::Talk;
+            (view.found, view.sources, view.suggestions) = (Vec::new(), Vec::new(), Vec::new());
             view.signed_out = because;
-            view.preferences = Preferences::open(&self.settings);
+            let start_with_windows = view.preferences.start_with_windows;
+            view.preferences = Preferences { start_with_windows, ..Preferences::open(&self.settings) };
         });
     }
 
     pub async fn sign_out(&self) {
         self.leave(None);
+        self.end_the_tries();
         self.session.end().await;
         self.log.event("sign_in.ended");
     }
@@ -671,7 +815,18 @@ impl App {
     async fn hear(&self, event: LinkEvent) {
         match event {
             LinkEvent::Online(welcome) => {
-                let WelcomeMessage { ts, user, settings, plan, usage, listening, acting, features, .. } = *welcome;
+                let WelcomeMessage {
+                    ts,
+                    user,
+                    settings,
+                    plan,
+                    usage,
+                    listening,
+                    acting,
+                    features,
+                    min_app_version,
+                    ..
+                } = *welcome;
                 // The user may have signed out in this moment. Then nothing of them comes back to this PC.
                 let Some(account) = self.session.update(&user).await else { return };
                 // A server from before the voice does not say how the app is to listen, and would refuse every sound.
@@ -682,6 +837,9 @@ impl App {
                     view.preferences.hear(&self.settings, &settings);
                     view.minutes = Some(Minutes { left: Minutes::left(&usage), of: plan.limits.voice_minutes_a_day });
                     view.account = Some(account.into());
+                    view.trouble = Trouble::at_the_server(&plan, &min_app_version)
+                        .or(view.trouble.take().filter(|trouble| trouble.kind == Wrong::Microphone));
+                    view.plan = Some(plan);
                 });
                 if let Some(acting) = acting {
                     self.take_limits(&acting);
@@ -724,8 +882,16 @@ impl App {
                     if !answer.sources.is_empty() {
                         self.change(|view| view.sources = answer.sources);
                     }
+                    if !answer.suggestions.is_empty() {
+                        self.change(|view| view.suggestions = answer.suggestions);
+                    }
                     if !answer.text.is_empty() {
-                        self.tell(QUICK_BAR, AppEvent::Answer { text: answer.text, help: None });
+                        // Whoever has asked in the main window reads the answer there.
+                        let bar = self.surfaces.bar_is_open() || !self.surfaces.main_is_open();
+                        self.tell(
+                            if bar { QUICK_BAR } else { MAIN },
+                            AppEvent::Answer { text: answer.text, help: None },
+                        );
                     }
                 }
                 ServerToApp::ActionRequest(request) => self.order(Order::Request(Box::new(request))),
@@ -736,11 +902,36 @@ impl App {
                 ServerToApp::Announce(announce) => self.talk(Event::Announce(announce.announcement_id)),
                 ServerToApp::RemindersUpcoming(upcoming) => self.take_reminders(&upcoming.reminders),
                 ServerToApp::ActivityAdded(added) => self.activity_added(added.item),
+                ServerToApp::PersonalChanged(changed) => self.tell(MAIN, AppEvent::Personal { what: changed.what }),
                 ServerToApp::Usage(usage) => self.change(|view| {
                     if let Some(minutes) = &mut view.minutes {
                         minutes.left = Minutes::left(&usage.usage);
+                        // A new day has begun, or there is more again.
+                        if minutes.left > 0 {
+                            view.trouble.take_if(|trouble| trouble.kind == Wrong::MinutesUsedUp);
+                        }
                     }
                 }),
+                ServerToApp::Notice(notice) => {
+                    let kind = match notice.kind {
+                        NoticeKind::MinutesUsedUp => Some(Wrong::MinutesUsedUp),
+                        NoticeKind::PlanEnded => Some(Wrong::PlanEnded),
+                        NoticeKind::UpdateRequired => Some(Wrong::UpdateRequired),
+                        NoticeKind::VoiceDown => Some(Wrong::VoiceDown),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        let text = notice.text.clone();
+                        self.change(|view| view.trouble = Some(Trouble { kind, text, help: None }));
+                    }
+                    self.talk(Event::Server(Box::new(ServerToApp::Notice(notice))));
+                }
+                ServerToApp::SessionReady(ready) => {
+                    self.change(|view| {
+                        view.trouble.take_if(|trouble| trouble.kind == Wrong::VoiceDown);
+                    });
+                    self.talk(Event::Server(Box::new(ServerToApp::SessionReady(ready))));
+                }
                 other => self.talk(Event::Server(Box::new(other))),
             },
             LinkEvent::Sound(frame) => self.talk(Event::Sound(frame)),
@@ -805,8 +996,17 @@ impl App {
     /// Windows is locked, or open again.
     pub fn lock(&self, locked: bool) {
         self.locked.store(locked, SeqCst);
-        self.with_tasks(|tasks, now| tasks.locked(locked, now));
+        self.look_whether_somebody_looks();
+        if locked {
+            self.end_the_tries();
+        }
         self.talk(Event::Locked(locked));
+    }
+
+    /// Nobody sees how a task ends while Windows is locked or a game is on. So that waits.
+    pub fn look_whether_somebody_looks(&self) {
+        let nobody = self.locked.load(SeqCst) || crate::app::locked(&self.view).game;
+        self.with_tasks(|tasks, now| tasks.unseen(nobody, now));
     }
 
     // The conversation.
@@ -818,13 +1018,16 @@ impl App {
         if matches!(event, Event::StopEverything) {
             self.pause_the_task();
             self.order(Order::StopEverything);
+            self.end_the_tries();
         }
         let _ = self.talk.send(event);
     }
 
     /// What was found for the last question has nothing to do with the next one, and goes with the bar in which it stood.
     pub fn nothing_found(&self) {
-        self.change(|view| (view.found, view.sources) = (Vec::new(), Vec::new()));
+        self.change(|view| {
+            (view.found, view.sources, view.suggestions) = (Vec::new(), Vec::new(), Vec::new());
+        });
     }
 
     /// What is said has changed, or who is speaking.
@@ -836,11 +1039,24 @@ impl App {
         if had_said && talking.says.is_empty() {
             self.nothing_found();
         }
-        self.change(|view| view.talking = talking.clone());
+        self.change(|view| {
+            view.talking = talking.clone();
+            // It gives a sound again.
+            if talking.microphone {
+                view.trouble.take_if(|trouble| trouble.kind == Wrong::Microphone);
+            }
+        });
+        // A conversation has begun in the middle of the first run, and the microphone and the loudspeaker belong to it now.
+        if talking.live {
+            self.change(|view| (view.sample, view.tries_microphone) = (None, false));
+        }
+        win::hold_back(!talking.live && locked(&self.view).game && self.busy.load(SeqCst) == 0);
+        self.something_happens();
         if was_muted != talking.muted {
             // It stays as the user has left it, also after a restart.
             if talking.muted {
                 self.settings.set(MUTED, "");
+                self.end_the_try_of_the_microphone();
             } else {
                 self.settings.remove(MUTED);
             }
@@ -850,8 +1066,16 @@ impl App {
 
     /// The orb moves with the real sound (8.1): with the microphone while it listens, and with the assistant while it speaks.
     fn show_level(&self, mode: Mode, level: f32) {
-        if locked(&self.view).talking.mode != mode {
-            return;
+        {
+            let view = locked(&self.view);
+            let in_the_first_run = match mode {
+                Mode::Listening => view.tries_microphone,
+                Mode::Speaking => view.sample.is_some(),
+                _ => false,
+            };
+            if view.talking.mode != mode && !in_the_first_run {
+                return;
+            }
         }
         for page in [ORB_WINDOW, QUICK_BAR, MAIN] {
             self.tell(page, AppEvent::Level { level });
@@ -876,18 +1100,37 @@ impl App {
     fn inform(&self, text: String, help: Option<Help>) {
         if self.surfaces.bar_is_open() {
             self.tell(QUICK_BAR, AppEvent::Answer { text, help });
+        } else if self.surfaces.main_is_in_front() {
+            self.tell(MAIN, AppEvent::Answer { text, help });
         } else {
             self.nudge(text);
         }
     }
 
+    /// The microphone does not work. That stays on the page Talk until it does (13.13).
+    pub fn deaf(&self, text: &'static str, help: Help) {
+        self.change(|view| {
+            view.trouble = Some(Trouble { kind: Wrong::Microphone, text: text.to_owned(), help: Some(help) });
+            view.tries_microphone = false;
+        });
+        // In the first run, it stands where the microphone is tried.
+        if locked(&self.view).set_up {
+            self.inform_next(text, Some(help));
+        }
+    }
+
     pub fn help(&self, help: Help) {
-        match help {
+        let group = match help {
             Help::Privacy => {
                 win::open_microphone_settings();
+                return;
             }
-            Help::Microphone => self.open_main(),
-        }
+            Help::Microphone => Group::Voice,
+            Help::Folders => Group::Folders,
+            Help::Shortcuts => Group::Shortcuts,
+        };
+        self.go_to(Page::Settings, Some(group));
+        self.open_main();
     }
 
     pub fn refresh_tray(&self) {
@@ -903,6 +1146,9 @@ impl App {
 
     /// Changes one setting. What belongs to the user has to reach the server first, because it counts on all devices.
     pub async fn set_preference(&self, change: Change) -> Result<(), String> {
+        if let Change::StartWithWindows(on) = change {
+            return self.start_with_windows(on);
+        }
         let mut preferences = locked(&self.view).preferences.clone();
         if let Some(change) = preferences.change(&self.settings, change) {
             let me = self.session.change_settings(&change).await.map_err(|error| error.message().to_owned())?;
@@ -917,7 +1163,11 @@ impl App {
         }
         self.talk(Event::FollowUp(preferences.follow_up));
         self.sound.choose(Chosen::from(&preferences));
+        self.sound.set_volume(preferences.volume);
         self.change(|view| view.preferences = preferences);
+        // The glass, the orb, what moves and what counts as a game can be others now.
+        self.look_at_the_windows();
+        self.look_changes.notify_one();
         Ok(())
     }
 
@@ -932,14 +1182,17 @@ impl App {
             app.change(|view| view.shortcuts.note(problems));
             if let Some(problem) = first {
                 app.log.event("shortcut.taken");
-                app.nudge(problem);
+                // In the first run, it stands beside the shortcut.
+                if locked(&app.view).set_up {
+                    app.nudge(problem);
+                }
             }
         });
     }
 
     /// Whether the assistant may speak by itself. If not, the orb shows once that it is there (7.4).
     pub fn may_greet(&self) -> bool {
-        let Some(why) = win::wants_quiet() else { return true };
+        let Some(why) = self.wants_quiet() else { return true };
         self.log.event_with("greeting.waits", &why);
         if locked(&self.watchers).contains_key(ORB_WINDOW) {
             self.tell(ORB_WINDOW, AppEvent::Pulse);
@@ -961,7 +1214,7 @@ impl App {
             return;
         }
         let mut greeting = locked(&self.greeting);
-        if locked(&self.view).nudge.is_some() && self.nudges.load(SeqCst) != greeting.bubble {
+        if locked(&self.view).nudge.is_some() && self.bubbles.load(SeqCst) != greeting.bubble {
             greeting.waits = Some(text.to_owned());
         } else {
             greeting.bubble = self.nudge(text.to_owned());
@@ -975,8 +1228,17 @@ impl App {
 
     /// The same, with buttons if it says what has come of a task (16.5).
     pub fn bubble(&self, text: String, outcome: Option<Outcome>) -> u32 {
-        self.change(|view| (view.nudge, view.outcome) = (Some(text), outcome));
-        let number = self.nudges.fetch_add(1, SeqCst) + 1;
+        self.show_bubble(text, outcome, None)
+    }
+
+    /// The same for something that the assistant offers by itself. It takes the place of nothing, and everything else takes its place.
+    pub fn show_bubble(&self, text: String, outcome: Option<Outcome>, hint: Option<Hint>) -> u32 {
+        if hint.is_none() {
+            locked(&self.nudges).gone();
+        }
+        self.change(|view| (view.nudge, view.outcome, view.hint) = (Some(text), outcome, hint));
+        self.something_happens();
+        let number = self.bubbles.fetch_add(1, SeqCst) + 1;
         let handle = self.handle.clone();
         spawn(async move {
             let app = handle.state::<Self>();
@@ -984,7 +1246,15 @@ impl App {
                 app.log.event("window.nudge_failed");
             }
             tokio::time::sleep(NUDGE).await;
-            if app.nudges.load(SeqCst) == number {
+            if app.bubbles.load(SeqCst) != number {
+                return;
+            }
+            // What the assistant offers stays on the page Talk for as long as somebody has it open.
+            let stays = locked(&app.view).hint.is_some() && app.surfaces.main_is_open();
+            if stays {
+                app.change(|view| view.nudge = None);
+                app.surfaces.remove_nudge();
+            } else {
                 app.end_nudge();
             }
         });
@@ -992,7 +1262,11 @@ impl App {
     }
 
     pub fn end_nudge(&self) {
-        self.change(|view| (view.nudge, view.outcome) = (None, None));
+        // Nobody has wanted what it offered, so it does not come again so soon.
+        if let Some(hint) = locked(&self.view).hint.clone() {
+            locked(&self.nudges).later(hint.id, system::now());
+        }
+        self.change(|view| (view.nudge, view.outcome, view.hint) = (None, None, None));
         let waits = locked(&self.greeting).waits.take();
         match waits {
             Some(text) => self.greet(&text),
@@ -1045,12 +1319,25 @@ impl App {
     pub fn desktop_has_changed(&self) {
         self.surfaces.place_orb();
         self.refresh_tray();
-        self.change(|view| (view.glass, view.graphics) = (!win::no_glass(), win::has_graphics()));
+        self.change(|view| view.graphics = win::has_graphics());
+        self.look_at_the_windows();
     }
 
     pub fn open_main(&self) {
-        self.end_nudge();
+        // What the assistant offers stands on the page Talk as well, and stays there.
+        if locked(&self.view).hint.is_none() {
+            self.end_nudge();
+        }
         self.surfaces.open_main();
+    }
+
+    /// The user closes the main window by hand. Whoever has just begun to talk there does not want to be heard any more. An answer that is
+    /// being spoken goes on, as it does when the bar closes.
+    pub fn main_closes_by_hand(&self) {
+        let listens = locked(&self.view).talking.mode == Mode::Listening;
+        if listens && !self.surfaces.bar_is_open() {
+            self.talk(Event::Escape);
+        }
     }
 
     pub fn close_main(&self) {

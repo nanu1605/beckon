@@ -19,8 +19,9 @@ export const cleanUp = async (database: Database): Promise<number> => {
     database.query("DELETE FROM activity WHERE at < now() - interval '30 days'"),
     // With everything that they have done. One that is paused ends by itself long before.
     database.query("DELETE FROM tasks WHERE finished_at < now() - interval '30 days'"),
-    // Those that are still to come stay until the user deletes them.
-    database.query("DELETE FROM reminders WHERE state <> 'waiting' AND coalesce(shown_at, created_at) < now() - interval '30 days'"),
+    // Those that are still to come stay until the user deletes them. One that has come stands on the page "Reminders" for 30 days from its time on,
+    // also if it was set long before and nobody has seen it. One that was cancelled can have its time years ahead.
+    database.query("DELETE FROM reminders WHERE state <> 'waiting' AND CASE state WHEN 'done' THEN greatest(due_at, shown_at) ELSE coalesce(shown_at, created_at) END < now() - interval '30 days'"),
   ]);
   // Only now, because a conversation takes its messages along.
   deleted.push(await database.query("DELETE FROM conversations WHERE last_at < now() - interval '30 days'"));

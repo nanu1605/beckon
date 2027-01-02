@@ -1,10 +1,12 @@
 import type { RoutinesParameters } from "../../../shared/generated/typescript/actions.ts";
-import type { ActionResult } from "../../../shared/generated/typescript/protocol.ts";
+import type { ActionResult, Routine as OnThePage, WriteRoutine } from "../../../shared/generated/typescript/protocol.ts";
 import type { Database } from "../db/database.ts";
+import { Problem } from "../lib/problem.ts";
 import { type Action, actionOf, wrongWith } from "./catalogue.ts";
 import { find } from "./match.ts";
+import { asRead, inRoman, inTurns, type Reader, typed } from "./reader.ts";
 import { again, count, cut, done, not } from "./results.ts";
-import { localOf, nextRun, readSchedule, type Schedule, spoken } from "./when.ts";
+import { localOf, nextRun, readSchedule, type Schedule, scheduleInWords, spoken } from "./when.ts";
 
 /** Named sets of actions, which run when the user asks for them or at a set time (10.3, action 32). */
 
@@ -28,6 +30,10 @@ const MOST_STEPS = 20;
 /** So many are run in one go, of all users. The next go follows at once. */
 const AT_ONCE = 200;
 const LONGEST_NAME = 80;
+const LONGEST_PHRASE = 120;
+/** So many letters, and no more, can stand in all its actions together. A longer text belongs into a file, and every page with routines has to show all of it. */
+const MOST_LETTERS = 4_000;
+const MOST_PHRASES = 10;
 
 /**
  * Nobody may be there when a routine runs at a set time. So it holds only everyday actions (10.4, rule 5), and none that looks at the
@@ -35,25 +41,56 @@ const LONGEST_NAME = 80;
  */
 const NOT_BY_ITSELF = new Set(["system.screenshot", "screen.explain", "clipboard", "files.read", "type_text"]);
 
-/** What the model has written as a step, or what is wrong with it. */
-const readStep = (step: { action: string; parameters?: string }): Step | string => {
-  const action = actionOf(step.action.replaceAll(".", "_"));
-  if (!action) return `there is no action "${cut(step.action, 40)}"`;
+/** A step as it is kept, or what is wrong with it. */
+const stepOf = (name: string, parameters: unknown): Step | string => {
+  const action = actionOf(name.replaceAll(".", "_"));
+  if (!action) return `there is no action "${cut(name, 40)}"`;
   if (action.id === "routines") return "a routine cannot run another one";
-  let parameters: unknown;
-  try { parameters = step.parameters?.trim() ? JSON.parse(step.parameters) : {}; } catch { parameters = undefined; }
+  if (action.id === "start_task" || action.id === "task.control") return "a routine cannot begin or change a longer task";
   if (typeof parameters !== "object" || parameters === null || Array.isArray(parameters)) return `the parameters of ${action.id} are no JSON object`;
   const wrong = wrongWith(action, parameters as Record<string, unknown>);
   return wrong ? `${action.id}: ${wrong}` : { action: action.id, parameters: parameters as Record<string, unknown> };
 };
+/** The model writes the parameters as a text. */
+const readStep = (step: { action: string; parameters?: string }): Step | string => {
+  let parameters: unknown;
+  try { parameters = step.parameters?.trim() ? JSON.parse(step.parameters) : {}; } catch { parameters = undefined; }
+  return stepOf(step.action, parameters);
+};
 const mayRunByItself = ({ action }: Step): boolean => (actionOf(action.replaceAll(".", "_")) as Action).tier === "everyday" && !NOT_BY_ITSELF.has(action);
+
+/** When it runs by itself, and when next, or why it can't. It counts for what is said and for what is made on the page. */
+const planFor = (schedule: string | null, steps: Step[], timeZone: string, now: Date): { plan?: Schedule; next?: Date } | "no_time" | "time_passed" | "not_by_itself" => {
+  if (schedule === null) return {};
+  const plan = readSchedule(schedule);
+  if (!plan) return "no_time";
+  const next = nextRun(plan, timeZone, now);
+  if (!next) return "time_passed";
+  return steps.every(mayRunByItself) ? { plan, next } : "not_by_itself";
+};
+
+/** Every text in the parameters of an action, wherever it stands. */
+const mapTexts = (value: unknown, change: (text: string) => string): unknown =>
+  typeof value === "string" ? change(value) : Array.isArray(value) ? value.map((one) => mapTexts(one, change)) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, mapTexts(one, change)])) : value;
+const mapStep = ({ action, parameters }: Step, change: (text: string) => string): Step => ({ action, parameters: mapTexts(parameters, change) as Record<string, unknown> });
+/** The database takes no zero byte and no half of a letter in these. */
+const canBeKept = (step: Step): boolean => { let good = true; mapStep(step, (text) => { good &&= !text.includes("\0") && text.isWellFormed(); return text; }); return good; };
+
+/** With the names of the parameters, because a list of a thousand empty texts is long as well. One from before this limit may stay as long as it is. */
+const isTooLong = (steps: Step[], old: Step[] = []): boolean => JSON.stringify(steps).length > Math.max(MOST_LETTERS, JSON.stringify(old).length);
+
+/** Whether the routine is there for one time only, and then gone. */
+export const isOnce = (schedule: string | null | undefined): boolean => { const plan = schedule ? readSchedule(schedule) : undefined; return plan !== undefined && "once" in plan; };
+
+/** What has happened to the routines of a user: somebody has changed one, or one has run at its time, and is gone if that was the only one. */
+export type RoutineChange = "changed" | "ran" | "gone";
 
 export class Routines {
   readonly #database: Database;
-  readonly #onChange: () => void;
+  readonly #onChange: (userId: string, what: RoutineChange) => void;
 
-  /** `onChange` hears it when another one can be the next. */
-  constructor(database: Database, onChange: () => void) {
+  /** `onChange` hears it when something is not as it was. After "changed", another one can be the next. */
+  constructor(database: Database, onChange: (userId: string, what: RoutineChange) => void) {
     this.#database = database;
     this.#onChange = onChange;
   }
@@ -99,26 +136,37 @@ export class Routines {
     const good = read as Step[];
     if (good.length === 0) return not("needs_choice", "Nothing was saved yet, because a routine needs at least one action. Ask the user what it is to do.");
     if (good.length > MOST_STEPS) return not("failed", `Nothing was saved, because a routine has at most ${MOST_STEPS} actions.`);
+    if (isTooLong(good, old?.steps)) return not("not_supported", "Nothing was saved, because the texts in it are too long for a routine. Offer to put the long text into a document, and to let the routine open that.");
 
     const when = schedule === undefined ? (old?.schedule ?? null) : schedule.trim() === "" ? null : schedule.trim();
-    const plan: Schedule | undefined = when === null ? undefined : readSchedule(when);
-    if (when !== null && !plan) return again(`Nothing was saved, because "${cut(when, 40)}" is no time that a routine can have. Write "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once like 2026-12-25T16:00.`);
-    const next = plan && nextRun(plan, timeZone, now);
-    if (plan && !next) return again(`Nothing was saved, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
-    if (plan && !good.every(mayRunByItself)) return not("not_supported", "Nothing was saved. At a set time, only everyday actions can run: none that needs an approval, looks at the screen, reads a file or the clipboard, or types.");
+    const planned = planFor(when, good, timeZone, now);
+    if (planned === "no_time") return again(`Nothing was saved, because "${cut(when!, 40)}" is no time that a routine can have. Write "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once like 2026-12-25T16:00.`);
+    if (planned === "time_passed") return again(`Nothing was saved, because that time has already passed. It is ${localOf(now, timeZone)} now.`);
+    if (planned === "not_by_itself") return not("not_supported", "Nothing was saved. At a set time, only everyday actions can run: none that needs an approval, looks at the screen, reads a file or the clipboard, or types.");
+    const { plan, next } = planned;
 
     const called = cut(op === "update" ? old!.name : name, LONGEST_NAME) || `${good[0]!.action} ${when ?? ""}`.trim();
-    const says = (phrases ?? old?.phrases ?? []).map((text) => cut(text, 120)).filter(Boolean).slice(0, 10);
-    const values = [userId, called, says, JSON.stringify(good), when, next ?? null];
-    if (old) await this.#database.query("UPDATE routines SET name = $2, phrases = $3, steps = $4, schedule = $5, next_run = $6 WHERE user_id = $1 AND id = $7", [...values, old.id]);
-    else {
-      if ((await this.all(userId)).length >= MOST) return not("failed", `There are already ${MOST} routines. Some of them have to be deleted first.`);
-      const { rowCount } = await this.#database.query("INSERT INTO routines (user_id, name, phrases, steps, schedule, next_run) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, lower(name)) DO NOTHING", values);
-      if (rowCount === 0) return not("failed", `There is a routine called ${called} already. Change that one, or take another name.`);
-    }
-    this.#onChange();
+    const says = (phrases ?? old?.phrases ?? []).map((text) => cut(text, LONGEST_PHRASE)).filter(Boolean).slice(0, MOST_PHRASES);
+    const saved = await this.#save(userId, { name: called, phrases: says, steps: good, schedule: when, next_run: next ?? null }, old?.id);
+    if (saved === "full") return not("failed", `There are already ${MOST} routines. Some of them have to be deleted first.`);
+    if (saved === "taken") return not("failed", `There is a routine called ${called} already. Change that one, or take another name.`);
+    if (saved === "gone") return not("not_found", "There is no routine like that any more.");
     const runs = next ? ` It runs ${plan && "once" in plan ? "once, " : ""}${spoken(next, timeZone, now)}${plan && "once" in plan ? "" : `, and then ${when}`}.` : "";
     return done(`The routine ${called} ${old ? "is changed" : "is saved"} with ${count(good.length, "action")}.${runs}`, { name: called, ...(next ? { next_run: localOf(next, timeZone) } : {}) });
+  }
+
+  /** Writes down a new one, or the one with this id anew. */
+  async #save(userId: string, { name, phrases, steps, schedule, next_run }: Omit<Routine, "id" | "user_id">, id?: string): Promise<Routine | "full" | "taken" | "gone"> {
+    const values = [userId, name, phrases, JSON.stringify(steps), schedule, next_run];
+    if (!id && (await this.all(userId)).length >= MOST) return "full";
+    const { rows } = await this.#database.query<Routine>(id
+      ? `UPDATE routines SET name = $2, phrases = $3, steps = $4, schedule = $5, next_run = $6 WHERE user_id = $1 AND id = $7 RETURNING ${COLUMNS}`
+      : `INSERT INTO routines (user_id, name, phrases, steps, schedule, next_run) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, lower(name)) DO NOTHING RETURNING ${COLUMNS}`, id ? [...values, id] : values)
+      // Another one has this name.
+      .catch((error: unknown) => { if ((error as { code?: unknown }).code === "23505") return { rows: undefined }; throw error; });
+    if (!rows?.[0]) return rows && id ? "gone" : "taken";
+    this.#onChange(userId, "changed");
+    return rows[0];
   }
 
   async #list(userId: string, timeZone: string): Promise<ActionResult> {
@@ -132,7 +180,7 @@ export class Routines {
     const found = await this.find(userId, name);
     if ("ok" in found) return found;
     await this.#database.query("DELETE FROM routines WHERE user_id = $1 AND id = $2", [userId, found.id]);
-    this.#onChange();
+    this.#onChange(userId, "changed");
     return done(`The routine ${found.name} is deleted.`);
   }
 
@@ -161,7 +209,9 @@ export class Routines {
       const { rowCount } = next
         ? await this.#database.query("UPDATE routines SET next_run = $3 WHERE id = $1 AND date_trunc('milliseconds', next_run) = $2", [routine.id, routine.next_run, next])
         : await this.#database.query("DELETE FROM routines WHERE id = $1 AND date_trunc('milliseconds', next_run) = $2", [routine.id, routine.next_run]);
-      if (rowCount === 1) taken.push({ routine, late: isLate(routine.next_run!) });
+      if (rowCount !== 1) continue;
+      taken.push({ routine, late: isLate(routine.next_run!) });
+      this.#onChange(routine.user_id, next ? "ran" : "gone");
     }
     return { taken, waits: due.length > rows.length };
   }
@@ -173,6 +223,76 @@ export class Routines {
       const next = plan && nextRun(plan, timeZone, now);
       if (next) await this.#database.query("UPDATE routines SET next_run = $3 WHERE user_id = $1 AND id = $2", [userId, id, next]);
     }
-    this.#onChange();
+    this.#onChange(userId, "changed");
+  }
+
+  // -- By hand, on the page "Routines" (13.4) -------------------------------------------------------
+
+  async page(userId: string, reader: Reader): Promise<OnThePage[]> { return inTurns(await this.all(userId), (one) => onThePage(one, reader)); }
+
+  async one(userId: string, id: string): Promise<Routine> {
+    const { rows } = await this.#database.query<Routine>(`SELECT ${COLUMNS} FROM routines WHERE user_id = $1 AND id = $2`, [userId, id]);
+    if (!rows[0]) throw gone();
+    return rows[0];
+  }
+
+  /** Makes a new one, or writes the one with this id anew. `told` is what the assistant has to know of it. */
+  async write(userId: string, wish: WriteRoutine, reader: Reader, id?: string, now = new Date()): Promise<{ routine: OnThePage; told: string }> {
+    const old = id === undefined ? undefined : await this.one(userId, id);
+    const was = old ? originals(old, reader) : { name: itself, phrase: itself, text: itself };
+    const name = was.name(typed(wish.name, LONGEST_NAME));
+    if (!name) throw new Problem(400, "no_name", "Give the routine a name.");
+    const phrases = wish.phrases.map((text) => was.phrase(typed(text, LONGEST_PHRASE))).filter(Boolean);
+    const steps = wish.steps.map(({ action, parameters }, at) => {
+      const step = stepOf(action, parameters);
+      if (typeof step === "string" || !canBeKept(step)) throw new Problem(400, "bad_step", `Action ${at + 1} can't be done like that, or something is missing in it. Change it, or take it out.`);
+      const before = mapStep(step, was.text);
+      // The word "on" can be a text in one action and a choice in another one.
+      return typeof stepOf(before.action, before.parameters) === "string" ? step : before;
+    });
+    if (isTooLong(steps, old?.steps)) throw new Problem(400, "too_long", "The texts in these actions are too long for a routine. Make them shorter, or put the long one into a file and let the routine open it.");
+    const schedule = wish.schedule?.trim() || null;
+    const planned = planFor(schedule, steps, reader.timeZone, now);
+    if (planned === "no_time") throw new Problem(400, planned, "There is no such time. Choose the days and the time again.");
+    if (planned === "time_passed") throw new Problem(400, planned, "That time has already passed. Choose another one.");
+    if (planned === "not_by_itself") {
+      const at = steps.findIndex((step) => !mayRunByItself(step)) + 1;
+      throw new Problem(400, planned, `At a set time, nobody may be there, so only everyday actions can run. Action ${at} needs your approval, or it looks at the screen, reads something or types. Take it out, or leave out the time.`);
+    }
+    const saved = await this.#save(userId, { name, phrases, steps, schedule, next_run: planned.next ?? null }, old?.id);
+    if (saved === "gone") throw gone();
+    if (saved === "full") throw new Problem(409, saved, `There are already ${MOST} routines. Delete some of them first.`);
+    if (saved === "taken") throw new Problem(409, saved, `There is already a routine called ${asRead(name, LONGEST_NAME, reader)}. Take another name.`);
+    const runs = planned.next ? `, and it runs ${scheduleInWords(schedule!, reader.timeZone, now, false)}` : "";
+    return { routine: onThePage(saved, reader), told: `You have just ${old ? "changed" : "made"} the routine "${quoted(name)}" yourself, with ${count(steps.length, "action")}${runs}.` };
+  }
+
+  async remove(userId: string, id: string): Promise<{ told: string }> {
+    const { rows } = await this.#database.query<{ name: string }>("DELETE FROM routines WHERE user_id = $1 AND id = $2 RETURNING name", [userId, id]);
+    if (!rows[0]) throw gone();
+    this.#onChange(userId, "changed");
+    return { told: `You have just deleted the routine "${quoted(rows[0].name)}" yourself.` };
   }
 }
+
+const gone = (): Problem => new Problem(404, "not_found", "This routine is not there any more.");
+const quoted = (text: string): string => text.replaceAll('"', "'");
+const onThePage = ({ id, name, phrases, steps, schedule, next_run }: Routine, reader: Reader): OnThePage => ({
+  id, name: asRead(name, LONGEST_NAME, reader), phrases: phrases.map((text) => asRead(text, LONGEST_PHRASE, reader)), steps: reader.roman ? steps.map((step) => mapStep(step, inRoman)) : steps,
+  ...(schedule ? { schedule } : {}), ...(next_run ? { next_run: next_run.toISOString() } : {}),
+});
+const itself = (text: string): string => text;
+/**
+ * Finds for each text that comes back from the page the one that is kept, if it is still as the user has read it. The same words can stand
+ * there twice, once in each script, so each of them is given back in its turn.
+ */
+const originals = (old: Routine, reader: Reader): Record<"name" | "phrase" | "text", (sent: string) => string> => {
+  const among = (texts: string[], read: (text: string) => string): ((sent: string) => string) => {
+    const kept = new Map<string, string[]>();
+    for (const text of texts) if (!kept.get(read(text))?.push(text)) kept.set(read(text), [text]);
+    return (sent) => { const all = kept.get(sent); return (all && all.length > 1 ? all.shift() : all?.[0]) ?? sent; };
+  };
+  const texts: string[] = [];
+  for (const step of old.steps) mapStep(step, (text) => { texts.push(text); return text; });
+  return { name: among([old.name], (text) => asRead(text, LONGEST_NAME, reader)), phrase: among(old.phrases, (text) => asRead(text, LONGEST_PHRASE, reader)), text: among(texts, reader.roman ? inRoman : itself) };
+};

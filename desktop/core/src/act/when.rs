@@ -70,6 +70,16 @@ impl Date {
     }
 }
 
+/// A time as the server writes it: `2027-01-05T09:30:00.000Z`.
+pub fn read(text: &str) -> Option<FileTime> {
+    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut parts = time.split('.').next()?.split(':').map(|part| part.parse::<i64>().ok().filter(|part| *part >= 0));
+    let (hours, minutes, seconds) = (parts.next()??, parts.next()??, parts.next()??);
+    let is_time = hours < 24 && minutes < 60 && seconds <= 60 && parts.next().is_none();
+    let days = Date::parse(date)?.number();
+    is_time.then(|| from_unix(days * DAY + hours * 3_600 + minutes * 60 + seconds))
+}
+
 /// What the PC's clock says to its user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Local {
@@ -96,6 +106,17 @@ impl Local {
         let (hours, minutes) = (self.seconds / 3_600, self.seconds / 60 % 60);
         let twelve = if hours % 12 == 0 { 12 } else { hours % 12 };
         format!("{twelve}:{minutes:02} {}", if hours < 12 { "AM" } else { "PM" })
+    }
+
+    /// How many midnights lie between this day and another one.
+    pub fn days_until(self, other: Self) -> i64 {
+        other.date.number() - self.date.number()
+    }
+
+    /// `Friday`.
+    pub fn weekday(self) -> &'static str {
+        const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+        usize::try_from(self.date.weekday()).ok().and_then(|at| DAYS.get(at).copied()).unwrap_or_default()
     }
 
     /// For an email: `Mon, 28 Dec 2026 12:00:00 +0530`. `offset` is the same as in `at`.
@@ -341,6 +362,18 @@ mod tests {
         let show = |Date { year, month, day }: Date| format!("{year}-{month:02}-{day:02}");
         Days::parse(said, TODAY)
             .map_or("?".to_owned(), |Days { first, last }| format!("{}..{}", show(first), show(last)))
+    }
+
+    #[test]
+    fn a_time_of_the_server_is_read_and_days_are_counted_by_the_clock_of_the_user() {
+        // Half past eleven in the evening in India, and the next morning
+        let (evening, morning) = (read("2027-01-05T18:00:00.000Z").unwrap(), read("2027-01-06T04:30:00Z").unwrap());
+        let (evening, morning) = (Local::at(evening, 19_800), Local::at(morning, 19_800));
+        assert_eq!((evening.written().as_str(), evening.days_until(morning)), ("2027-01-05 23:30", 1));
+        assert_eq!((evening.weekday(), morning.weekday(), morning.days_until(evening)), ("Tuesday", "Wednesday", -1));
+        for broken in ["", "2027-01-05", "2027-01-05T18:00:00", "2027-02-30T18:00:00Z", "2027-01-05T24:00:00Z", "x"] {
+            assert_eq!(read(broken), None, "{broken}");
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, openSync
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  ALT, APP, asUser, BACKSPACE, bar, cameToTheFront, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, SHIFT, signIn, start, startServer, step,
+  ALT, APP, asUser, BACKSPACE, bar, cameToTheFront, card, chip, closeMain, control, CTRL, DATA, endIfFailed, ENTER, ESCAPE, F4, finish, firstRun, goTo, hands, letGo, mainWindow, measures, nudge, openMain, orb, page, picture, pictures, PROFILE, say, type Seen, SELF, setup, SHIFT, signIn, start, startServer, step,
   stop, TALK, theAppIsNeeded, until, windows, WINDOWS_11,
 } from "./pc.ts";
 
@@ -146,7 +146,7 @@ await step("the app is installed and somebody is signed in", async () => {
   await start();
   await until("the main window", mainWindow, 40);
   await signIn(EMAIL);
-  await (await page("main")).getByRole("button", { name: "Done" }).click();
+  await firstRun();
   await until("the main window to go", async () => !(await mainWindow()));
 });
 endIfFailed();
@@ -542,7 +542,7 @@ await step("files are moved after an approval, and come back with Undo", async (
   assert.deepEqual(readdirSync(join(DOCUMENTS, "Invoices")).sort(), ["Invoice 0399.pdf", "Invoice 0412.pdf", "Invoice 0418.pdf"]);
   await closeBar();
   const main = await openMain();
-  await main.getByRole("button", { name: "Activity" }).click();
+  await goTo(main, "Activity");
   await main.getByRole("button", { name: /^Undo/ }).first().waitFor({ timeout: 10_000 });
   await sleep(400);
   await picture("activity");
@@ -608,7 +608,7 @@ await step("what was deleted and brought back in the window Activity is found ag
   assert.match(deleted.summary, /in the Recycle Bin/);
   await closeBar();
   const main = await openMain();
-  await main.getByRole("button", { name: "Activity" }).click();
+  await goTo(main, "Activity");
   await main.getByRole("button", { name: /^Undo/ }).first().click();
   await until("both back", async () => names.every((name) => existsSync(join(DOWNLOADS, name))), 10);
   await closeMain();
@@ -953,6 +953,58 @@ await step("a task ends when the user says so, and Stop everything only pauses i
   await closeBar();
   await shows(/The two offers/, 5).catch(() => undefined);
   await until("the card to go", async () => !(await card()), 40);
+});
+
+await step("every page of the main window follows what the assistant does, and one can talk there without the bar", async () => {
+  const main = await openMain();
+  await picture("page-talk");
+  // One writes there, and the answer stands there too.
+  await control("/next", { steps: [{ say: "It is a quiet day, and nothing waits for you." }] });
+  const field = main.getByRole("textbox", { name: "Message" });
+  await field.click();
+  await hands("type", { text: "hello" });
+  await hands("press", { keys: [ENTER], hold: 30 });
+  await main.getByText("nothing waits for you").waitFor({ timeout: 15_000 });
+  assert.equal(await bar(), undefined, "and no bar opens for it");
+  await picture("page-talk-answer");
+  // A page that is open shows at once what the user has asked the assistant for.
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const pages: [string, () => Promise<unknown>, string][] = [
+    ["Reminders", () => act("reminders", { op: "create", text: "Call the bank", when: `${tomorrow}T16:00` }, "remind me tomorrow at four to call the bank"), "Call the bank"],
+    ["Memory", () => act("memory", { op: "remember", text: "The car is due for service in March." }, "remember that the car is due for service in March"), "due for service"],
+    ["Routines", () => act("routines", { op: "create", name: "Start my work day", phrases: ["good morning"], steps: [{ action: "system_volume", parameters: "{\"level\": 30}" }, { action: "pc_status", parameters: "{}" }] }, "make a routine called start my work day"), "Start my work day"],
+  ];
+  for (const [name, asks, shows] of pages) {
+    await goTo(main, name);
+    await asks();
+    await closeBar();
+    await main.getByText(shows).first().waitFor({ timeout: 10_000 });
+    await picture(`page-${name.toLowerCase()}`);
+  }
+  await act("create_document", { format: "docx", title: "Laptops under 80,000 rupees", blocks: [{ kind: "paragraph", text: "Hello" }], save_to: "Documents/Beckon/Reports" });
+  await closeBar();
+  await goTo(main, "Research");
+  await main.getByText("Laptops under 80,000 rupees").first().waitFor({ timeout: 10_000 });
+  await picture("page-research");
+  await goTo(main, "Activity");
+  await picture("page-activity");
+  await goTo(main, "Settings");
+  const groups: string[] = await main.getByRole("navigation", { name: "Groups of settings" }).getByRole("button").allTextContents();
+  assert.ok(groups.length >= 13, groups.join(", "));
+  for (const group of groups) {
+    await goTo(main, "Settings", group);
+    await picture(`settings-${group.toLowerCase().replace(/[^a-z]+/g, "-")}`);
+  }
+  // The other character, with the other colour everywhere.
+  await goTo(main, "Settings", "Assistant");
+  await main.getByRole("radio", { name: "Vesper" }).check({ force: true });
+  await goTo(main, "Talk");
+  await sleep(1_200);
+  await picture("page-talk-vesper");
+  await goTo(main, "Settings", "Assistant");
+  await main.getByRole("radio", { name: "Sterling" }).check({ force: true });
+  await sleep(500);
+  await closeMain();
 });
 
 await step("the log says nothing about files, apps or words", async () => {

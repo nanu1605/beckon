@@ -14,7 +14,7 @@ use windows::{
 
 use crate::{registry, shell::take};
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(super) const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const SWITCHES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 const STORE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
 
@@ -39,7 +39,7 @@ pub fn names() -> Vec<String> {
 
 /// Whether the switch in the Task Manager is on. Without an entry, it is. Microsoft does not describe the entry. Firefox reads it like
 /// this too: an even first byte means on, and an odd one off.
-fn is_on(root: HKEY, kind: &str, name: &str) -> bool {
+pub(super) fn is_on(root: HKEY, kind: &str, name: &str) -> bool {
     registry::first_byte(root, &format!(r"{SWITCHES}\{kind}"), name).is_none_or(|first| first.is_multiple_of(2))
 }
 

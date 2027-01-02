@@ -8,7 +8,7 @@ import { type Acting, eventually, startActing } from "./helpers/acting.ts";
 import type { FakePc } from "./helpers/pc.ts";
 import { startDatabase, type TestDatabase } from "./helpers/postgres.ts";
 import { call, connect, pc as device, signInByMail, wait } from "./helpers/server.ts";
-import type { Talker } from "./helpers/talk.ts";
+import { Talker } from "./helpers/talk.ts";
 import { type Answer, PLAN, type PlayedPlanner, playPlanner } from "./helpers/tasks.ts";
 import type { Step } from "./standins/voice.ts";
 
@@ -677,4 +677,91 @@ test("only the user's own yes lets something out of a file go to the web", async
     assert.deepEqual(sent.length, goes ? 1 : 0, words);
     me.close();
   }
+});
+
+test("whoever deletes what was said leaves no word of it in a longer task, and one that is still open goes on with what it was asked for", async () => {
+  const forget = async (me: Talker, what: string): Promise<void> => assert.equal((await call(acting.server, "DELETE", `/v1/${what}`, undefined, me.account.tokens.access_token)).status, 204);
+  planner.forget();
+  const [me, pc] = await acting.user({ turns: [[{ say: "I am sorry to hear that." }], [starts(), { say: "I'm on it." }], [starts("Find the letter."), { say: "I'm on it." }]] }, 3);
+  // An empty line in what was said is no end of it.
+  me.type("My landlord Ramesh wants 40,000.\n\nTHE END: And I can't pay him.");
+  await me.until("answer.panel");
+  let found: () => void = () => undefined;
+  pc.answers["files.find"] = () => new Promise((resolve) => { found = () => resolve({ summary: "Found 1 file.", data: { files: [{ ref: "f_1", name: "Letter.pdf" }] } }); });
+  planner.next(does(PLAN(STEPS)), FIND(1));
+  me.type(`${GOAL} `);
+  await eventually(() => assert.equal(pc.asked.length, 1));
+  assert.match(JSON.stringify((await rows(me))[0]!["work"]), /Ramesh[^]*Ramesh/, "the planner had to know it");
+  const { changed_at } = (await rows(me))[0]!;
+
+  await forget(me, "conversations");
+  const [open] = await rows(me);
+  assert.doesNotMatch(JSON.stringify(open), /Ramesh|can't pay/);
+  assert.deepEqual([open!["work"].words.trim(), open!["work"].before, open!["changed_at"]], [GOAL, "", changed_at], "every check goes by the words that it was asked with");
+  found();
+  planner.next(SHEET(2), END());
+  await reaches(me, "done");
+  const last = planner.asked.at(-1)!.messages.filter(({ role }) => role !== "system");
+  assert.doesNotMatch(JSON.stringify(last), /Ramesh|can't pay/, "the company does not get it any more either");
+  assert.match(last[0]!.text!, /^GOAL: Read the letter[^]*THE USER'S LAST WORDS: Read the letter/);
+  await eventually(async () => assert.deepEqual(await rows(me), [], "it is over, and nobody needs to know any more what it was"));
+  assert.doesNotMatch(acting.server.log.join(""), /tasks\.not_kept/);
+
+  // One that was over before goes at once, with each of its steps. So it does with the page "Activity". Nobody else loses anything.
+  const [other] = await asks();
+  planner.next(does(PLAN(STEPS)), FIND(1), END());
+  await reaches(other, "done");
+  const count = async (): Promise<number> => (await acting.server.database.query<{ n: number }>("SELECT count(*)::int AS n FROM task_steps s JOIN tasks t ON t.id = s.task_id WHERE t.user_id = $1", [other.account.user.id])).rows[0]!.n;
+  await eventually(async () => assert.deepEqual([(await rows(other))[0]!["state"], await count()], ["done", 1]));
+  await forget(me, "conversations");
+  await forget(me, "activity");
+  assert.equal((await rows(other)).length, 1);
+  await forget(other, "activity");
+  assert.deepEqual([await rows(other), await count()], [[], 0]);
+  await acting.server.database.query("INSERT INTO tasks (id, user_id, state, source, goal, title, lane, finished_at) VALUES (gen_random_uuid(), $1, 'done', 'voice', 'Find the letters of my lawyer', 'Letters', 2, now()), (gen_random_uuid(), $1, 'paused', 'voice', 'Still open', 'Open', 2, NULL)", [other.account.user.id]);
+  await forget(other, "conversations");
+  assert.deepEqual((await rows(other)).map(({ goal }) => goal), ["Still open"]);
+  const { rows: paid } = await acting.server.database.query("SELECT 1 FROM usage_events WHERE user_id = $1 AND kind = 'task'", [other.account.user.id]);
+  assert.ok(paid.length > 0, "what it has cost stays");
+  for (const one of [me, other]) one.close();
+});
+
+test("whoever speaks while the greeting looks for the weather is still asked about the task that had to wait", async () => {
+  /** A task by voice that waits for the PC, which has just come back. */
+  const waits = async (city: string, weather: () => Promise<undefined>): Promise<Talker> => {
+    planner.forget();
+    const [me, pc] = await acting.user({ turns: [[{ heard: GOAL }, starts(), { say: "I'm on it." }], [{ say: "Good morning." }], [{ say: "Shall I carry on?" }]] }, 3);
+    await call(acting.server, "PATCH", "/v1/me", { city }, me.account.tokens.access_token);
+    pc.answers["files.find"] = () => ({ summary: "Found 1 file.", data: { files: [{ ref: "f_1", name: "Letter.pdf" }] } });
+    planner.next(does(PLAN(STEPS)), FIND(1), { ...SHEET(2), hold: 150 });
+    await me.ready();
+    me.say();
+    await eventually(() => assert.equal(pc.asked.length, 1));
+    me.close();
+    await eventually(async () => assert.deepEqual((await rows(me)).map(({ state, why }) => [state, why]), [["paused", "offline"]]));
+    acting.helpers = { weather };
+    const again = new Talker(await connect(acting.server, me.account, undefined, 3), me.account);
+    await again.until("task.update", ({ state }) => state === "paused");
+    return again;
+  };
+  const offers = (): number => acting.voice.sessions.flatMap(({ asked }) => asked).filter(({ text }) => text.includes("whether to carry on with the task")).length;
+
+  const late = Promise.withResolvers<undefined>();
+  const me = await waits("Anywhere", () => late.promise);
+  me.start("app_start");
+  await wait(20);
+  me.start("hotkey");
+  await me.until("session.ready");
+  late.resolve(undefined);
+  await me.until("announce");
+  assert.equal(offers(), 0);
+  me.close();
+
+  // Nobody has said anything, so the greeting asks, and then nobody does it once more.
+  const other = await waits("Somewhere", async () => undefined);
+  other.start("app_start");
+  await eventually(() => assert.equal(offers(), 1));
+  await wait(400);
+  assert.ok(!other.line.received.some(({ type }) => type === "announce"));
+  other.close();
 });

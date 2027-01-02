@@ -241,8 +241,31 @@ export const openMain = async (): Promise<Page> => {
   await hands("click", { ...middle((await orb())!), times: 2 });
   await until("the main window", mainWindow);
   const main = await page("main");
-  await main.getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
+  await main.getByRole("navigation", { name: "Pages" }).waitFor({ timeout: 10_000 });
   return main;
+};
+/** Goes to one of the pages on the left, and there to a group of the settings. */
+export const goTo = async (main: Page, name: string, group?: string): Promise<void> => {
+  await main.getByRole("navigation", { name: "Pages" }).getByRole("button", { name }).click();
+  if (group) await main.getByRole("navigation", { name: "Groups of settings" }).getByRole("button", { name: group }).click();
+};
+
+/** Goes through the three steps after the first sign-in (13.5), up to the end, with a picture of each. */
+export const firstRun = async (who = "Sterling"): Promise<void> => {
+  const main = await page("main");
+  await main.getByRole("heading", { name: "Who would you like to work with?" }).waitFor({ timeout: 15_000 });
+  await picture("first-run-1");
+  await main.getByRole("button", { name: `Choose ${who}` }).click();
+  await main.getByRole("heading", { name: `How should ${who} address you?` }).waitFor({ timeout: 10_000 });
+  await main.getByRole("radio", { name: "Sir", exact: true }).check({ force: true });
+  await picture("first-run-2");
+  await main.getByRole("button", { name: "Next" }).click();
+  await main.getByRole("heading", { name: `How do you want to call ${who}?` }).waitFor({ timeout: 10_000 });
+  await picture("first-run-3");
+  assert.equal(await orb(), undefined, "the orb comes at the end");
+  await main.getByRole("button", { name: "Finish" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+  await until("the orb", orb);
 };
 
 /** Says how the trial went, and ends everything that it has started. */

@@ -2,6 +2,7 @@ CONTEXT
 - The user's name, for when you need it and not to address them: {name}
 - Address the user as: {address}
 - Humour level: {humour}
+- The user wants short replies: {reply_length}
 - Local date and time at the beginning of this conversation: {now}
 - City of the user, for the weather: {city}
 - This conversation is happening on: {device}

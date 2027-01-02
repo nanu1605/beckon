@@ -35,7 +35,7 @@ These are used directly:
 | `preact` | 11.3.0 | MIT | The pages |
 | `@tauri-apps/api` | 2.13.0 | Apache-2.0 or MIT | The pages talk to the program |
 | Outfit, a font | 6.0.0 of `@fontsource/outfit` | OFL-1.1 | All texts |
-| Lucide, icons | 1.96.0 | ISC | Four icons: the letter, the warning, and the microphone on and off |
+| Lucide, icons | 1.96.0 | ISC | The icons of the windows, such as the letter, the warning and the microphone |
 | Shortcut lists of Microsoft PowerToys | commit 22ea44f | MIT | The recorder warns of known shortcuts |
 | Loader of Microsoft WebView2 | 1.0.3800.47, in `webview2-com-sys` 0.39.1 | BSD-3-Clause | Starts the browser part of Windows |
 
@@ -82,6 +82,7 @@ These run at other companies and are not part of Beckon. The spec asks whether t
 | Voices | From | May a paid product use them? |
 |---|---|---|
 | George and Isabella, with the Hindi of Omega and Alpha. **These are Beckon's voices** ([decision 0010](decisions/0010-the-voices.md)) | Kokoro-82M, at DeepInfra and Together | **Yes.** The maker's own package `kokoro-js` 1.2.1 holds all four voices under the licence Apache-2.0 |
+| The two samples of the first run (`desktop/core/samples/`) | Made with the same voices on 2 January 2027 | Yes, like the voices |
 | Schedar, Charon, Vindemiatrix and Sulafat | Google, Gemini 3.8 Flash-Lite TTS | **Yes, but not for people under 18** ([terms of 23 March 2026](https://ai.google.dev/gemini-api/terms)). See decision 18 in `spec-review.md` |
 | Tabitha, Felicity, Iona, Elowen, Cecily, Bram, Soren, Simon, Gareth and Vincent | HeyGen Voice Turbo | **Not used.** Only with a paid account of its own at HeyGen. See [below](#heygens-rules) |
 

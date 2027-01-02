@@ -227,6 +227,17 @@ pub fn bar_height(screen: &Screen, height: f64) -> i32 {
     screen.pixels(BAR) + 2 * screen.pixels(EDGE) + screen.pixels(answer)
 }
 
+/// Where the left side of the bar has to be so that the card does not lie over its right end or over its answer. On a small screen, both
+/// have no room beside each other. Then the bar goes as far to the left as it can. `bar` and `card` are the places of their windows, and
+/// `longest` is how high the answer can get.
+pub fn beside_the_card(screen: &Screen, bar: Rect, longest: f64, card: Rect) -> i32 {
+    let edge = screen.pixels(EDGE);
+    let (bar_bottom, card_left) = (bar.top + edge + screen.pixels(BAR + BAR_GAP + longest), card.left + edge);
+    let meets = bar.top + edge < card.bottom - edge && card.top + edge < bar_bottom && bar.left < card.right;
+    let over = bar.right - edge + screen.pixels(BAR_GAP) - card_left;
+    if meets && over > 0 { (bar.left - over).max(screen.work.left).min(bar.left) } else { bar.left }
+}
+
 /// Its window, as long as there is no answer.
 pub fn quick_bar(screen: &Screen, pointer_y: i32) -> Bar {
     let Screen { all, work, .. } = screen;
@@ -397,6 +408,28 @@ mod tests {
             f64::from(bar.window.bottom) + BAR_GAP + bar.longest_answer <= 1032.0,
             "the longest answer still ends above the taskbar"
         );
+    }
+
+    #[test]
+    fn on_a_small_screen_the_bar_makes_room_for_the_card() {
+        // A laptop with a full-HD screen at 150%.
+        let small = screen(0, 0, 1920, 1080, 72, 1.5);
+        let orb = orb(None, &[small]).unwrap();
+        let (bar, card) = (quick_bar(&small, 700), card(orb, &[small], 420.0).unwrap());
+        assert!(bar.window.right - 24 > card.left + 24, "without that, they would lie over each other");
+        let left = beside_the_card(&small, bar.window, bar.longest_answer, card);
+        assert!(left < bar.window.left && left >= 0);
+        assert!(left + bar.window.width() - 24 <= card.left + 24, "the bar ends where the card begins");
+        // On a large one, there is room enough, and a card that lies deeper than the longest answer is in nobody's way.
+        let large = screen(0, 0, 2560, 1440, 48, 1.0);
+        let (bar, far) = (quick_bar(&large, 1_000), Rect::at(2_100, 900, 432, 400));
+        assert_eq!(beside_the_card(&large, bar.window, bar.longest_answer, far), bar.window.left);
+        let below = Rect::at(bar.window.left + 300, 1_300, 432, 100);
+        assert_eq!(beside_the_card(&large, bar.window, 300.0, below), bar.window.left);
+        // Too small for both.
+        let tiny = screen(0, 0, 1366, 768, 60, 2.0);
+        let bar = quick_bar(&tiny, 700);
+        assert_eq!(beside_the_card(&tiny, bar.window, 60.0, Rect::at(500, 100, 800, 500)), 0);
     }
 
     #[test]

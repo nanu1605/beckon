@@ -4,6 +4,7 @@ use std::{collections::HashMap, thread::sleep, time::Duration};
 
 use beckon_core::act::when::{from_unix, to_unix};
 use beckon_protocol::protocol::ActionResult;
+use serde::Serialize;
 use windows::{
     Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation},
     Wdk::Graphics::Direct3D::{
@@ -24,7 +25,7 @@ use windows::{
             RemoteDesktop::{
                 WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOW, WTSQuerySessionInformationW, WTSSessionInfo,
             },
-            SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            SystemInformation::{GetSystemWindowsDirectoryW, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::GetSystemTimes,
             WindowsProgramming::DRIVE_FIXED,
         },
@@ -82,6 +83,53 @@ pub fn memory() -> Option<Memory> {
 }
 
 // Drives and battery.
+
+/// For the page Talk, which asks every few seconds (spec 16.1). So nothing here may take time, as a load of the processor would.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Meters {
+    battery: Option<Charge>,
+    /// How much of the memory is in use, in percent.
+    memory: Option<u8>,
+    /// The drive of Windows.
+    disk: Option<Filled>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Charge {
+    percent: u8,
+    charging: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Filled {
+    pub name: String,
+    pub percent: u8,
+}
+
+pub fn meters() -> Meters {
+    Meters {
+        // On the mains, it does not run empty, whether it is being charged or full already.
+        battery: battery().map(|Battery { percent, plugged_in, .. }| Charge { percent, charging: plugged_in }),
+        memory: memory().map(|memory| memory.used_percent),
+        disk: drive_of_windows(),
+    }
+}
+
+impl Meters {
+    pub fn disk(&self) -> Option<&Filled> {
+        self.disk.as_ref()
+    }
+}
+
+fn drive_of_windows() -> Option<Filled> {
+    let mut folder = [0; 260];
+    // SAFETY: Windows writes no more than there is room for.
+    unsafe { GetSystemWindowsDirectoryW(Some(&mut folder)) };
+    let letter = until_zero(&folder).chars().next().filter(char::is_ascii_alphabetic)?;
+    let Drive { total, free, .. } = drive(letter)?;
+    let free = u128::from(free.min(total)) * 100 / u128::from(total.max(1));
+    Some(Filled { name: format!("{letter}:"), percent: 100 - u8::try_from(free).unwrap_or(100) })
+}
 
 pub fn drives() -> Vec<Drive> {
     // SAFETY: the call takes nothing and returns a number, with one bit for each letter.

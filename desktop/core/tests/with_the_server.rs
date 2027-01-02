@@ -6,15 +6,16 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use beckon_core::{
-    api::{Api, ApiError, Belongs},
+    api::{Api, ApiError, Belongs, Mine},
     browser::BrowserSignIn,
     link::{Link, LinkCommand, LinkEvent, envelope},
     session::{Session, Vault},
     sign_in::{SignIn, Step, Ways},
 };
 use beckon_protocol::protocol::{
-    ActivityReportMessage, AppToServer, EmailVerify, GoogleSignIn, ResultCode, ServerToApp, SignInResult, Source,
-    TextInputMessage,
+    ActivityReportMessage, AppToServer, ChangeReminder, ChangeReminderRepeat, ChangeSettings, EmailVerify,
+    GoogleSignIn, NewReminder, PersonalChangedWhat as What, Repeat, ReplyLength, ResultCode, RoutineStep, ServerToApp,
+    SignInResult, Source, TextInputMessage, WriteRoutine,
 };
 use common::{Memory, TestServer, pc, sign_in, signed_in};
 use serde_json::json;
@@ -277,6 +278,109 @@ async fn the_page_signs_in_step_by_step() {
     assert_eq!(steps.move_here().await.unwrap_err().code, "no_ticket", "a yes counts once");
     assert!(home.account().await.is_some());
     assert!(office.access().await.is_ok_and(|_| true), "the token of the other PC is good for a few minutes");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_of_the_user_are_kept_by_the_server_and_every_change_is_told() {
+    let server = TestServer::start(true);
+    let api = Api::new(&server.url);
+    let session = Session::open(api.clone(), Arc::new(Memory::default()));
+    session.begin(signed_in(sign_in(&server, &api, "asha@example.com", pc("OFFICE-PC")).await)).await.unwrap();
+    let (link, tell, mut events) = Link::new(session.clone(), "0.5.0");
+    tokio::spawn(link.run());
+    online(&mut events).await;
+    /// Waits until the server has told that this list has changed.
+    async fn told(events: &mut mpsc::UnboundedReceiver<LinkEvent>, what: What) {
+        loop {
+            if let LinkEvent::Message(message) = next(events).await
+                && let ServerToApp::PersonalChanged(changed) = *message
+                && changed.what == what
+            {
+                return;
+            }
+        }
+    }
+    let why = |error: ApiError| error.message().to_owned();
+
+    // Reminders and timers.
+    let nothing = || NewReminder { text: None, when: None, repeat: None, seconds: None };
+    let next_month = json!({ "text": "SELECT to_char(now() + interval '30 days', 'YYYY-MM-DD') || 'T16:00' AS day" });
+    let day = server.control("/sql", next_month).await[0]["day"].as_str().unwrap().to_owned();
+    let bank = NewReminder {
+        text: Some("Call the bank".into()),
+        when: Some(day.clone()),
+        repeat: Some(Repeat::Weekly),
+        ..nothing()
+    };
+    let bank = session.add_reminder(&bank).await.unwrap();
+    assert_eq!(
+        (bank.text.as_str(), bank.when.as_str(), bank.repeat),
+        ("Call the bank", day.as_str(), Some(Repeat::Weekly))
+    );
+    told(&mut events, What::Reminders).await;
+    session.add_reminder(&NewReminder { seconds: Some(600), ..nothing() }).await.unwrap();
+    let change = ChangeReminder {
+        text: Some("Call the other bank".into()),
+        when: None,
+        repeat: Some(ChangeReminderRepeat::Never),
+        snooze_minutes: None,
+    };
+    let changed = session.change_reminder(&bank.id, &change).await.unwrap();
+    assert_eq!((changed.text.as_str(), changed.repeat), ("Call the other bank", None));
+    let page = session.reminders().await.unwrap();
+    assert_eq!((page.coming.len(), page.coming[0].seconds, page.past.len()), (2, Some(600), 0));
+    session.delete(&Mine::Reminder(bank.id.clone())).await.unwrap();
+    assert_eq!(session.reminders().await.unwrap().coming.len(), 1);
+    let past = NewReminder { text: Some("Too late".into()), when: Some("2020-01-01T09:00".into()), ..nothing() };
+    assert!(!why(session.add_reminder(&past).await.unwrap_err()).is_empty());
+
+    // What is remembered.
+    let fact = session.add_memory("The car is due for service in March.").await.unwrap();
+    told(&mut events, What::Memories).await;
+    let fact = session.change_memory(&fact.id, "The car is due for service in April.").await.unwrap();
+    assert_eq!(session.memories().await.unwrap(), [fact]);
+    let secret = why(session.add_memory("My PIN is 4821").await.unwrap_err());
+    assert!(secret.contains("never") && !secret.contains("Ask the user"), "{secret}");
+    session.delete(&Mine::Memories).await.unwrap();
+    assert!(session.memories().await.unwrap().is_empty());
+
+    // Routines. One that waits for a yes can't run by itself.
+    let step = |action: &str, parameters: serde_json::Value| RoutineStep {
+        action: action.into(),
+        parameters: serde_json::from_value(parameters).unwrap(),
+    };
+    let day = WriteRoutine {
+        name: "Start my work day".into(),
+        phrases: vec!["good morning".into()],
+        steps: vec![step("system.volume", json!({ "level": 30 }))],
+        schedule: Some("weekdays 09:00".into()),
+    };
+    let made = session.add_routine(&day).await.unwrap();
+    told(&mut events, What::Routines).await;
+    assert!(made.next_run.is_some() && made.steps.len() == 1);
+    let off = WriteRoutine { steps: vec![step("system.power", json!({ "mode": "shutdown" }))], ..day.clone() };
+    assert!(!why(session.change_routine(&made.id, &off).await.unwrap_err()).is_empty());
+    let by_hand = WriteRoutine { schedule: None, ..day.clone() };
+    assert_eq!(session.change_routine(&made.id, &by_hand).await.unwrap().next_run, None);
+    // This app does nothing with the request, so the server says at some time that it did not work, or that it goes on.
+    assert!(!session.run_routine("00000000-0000-4000-8000-000000000000").await.is_ok_and(|ran| ran.ok));
+    session.delete(&Mine::Routine(made.id)).await.unwrap();
+    assert!(session.routines().await.unwrap().is_empty());
+
+    // Settings that an older server would not know.
+    let settings: ChangeSettings =
+        serde_json::from_value(json!({ "reply_length": "short", "greeting_news": true })).unwrap();
+    let me = session.change_settings(&settings).await.unwrap();
+    assert_eq!((me.settings.reply_length, me.settings.greeting_news), (Some(ReplyLength::Short), Some(true)));
+
+    session.delete(&Mine::Activity).await.unwrap();
+    session.delete(&Mine::Conversations).await.unwrap();
+    assert!(session.activity(None).await.unwrap().items.is_empty());
+    // Whatever an id holds, it is one part of the address.
+    for id in ["../me", "x?y=1", "", "a/b"] {
+        assert!(session.delete(&Mine::Reminder(id.to_owned())).await.is_err(), "{id}");
+    }
+    drop(tell);
 }
 
 #[tokio::test(flavor = "multi_thread")]

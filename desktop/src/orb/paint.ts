@@ -9,8 +9,13 @@ const withAlpha = (hex: string, alpha: number): string => `${hex}${Math.round(Ma
 const MUTED = "#B9C6BC";
 const AMBER = "#FFD166";
 
+/** How far the ring and the bars lean towards the mouse, on the drawing. The bars lie in front of the ring, so they lean further. */
+export interface Lean { x: number; y: number }
+const UPRIGHT: Lean = { x: 0, y: 0 };
+const RING_LEANS = 0.55;
+
 /** Draws the orb over the whole canvas. With a muted microphone, its bars are grey and crossed out. */
-export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted = false): void => {
+export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted = false, lean = UPRIGHT): void => {
   const context = canvas.getContext("2d");
   if (!context) return;
   const size = canvas.width;
@@ -29,6 +34,7 @@ export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted
 
   context.strokeStyle = accent;
   for (const { angle, from, to, twist, opacity, width } of orb.marks) {
+    if (opacity <= 0) continue;
     context.globalAlpha = opacity;
     context.lineWidth = width;
     context.beginPath();
@@ -52,16 +58,17 @@ export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted
   }
   context.globalAlpha = 1;
 
+  const [ringX, ringY] = [CENTRE + lean.x * RING_LEANS, CENTRE + lean.y * RING_LEANS];
   context.strokeStyle = IVORY;
   context.lineWidth = orb.ring.width;
   context.beginPath();
-  context.arc(CENTRE, CENTRE, orb.ring.radius, orb.ring.from, orb.ring.from + orb.ring.length);
+  context.arc(ringX, ringY, orb.ring.radius, orb.ring.from, orb.ring.from + orb.ring.length);
   context.stroke();
 
   context.fillStyle = muted ? MUTED : accent;
   for (const { x, y, width, height } of orb.bars) {
     context.beginPath();
-    context.roundRect(x, y, width, height, width / 2);
+    context.roundRect(x + lean.x, y + lean.y, width, height, width / 2);
     context.fill();
   }
   if (!muted) return;
@@ -69,7 +76,7 @@ export const paint = (canvas: HTMLCanvasElement, orb: Orb, accent: string, muted
   context.strokeStyle = AMBER;
   context.lineWidth = orb.ring.width * 0.8;
   context.beginPath();
-  context.moveTo(CENTRE - reach, CENTRE - reach);
-  context.lineTo(CENTRE + reach, CENTRE + reach);
+  context.moveTo(ringX - reach, ringY - reach);
+  context.lineTo(ringX + reach, ringY + reach);
   context.stroke();
 };

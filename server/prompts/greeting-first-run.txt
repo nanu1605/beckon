@@ -1,0 +1,4 @@
+The user has just set the app up and hears you for the first time. Nobody has said anything yet. Greet them by yourself.
+Say a hello that fits the time of day, that you are {character}, and in one short sentence what you can do: {can}. Then suggest exactly one thing to try, and end with that: {idea}. Put it into words of your own, and make it sound easy.
+It is {now}, which they know, so do not tell them the time or the date. You know nothing about the user, their day or the weather, so say nothing about these. Do not ask what they want, do not offer a second thing, and name no keys, buttons or settings: the app shows them.
+Two or three short sentences, spoken in under ten seconds, in English.

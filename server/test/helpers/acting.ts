@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { ActivityPage } from "../../../shared/generated/typescript/protocol.ts";
 import type { Helpers } from "../../src/actions/helpers.ts";
+import type { Parts } from "../../src/app.ts";
 import type { Planning } from "../../src/tasks/start.ts";
 import { createMockVoice, type MockVoice, type Script } from "../standins/voice.ts";
 import { FakePc } from "./pc.ts";
@@ -30,14 +31,15 @@ export interface Acting {
   fine(): void;
 }
 
-export const startActing = async (planning?: Planning, on?: TestDatabase): Promise<Acting> => {
+export const startActing = async (planning?: Planning, on?: TestDatabase, limits: Parts["limits"] = {}): Promise<Acting> => {
   let voice: MockVoice;
   let chooser: Chooser;
   let number = 0;
-  const server = await startServer({ resultMs: 400 }, {
+  const server = await startServer({ resultMs: 400, ...limits }, {
     voices: { pick: (...a) => chooser.pick(...a), report: (...a) => chooser.report(...a), write: (...a) => chooser.write(...a), voiceId: (...a) => chooser.voiceId(...a) },
     helpers: {
       live: (asked) => acting.helpers.live!(asked), eyes: (asked) => acting.helpers.eyes!(asked), reader: async (asked) => acting.helpers.reader!(asked), extract: async (asked) => acting.helpers.extract!(asked),
+      weather: async (asked) => acting.helpers.weather?.(asked), headline: async (asked) => acting.helpers.headline?.(asked),
       video: (asked) => (acting.helpers.video ? acting.helpers.video(asked) : Promise.resolve(undefined)),
     },
     ...(planning ? { planning } : {}), ...(on ? { on } : {}),

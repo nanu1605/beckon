@@ -53,6 +53,11 @@ impl Task {
         is_over(self.state)
     }
 
+    /// Whether it waits for a word or a click of the user.
+    pub fn needs_the_user(&self) -> bool {
+        matches!(self.state, State::NeedsApproval | State::WaitingForAnswer)
+    }
+
     /// What the server says of it, as it may stand on the screen, and what of it can be undone.
     fn read(update: TaskUpdateMessage) -> (Self, Vec<String>) {
         let TaskUpdateMessage { task_id: id, title, steps, current_step, state, text, created, undo_ids, .. } = update;
@@ -151,8 +156,8 @@ pub struct Tasks {
     again: bool,
     /// The mouse is on the card, or the keyboard.
     used: bool,
-    /// Windows is locked, so nobody sees anything.
-    locked: bool,
+    /// Windows is locked or a game is on, so nobody sees anything.
+    unseen: bool,
 }
 
 impl Tasks {
@@ -210,12 +215,12 @@ impl Tasks {
         self.used = used;
     }
 
-    /// Nobody sees how a task ends while Windows is locked. So that waits until the user is back.
-    pub fn locked(&mut self, locked: bool, now: Duration) {
-        if self.locked && !locked {
+    /// Nobody sees how a task ends while Windows is locked or a game is on. So that waits until the user is back.
+    pub fn unseen(&mut self, unseen: bool, now: Duration) {
+        if self.unseen && !unseen {
             self.stay_until(now + STAYS);
         }
-        self.locked = locked;
+        self.unseen = unseen;
     }
 
     fn stay_until(&mut self, until: Duration) {
@@ -257,7 +262,7 @@ impl Tasks {
 
     /// Nobody is signed in any more.
     pub fn forget(&mut self) {
-        *self = Self { locked: self.locked, ..Self::default() };
+        *self = Self { unseen: self.unseen, ..Self::default() };
     }
 
     /// What is seen now. Whatever was told or has happened, this comes after it. Also says what came of a task whose card goes, or that nobody
@@ -267,13 +272,13 @@ impl Tasks {
         // Nothing takes its place under the mouse: whoever wants to press "Undo" would press "Stop" of the next one.
         let used = self.all.iter().find(|one| self.used && one.is_over() && Some(&one.task.id) == self.shown.as_ref());
         let first = used.or_else(|| self.all.iter().max_by_key(|one| (rank(one.task.state), one.since)));
-        let stays = self.used || self.locked;
+        let stays = self.used || self.unseen;
         self.shown = first
             .filter(|one| one.until.is_none_or(|until| until > Duration::ZERO && (stays || now < until)))
             .map(|one| one.task.id.clone());
         let is_shown = |one: &One| Some(&one.task.id) == self.shown.as_ref();
         // Nobody would see the bubble now. So they wait until the user is back, also if another task is open.
-        if !self.locked {
+        if !self.unseen {
             let (mut gone, rest): (Vec<One>, Vec<One>) =
                 self.all.drain(..).partition(|one| one.is_over() && !is_shown(one));
             gone.sort_by_key(|one| one.since);
@@ -285,7 +290,7 @@ impl Tasks {
 
     /// What the bubble says next. Each one has its time in it.
     fn tell(&mut self, now: Duration) -> Option<Outcome> {
-        if self.locked {
+        if self.unseen {
             return None;
         }
         if !mem::take(&mut self.again) {
@@ -300,9 +305,9 @@ impl Tasks {
 
     /// When something changes here by itself.
     pub fn next(&self) -> Option<Duration> {
-        let stays = self.used || self.locked;
+        let stays = self.used || self.unseen;
         let ends = self.all.iter().filter_map(|one| one.until).filter(|_| !stays);
-        let tells = (!self.over.is_empty() && !self.locked).then_some(self.free);
+        let tells = (!self.over.is_empty() && !self.unseen).then_some(self.free);
         self.all.iter().filter_map(|one| one.silent).chain(ends).chain(tells).min()
     }
 }
@@ -452,10 +457,10 @@ mod tests {
         let (task, outcome) = tasks.look(at(62));
         assert_eq!((task.unwrap().id.as_str(), outcome.unwrap().id.as_str()), ("b", "a"));
 
-        tasks.locked(true, at(70));
+        tasks.unseen(true, at(70));
         tasks.hear(update("b", "done", sheet()), at(71));
         assert_eq!((seen(&mut tasks, 900), tasks.next()), (is("b", State::Done), None), "nobody is there");
-        tasks.locked(false, at(1_000));
+        tasks.unseen(false, at(1_000));
         assert_eq!((seen(&mut tasks, 1_004), tasks.next()), (is("b", State::Done), Some(at(1_005))));
         tasks.using(true, at(1_004));
         tasks.using(false, at(1_004));
@@ -512,13 +517,13 @@ mod tests {
         tasks.hear(update("waits", "waiting_for_answer", json!({})), at(0));
         tasks.hear(update("a", "running", json!({})), at(0));
         tasks.look(at(0));
-        tasks.locked(true, at(1));
+        tasks.unseen(true, at(1));
         tasks.hear(update("a", "done", json!({ "text": "The first one." })), at(2));
         assert_eq!(tasks.look(at(2)).1, None, "another one is open, and still nobody is there");
         tasks.hear(update("b", "running", json!({})), at(3));
         tasks.hear(update("b", "done", json!({ "text": "The second one." })), at(4));
         assert_eq!((tasks.look(at(900)).1, tasks.next()), (None, None));
-        tasks.locked(false, at(1_000));
+        tasks.unseen(false, at(1_000));
         // Both are told, one after the other, and each has its time.
         let (task, first) = tasks.look(at(1_000));
         assert_eq!((task.unwrap().id.as_str(), first.unwrap().text.as_str()), ("waits", "The first one."));
@@ -603,10 +608,10 @@ mod tests {
         assert!(tasks.running().is_none() && !tasks.is_open("c"));
         assert_eq!(tasks.undo("a"), None, "only what has ended can be undone");
         tasks.hear(update("e", "running", json!({})), at(3));
-        tasks.locked(true, at(3));
+        tasks.unseen(true, at(3));
         tasks.forget();
         assert_eq!((tasks.look(at(3)), tasks.next(), tasks.running()), ((None, None), None, None));
-        assert!(tasks.locked, "that is not the user's");
+        assert!(tasks.unseen, "that is not the user's");
     }
 
     #[test]

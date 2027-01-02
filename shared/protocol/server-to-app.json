@@ -55,6 +55,9 @@
       "$ref": "#/definitions/activity_added_message"
     },
     {
+      "$ref": "#/definitions/personal_changed_message"
+    },
+    {
       "$ref": "common.json#/definitions/pc_status_message"
     },
     {
@@ -843,6 +846,42 @@
         "v",
         "ts",
         "item"
+      ],
+      "additionalProperties": false
+    },
+    "personal_changed_message": {
+      "type": "object",
+      "title": "personal.changed",
+      "description": "Something of the user is not as it was any more, for example because they have asked the assistant for it. A page that shows it asks for it again.",
+      "properties": {
+        "id": {
+          "$ref": "common.json#/definitions/message_id"
+        },
+        "type": {
+          "const": "personal.changed"
+        },
+        "v": {
+          "$ref": "common.json#/definitions/version"
+        },
+        "ts": {
+          "$ref": "common.json#/definitions/time"
+        },
+        "what": {
+          "type": "string",
+          "description": "Which of their lists.",
+          "enum": [
+            "reminders",
+            "memories",
+            "routines"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "v",
+        "ts",
+        "what"
       ],
       "additionalProperties": false
     }

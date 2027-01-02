@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useCalm } from "../calm.ts";
 import type { Mode } from "../orb/geometry.ts";
 import { atTheTip, brightness, type Moment } from "./glow.ts";
 import { outline, type Piece } from "./outline.ts";
@@ -22,6 +23,10 @@ const WAITS_MS = 220;
 const AWAKE_S = 20;
 const FALLS_ASLEEP_S = 1.5;
 const ASLEEP_MS = 60;
+/** How quickly it takes the colour of the other character. The orb needs about as long for that. */
+const COLOURS_S = 0.18;
+/** With high contrast, there is no light either. */
+const isPlain = (): boolean => matchMedia("(forced-colors: active)").matches;
 
 interface Props {
   /** How round the corners are. */
@@ -52,11 +57,12 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
   const canvas = useRef<HTMLCanvasElement>(null);
   const now = useRef({ colour, mode, level });
   now.current = { colour, mode, level };
+  const calm = useCalm();
 
   useEffect(() => {
     const element = canvas.current!;
     const context = element.getContext("2d");
-    if (!on || !context || matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) return undefined;
+    if (!on || calm || !context || isPlain()) return undefined;
     const shine = shiner();
     const opened = performance.now();
     let last = opened;
@@ -69,6 +75,7 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
     let rest: ReturnType<typeof setTimeout> | undefined;
     /** When something happened last. */
     let busy = opened;
+    /** The colour that it has now. On the way to another one, it is in between. */
     let painted = now.current.colour;
     const share: Moment["share"] = { idle: 0, listening: 0, working: 0, speaking: 0, [now.current.mode]: 1 };
     /** The sound of the last moments, the newest first. */
@@ -99,7 +106,6 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
     const draw = (at: number): void => {
       const { mode: to, level: loudness, colour: paint } = now.current;
       if (to !== "idle" || held.charge || held.flash || paint !== painted) busy = at;
-      painted = paint;
       const awake = Math.min(1, Math.max(0, 1 - ((at - busy) / 1_000 - AWAKE_S) / FALLS_ASLEEP_S));
       // Its last picture, which has no moving light any more, stays.
       if (awake === 0 && asleep && element.clientWidth === size.width && element.clientHeight === size.height) { rest = setTimeout(() => { frame = requestAnimationFrame(draw); }, ASLEEP_MS); return; }
@@ -109,6 +115,10 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
       const passed = Math.min(0.1, Math.max(0, at - last) / 1_000);
       last = at;
       const step = 1 - Math.exp(-passed / CHANGE_S);
+      if (paint !== painted) {
+        const near = painted.map((part, i) => part + (paint[i]! - part) * (1 - Math.exp(-passed / COLOURS_S))) as unknown as Colour;
+        painted = near.every((part, i) => Math.abs(part - paint[i]!) < 1) ? paint : near;
+      }
       for (const one of MODES) share[one] += ((one === to ? 1 : 0) - share[one]) * step;
       sounds = [{ at: at / 1_000, level: to === "listening" || to === "speaking" ? (loudness?.() ?? 0) : 0 }, ...sounds.filter((one) => one.at > at / 1_000 - REMEMBERED_S)];
       still += ((sounds[0]!.level < SILENCE ? 1 : 0) - still) * (1 - Math.exp(-passed / SILENT_S));
@@ -117,7 +127,7 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
       context.setTransform(size.dense, 0, 0, size.dense, 0, 0);
       context.clearRect(0, 0, size.width, size.height);
       const moment: Moment = { time, open: inBar ? Infinity : time, awake, share, heard, still, charge: held.charge, flash: held.flash };
-      shine(context, { left: 0, top: 0, width: size.width, height: size.height }, pieces, paint, (place) => brightness(place, start, moment));
+      shine(context, { left: 0, top: 0, width: size.width, height: size.height }, pieces, painted, (place) => brightness(place, start, moment));
     };
     const begin = (): void => { frame = requestAnimationFrame(draw); };
     if (inBar) rest = setTimeout(begin, WAITS_MS);
@@ -127,7 +137,7 @@ export const Light = ({ rounded, colour, mode = "idle", on, home, level, round }
       clearTimeout(rest);
       context.clearRect(0, 0, element.width, element.height);
     };
-  }, [on, rounded, home, round]);
+  }, [on, calm, rounded, home, round]);
 
   return <canvas ref={canvas} class="light" aria-hidden="true" />;
 };
@@ -142,10 +152,11 @@ const TIP = 320;
  */
 export const Tip = ({ rounded, colour, on }: Pick<Props, "rounded" | "colour" | "on">) => {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const calm = useCalm();
   useLayoutEffect(() => {
     const element = canvas.current!;
     const context = element.getContext("2d");
-    if (!on || !context || matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) return undefined;
+    if (!on || calm || !context || isPlain()) return undefined;
     const bar = element.parentElement!;
     const draw = (): void => {
       const [width, height, dense] = [bar.clientWidth + 2 * REACH, bar.clientHeight + 2 * REACH, devicePixelRatio];
@@ -158,6 +169,6 @@ export const Tip = ({ rounded, colour, on }: Pick<Props, "rounded" | "colour" | 
     const watcher = new ResizeObserver(draw);
     watcher.observe(bar, { box: "device-pixel-content-box" });
     return () => watcher.disconnect();
-  }, [on, rounded, colour]);
+  }, [on, calm, rounded, colour]);
   return <canvas ref={canvas} class="tip" aria-hidden="true" />;
 };

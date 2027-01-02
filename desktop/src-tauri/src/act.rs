@@ -24,8 +24,8 @@ use beckon_core::{
     },
     api::{ApiError, Belongs},
     link::{LinkCommand, envelope},
-    preferences::Change,
-    talk::Event,
+    preferences::{Change, Game},
+    talk::{Chime, Event},
 };
 use beckon_pc::{
     Home, Windows, file_rules,
@@ -36,7 +36,7 @@ use beckon_pc::{
 use beckon_protocol::{
     actions::{
         BeckonControlParameters, BeckonControlParametersCharacter as Who, BeckonControlParametersOp as Op,
-        BeckonControlParametersPage as At,
+        BeckonControlParametersPage as At, BeckonControlParametersState as Switched,
     },
     identity::{APP_ID, SHORT_NAME},
     protocol::{
@@ -51,7 +51,7 @@ use tauri::{
 use tokio::time::Instant;
 
 use crate::{
-    app::{App, AppEvent, Page, locked},
+    app::{App, AppEvent, Group, Page, locked},
     surfaces::{MAIN, Surfaces},
     win,
 };
@@ -126,6 +126,9 @@ impl Outside for Near {
 
     fn working(&self, request: Option<&str>) -> Box<dyn Send> {
         self.app().busy.fetch_add(1, SeqCst);
+        self.app().something_happens();
+        // What is started from here is as quick as this app is.
+        win::hold_back(false);
         let tells = request.map(str::to_owned).map(|request| {
             let app = self.app.clone();
             spawn(async move {
@@ -164,6 +167,11 @@ impl Drop for Still {
         if app.busy.fetch_sub(1, SeqCst) != 1 {
             return;
         }
+        let steps_back = {
+            let view = locked(&app.view);
+            view.game && !view.talking.live
+        };
+        win::hold_back(steps_back);
         let windows_waits = app.windows_waits.swap(false, SeqCst);
         if windows_waits {
             app.surfaces.on_main_thread(Surfaces::windows_may_end);
@@ -205,7 +213,7 @@ impl Home for Here {
     }
 
     fn calm(&self) -> bool {
-        win::wants_calm()
+        self.app().is_calm()
     }
 
     fn is_locked(&self) -> bool {
@@ -281,21 +289,18 @@ impl App {
 
     /// The assistant is asked to do something with this app itself (10.6).
     fn control(&self, wish: &BeckonControlParameters) -> ActionResult {
-        let later = |what: &str| {
-            not(ResultCode::NotSupported, format!("This version of {SHORT_NAME} has no {what} yet. It comes later."))
-        };
         match wish.op {
             Op::Open => {
                 let (page, name) = match wish.page {
-                    None | Some(At::Talk) => (Page::Home, SHORT_NAME),
-                    Some(At::Settings) => (Page::Home, "the settings"),
+                    None | Some(At::Talk) => (Page::Talk, SHORT_NAME),
+                    Some(At::Settings) => (Page::Settings, "the settings"),
                     Some(At::Activity) => (Page::Activity, "the page Activity"),
-                    Some(At::Memory) => return later("page for the memory"),
-                    Some(At::Routines) => return later("page for routines"),
-                    Some(At::Reminders) => return later("page for reminders"),
-                    Some(At::Research) => return later("page for research"),
+                    Some(At::Memory) => (Page::Memory, "the page Memory"),
+                    Some(At::Routines) => (Page::Routines, "the page Routines"),
+                    Some(At::Reminders) => (Page::Reminders, "the page Reminders"),
+                    Some(At::Research) => (Page::Research, "the page Research"),
                 };
-                self.go_to(page);
+                self.go_to(page, None);
                 self.open_main();
                 done(format!("Opened {name}."))
             }
@@ -319,8 +324,25 @@ impl App {
                 self.talk(Event::Mute);
                 done("The microphone is muted now. The shortcut for it, or a click on it in the bar, opens it again.")
             }
-            Op::QuietMode => later("quiet mode"),
-            Op::GameMode => later("game mode"),
+            Op::QuietMode => {
+                let on = wish.state != Some(Switched::Off);
+                let _ = block_on(self.set_preference(Change::QuietMode(on)));
+                done(if on {
+                    "Quiet mode is on. Nothing is said or offered without being asked, and reminders only show a notification."
+                } else {
+                    "Quiet mode is off."
+                })
+            }
+            Op::GameMode => {
+                // "Off" in the settings would also switch off the looking for games, which nobody means who ends a game.
+                let on = wish.state != Some(Switched::Off);
+                let _ = block_on(self.set_preference(Change::Game(if on { Game::On } else { Game::Automatic })));
+                done(if on {
+                    "Game mode is on until the user switches it off. The orb is hidden, and nothing disturbs."
+                } else {
+                    "Game mode is off. It still comes by itself while a game fills the screen."
+                })
+            }
         }
     }
 
@@ -328,6 +350,19 @@ impl App {
 
     /// What waits for the user, or nothing (13.1).
     fn show_card(&self, card: Option<Card>) {
+        let asks = {
+            let view = locked(&self.view);
+            let id_of = |card: &Option<Card>| match card {
+                Some(Card::Question(question)) => Some(question.id.clone()),
+                _ => None,
+            };
+            let new = id_of(&card).is_some_and(|id| id_of(&view.card) != Some(id));
+            new && view.preferences.approval_sounds
+        };
+        if asks {
+            self.sound.chime(Chime::Asks);
+        }
+        self.something_happens();
         self.change(|view| {
             view.card = card;
             // The user may just have allowed something for good.
@@ -366,9 +401,14 @@ impl App {
         });
     }
 
-    /// A page of the main window.
-    pub fn go_to(&self, page: Page) {
-        self.change(|view| view.page = page);
+    /// A page of the main window, and a part of the settings.
+    pub fn go_to(&self, page: Page, group: Option<Group>) {
+        self.change(|view| (view.page, view.group) = (page, group.unwrap_or(view.group)));
+    }
+
+    /// The user has emptied the page "Activity". The server has done so already.
+    pub fn forget_the_activity(&self) {
+        history::forget(&self.settings);
     }
 
     /// The user has clicked on one of the pages from which an answer comes. No other address can be opened this way.
@@ -515,7 +555,7 @@ impl App {
             let view = locked(&self.view);
             view.online && view.can_talk
         };
-        let speaks = speaks && !self.locked.load(SeqCst) && win::wants_quiet().is_none();
+        let speaks = speaks && !self.locked.load(SeqCst) && !self.is_night() && self.wants_quiet().is_none();
         let toast = Toast { id: id.clone(), title: title.clone(), text: text.clone() };
         let seen = spawn_blocking(move || toast::show(APP_ID, &toast)).await.is_ok_and(|shown| shown.is_ok());
         if !seen {
@@ -592,6 +632,7 @@ impl App {
     /// Nobody is signed in any more. What the last user wanted to be reminded of, their tasks and their emails are nobody else's business.
     pub fn forget_the_user(&self) {
         self.with_tasks(|tasks, _| tasks.forget());
+        locked(&self.nudges).forget();
         locked(&self.reminders).forget();
         locked(&self.unsent).clear();
         self.rings.notify_one();
@@ -604,6 +645,8 @@ impl App {
 
     /// Something was added to the list of what was done.
     pub fn activity_added(&self, item: ActivityItem) {
+        // Tips and "Try saying" are about what the user does not know yet (13.8).
+        locked(&self.nudges).used(&item.action);
         let line = history::line(&self.settings, item, system::now());
         self.tell(MAIN, AppEvent::Activity { line: Box::new(line) });
     }

@@ -1,11 +1,14 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, openFound, openSource, sizeQuickBar, tellTyping } from "../bridge.ts";
-import { FileIcon, FolderIcon, MicIcon, MicOffIcon } from "../icons.tsx";
+import { Found, Next, Sources } from "../answer.tsx";
+import { ask, closeQuickBar, help, type Help, hideQuickBar, messageOf, mute, sizeQuickBar, tellTyping } from "../bridge.ts";
+import { isCalm } from "../calm.ts";
+import { MicIcon, MicOffIcon } from "../icons.tsx";
 import { Light, Tip } from "../light/light.tsx";
 import { colourOf } from "../light/shine.ts";
 import { ACCENT, NAME as STATE, OrbView } from "../orb/orb.tsx";
 import { level, useApp } from "../state.ts";
+import { CHARACTER as NAME, HELPS, OFFLINE } from "../words.ts";
 
 /** An answer stays for six seconds after it was spoken, and then fades (13.2, 15.7). One to read stays as long as it would have taken to listen to it, too. */
 const STAYS_MS = 6_000;
@@ -18,21 +21,6 @@ const FOLDS_MS = 160;
 /** Half of its height, so that its ends are round (15.4). */
 const ROUNDED = 38;
 const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.vesper) };
-const NAME = { sterling: "Sterling", vesper: "Vesper" };
-const OFFLINE = "I'm offline. I'll be back when the connection returns.";
-/** The site of an address, as people know it. */
-const siteOf = (address: string): string => new URL(address).hostname.replace(/^www\./, "");
-const HELP: Record<Help, string> = { privacy: "Open Windows settings", microphone: "Choose a microphone" };
-
-/** So many letters at the end of a name always stay. They hold the type of the file, and what tells two names apart. */
-const END = 18;
-/** What a reader takes for one letter. In Hindi, that can be several signs. */
-const letters = new Intl.Segmenter();
-/** A name that is too long for its place is cut in the middle. */
-const Middle = ({ children }: { children: string }) => {
-  const all = [...letters.segment(children)].map(({ segment }) => segment);
-  return <span class="middle" dir="auto"><span>{all.slice(0, -END).join("")}</span><span>{all.slice(-END).join("")}</span></span>;
-};
 
 /** What the user is saying. If the words are too long for the field, they come out of a mist on the left. */
 const Caption = ({ children }: { children: string }) => {
@@ -47,7 +35,7 @@ const QuickBar = () => {
   const [text, setText] = useState("");
   const [waiting, setWaiting] = useState(false);
   /** The answer to something typed, or something that the user should know. */
-  const [note, setNote] = useState<{ text: string; help?: Help | undefined }>();
+  const [note, setNote] = useState<{ text: string; help?: Help | undefined; failed?: boolean }>();
   const [leaving, setLeaving] = useState(false);
   /** The last answer has faded. */
   const [gone, setGone] = useState(false);
@@ -113,7 +101,7 @@ const QuickBar = () => {
           setPhase("away");
         };
         clearTimeout(folding.current);
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches) { go(); break; }
+        if (isCalm()) { go(); break; }
         setPhase("folds");
         folding.current = setTimeout(go, FOLDS_MS);
         break;
@@ -140,8 +128,12 @@ const QuickBar = () => {
       }
     }
   });
-  const { found = [], sources = [] } = state ?? {};
+  const { found = [], sources = [], game = false } = state ?? {};
+  // While somebody waits for the next answer, those of the last one are no longer meant.
+  const suggestions = waiting ? [] : (state?.suggestions ?? []);
   const { mode = "idle", live = false, muted = false, microphone = false, hears = "", says = "" } = state?.talking ?? {};
+  /** Without captions, nobody sees what is spoken. The bar stays and goes by it all the same. */
+  const captions = state?.preferences.captions ?? true;
 
   // One can type at once, whenever the bar opens. What was typed before a click elsewhere is still there, and marked. That
   // happens when the bar closes, because the first letters can come before the page hears that it is open again.
@@ -185,12 +177,17 @@ const QuickBar = () => {
   }, []);
 
   // New words are an answer of their own.
-  useEffect(() => { saidAt.current = performance.now(); setGone(false); setLeaving(false); }, [says, found.length, sources.length]);
+  useEffect(() => { saidAt.current = performance.now(); setGone(false); setLeaving(false); }, [says, found.length, sources.length, suggestions.length]);
 
   // The answer stays while it is spoken, while the mouse or the focus is on it, and while something is typed. Then it fades. The bar
   // goes with it, unless the microphone is still open.
   const typing = text !== "";
-  const answered = !away && !gone && (note !== undefined || says !== "" || found.length > 0 || sources.length > 0);
+  const answered = !away && !gone && (note !== undefined || says !== "" || found.length > 0 || sources.length > 0 || suggestions.length > 0);
+  /** What one can read of it. */
+  const reads = captions ? says : "";
+  const seen = answered && (note !== undefined || reads !== "" || found.length > 0 || sources.length > 0 || suggestions.length > 0);
+  /** What a button copies: the reply, or what was written in its place. */
+  const answer = reads || (note && !note.help && !note.failed ? note.text : "");
   const busy = waiting || mode === "working" || mode === "speaking";
   useEffect(() => {
     if (!answered || busy || held || typing) return undefined;
@@ -205,6 +202,7 @@ const QuickBar = () => {
   /** What could not be sent stands in the field again. */
   const fail = (words: string): void => {
     show(words);
+    setNote({ text: words, failed: true });
     if (typed.current) return;
     isBack.current = true;
     setText(sent.current);
@@ -215,13 +213,21 @@ const QuickBar = () => {
   // The window is exactly as high as what it shows, so that a click beside it goes to the program below.
   useLayoutEffect(() => {
     if (state && !away && root.current) void sizeQuickBar(Math.ceil(root.current.getBoundingClientRect().height));
-  }, [state !== undefined, answered, note, says, away, found.length, sources.length]);
+  }, [state !== undefined, seen, note, reads, away, found.length, sources.length, suggestions.length]);
 
   if (!state) return null;
   const character = state.account?.character ?? "sterling";
   /** What the user is saying stands where one would type. */
-  const caption = typing || waiting || !live ? "" : hears;
+  const caption = typing || waiting || !live || !captions ? "" : hears;
   const does = waiting ? "working" : mode;
+  const send = (words: string): void => {
+    sent.current = words;
+    isBack.current = false;
+    answers.current = true;
+    show(undefined);
+    setWaiting(true);
+    ask(words).catch((error: unknown) => fail(messageOf(error)));
+  };
 
   return (
     <main
@@ -243,13 +249,10 @@ const QuickBar = () => {
           event.preventDefault();
           const words = text.trim();
           if (!words || waiting) return;
-          sent.current = words;
-          isBack.current = false;
-          answers.current = true;
           setText("");
-          show(undefined);
-          setWaiting(true);
-          ask(words).catch((error: unknown) => fail(messageOf(error)));
+          // What could not be sent comes back into the field only if nothing else stands in it.
+          typed.current = "";
+          send(words);
         }}
       >
         {/* All of this only slides while the bar opens and closes, so that the graphics card can do it alone. The glass comes out of its left
@@ -285,11 +288,12 @@ const QuickBar = () => {
             <button type="button" class={`mic${microphone && !muted ? " open" : ""}`} aria-label="Mute microphone" aria-pressed={muted} onMouseDown={(event) => event.preventDefault()} onClick={() => void mute()}>{muted ? <MicOffIcon /> : <MicIcon />}</button>
           )}
         </div></div></div>
-        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away} home="left" level={level} round={`${openings}`} />
-        <span class="rim" aria-hidden="true"><span class="slides"><Tip rounded={ROUNDED} colour={COLOUR[character]} on={!away} /></span></span>
+        {/* While a game is on, there is no light (13.7). */}
+        <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away && !game} home="left" level={level} round={`${openings}`} />
+        <span class="rim" aria-hidden="true"><span class="slides"><Tip rounded={ROUNDED} colour={COLOUR[character]} on={!away && !game} /></span></span>
         <OrbView character={character} mode={does} muted={muted} microphone={microphone} level={level} size={56} mini />
       </form>
-      {answered && (
+      {seen && (
         <section
           class={`answer${leaving ? " leaving" : ""}`}
           role="status"
@@ -297,25 +301,12 @@ const QuickBar = () => {
           onFocusIn={(event) => setInside((event.target as Element).matches(":focus-visible"))}
           onFocusOut={() => setInside(false)}
         >
-          {says && <p>{says}</p>}
-          {note && <p class={says ? "aside" : undefined}>{note.text}</p>}
-          {note?.help && <button type="button" class="button main" onClick={() => void help(note.help!)}>{HELP[note.help]}</button>}
-          {found.length > 0 && (
-            <ul class="found" aria-label="Found">
-              {found.map(({ reference, name, folder, is_folder }) => (
-                <li key={reference}>
-                  <button type="button" title={name} aria-label={`${is_folder ? "Folder" : "File"} ${name}`} aria-description={folder} onClick={() => void openFound(reference)}>
-                    {is_folder ? <FolderIcon /> : <FileIcon />}<Middle>{name}</Middle><small title={folder}><Middle>{folder}</Middle></small>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {sources.length > 0 && (
-            <ul class="sources" aria-label="Sources">
-              {sources.map(({ title, url }) => <li key={url}><button type="button" title={title} onClick={() => void openSource(url)}>{siteOf(url)}</button></li>)}
-            </ul>
-          )}
+          {reads && <p>{reads}</p>}
+          {note && <p class={reads ? "aside" : undefined}>{note.text}</p>}
+          {note?.help && <button type="button" class="button main" onClick={() => void help(note.help!)}>{HELPS[note.help]}</button>}
+          <Found all={found} />
+          <Sources all={sources} />
+          <Next all={suggestions} answer={answer} onSay={send} />
         </section>
       )}
     </main>

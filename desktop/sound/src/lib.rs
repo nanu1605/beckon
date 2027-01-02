@@ -127,6 +127,18 @@ impl Sound {
         }))
     }
 
+    /// How loud the assistant speaks, in percent.
+    pub fn set_volume(&self, percent: u8) {
+        self.0.mouth.set_volume(percent);
+    }
+
+    /// Plays something that belongs to no conversation: 24,000 samples a second, 16 bits, mono. Silence it with `hush`.
+    pub fn play(&self, sound: &[u8]) {
+        self.hush();
+        self.speak(sound, false);
+        self.finish();
+    }
+
     /// The user has picked other devices. They count from now on.
     pub fn choose(&self, chosen: Chosen) {
         let open = &mut *locked(&self.0.open);

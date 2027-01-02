@@ -743,11 +743,11 @@ impl<P: Pc, O: Outside> Hands<P, O> {
     }
 
     /// The user has clicked on it.
-    pub(super) fn open_found(&mut self, reference: &str) -> Or<Act<P, O>> {
+    pub(super) fn open_found(&mut self, reference: &str, show: bool) -> Or<Act<P, O>> {
         let path = self.known(reference);
         self.open_path(
             &path.ok_or_else(|| not(ResultCode::NotFound, "This is not known any more. Look for it again."))?,
-            false,
+            show,
         )
     }
 

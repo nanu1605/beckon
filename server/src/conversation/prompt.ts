@@ -4,13 +4,16 @@ import type { Character, Humour, Plan, Settings } from "../../../shared/generate
 
 /** The texts of Appendix A. They are read once, so a server never runs with half of a change. */
 const read = (name: string): string => readFileSync(new URL(`../../prompts/${name}.txt`, import.meta.url), "utf8").trimEnd();
-const [RULES, TALKING, ACTING, TASKS, NO_TASKS, CONTEXT, GREETING, SUMMARY] = ["rules", "talking", "acting", "tasks", "no-tasks", "context", "greeting", "summary"].map(read) as [string, string, string, string, string, string, string, string];
+const [RULES, TALKING, ACTING, TASKS, NO_TASKS, CONTEXT, GREETING, FIRST_GREETING, SUMMARY] = ["rules", "talking", "acting", "tasks", "no-tasks", "context", "greeting", "greeting-first-run", "summary"].map(read) as [string, string, string, string, string, string, string, string, string];
 const CHARACTERS: Record<Character, string> = { sterling: read("sterling"), vesper: read("vesper") };
 const ANNOUNCEMENTS = new Map(read("announcements").split("\n").map((line) => { const at = line.indexOf(": "); return [line.slice(0, at), line.slice(at + 2)] as const; }));
 const IDEAS = read("greeting-ideas").split("\n").map((line) => line.split(": ") as ["first" | "later", string]);
+const TO_TRY = read("greeting-first-run-ideas").split("\n").map((line) => line.split(": ") as ["talking" | "acting", string]);
 
 export const NAMES: Record<Character, string> = { sterling: "Sterling", vesper: "Vesper" };
 const HUMOUR: Record<Humour, string> = { serious: "Serious", light: "Light", playful: "Playful" };
+/** What the rules say about the length is the normal one (13.6), and nothing has to be added for it. */
+const SHORT_REPLIES = "at most one short sentence, unless they ask for more";
 
 /** Puts values into a text. A name in braces that nothing fills in is a mistake in the file, and stops at once. */
 const fill = (text: string, values: Record<string, string>): string =>
@@ -66,12 +69,29 @@ export const inOneLine = (texts: string[]): string => {
 /** What changes from one conversation to the next (A.4). */
 export const contextFor = ({ settings, plan, voiceSecondsLeft, device, summary, now, front = "", facts = [], routines = [], tasks = [] }: Situation): string => {
   const values: Record<string, string> = {
-    name: oneLine(settings.name ?? ""), address: oneLine(settings.address) || "not at all", humour: HUMOUR[settings.humour], now: inWords(now, settings.time_zone), device,
+    name: oneLine(settings.name ?? ""), address: oneLine(settings.address) || "not at all", humour: HUMOUR[settings.humour], reply_length: settings.reply_length === "short" ? SHORT_REPLIES : "", now: inWords(now, settings.time_zone), device,
     plan: plan.name, minutes_left: String(Math.floor(voiceSecondsLeft / 60)), summary: oneLine(summary),
     city: oneLine(settings.city ?? ""), front: oneLine(front), facts: inOneLine(facts), tasks: inOneLine(tasks), routines: inOneLine(routines.map(({ name, phrases }) => (phrases.length ? `${name} (${phrases.join(", ")})` : name))),
   };
   const lines = CONTEXT.split("\n").filter((line) => ![...line.matchAll(/\{([a-z_]+)\}/g)].some(([, name]) => values[name!] === ""));
   return fill(lines.join("\n"), values);
+};
+
+/** What a greeting may speak of, each in finished words, or nothing if there is nothing to say about it (7.4). */
+export interface Things {
+  weather?: string | undefined;
+  reminders?: string | undefined;
+  /** A task had to wait. The greeting ends with the question about it. */
+  task?: boolean;
+  pc?: string | undefined;
+  headline?: string | undefined;
+}
+const MOST_THINGS = 3;
+
+/** At most three of them, the most important ones first, because nobody listens for longer than ten seconds. `headline`: it is one of them. */
+export const factsFor = ({ weather, reminders, task, pc, headline }: Things): { facts: string[]; headline: boolean } => {
+  const all = [weather, reminders, task ? "" : undefined, pc || undefined, headline].filter((one) => one !== undefined).slice(0, MOST_THINGS);
+  return { facts: all.filter(Boolean), headline: headline !== undefined && all.includes(headline) };
 };
 
 export interface GreetingFacts {
@@ -97,9 +117,18 @@ export const greetingFor = ({ first, settings, now, facts, recent, resume, chanc
     shape: resume ? `Say a ${first ? "hello that fits the time of day, then the facts, if there are any" : "welcome of two or three words"}, and end with the question whether to carry on with the task "${oneLine(resume).replaceAll('"', "'")}", which had to wait because the PC was off. No other question.` : first ? `Say a hello that fits the time of day, then the facts, if there are any, and end with one short question: ${idea}.` : `Say one short line, and nothing else: ${idea}. No question.`,
     now: inWords(now, settings.time_zone),
     facts: first && facts.length ? facts.map((fact) => `- ${fact}`).join("\n") : "- (none)",
+    length: first && facts.length > 1 ? "Two or three" : "One or two",
     recent: recent.length ? recent.map((text) => `"${oneLine(text)}"`).join(" ") : "(none yet)",
   });
 };
+
+/** The order for the very first greeting, right after the user has set the app up (13.5). `acts`: there is a PC on which something can be done. */
+export const firstGreetingFor = ({ settings, now, acts, chance = Math.random() }: Pick<GreetingFacts, "settings" | "now" | "chance"> & { acts: boolean }): string => {
+  const ideas = TO_TRY.filter(([when]) => when === (acts ? "acting" : "talking")).map(([, idea]) => idea);
+  return fill(FIRST_GREETING, { character: NAMES[settings.character], now: inWords(now, settings.time_zone), can: acts ? CAN_ACT : CAN_TALK, idea: ideas[Math.floor(chance * ideas.length)]! });
+};
+const CAN_ACT = "you open apps and files, find things, keep reminders and answer questions, by voice or in writing";
+const CAN_TALK = "you answer questions and help with ideas and texts, by voice or in writing";
 
 /** What the assistant is to say by itself. */
 export type Announcement =

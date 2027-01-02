@@ -70,7 +70,8 @@ test("the context holds what is known, leaves out what is not, and nobody can wr
 test("a greeting knows whether it is the first one today, and never gets facts that nobody has checked", () => {
   const order = (first: boolean, facts: string[] = [], recent: string[] = []): string => greetingFor({ first, settings, now, facts, recent });
   assert.match(order(true, ["The battery is low."]), /first start of the day[\s\S]*- The battery is low\./);
-  assert.match(order(true), /- \(none\)/);
+  assert.match(order(true), /- \(none\)\nOne or two short sentences/);
+  assert.match(order(true, ["The battery is low.", "It is sunny."]), /- The battery is low\.\n- It is sunny\.\nTwo or three short sentences, spoken in under ten seconds/);
   // It is not about the same thing every day.
   const ideas = (first: boolean): Set<string> => new Set([0, 0.2, 0.4, 0.6, 0.8, 0.999].map((chance) => greetingFor({ first, settings, now, facts: [], recent: [], chance }).split("\n")[1]!));
   assert.ok(ideas(true).size > 4 && ideas(false).size > 4);

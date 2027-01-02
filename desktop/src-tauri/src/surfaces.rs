@@ -12,20 +12,20 @@ use std::{
 };
 
 use beckon_core::{
+    glass::Behind,
     place::{self, EDGE, ORB, Rect, SOFT},
     talk::Event,
 };
 use beckon_protocol::{identity::SHORT_NAME, short_name};
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
-    async_runtime::spawn,
-    window::{Color, Effect, EffectsBuilder},
+    WindowEvent, async_runtime::spawn, window::Color,
 };
 use windows::Win32::Foundation::HWND;
 
 use crate::{
     app::{App, AppEvent},
+    glass,
     win::{self, Shape},
 };
 
@@ -57,6 +57,9 @@ pub struct Surfaces {
     /// The window of the card is on its way out, which takes a moment. So does making it, and there can be only one.
     card_goes: AtomicBool,
     card_comes: AtomicBool,
+    /// Whether the orb may be seen at all, and whether the main window has its glass now.
+    orb_shown: AtomicBool,
+    has_glass: AtomicBool,
 }
 
 /// So often the bar looks again who has the keyboard.
@@ -86,6 +89,8 @@ impl Surfaces {
             card_height: Mutex::new(None),
             card_goes: AtomicBool::new(false),
             card_comes: AtomicBool::new(false),
+            orb_shown: AtomicBool::new(false),
+            has_glass: AtomicBool::new(false),
         }
     }
 
@@ -139,8 +144,18 @@ impl Surfaces {
     /// to be called on the main thread, where making a window can wait for itself.
     pub fn create_small(&self) -> tauri::Result<()> {
         if self.window(ORB_WINDOW).is_none() {
-            // It appears as soon as its page is there.
+            // It is there as soon as its page is, and it is seen when `show_orb` says so.
             self.create(ORB_WINDOW, SHORT_NAME, false)?;
+            self.orb_shown.store(false, SeqCst);
+            self.on_main_thread(|surfaces| {
+                if let Some((window, handle)) = surfaces.window(ORB_WINDOW)
+                    && !surfaces.orb_shown.load(SeqCst)
+                {
+                    win::hide(handle);
+                    let _ = window.as_ref().hide();
+                }
+            });
+            self.state().look_changes.notify_one();
             // Windows listens only to an app of which one sees something, so the orb is asked whether the PC may shut down.
             self.on_main_thread(|surfaces| {
                 if let Some((_, handle)) = surfaces.window(ORB_WINDOW) {
@@ -199,6 +214,24 @@ impl Surfaces {
             win::put(handle, place, f64::from(place.width()) / (ORB + 2.0 * SOFT), Shape::Circle);
         }
         self.place_card();
+    }
+
+    /// Lets the orb come or go (13.2, 13.7). Its window stays where it is, because the card and the bubble stand beside it, also if nobody
+    /// sees it. Its page sleeps meanwhile (13.10).
+    pub fn show_orb(&self, on: bool) {
+        if self.window(ORB_WINDOW).is_none() || self.orb_shown.swap(on, SeqCst) == on {
+            return;
+        }
+        self.on_main_thread(move |surfaces| {
+            let Some((window, handle)) = surfaces.window(ORB_WINDOW) else { return };
+            if on {
+                let _ = window.as_ref().show();
+                win::show(handle);
+            } else {
+                win::hide(handle);
+                let _ = window.as_ref().hide();
+            }
+        });
     }
 
     /// Lets the orb follow the mouse until the button is released. Windows itself would move a window that never takes the
@@ -327,6 +360,21 @@ impl Surfaces {
         let Some(orb) = win::place_of(orb) else { return };
         if let Some(place) = place::card(orb, &win::screens(), height) {
             win::put(card, place, f64::from(place.width()) / (place::CARD + 2.0 * EDGE), Shape::Card);
+            self.make_room_for_the_card();
+        }
+    }
+
+    /// On a small screen, the card would lie over the right end of the bar and over its answer, so the bar goes to the left.
+    fn make_room_for_the_card(&self) {
+        let (Some((_, card)), Some((_, bar))) = (self.window(CARD), self.window(QUICK_BAR)) else { return };
+        let (Some(card), Some(now), Some(screen)) = (win::place_of(card), win::place_of(bar), win::screen_of(bar))
+        else {
+            return;
+        };
+        let longest = *self.longest_answer.lock().expect("no other thread has failed here");
+        let left = place::beside_the_card(&screen, now, longest, card);
+        if self.bar_is_open() && left != now.left {
+            win::put(bar, Rect { left, right: left + now.width(), ..now }, screen.scale, Shape::Bar);
         }
     }
 
@@ -379,6 +427,7 @@ impl Surfaces {
                 let bar = place::quick_bar(&screen, pointer_y);
                 win::put(handle, bar.window, screen.scale, Shape::Bar);
                 *self.longest_answer.lock().expect("no other thread has failed here") = bar.longest_answer;
+                self.make_room_for_the_card();
             }
             let _ = window.as_ref().show();
             win::show(handle);
@@ -489,6 +538,40 @@ impl Surfaces {
         self.window(MAIN).is_some()
     }
 
+    /// Whether the user works in the main window.
+    pub fn main_is_in_front(&self) -> bool {
+        self.window(MAIN).is_some_and(|(_, handle)| win::foreground() == handle)
+    }
+
+    /// Gives the main window its glass, or takes it away. Has to be called on the main thread.
+    pub fn dress_main(&self) {
+        let Some((_, handle)) = self.window(MAIN) else { return };
+        let on = self.state().view.lock().expect("no other thread has failed with the state of the app").glass;
+        if self.has_glass.swap(on, SeqCst) == on {
+            return;
+        }
+        if !on {
+            glass::end(handle);
+        } else if !glass::begin(handle) {
+            self.state().log.event("glass.unknown");
+        } else if self.state().glass_reaches.load(SeqCst) {
+            glass::reach_in(handle);
+        }
+    }
+
+    /// The second way to the glass, if the first one has brought none.
+    pub fn reach_into_main(&self) {
+        if let Some((_, handle)) = self.window(MAIN) {
+            glass::reach_in(handle);
+        }
+    }
+
+    /// What can be seen behind the main window. Nothing if it is not there.
+    pub fn behind_main(&self) -> Option<Behind> {
+        let (_, handle) = self.window(MAIN)?;
+        Some(glass::look(handle, win::screen_of(handle).map_or(1.0, |screen| screen.scale)))
+    }
+
     pub fn main_handle(&self) -> Option<isize> {
         self.window(MAIN).map(|(_, handle)| handle.0 as isize)
     }
@@ -526,16 +609,23 @@ impl Surfaces {
             .center()
             .visible(false)
             .decorations(false)
-            // The glass of Windows follows the colours of the window, and the design is dark.
             .theme(Some(Theme::Dark))
             .browser_accelerator_keys(false);
-        let window = if win::GLASS {
-            window.transparent(true).effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+        // Where Windows can draw glass, the window has no picture of its own, and its page is all that one sees (`glass.rs`). Elsewhere it
+        // has the colour of the page, because it would be white until the page is there.
+        let window = if win::needs_no_picture_of_its_own() {
+            window.transparent(true).no_redirection_bitmap(true)
         } else {
-            // The colour of the page, because the window would be white until the page is there.
             window.background_color(Color(12, 31, 26, 255))
         };
         let window = window.build()?;
+        self.has_glass.store(false, SeqCst);
+        self.on_main_thread(|surfaces| {
+            if let Some((_, handle)) = surfaces.window(MAIN) {
+                glass::round(handle);
+            }
+            surfaces.dress_main();
+        });
         if let Some(place::Main { window: at, at_least }) = place {
             let size = |width, height| PhysicalSize::<i32>::new(width, height);
             let _ = window.set_min_size(Some(size(at_least.0, at_least.1)));
@@ -548,7 +638,10 @@ impl Surfaces {
         let app = self.app.clone();
         window.on_window_event(move |event| match event {
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => app.state::<App>().surfaces.main_has_changed(),
-            WindowEvent::CloseRequested { .. } => app.state::<App>().surfaces.save_main_place(),
+            WindowEvent::CloseRequested { .. } => {
+                app.state::<App>().surfaces.save_main_place();
+                app.state::<App>().main_closes_by_hand();
+            }
             _ => {}
         });
         self.watch_the_browser(&window);

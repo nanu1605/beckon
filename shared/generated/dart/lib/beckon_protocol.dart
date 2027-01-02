@@ -799,9 +799,9 @@ final class Listening {
       };
 }
 
-/// Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.
+/// Settings of the user that are the same on all devices (13.6). An older server does not name all of them.
 final class Settings {
-  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript, this.greeting});
+  const Settings({required this.character, required this.address, this.name_, required this.timeZone, this.city, required this.humour, required this.hindiScript, this.greeting, this.replyLength, this.greetingWeather, this.greetingNews, this.greetingPc});
 
   factory Settings.fromJson(Map<String, Object?> json) => Settings(
         character: Character.fromWire(json['character'] as String),
@@ -812,6 +812,10 @@ final class Settings {
         humour: Humour.fromWire(json['humour'] as String),
         hindiScript: HindiScript.fromWire(json['hindi_script'] as String),
         greeting: json['greeting'] == null ? null : GreetingMode.fromWire(json['greeting'] as String),
+        replyLength: json['reply_length'] == null ? null : ReplyLength.fromWire(json['reply_length'] as String),
+        greetingWeather: json['greeting_weather'] == null ? null : json['greeting_weather'] as bool,
+        greetingNews: json['greeting_news'] == null ? null : json['greeting_news'] as bool,
+        greetingPc: json['greeting_pc'] == null ? null : json['greeting_pc'] as bool,
       );
 
   final Character character;
@@ -826,6 +830,13 @@ final class Settings {
   final Humour humour;
   final HindiScript hindiScript;
   final GreetingMode? greeting;
+  final ReplyLength? replyLength;
+  /// The first greeting of the day may speak of the weather, if the city is known (7.4).
+  final bool? greetingWeather;
+  /// It may speak of one headline.
+  final bool? greetingNews;
+  /// It may say that something about the PC needs attention.
+  final bool? greetingPc;
 
   Map<String, Object?> toJson() => {
         'character': character.wire,
@@ -836,6 +847,10 @@ final class Settings {
         'humour': humour.wire,
         'hindi_script': hindiScript.wire,
         if (greeting != null) 'greeting': greeting!.wire,
+        if (replyLength != null) 'reply_length': replyLength!.wire,
+        if (greetingWeather != null) 'greeting_weather': greetingWeather,
+        if (greetingNews != null) 'greeting_news': greetingNews,
+        if (greetingPc != null) 'greeting_pc': greetingPc,
       };
 }
 
@@ -919,6 +934,39 @@ final class ActivityItem {
       };
 }
 
+/// How much the assistant says when nobody asks for more.
+enum ReplyLength {
+  short('short'),
+  normal('normal'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ReplyLength(this.wire);
+
+  final String wire;
+
+  static ReplyLength fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// How often a reminder comes again.
+enum Repeat {
+  daily('daily'),
+  weekdays('weekdays'),
+  weekly('weekly'),
+  monthly('monthly'),
+  yearly('yearly'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const Repeat(this.wire);
+
+  final String wire;
+
+  static Repeat fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
 /// The first message after connecting. From the PC and the phone.
 final class HelloMessage implements AppToServer {
   const HelloMessage({required this.id, required this.v, required this.ts, required this.deviceId, required this.appVersion, required this.platform, required this.codecs, required this.catalogueVersion, this.lastMessageId});
@@ -963,7 +1011,7 @@ final class HelloMessage implements AppToServer {
       };
 }
 
-/// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names.
 enum SessionStartTrigger {
   hotkey('hotkey'),
   wakeWord('wake_word'),
@@ -972,6 +1020,7 @@ enum SessionStartTrigger {
   phone('phone'),
   appStart('app_start'),
   announcement('announcement'),
+  firstRun('first_run'),
 
   /// A value that this version does not know yet.
   unknown('unknown');
@@ -1002,7 +1051,7 @@ final class SessionStartMessage implements AppToServer {
   final int v;
   final String ts;
   final String sessionId;
-  /// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
+  /// What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names.
   final SessionStartTrigger trigger;
   final Codec codec;
   /// True while the key is held to talk.
@@ -2264,6 +2313,49 @@ final class ActivityAddedMessage implements ServerToApp {
       };
 }
 
+/// Which of their lists.
+enum PersonalChangedWhat {
+  reminders('reminders'),
+  memories('memories'),
+  routines('routines'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const PersonalChangedWhat(this.wire);
+
+  final String wire;
+
+  static PersonalChangedWhat fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// Something of the user is not as it was any more, for example because they have asked the assistant for it. A page that shows it asks for it again.
+final class PersonalChangedMessage implements ServerToApp {
+  const PersonalChangedMessage({required this.id, required this.v, required this.ts, required this.what});
+
+  factory PersonalChangedMessage.fromJson(Map<String, Object?> json) => PersonalChangedMessage(
+        id: json['id'] as String,
+        v: json['v'] as int,
+        ts: json['ts'] as String,
+        what: PersonalChangedWhat.fromWire(json['what'] as String),
+      );
+
+  final String id;
+  final int v;
+  final String ts;
+  /// Which of their lists.
+  final PersonalChangedWhat what;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'type': 'personal.changed',
+        'id': id,
+        'v': v,
+        'ts': ts,
+        'what': what.wire,
+      };
+}
+
 /// What the server sends to the apps
 sealed class ServerToApp {
   /// Throws a [FormatException] if the content does not fit the kind of message.
@@ -2287,6 +2379,7 @@ sealed class ServerToApp {
         'reminder.fire' => ReminderFireMessage.fromJson(json),
         'reminders.upcoming' => RemindersUpcomingMessage.fromJson(json),
         'activity.added' => ActivityAddedMessage.fromJson(json),
+        'personal.changed' => PersonalChangedMessage.fromJson(json),
         'pc.status' => PcStatusMessage.fromJson(json),
         'transfer.ready' => TransferReadyMessage.fromJson(json),
         'error' => ErrorMessage.fromJson(json),
@@ -2567,7 +2660,7 @@ final class Refresh {
 
 /// PATCH /v1/me. Only what changes.
 final class ChangeSettings {
-  const ChangeSettings({this.character, this.address, this.name_, this.timeZone, this.city, this.humour, this.hindiScript, this.greeting});
+  const ChangeSettings({this.character, this.address, this.name_, this.timeZone, this.city, this.humour, this.hindiScript, this.greeting, this.replyLength, this.greetingWeather, this.greetingNews, this.greetingPc});
 
   factory ChangeSettings.fromJson(Map<String, Object?> json) => ChangeSettings(
         character: json['character'] == null ? null : Character.fromWire(json['character'] as String),
@@ -2578,6 +2671,10 @@ final class ChangeSettings {
         humour: json['humour'] == null ? null : Humour.fromWire(json['humour'] as String),
         hindiScript: json['hindi_script'] == null ? null : HindiScript.fromWire(json['hindi_script'] as String),
         greeting: json['greeting'] == null ? null : GreetingMode.fromWire(json['greeting'] as String),
+        replyLength: json['reply_length'] == null ? null : ReplyLength.fromWire(json['reply_length'] as String),
+        greetingWeather: json['greeting_weather'] == null ? null : json['greeting_weather'] as bool,
+        greetingNews: json['greeting_news'] == null ? null : json['greeting_news'] as bool,
+        greetingPc: json['greeting_pc'] == null ? null : json['greeting_pc'] as bool,
       );
 
   final Character? character;
@@ -2592,6 +2689,13 @@ final class ChangeSettings {
   final Humour? humour;
   final HindiScript? hindiScript;
   final GreetingMode? greeting;
+  final ReplyLength? replyLength;
+  /// The first greeting of the day may speak of the weather, if the city is known (7.4).
+  final bool? greetingWeather;
+  /// It may speak of one headline.
+  final bool? greetingNews;
+  /// It may say that something about the PC needs attention.
+  final bool? greetingPc;
 
   Map<String, Object?> toJson() => {
         if (character != null) 'character': character!.wire,
@@ -2602,6 +2706,10 @@ final class ChangeSettings {
         if (humour != null) 'humour': humour!.wire,
         if (hindiScript != null) 'hindi_script': hindiScript!.wire,
         if (greeting != null) 'greeting': greeting!.wire,
+        if (replyLength != null) 'reply_length': replyLength!.wire,
+        if (greetingWeather != null) 'greeting_weather': greetingWeather,
+        if (greetingNews != null) 'greeting_news': greetingNews,
+        if (greetingPc != null) 'greeting_pc': greetingPc,
       };
 }
 
@@ -2761,6 +2869,327 @@ final class ActivityPage {
   Map<String, Object?> toJson() => {
         'items': [for (final e in items) e.toJson()],
         'more': more,
+      };
+}
+
+/// Whether it is still to come.
+enum ReminderState {
+  waiting('waiting'),
+  done('done'),
+  cancelled('cancelled'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ReminderState(this.wire);
+
+  final String wire;
+
+  static ReminderState fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// A reminder or a timer on the page "Reminders" (13.4).
+final class Reminder {
+  const Reminder({required this.id, required this.kind, required this.text, required this.dueAt, required this.when_, this.repeat, required this.state, this.seconds});
+
+  factory Reminder.fromJson(Map<String, Object?> json) => Reminder(
+        id: json['id'] as String,
+        kind: ReminderKind.fromWire(json['kind'] as String),
+        text: json['text'] as String,
+        dueAt: json['due_at'] as String,
+        when_: json['when'] as String,
+        repeat: json['repeat'] == null ? null : Repeat.fromWire(json['repeat'] as String),
+        state: ReminderState.fromWire(json['state'] as String),
+        seconds: json['seconds'] == null ? null : json['seconds'] as int,
+      );
+
+  final String id;
+  final ReminderKind kind;
+  /// What it is about. Empty for a timer without a name.
+  final String text;
+  final String dueAt;
+  /// Date and time by the clock of the user, such as 2026-12-25T16:00. The next time of one that comes again.
+  final String when_;
+  final Repeat? repeat;
+  /// Whether it is still to come.
+  final ReminderState state;
+  /// How long a timer runs in all.
+  final int? seconds;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'kind': kind.wire,
+        'text': text,
+        'due_at': dueAt,
+        'when': when_,
+        if (repeat != null) 'repeat': repeat!.wire,
+        'state': state.wire,
+        if (seconds != null) 'seconds': seconds,
+      };
+}
+
+/// GET /v1/reminders.
+final class RemindersPage {
+  const RemindersPage({required this.coming, required this.past});
+
+  factory RemindersPage.fromJson(Map<String, Object?> json) => RemindersPage(
+        coming: [for (final e in json['coming'] as List<Object?>) Reminder.fromJson(e as Map<String, Object?>)],
+        past: [for (final e in json['past'] as List<Object?>) Reminder.fromJson(e as Map<String, Object?>)],
+      );
+
+  /// Those that are still to come, the next one first.
+  final List<Reminder> coming;
+  /// Those of the last 30 days that have come, the newest first.
+  final List<Reminder> past;
+
+  Map<String, Object?> toJson() => {
+        'coming': [for (final e in coming) e.toJson()],
+        'past': [for (final e in past) e.toJson()],
+      };
+}
+
+/// POST /v1/reminders. With "when" it is a reminder, and with "seconds" a timer.
+final class NewReminder {
+  const NewReminder({this.text, this.when_, this.repeat, this.seconds});
+
+  factory NewReminder.fromJson(Map<String, Object?> json) => NewReminder(
+        text: json['text'] == null ? null : json['text'] as String,
+        when_: json['when'] == null ? null : json['when'] as String,
+        repeat: json['repeat'] == null ? null : Repeat.fromWire(json['repeat'] as String),
+        seconds: json['seconds'] == null ? null : json['seconds'] as int,
+      );
+
+  /// What it is about.
+  final String? text;
+  /// Date and time by the clock of the user, such as 2026-12-25T16:00.
+  final String? when_;
+  final Repeat? repeat;
+  /// How long the timer runs.
+  final int? seconds;
+
+  Map<String, Object?> toJson() => {
+        if (text != null) 'text': text,
+        if (when_ != null) 'when': when_,
+        if (repeat != null) 'repeat': repeat!.wire,
+        if (seconds != null) 'seconds': seconds,
+      };
+}
+
+/// How often it comes from now on.
+enum ChangeReminderRepeat {
+  never('never'),
+  daily('daily'),
+  weekdays('weekdays'),
+  weekly('weekly'),
+  monthly('monthly'),
+  yearly('yearly'),
+
+  /// A value that this version does not know yet.
+  unknown('unknown');
+
+  const ChangeReminderRepeat(this.wire);
+
+  final String wire;
+
+  static ChangeReminderRepeat fromWire(String wire) => values.firstWhere((v) => v.wire == wire, orElse: () => unknown);
+}
+
+/// PATCH /v1/reminders/ID. Only what changes.
+final class ChangeReminder {
+  const ChangeReminder({this.text, this.when_, this.repeat, this.snoozeMinutes});
+
+  factory ChangeReminder.fromJson(Map<String, Object?> json) => ChangeReminder(
+        text: json['text'] == null ? null : json['text'] as String,
+        when_: json['when'] == null ? null : json['when'] as String,
+        repeat: json['repeat'] == null ? null : ChangeReminderRepeat.fromWire(json['repeat'] as String),
+        snoozeMinutes: json['snooze_minutes'] == null ? null : json['snooze_minutes'] as int,
+      );
+
+  /// What it is about.
+  final String? text;
+  /// Date and time by the clock of the user, such as 2026-12-25T16:00.
+  final String? when_;
+  /// How often it comes from now on.
+  final ChangeReminderRepeat? repeat;
+  /// Puts it off by this much: from now on if it has come, and from its own time on if it is still to come.
+  final int? snoozeMinutes;
+
+  Map<String, Object?> toJson() => {
+        if (text != null) 'text': text,
+        if (when_ != null) 'when': when_,
+        if (repeat != null) 'repeat': repeat!.wire,
+        if (snoozeMinutes != null) 'snooze_minutes': snoozeMinutes,
+      };
+}
+
+/// Something that the assistant remembers about the user.
+final class Fact {
+  const Fact({required this.id, required this.text, required this.createdAt});
+
+  factory Fact.fromJson(Map<String, Object?> json) => Fact(
+        id: json['id'] as String,
+        text: json['text'] as String,
+        createdAt: json['created_at'] as String,
+      );
+
+  final String id;
+  /// In one short sentence.
+  final String text;
+  final String createdAt;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'text': text,
+        'created_at': createdAt,
+      };
+}
+
+/// GET /v1/memories.
+final class FactsPage {
+  const FactsPage({required this.facts});
+
+  factory FactsPage.fromJson(Map<String, Object?> json) => FactsPage(
+        facts: [for (final e in json['facts'] as List<Object?>) Fact.fromJson(e as Map<String, Object?>)],
+      );
+
+  /// The newest first.
+  final List<Fact> facts;
+
+  Map<String, Object?> toJson() => {
+        'facts': [for (final e in facts) e.toJson()],
+      };
+}
+
+/// POST /v1/memories, and PATCH /v1/memories/ID.
+final class WriteFact {
+  const WriteFact({required this.text});
+
+  factory WriteFact.fromJson(Map<String, Object?> json) => WriteFact(
+        text: json['text'] as String,
+      );
+
+  /// In one short sentence.
+  final String text;
+
+  Map<String, Object?> toJson() => {
+        'text': text,
+      };
+}
+
+/// One action of a routine.
+final class RoutineStep {
+  const RoutineStep({required this.action, required this.parameters});
+
+  factory RoutineStep.fromJson(Map<String, Object?> json) => RoutineStep(
+        action: json['action'] as String,
+        parameters: json['parameters'] as Map<String, Object?>,
+      );
+
+  final String action;
+  /// Its parameters, as the action list describes them.
+  final Map<String, Object?> parameters;
+
+  Map<String, Object?> toJson() => {
+        'action': action,
+        'parameters': parameters,
+      };
+}
+
+/// A named set of actions (10.3).
+final class Routine {
+  const Routine({required this.id, required this.name_, required this.phrases, required this.steps, this.schedule, this.nextRun});
+
+  factory Routine.fromJson(Map<String, Object?> json) => Routine(
+        id: json['id'] as String,
+        name_: json['name'] as String,
+        phrases: [for (final e in json['phrases'] as List<Object?>) e as String],
+        steps: [for (final e in json['steps'] as List<Object?>) RoutineStep.fromJson(e as Map<String, Object?>)],
+        schedule: json['schedule'] == null ? null : json['schedule'] as String,
+        nextRun: json['next_run'] == null ? null : json['next_run'] as String,
+      );
+
+  final String id;
+  /// Its name.
+  final String name_;
+  /// What the user says to run it, besides its name.
+  final List<String> phrases;
+  /// What it does, one after another.
+  final List<RoutineStep> steps;
+  /// When it runs by itself: "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once at a date and time.
+  final String? schedule;
+  final String? nextRun;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name_,
+        'phrases': phrases,
+        'steps': [for (final e in steps) e.toJson()],
+        if (schedule != null) 'schedule': schedule,
+        if (nextRun != null) 'next_run': nextRun,
+      };
+}
+
+/// GET /v1/routines.
+final class RoutinesPage {
+  const RoutinesPage({required this.routines});
+
+  factory RoutinesPage.fromJson(Map<String, Object?> json) => RoutinesPage(
+        routines: [for (final e in json['routines'] as List<Object?>) Routine.fromJson(e as Map<String, Object?>)],
+      );
+
+  /// By name.
+  final List<Routine> routines;
+
+  Map<String, Object?> toJson() => {
+        'routines': [for (final e in routines) e.toJson()],
+      };
+}
+
+/// POST /v1/routines, and PUT /v1/routines/ID.
+final class WriteRoutine {
+  const WriteRoutine({required this.name_, required this.phrases, required this.steps, this.schedule});
+
+  factory WriteRoutine.fromJson(Map<String, Object?> json) => WriteRoutine(
+        name_: json['name'] as String,
+        phrases: [for (final e in json['phrases'] as List<Object?>) e as String],
+        steps: [for (final e in json['steps'] as List<Object?>) RoutineStep.fromJson(e as Map<String, Object?>)],
+        schedule: json['schedule'] == null ? null : json['schedule'] as String,
+      );
+
+  /// Its name.
+  final String name_;
+  /// What the user says to run it, besides its name.
+  final List<String> phrases;
+  /// What it does, one after another.
+  final List<RoutineStep> steps;
+  /// When it runs by itself. Missing if it runs only when the user says so.
+  final String? schedule;
+
+  Map<String, Object?> toJson() => {
+        'name': name_,
+        'phrases': phrases,
+        'steps': [for (final e in steps) e.toJson()],
+        if (schedule != null) 'schedule': schedule,
+      };
+}
+
+/// POST /v1/routines/ID/run. If it waits for an approval or takes long, this says so, and the page "Activity" says later how it has ended.
+final class RoutineRan {
+  const RoutineRan({required this.ok, required this.summary});
+
+  factory RoutineRan.fromJson(Map<String, Object?> json) => RoutineRan(
+        ok: json['ok'] as bool,
+        summary: json['summary'] as String,
+      );
+
+  /// Whether it has done what it is there for.
+  final bool ok;
+  /// What came of it, in one plain sentence.
+  final String summary;
+
+  Map<String, Object?> toJson() => {
+        'ok': ok,
+        'summary': summary,
       };
 }
 

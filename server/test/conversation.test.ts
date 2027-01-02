@@ -954,3 +954,118 @@ test("sound that is no sound is refused, and a message for a conversation that i
   assert.equal(main.sessions.length, 0);
   me.close();
 });
+
+/** Everything that is kept of what was said, and what is not. */
+const keptOf = async (me: Talker): Promise<Record<string, number>> => (await rows<Record<string, number>>(
+  `SELECT (SELECT count(*) FROM conversations WHERE user_id = $1)::int AS conversations, (SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = $1)::int AS messages, (SELECT count(*) FROM greetings WHERE user_id = $1)::int AS greetings,
+     (SELECT count(*) FROM turns WHERE user_id = $1)::int AS turns, (SELECT count(*) FROM memories WHERE user_id = $1)::int AS memories, (SELECT count(*) FROM reminders WHERE user_id = $1)::int AS reminders, (SELECT count(*) FROM routines WHERE user_id = $1)::int AS routines, (SELECT count(*) FROM usage_daily WHERE user_id = $1)::int AS used`, me))[0]!;
+const forget = async (me: Talker): Promise<void> => assert.equal((await call(server, "DELETE", "/v1/conversations", undefined, me.account.tokens.access_token)).status, 204);
+
+test("whoever deletes what was said begins at nothing, and their own lists and what was used stay", async () => {
+  const me = await talker({ turns: [[{ say: "Good morning." }], [{ heard: "My secret is the blue door." }, { say: "Understood." }], [{ heard: "What is my secret?" }, { say: "I don't know." }]] });
+  const mine = me.account.user.id;
+  await server.database.query("INSERT INTO memories (user_id, text, source) VALUES ($1, 'I like tea', 'asked')", [mine]);
+  await server.database.query("INSERT INTO reminders (user_id, kind, text, due_at) VALUES ($1, 'timer', '', now() + interval '1 hour')", [mine]);
+  await server.database.query("INSERT INTO routines (user_id, name, steps) VALUES ($1, 'Work', '[]')", [mine]);
+  await me.ready("app_start");
+  await me.replied(0);
+  await me.ready();
+  me.say();
+  await me.replied();
+  await eventually(async () => assert.equal((await keptOf(me))["messages"], 3));
+  await server.database.query("UPDATE conversations SET summary = 'A blue door.', outside_text = true WHERE user_id = $1", [mine]);
+  const other = await talker({ turns: [[{ say: "Hello." }]] });
+  await other.ready("app_start");
+  await other.replied(0);
+  await eventually(async () => assert.equal((await keptOf(other))["messages"], 1));
+
+  await forget(me);
+  assert.deepEqual(await keptOf(me), { conversations: 0, messages: 0, greetings: 0, turns: 2, memories: 1, reminders: 1, routines: 1, used: 1 });
+  assert.equal((await keptOf(other))["messages"], 1);
+  // The app knows that the conversation is over, and the next one knows nothing of it.
+  assert.equal(me.kinds().at(-1), "idle");
+  const again = createMockVoice({ id: "main", turns: [[{ heard: "What is my secret?" }, { say: "I don't know." }]] });
+  chooser = choose(again);
+  await me.ready();
+  me.say();
+  await me.replied();
+  const { options } = again.sessions[0]!;
+  assert.deepEqual([options.history, /blue door|earlier, in short/.test(options.context)], [[], false]);
+  await eventually(async () => assert.deepEqual([await keptOf(me), (await rows<{ outside_text: boolean }>("SELECT outside_text FROM conversations WHERE user_id = $1", me))[0]!.outside_text], [{ conversations: 1, messages: 2, greetings: 0, turns: 3, memories: 1, reminders: 1, routines: 1, used: 1 }, false]));
+  // Nobody has said anything yet, or not any more.
+  await forget(me);
+  await forget(me);
+  for (const one of [me, other]) one.close();
+});
+
+test("what is going on when everything is deleted ends, and nothing of it is written down afterwards", async () => {
+  const before = server.log.length;
+  const held = Promise.withResolvers<void>();
+  const me = await talker({ turns: [[{ heard: "Tell me a story about my blue door." }, { say: "Once upon a time there was a blue door." }, () => held.promise, { say: "It was locked." }], [{ say: "I am here." }]] });
+  await me.ready();
+  me.say();
+  await me.until("state", ({ state }) => state === "speaking");
+  const sounds = me.heardMs();
+  await forget(me);
+  assert.equal(me.kinds().at(-1), "idle");
+  held.resolve();
+  // What the app still says about it changes nothing.
+  me.interrupt(500);
+  me.line.send({ type: "turn.heard", session_id: me.session, turn: me.turn, first_sound_ms: 900, heard_ms: 500 });
+  await wait(80);
+  assert.ok(me.heardMs() >= sounds && main.sessions[0]!.closed);
+  const { conversations, messages, turns } = await keptOf(me);
+  assert.deepEqual([conversations, messages, turns], [0, 0, 1], "what it took is counted, without a word of it");
+
+  // Something typed that has no answer yet, and one that waits behind it. Neither counts.
+  const thinks = Promise.withResolvers<void>();
+  main = createMockVoice({ id: "main", turns: [[() => thinks.promise, { say: "About the blue door." }], [{ say: "I am here." }]] });
+  chooser = choose(main);
+  me.type("And the blue door?");
+  me.type("And the key?");
+  await eventually(async () => { assert.equal(main.sessions[0]?.asked.length, 1); assert.equal((await rows<{ n: number }>("SELECT typed_messages AS n FROM usage_daily WHERE user_id = $1", me))[0]!.n, 2); });
+  await forget(me);
+  const answers = (): string[] => me.line.received.flatMap((one) => (one.type === "answer.panel" && one.text ? [one.text] : []));
+  await eventually(async () => assert.deepEqual(answers(), Array.from({ length: 2 }, () => "I have left that, because you have just deleted what was said.")));
+  thinks.resolve();
+  await wait(50);
+  assert.deepEqual([(await keptOf(me))["messages"], (await rows<{ n: number }>("SELECT typed_messages AS n FROM usage_daily WHERE user_id = $1", me))[0]!.n], [0, 0]);
+
+  // Whoever says something while it is being deleted begins after that.
+  const holds = await server.database.connect();
+  await holds.query("BEGIN");
+  await holds.query("LOCK TABLE conversations IN EXCLUSIVE MODE");
+  const gone = forget(me);
+  await wait(30);
+  me.type("Are you there?");
+  await wait(50);
+  assert.equal(main.sessions.length, 1, "it waits");
+  await holds.query("COMMIT");
+  holds.release();
+  await gone;
+  await me.until("answer.panel", ({ text }) => text === "I am here.");
+  await eventually(async () => assert.deepEqual((await said(me)).map(({ text }) => text), ["Are you there?", "I am here."]));
+  assert.doesNotMatch(server.log.slice(before).join(""), /not_written|failed/);
+  fine();
+  me.close();
+});
+
+test("a summary that is still being written when everything is deleted does not bring it back", async () => {
+  await change("conversation", { cooling_ms: 30 });
+  const writes = Promise.withResolvers<void>();
+  const turns = Array.from({ length: 4 }, (_, i) => [{ heard: `Blue door ${i}?` }, { say: `Blue door ${i}.` }]);
+  const me = await talker({ turns: [...turns, [{ say: "Hello." }]], write: async () => { await writes.promise; return "A blue door."; } });
+  await me.ready();
+  for (const _ of turns) { me.say(); await me.replied(); }
+  await eventually(async () => assert.equal(main.writes.length, 1));
+  await forget(me);
+  writes.resolve();
+  await wait(50);
+  assert.deepEqual([(await keptOf(me))["conversations"], (await keptOf(me))["messages"]], [0, 0]);
+  await change("conversation", { cooling_ms: 60_000 });
+  me.type("Hello.");
+  await me.until("answer.panel");
+  assert.doesNotMatch(JSON.stringify(main.sessions.at(-1)!.options), /lue door/);
+  fine();
+  me.close();
+});

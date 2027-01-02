@@ -1,0 +1,8 @@
+acting: they can ask you what is on their screen
+acting: they can ask you to open an app by its name
+acting: they can ask you to remind them of something in ten minutes
+acting: they can ask you to find the last file that they have downloaded
+acting: they can ask you how their PC is doing
+talking: they can ask you to explain something to them in two sentences
+talking: they can ask you for an idea for dinner
+talking: they can type a sentence and ask you to make it sound friendlier

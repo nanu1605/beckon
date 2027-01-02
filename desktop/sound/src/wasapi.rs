@@ -1145,6 +1145,8 @@ impl Playing {
         self.part.resize(ahead.saturating_sub(waiting) as usize, 0);
         if !self.part.is_empty() {
             mouth.fill(&mut self.part);
+            tell(FromSpeaker::Sound { samples: &self.part });
+            mouth.soften(&mut self.part);
             let count = u32::try_from(self.part.len()).unwrap_or(0);
             // SAFETY: Windows gives room for as many samples as it was asked for, and gets them back filled.
             unsafe {
@@ -1153,7 +1155,6 @@ impl Playing {
                 self.render.ReleaseBuffer(count, 0)?;
             }
             self.untold.extend(self.part.iter().map(|sample| f32::from(*sample) / 32_768.0));
-            tell(FromSpeaker::Sound { samples: &self.part });
         }
         self.tell_what_is_played(position, looked, tell)?;
         if !news.is_empty() {

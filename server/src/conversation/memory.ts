@@ -1,4 +1,4 @@
-import type { Client, Database } from "../db/database.ts";
+import { type Client, type Database, inTransaction } from "../db/database.ts";
 import type { Said } from "../voice/provider.ts";
 
 /** One thing that was said, with its place in the database once it is written down. */
@@ -69,16 +69,26 @@ export const keepSummary = async (client: Client, conversationId: string, summar
   await client.query("UPDATE messages SET summed_up = true WHERE conversation_id = $1 AND id = ANY($2)", [conversationId, instead.flatMap(({ id }) => id ?? [])]);
 };
 
+/**
+ * The user has deleted everything that was said (13.6). What they have asked to be remembered, and their reminders and routines, are none of it.
+ * A longer task that is over holds what they had asked for. One that is still open is told of it by itself (`Tasks.forget`).
+ */
+export const forgetAll = (database: Database, userId: string): Promise<void> => inTransaction(database, async (client) => {
+  await client.query("DELETE FROM conversations WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM greetings WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM tasks WHERE user_id = $1 AND finished_at IS NOT NULL", [userId]);
+});
+
 const KEPT_GREETINGS = 10;
 
-/** The last greetings, the newest first, and whether this is the first one today in the user's time zone (7.4). */
-export const lastGreetings = async (database: Database, userId: string): Promise<{ first: boolean; recent: string[] }> => {
-  const { rows } = await database.query<{ text: string; today: boolean }>(
-    "SELECT g.text, (g.at AT TIME ZONE u.time_zone)::date = (now() AT TIME ZONE u.time_zone)::date AS today FROM greetings g JOIN users u ON u.id = g.user_id WHERE u.id = $1 ORDER BY g.id DESC LIMIT $2", [userId, KEPT_GREETINGS]);
-  return { first: !rows[0]?.today, recent: rows.map(({ text }) => text) };
+/** The last greetings, the newest first, and whether this is the first one today in the user's time zone (7.4). `outside`: it held a headline. */
+export const lastGreetings = async (database: Database, userId: string): Promise<{ first: boolean; recent: { text: string; outside: boolean }[] }> => {
+  const { rows } = await database.query<{ text: string; outside_text: boolean; today: boolean }>(
+    "SELECT g.text, g.outside_text, (g.at AT TIME ZONE u.time_zone)::date = (now() AT TIME ZONE u.time_zone)::date AS today FROM greetings g JOIN users u ON u.id = g.user_id WHERE u.id = $1 ORDER BY g.id DESC LIMIT $2", [userId, KEPT_GREETINGS]);
+  return { first: !rows[0]?.today, recent: rows.map(({ text, outside_text }) => ({ text, outside: outside_text })) };
 };
 
-export const writeGreeting = async (client: Client, userId: string, text: string): Promise<void> => {
-  await client.query("INSERT INTO greetings (user_id, text) VALUES ($1, $2)", [userId, text]);
+export const writeGreeting = async (client: Client, userId: string, text: string, outside: boolean): Promise<void> => {
+  await client.query("INSERT INTO greetings (user_id, text, outside_text) VALUES ($1, $2, $3)", [userId, text, outside]);
   await client.query("DELETE FROM greetings WHERE user_id = $1 AND id NOT IN (SELECT id FROM greetings WHERE user_id = $1 ORDER BY id DESC LIMIT $2)", [userId, KEPT_GREETINGS]);
 };

@@ -6,6 +6,8 @@
   ${If} $UpdateMode <> 1
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
     DeleteRegKey HKCU "Software\Classes\CLSID\{7D0C3A56-91BE-4F0E-A2C4-5B8E6F13D702}"
+    ; Tauri itself takes the app out of what starts with Windows. This is the switch of the user for it in the Task Manager.
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
   ${EndIf}
   ; The user has ticked "Delete the application data", so the sign-in goes too. It is not a file, but an entry in the
   ; Credential Manager of Windows (src/vault.rs), which Tauri knows nothing about.

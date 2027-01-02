@@ -625,7 +625,7 @@ impl std::fmt::Debug for Listening {
     }
 }
 
-/// Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.
+/// Settings of the user that are the same on all devices (13.6). An older server does not name all of them.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub character: Character,
@@ -643,6 +643,17 @@ pub struct Settings {
     pub hindi_script: HindiScript,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub greeting: Option<GreetingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_length: Option<ReplyLength>,
+    /// The first greeting of the day may speak of the weather, if the city is known (7.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_weather: Option<bool>,
+    /// It may speak of one headline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_news: Option<bool>,
+    /// It may say that something about the PC needs attention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_pc: Option<bool>,
 }
 
 impl std::fmt::Debug for Settings {
@@ -702,6 +713,36 @@ impl std::fmt::Debug for ActivityItem {
     }
 }
 
+/// How much the assistant says when nobody asks for more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReplyLength {
+    #[serde(rename = "short")]
+    Short,
+    #[serde(rename = "normal")]
+    Normal,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// How often a reminder comes again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Repeat {
+    #[serde(rename = "daily")]
+    Daily,
+    #[serde(rename = "weekdays")]
+    Weekdays,
+    #[serde(rename = "weekly")]
+    Weekly,
+    #[serde(rename = "monthly")]
+    Monthly,
+    #[serde(rename = "yearly")]
+    Yearly,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
 /// The first message after connecting. From the PC and the phone.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct HelloMessage {
@@ -726,7 +767,7 @@ impl std::fmt::Debug for HelloMessage {
     }
 }
 
-/// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
+/// What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SessionStartTrigger {
     #[serde(rename = "hotkey")]
@@ -743,6 +784,8 @@ pub enum SessionStartTrigger {
     AppStart,
     #[serde(rename = "announcement")]
     Announcement,
+    #[serde(rename = "first_run")]
+    FirstRun,
     /// A value that this version does not know yet. It can be read, but never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -755,7 +798,7 @@ pub struct SessionStartMessage {
     pub v: Version,
     pub ts: Time,
     pub session_id: SessionId,
-    /// What started it. app_start means that the app has just been opened, and the assistant may greet. With announcement, the assistant says what "about" names.
+    /// What started it. app_start means that the app has just been opened, and the assistant may greet. first_run means that the user has just finished setting the app up, so the assistant introduces itself. With announcement, the assistant says what "about" names.
     pub trigger: SessionStartTrigger,
     pub codec: Codec,
     /// True while the key is held to talk.
@@ -1615,6 +1658,36 @@ impl std::fmt::Debug for ActivityAddedMessage {
     }
 }
 
+/// Which of their lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PersonalChangedWhat {
+    #[serde(rename = "reminders")]
+    Reminders,
+    #[serde(rename = "memories")]
+    Memories,
+    #[serde(rename = "routines")]
+    Routines,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// Something of the user is not as it was any more, for example because they have asked the assistant for it. A page that shows it asks for it again.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonalChangedMessage {
+    pub id: MessageId,
+    pub v: Version,
+    pub ts: Time,
+    /// Which of their lists.
+    pub what: PersonalChangedWhat,
+}
+
+impl std::fmt::Debug for PersonalChangedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersonalChangedMessage")
+    }
+}
+
 /// What the server sends to the apps
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -1654,6 +1727,8 @@ pub enum ServerToApp {
     RemindersUpcoming(RemindersUpcomingMessage),
     #[serde(rename = "activity.added")]
     ActivityAdded(ActivityAddedMessage),
+    #[serde(rename = "personal.changed")]
+    PersonalChanged(PersonalChangedMessage),
     #[serde(rename = "pc.status")]
     PcStatus(PcStatusMessage),
     #[serde(rename = "transfer.ready")]
@@ -1688,6 +1763,7 @@ impl ServerToApp {
             Self::ReminderFire(_) => "reminder.fire",
             Self::RemindersUpcoming(_) => "reminders.upcoming",
             Self::ActivityAdded(_) => "activity.added",
+            Self::PersonalChanged(_) => "personal.changed",
             Self::PcStatus(_) => "pc.status",
             Self::TransferReady(_) => "transfer.ready",
             Self::Error(_) => "error",
@@ -1716,6 +1792,7 @@ impl ServerToApp {
             Self::ReminderFire(m) => Some(&m.id),
             Self::RemindersUpcoming(m) => Some(&m.id),
             Self::ActivityAdded(m) => Some(&m.id),
+            Self::PersonalChanged(m) => Some(&m.id),
             Self::PcStatus(m) => Some(&m.id),
             Self::TransferReady(m) => Some(&m.id),
             Self::Error(m) => Some(&m.id),
@@ -1930,6 +2007,17 @@ pub struct ChangeSettings {
     pub hindi_script: Option<HindiScript>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub greeting: Option<GreetingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_length: Option<ReplyLength>,
+    /// The first greeting of the day may speak of the weather, if the city is known (7.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_weather: Option<bool>,
+    /// It may speak of one headline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_news: Option<bool>,
+    /// It may say that something about the PC needs attention.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greeting_pc: Option<bool>,
 }
 
 impl std::fmt::Debug for ChangeSettings {
@@ -2046,6 +2134,251 @@ pub struct ActivityPage {
 impl std::fmt::Debug for ActivityPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ActivityPage")
+    }
+}
+
+/// Whether it is still to come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReminderState {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// A reminder or a timer on the page "Reminders" (13.4).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub id: Id,
+    pub kind: ReminderKind,
+    /// What it is about. Empty for a timer without a name.
+    pub text: String,
+    pub due_at: Time,
+    /// Date and time by the clock of the user, such as 2026-12-25T16:00. The next time of one that comes again.
+    pub when: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+    /// Whether it is still to come.
+    pub state: ReminderState,
+    /// How long a timer runs in all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<i64>,
+}
+
+impl std::fmt::Debug for Reminder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Reminder")
+    }
+}
+
+/// GET /v1/reminders.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemindersPage {
+    /// Those that are still to come, the next one first.
+    pub coming: Vec<Reminder>,
+    /// Those of the last 30 days that have come, the newest first.
+    pub past: Vec<Reminder>,
+}
+
+impl std::fmt::Debug for RemindersPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RemindersPage")
+    }
+}
+
+/// POST /v1/reminders. With "when" it is a reminder, and with "seconds" a timer.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewReminder {
+    /// What it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Date and time by the clock of the user, such as 2026-12-25T16:00.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+    /// How long the timer runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<i64>,
+}
+
+impl std::fmt::Debug for NewReminder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NewReminder")
+    }
+}
+
+/// How often it comes from now on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChangeReminderRepeat {
+    #[serde(rename = "never")]
+    Never,
+    #[serde(rename = "daily")]
+    Daily,
+    #[serde(rename = "weekdays")]
+    Weekdays,
+    #[serde(rename = "weekly")]
+    Weekly,
+    #[serde(rename = "monthly")]
+    Monthly,
+    #[serde(rename = "yearly")]
+    Yearly,
+    /// A value that this version does not know yet. It can be read, but never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// PATCH /v1/reminders/ID. Only what changes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeReminder {
+    /// What it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Date and time by the clock of the user, such as 2026-12-25T16:00.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// How often it comes from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<ChangeReminderRepeat>,
+    /// Puts it off by this much: from now on if it has come, and from its own time on if it is still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze_minutes: Option<i64>,
+}
+
+impl std::fmt::Debug for ChangeReminder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChangeReminder")
+    }
+}
+
+/// Something that the assistant remembers about the user.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fact {
+    pub id: Id,
+    /// In one short sentence.
+    pub text: String,
+    pub created_at: Time,
+}
+
+impl std::fmt::Debug for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fact")
+    }
+}
+
+/// GET /v1/memories.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactsPage {
+    /// The newest first.
+    pub facts: Vec<Fact>,
+}
+
+impl std::fmt::Debug for FactsPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FactsPage")
+    }
+}
+
+/// POST /v1/memories, and PATCH /v1/memories/ID.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct WriteFact {
+    /// In one short sentence.
+    pub text: String,
+}
+
+impl std::fmt::Debug for WriteFact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WriteFact")
+    }
+}
+
+/// One action of a routine.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoutineStep {
+    pub action: ActionName,
+    /// Its parameters, as the action list describes them.
+    pub parameters: serde_json::Map<String, serde_json::Value>,
+}
+
+impl std::fmt::Debug for RoutineStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RoutineStep")
+    }
+}
+
+/// A named set of actions (10.3).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: Id,
+    /// Its name.
+    pub name: String,
+    /// What the user says to run it, besides its name.
+    pub phrases: Vec<String>,
+    /// What it does, one after another.
+    pub steps: Vec<RoutineStep>,
+    /// When it runs by itself: "daily 09:00", "weekdays 09:00", "mon,thu 18:30", or once at a date and time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<Time>,
+}
+
+impl std::fmt::Debug for Routine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Routine")
+    }
+}
+
+/// GET /v1/routines.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoutinesPage {
+    /// By name.
+    pub routines: Vec<Routine>,
+}
+
+impl std::fmt::Debug for RoutinesPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RoutinesPage")
+    }
+}
+
+/// POST /v1/routines, and PUT /v1/routines/ID.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct WriteRoutine {
+    /// Its name.
+    pub name: String,
+    /// What the user says to run it, besides its name.
+    pub phrases: Vec<String>,
+    /// What it does, one after another.
+    pub steps: Vec<RoutineStep>,
+    /// When it runs by itself. Missing if it runs only when the user says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+}
+
+impl std::fmt::Debug for WriteRoutine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WriteRoutine")
+    }
+}
+
+/// POST /v1/routines/ID/run. If it waits for an approval or takes long, this says so, and the page "Activity" says later how it has ended.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoutineRan {
+    /// Whether it has done what it is there for.
+    pub ok: bool,
+    /// What came of it, in one plain sentence.
+    pub summary: String,
+}
+
+impl std::fmt::Debug for RoutineRan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RoutineRan")
     }
 }
 

@@ -10,6 +10,7 @@
     "allow-size-nudge",
     "allow-open-main",
     "allow-open-found",
-    "allow-undo-task"
+    "allow-undo-task",
+    "allow-answer-hint"
   ]
 }

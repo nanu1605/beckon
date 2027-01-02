@@ -3,7 +3,7 @@ import type { Piece } from "./outline.ts";
 export type Colour = readonly [number, number, number];
 /** From the colours of the design (15.2). */
 export const colourOf = (hex: string): Colour => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as unknown as Colour;
-const rgba = ([r, g, b]: Colour, alpha: number): string => `rgba(${r},${g},${b},${Math.min(1, alpha).toFixed(3)})`;
+const rgba = ([r, g, b]: Colour, alpha: number): string => `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${Math.min(1, alpha).toFixed(3)})`;
 /** The middle of a bright light is nearly white. */
 export const hot = ([r, g, b]: Colour, k: number): Colour => [r, g, b].map((part) => Math.round(part + (255 - part) * k)) as unknown as Colour;
 

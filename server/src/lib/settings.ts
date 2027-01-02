@@ -20,6 +20,8 @@ export interface Settings {
     history_tokens: number;
     /** Nobody speaks longer than this without a pause. What comes after it is not heard. */
     longest_speech_ms: number;
+    /** So long the first greeting of a day waits for the weather and the headline (7.4). What comes later is left out. */
+    greeting_waits_ms: number;
   };
   /** Limits for the actions on the PC (10.3). */
   acting: Acting;
@@ -43,7 +45,7 @@ export interface Settings {
 
 /** As the migrations have set them. They count where a row of the table leaves something out, or holds what can't be. */
 const STANDARD: Pick<Settings, "conversation" | "money" | "acting"> = {
-  conversation: { silence_ms: 600, follow_up_ms: 8_000, cooling_ms: 60_000, remember_hours: 12, history_tokens: 4_000, longest_speech_ms: 60_000 },
+  conversation: { silence_ms: 600, follow_up_ms: 8_000, cooling_ms: 60_000, remember_hours: 12, history_tokens: 4_000, longest_speech_ms: 60_000, greeting_waits_ms: 3_500 },
   money: { inr_for_a_dollar: 92.86, checked: "2026-12-24", fees: { openrouter: 0.055 }, cap_a_day_inr: 500, cap_a_user_a_day_inr: 100 },
   // No row of the table holds these until the owner changes one.
   acting: { delete_at_most: 200, read_megabytes: 20, read_pages: 50, read_words: 30_000, picture_side: 1_568, large_picture_side: 2_560 },
@@ -52,7 +54,7 @@ const STANDARD: Pick<Settings, "conversation" | "money" | "acting"> = {
 const SINGLE = { min_app_version: "0.0.0", device_moves_in_30_days: 3 };
 /** What the apps take (shared/protocol). Everything else only has to be a whole number. */
 const LIMITS: Record<string, [least: number, most: number]> = {
-  silence_ms: [100, 5_000], follow_up_ms: [0, 60_000],
+  silence_ms: [100, 5_000], follow_up_ms: [0, 60_000], greeting_waits_ms: [0, 20_000],
   delete_at_most: [1, 10_000], read_megabytes: [1, 200], read_pages: [1, 1_000], read_words: [100, 200_000], picture_side: [400, 8_000], large_picture_side: [400, 8_000],
 };
 const isWhole = (key: string, value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= (LIMITS[key]?.[0] ?? 1) && (value as number) <= (LIMITS[key]?.[1] ?? Infinity);

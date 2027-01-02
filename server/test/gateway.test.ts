@@ -19,7 +19,7 @@ test("hello is answered with who is signed in, the plan and the settings", async
   const me = await account();
   const line = await connect(server, me);
   const { user, settings, plan, usage, listening, acting, features, min_app_version, resumed, id, v, ts } = await line.next("welcome");
-  assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata", greeting: "spoken" });
+  assert.deepEqual(settings, { character: "sterling", address: "", humour: "light", hindi_script: "roman", time_zone: "Asia/Kolkata", greeting: "spoken", reply_length: "normal", greeting_weather: true, greeting_news: false, greeting_pc: true });
   assert.equal(user.id, me.user.id);
   assert.equal(plan.id, "trial");
   assert.deepEqual(usage, { voice_seconds_left_today: 600, top_up_seconds_left: 0, typed_messages_left_today: 15 });

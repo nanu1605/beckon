@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "preact/hooks";
+import { useCalm } from "../calm.ts";
 import { held } from "./light.tsx";
 import { outline, type Piece } from "./outline.ts";
 import { type Colour, colourOf, hot, shiner } from "./shine.ts";
@@ -26,13 +27,14 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
   const now = useRef(phase);
   const wake = useRef<() => void>(() => undefined);
   now.current = phase;
+  const calm = useCalm();
 
   useEffect(() => {
     const element = canvas.current!;
     const button = element.parentElement!;
     const words = button.querySelector<HTMLElement>(".says")!;
     const context = element.getContext("2d");
-    if (!context || matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    if (!context || calm) return undefined;
     const shine = shiner();
     let sparks: Spark[] = [];
     let pieces: Piece[] = [];
@@ -183,8 +185,14 @@ export const Charge = ({ phase, lasts }: { phase: Phase; lasts: number }) => {
     };
     const next = (): void => { if (!frame) frame = requestAnimationFrame(draw); };
     wake.current = () => { if (!frame) last = performance.now(); next(); };
-    return () => { cancelAnimationFrame(frame); held.charge = held.flash = 0; };
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame);
+      held.charge = held.flash = 0;
+      wake.current = () => undefined;
+      element.width = 0;
+      for (const name of ["--filled", "--reached"]) button.style.removeProperty(name);
+    };
+  }, [calm]);
 
   useEffect(() => { if (phase !== "rest") wake.current(); }, [phase]);
   return <canvas ref={canvas} class="charge" aria-hidden="true" />;

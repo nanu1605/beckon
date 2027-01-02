@@ -8,6 +8,8 @@ use crate::talk::Chime;
 type Note = (f32, f32, f32);
 const UP: [Note; 2] = [(587.33, 0.0, 0.07), (880.0, 0.055, 0.08)];
 const DOWN: [Note; 2] = [(783.99, 0.0, 0.045), (587.33, 0.055, 0.04)];
+/// The same note twice, a little higher the second time: it asks.
+const ASKS: [Note; 2] = [(659.25, 0.0, 0.07), (739.99, 0.075, 0.075)];
 /// Seconds until a note is there, until it has faded to a third, and until all of it is over.
 const COMES: f32 = 0.004;
 const FADES: f32 = 0.03;
@@ -24,6 +26,7 @@ pub fn of(chime: Chime, rate: u32) -> Vec<i16> {
     let notes = match chime {
         Chime::Listening => UP,
         Chime::Done => DOWN,
+        Chime::Asks => ASKS,
     };
     let rate = rate as f32;
     let loudness = |at: f32| -> f32 {
@@ -46,7 +49,7 @@ mod tests {
 
     #[test]
     fn they_are_short_quiet_and_without_a_click() {
-        for chime in [Chime::Listening, Chime::Done] {
+        for chime in [Chime::Listening, Chime::Done, Chime::Asks] {
             let sound = of(chime, 24_000);
             assert_eq!(sound.len(), 4_800);
             let loudest = sound.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
@@ -56,5 +59,6 @@ mod tests {
             assert!(step < 900, "{step}");
         }
         assert_ne!(of(Chime::Listening, 24_000), of(Chime::Done, 24_000));
+        assert_ne!(of(Chime::Listening, 24_000), of(Chime::Asks, 24_000));
     }
 }

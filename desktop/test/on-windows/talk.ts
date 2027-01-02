@@ -11,7 +11,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ALT, APP, asUser, BACKSPACE, bar, closeMain, control, CTRL, DATA, env, ESCAPE, finish, hands, HERE, letGo, M, mainWindow, measures, openMain, orb, page, picture, pictures, POWERSHELL, say, setup, SHIFT, signIn, start, startServer, step, stop, TALK, theAppIsNeeded, until } from "./pc.ts";
+import { ALT, APP, asUser, BACKSPACE, bar, closeMain, control, CTRL, DATA, env, ESCAPE, finish, goTo, hands, HERE, letGo, M, mainWindow, measures, openMain, orb, page, picture, pictures, POWERSHELL, say, setup, SHIFT, signIn, start, startServer, step, stop, TALK, theAppIsNeeded, until } from "./pc.ts";
 import { LOUDSPEAKER, MICROPHONE, Room, SPARE } from "./sound/room.ts";
 
 const EMAIL = "asha@example.com";
@@ -61,7 +61,10 @@ const ask = async (file = QUESTION): Promise<{ from: number; to: number; first: 
   return { from: from_ms, to: to_ms, first };
 };
 
-await step("the app is installed and signed in, and greets nobody who has just signed in", async () => {
+/** Whether Windows wants quiet, as the app has written it down. Then the orb only pulses in place of a greeting. */
+const wantsQuiet = (): string | undefined => /greeting\.waits (.+)/.exec(readFileSync(`${DATA}\\beckon.log`, "utf8"))?.[1]?.trim();
+
+await step("the app is installed and signed in, and the first run begins", async () => {
   theAppIsNeeded(true);
   copyFileSync(setup, "C:\\Users\\Public\\setup.exe");
   assert.equal(asUser("C:\\Users\\Public\\setup.exe", "/S"), 0);
@@ -73,24 +76,56 @@ await step("the app is installed and signed in, and greets nobody who has just s
   await hands("click", { x: window.left + 300, y: window.top + 24, times: 1 });
   await signIn(EMAIL);
   const main = await page("main");
-  await main.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor({ timeout: 15_000 });
-  await main.getByRole("button", { name: "Done" }).click();
-  await until("the orb", orb);
+  await main.getByRole("heading", { name: "Who would you like to work with?" }).waitFor({ timeout: 15_000 });
   say(`        ${(await room.devices()).filter((device) => device.standard).map(({ does, name }) => `${does}: ${name}`).join(", ")}`);
+});
+
+await step("one hears a sample of both, the microphone is tried without the server, and then comes the first greeting of all", async () => {
+  const main = await page("main");
+  for (const [who, seconds] of [["Sterling", 5.3], ["Vesper", 4.1]] as const) {
+    const pressed = Date.now();
+    await main.getByRole("button", { name: `Hear ${who}` }).click();
+    const first = await room.sound_after(pressed, 5_000);
+    assert.ok(first, `${who} is heard`);
+    await main.getByRole("button", { name: "Stop the sample" }).waitFor();
+    const end = await room.silence_after(first, 700, 12_000);
+    assert.ok(end && Math.abs((end - first) / 1_000 - seconds) < 1, `${who} speaks for ${Math.round(end! - first)} ms`);
+    await main.getByRole("button", { name: `Hear ${who}` }).waitFor({ timeout: 5_000 });
+  }
+  await main.getByRole("button", { name: "Choose Sterling" }).click();
+  await main.getByRole("button", { name: "Next" }).click();
+  await main.getByRole("button", { name: "Try the microphone" }).click();
+  await main.getByText("The orb moves with your voice").waitFor({ timeout: 5_000 });
+  await sleep(1_500);
+  assert.ok(readFileSync(`${DATA}\\beckon.log`, "utf8").includes("microphone.open"), "it listens");
+  await picture("microphone-tried");
+  await main.getByRole("button", { name: "Stop", exact: true }).click();
+  assert.deepEqual(await asked(), [], "nothing of it has gone to the server");
+  const done = Date.now();
+  await main.getByRole("button", { name: "Finish" }).click();
+  await until("the main window to go", async () => !(await mainWindow()));
+  await until("the orb", orb);
+  const first = await room.sound_after(done, 20_000);
+  assert.equal(first === null, wantsQuiet() !== undefined, "the first greeting is heard, unless Windows does not want to be disturbed");
+  const { orders } = (await control("/voice")) as { orders?: string[] };
+  if (orders) say(`        orders: ${orders.length}`);
+  await picture("first-greeting");
 });
 
 await step("the next start greets, and does not listen", async () => {
   await stop();
+  const opened = (): number => readFileSync(`${DATA}\\beckon.log`, "utf8").split("microphone.open").length;
+  const before = opened();
   const began = Date.now();
   await start();
   await until("the orb", orb, 60);
   const first = await room.sound_after(began, 20_000);
-  const waits = /greeting\.waits (.+)/.exec(readFileSync(`${DATA}\\beckon.log`, "utf8"))?.[1];
-  if (waits) say(`        Windows does not want to be disturbed (${waits.trim()}), so the orb only pulses`);
+  const waits = wantsQuiet();
+  if (waits) say(`        Windows does not want to be disturbed (${waits}), so the orb only pulses`);
   assert.equal(first === null, waits !== undefined, "the greeting is heard, unless Windows does not want to be disturbed");
   await sleep(2_000);
   assert.equal(await bar(), undefined, "it opens no bar");
-  assert.ok(!readFileSync(`${DATA}\\beckon.log`, "utf8").includes("microphone.open"), "the microphone stays closed");
+  assert.equal(opened(), before, "the microphone stays closed");
   if (first) measures["start_to_greeting_ms"] = Math.round(first - began);
   await picture("greeting");
   await until("the main window", mainWindow, 5).then(closeMain).catch(() => undefined);
@@ -417,6 +452,7 @@ await step("the main window shows the devices and what is left of the day", asyn
   await main.getByText(/voice minutes left today/).waitFor({ timeout: 10_000 });
   // It was opened with a double click on the orb, and the first of the two clicks has begun to listen. That must not go on.
   await until("the orb to rest", async () => (await (await page("orb")).getByRole("button").getAttribute("aria-label")) === "Beckon", 3);
+  await goTo(main, "Settings", "Voice");
   const choices: string[] = await main.getByRole("combobox", { name: "Microphone" }).locator("option").allTextContents();
   say(`        microphones: ${choices.join(", ")}`);
   assert.ok(choices.some((name) => name.includes(MICROPHONE)), "the microphone can be picked by its name");

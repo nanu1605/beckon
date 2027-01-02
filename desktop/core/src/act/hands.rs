@@ -75,6 +75,17 @@ pub struct Shown {
     pub is_folder: bool,
 }
 
+/// A report that the assistant has written and that is still there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub reference: String,
+    pub name: String,
+    pub folder: String,
+    /// When it was changed last, in UTC, such as 2026-12-28T10:00:00.000Z.
+    pub at: String,
+    pub bytes: u64,
+}
+
 /// What a request can bring that is too large for a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -121,6 +132,12 @@ pub enum Order {
     },
     /// The user has clicked on something that was found.
     Open(String),
+    /// The same, but they want to see it in its folder.
+    Show(String),
+    /// The page "Research" wants to know which reports are there (13.4).
+    Reports(Sender<Vec<Report>>),
+    /// How many files lie in Downloads, for a nudge (13.8). Nothing if the assistant may not look there.
+    Downloads(Sender<Option<usize>>),
     /// The user has clicked on Undo.
     Undo {
         id: String,
@@ -487,7 +504,7 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Order::Undo { tell, .. } => {
                 let _ = tell.send(stopped());
             }
-            Order::Open(_) => {}
+            Order::Open(_) | Order::Show(_) => {}
             other => self.follow(other),
         }
     }
@@ -535,8 +552,18 @@ impl<P: Pc, O: Outside> Hands<P, O> {
             Order::Look => {}
             Order::Answer { id, answer } => self.answered(&id, answer),
             Order::Open(reference) => {
-                let act = self.open_found(&reference);
+                let act = self.open_found(&reference, false);
                 self.go_on(For::App { action: "files.open" }, act, false, None, false, None);
+            }
+            Order::Show(reference) => {
+                let act = self.open_found(&reference, true);
+                self.go_on(For::App { action: "files.open" }, act, false, None, false, None);
+            }
+            Order::Reports(tell) => {
+                let _ = tell.send(self.reports());
+            }
+            Order::Downloads(tell) => {
+                let _ = tell.send(self.downloads());
             }
             Order::Undo { id, tell } => {
                 let still = self.app.working(None);

@@ -14,15 +14,17 @@ use beckon_core::{
     sign_in::{Step, Ways},
     talk::Event,
 };
-use beckon_protocol::protocol::TaskControlCommand;
-use tauri::{State, WebviewWindow, ipc::Channel};
+use beckon_pc::system::{self, Meters};
+use beckon_protocol::protocol::{Character, TaskControlCommand};
+use tauri::{Manager, State, WebviewWindow, ipc::Channel};
 
 use beckon_sound::Devices;
 
 use crate::{
-    app::{App, AppEvent, Checked, Help, Page},
+    app::{App, AppEvent, Checked, Group, Help, Page},
     hotkeys::Name,
     surfaces::{NUDGE, ORB_WINDOW},
+    win,
 };
 
 #[tauri::command]
@@ -136,8 +138,62 @@ pub fn open_source(app: State<'_, App>, address: &str) {
 }
 
 #[tauri::command]
-pub fn go_to(app: State<'_, App>, page: Page) {
-    app.go_to(page);
+pub fn go_to(app: State<'_, App>, page: Page, group: Option<Group>) {
+    app.go_to(page, group);
+}
+
+/// The microphone button and the orb in the main window. What goes on there ends with a second click, as with Escape.
+#[tauri::command]
+pub fn talk_here(app: State<'_, App>, on: bool) {
+    app.talk(if on { Event::TalkHere } else { Event::Escape });
+}
+
+#[tauri::command]
+pub async fn copy_text(text: String) -> Result<(), String> {
+    App::copy_text(&text)
+}
+
+/// The user has pressed a button under something that the assistant offers.
+#[tauri::command]
+pub fn answer_hint(app: State<'_, App>, id: u32, answer: &str) {
+    app.answer_hint(id, answer);
+}
+
+#[tauri::command]
+pub fn all_hints(app: State<'_, App>) {
+    app.all_hints();
+}
+
+#[tauri::command]
+pub async fn meters() -> Meters {
+    system::meters()
+}
+
+#[tauri::command]
+pub fn phrases(app: State<'_, App>) -> Vec<&'static str> {
+    app.phrases()
+}
+
+#[tauri::command]
+pub fn hear_sample(app: State<'_, App>, who: Option<Character>) {
+    app.hear_sample(who);
+}
+
+#[tauri::command]
+pub fn try_microphone(app: State<'_, App>, on: bool) -> Result<(), String> {
+    app.try_microphone(on)
+}
+
+#[tauri::command]
+pub fn finish_set_up(app: State<'_, App>) {
+    app.finish_set_up();
+}
+
+/// Opens the texts of the licences, which stand beside the app.
+#[tauri::command]
+pub fn show_licences(app: State<'_, App>) -> Result<(), String> {
+    let folder = app.handle.path().resource_dir().map_err(|_| "The file is not there.".to_owned())?;
+    win::open_licences(&folder.join("licences.txt")).then_some(()).ok_or_else(|| "The file is not there.".to_owned())
 }
 
 #[tauri::command]
@@ -186,6 +242,7 @@ pub fn open_main(window: WebviewWindow, app: State<'_, App>) {
 
 #[tauri::command]
 pub fn close_main(app: State<'_, App>) {
+    app.main_closes_by_hand();
     app.close_main();
 }
 

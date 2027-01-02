@@ -1,6 +1,6 @@
 //! The other actions: lock, sleep and power, pictures, web pages, notes, documents and emails, the clipboard and typing.
 
-use std::time::Duration;
+use std::{cmp::Reverse, time::Duration};
 
 use beckon_protocol::{
     actions::{
@@ -17,10 +17,10 @@ use super::{
     approval::Kind as Allowed,
     documents,
     hands::{
-        Act, BEFORE_POWER, BEFORE_SLEEP, Content, Countdown, Hands, LOCKING, Outside, RESTARTING, Request,
+        Act, BEFORE_POWER, BEFORE_SLEEP, Content, Countdown, Hands, LOCKING, Outside, RESTARTING, Report, Request,
         SHUTTING_DOWN, SLEEPING,
     },
-    index::Wanted,
+    index::{Entry, Wanted},
     kinds,
     mail::{self, Attachment, Draft, MailProgram, Setting, Way, Without},
     names::{Meant, Query, pick},
@@ -29,9 +29,9 @@ use super::{
     results::{Or, With, done, ends_of, lines, listed, not, pieces, short, whole},
     scope::{Known, label},
     web,
-    when::Local,
+    when::{Local, to_unix},
 };
-use crate::secret::random_text;
+use crate::{link::written, secret::random_text};
 
 /// Where the settings keep how emails are opened.
 pub const MAIL: &str = "mail";
@@ -47,6 +47,8 @@ const BEGINS_TO_PLAY: Duration = Duration::from_secs(4);
 /// Our own folders in Documents: the one for what is made, and the one for reports.
 const OWN: &[&str] = &[SHORT_NAME];
 const REPORTS: &[&str] = &[SHORT_NAME, "Reports"];
+/// More than these, nobody looks through.
+const MOST_REPORTS: usize = 200;
 
 /// Where something goes that is made.
 enum SaveIn {
@@ -222,6 +224,36 @@ impl<P: Pc, O: Outside> Hands<P, O> {
                 .map(|(item, _)| item.path)
                 .map_err(|refused| refused.result(part))
         })
+    }
+
+    /// The reports that are still in their folder, the newest first. Nothing is made for this: without a report, there is no such folder.
+    pub(super) fn reports(&mut self) -> Vec<Report> {
+        let folders = self.folders();
+        let Some(start) = self.pc.known(Known::Documents) else { return Vec::new() };
+        let folder = REPORTS.iter().fold(start, |parent, part| paths::join(&parent, part));
+        let mut files: Vec<Entry> = self.pc.inside(&folders, &folder).unwrap_or_default();
+        files
+            .retain(|file| !file.folder && [".docx", ".pdf"].iter().any(|end| file.name.to_lowercase().ends_with(end)));
+        files.sort_by_key(|file| Reverse(file.changed));
+        files.truncate(MOST_REPORTS);
+        let place = label(&folder, &self.places());
+        files
+            .into_iter()
+            .map(|file| Report {
+                reference: self.refs.of(&paths::join(&folder, &file.name)),
+                name: file.name,
+                folder: place.clone(),
+                at: written(Duration::from_secs(to_unix(file.changed).try_into().unwrap_or_default())),
+                bytes: file.size,
+            })
+            .collect()
+    }
+
+    /// How many files lie directly in Downloads.
+    pub(super) fn downloads(&self) -> Option<usize> {
+        let folder = self.pc.known(Known::Downloads)?;
+        let all = self.pc.inside(&self.folders(), &folder).ok()?;
+        Some(all.iter().filter(|one| !one.folder).count())
     }
 
     /// Something new is on the disk. `what` begins the sentence: "Saved a screenshot".

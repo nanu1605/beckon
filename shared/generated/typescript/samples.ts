@@ -38,6 +38,7 @@ export const SERVER_TO_APP_SAMPLES: ServerToApp[] = [
   {"id":"msg-0032-sample","type":"error","v":1,"ts":"2026-12-26T09:30:00.000Z","code":"not_allowed","message":"This device was signed out. Sign in again.","about":"msg-0001-sample"} satisfies ServerToApp,
   {"id":"msg-0028-sample","type":"notice","v":1,"ts":"2026-12-26T09:30:00.000Z","kind":"moved_to_phone","text":"The conversation goes on, on your phone."} satisfies ServerToApp,
   {"id":"msg-0030-sample","type":"pc.status","v":1,"ts":"2026-12-26T09:30:00.000Z","status":{"online":false,"locked":false,"untrusted_content":false}} satisfies ServerToApp,
+  {"id":"b1f2c3d4e5f6-31","type":"personal.changed","v":1,"ts":"2027-01-02T09:30:00.000Z","what":"reminders"} satisfies ServerToApp,
   {"id":"msg-0033-sample","type":"pong","v":1,"ts":"2026-12-26T09:30:00.000Z","about":"msg-0016-sample"} satisfies ServerToApp,
   {"id":"msg-0029-sample","type":"reminder.fire","v":1,"ts":"2026-12-26T09:30:00.000Z","reminder_id":"rem-0001","kind":"reminder","text":"Call the bank.","due_at":"2026-12-26T10:30:00.000Z"} satisfies ServerToApp,
   {"id":"msg-0133-sample","type":"reminders.upcoming","v":1,"ts":"2026-12-26T09:30:00.000Z","reminders":[{"reminder_id":"rem-0002","kind":"timer","text":"","due_at":"2026-12-26T09:40:00.000Z","in_seconds":600},{"reminder_id":"rem-0001","kind":"reminder","text":"Call the bank","due_at":"2026-12-26T10:30:00.000Z","in_seconds":3600}]} satisfies ServerToApp,

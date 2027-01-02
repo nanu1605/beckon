@@ -4,8 +4,9 @@ use std::{fmt, time::Duration};
 
 use beckon_protocol::{
     protocol::{
-        ActivityPage, AppConfig, ChangeSettings, EmailStart, EmailStarted, EmailVerify, ErrorAnswer, GoogleSignIn, Me,
-        MoveDevice, Refresh, SignInResult, Tokens,
+        ActivityPage, AppConfig, ChangeReminder, ChangeSettings, EmailStart, EmailStarted, EmailVerify, ErrorAnswer,
+        Fact, FactsPage, GoogleSignIn, Me, MoveDevice, NewReminder, Refresh, Reminder, RemindersPage, Routine,
+        RoutineRan, RoutinesPage, SignInResult, Tokens, WriteFact, WriteRoutine,
     },
     short_name,
 };
@@ -13,11 +14,30 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, RequestBuilder, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 
-/// A model may look at a picture for a while before the server answers.
+/// A model may look at a picture for a while before the server answers. A routine can take as long.
 const LONGEST_LOOK: Duration = Duration::from_secs(60);
 
 /// What the app calls itself towards the server.
 pub(crate) const USER_AGENT: &str = concat!(short_name!(), "/", env!("CARGO_PKG_VERSION"));
+
+/// A request without a body.
+const NOTHING: Option<&()> = None;
+
+/// The address of one thing of the user. An id comes from a page, so it is written as one part of the address, whatever is in it.
+fn one_of(list: &str, id: &str) -> String {
+    format!("/v1/{list}/{}", utf8_percent_encode(id, NON_ALPHANUMERIC))
+}
+
+/// Something that the user can delete.
+pub enum Mine {
+    Reminder(String),
+    Memory(String),
+    Routine(String),
+    /// Everything that the assistant remembers about them.
+    Memories,
+    Activity,
+    Conversations,
+}
 
 /// Why a request did not work. The text is for the user.
 #[derive(Clone, PartialEq, Eq)]
@@ -160,6 +180,78 @@ impl Api {
         let path = format!("/v1/actions/{}/content{about}", written(request));
         let request = self.request(Method::POST, &path).bearer_auth(access_token).timeout(LONGEST_LOOK);
         self.send(request.header("content-type", content.kind).body(content.bytes.clone())).await
+    }
+
+    // The user's own lists (13.4).
+
+    /// Asks for something in the name of the user, or sends something for it.
+    async fn mine<T: DeserializeOwned>(
+        &self,
+        access_token: &str,
+        method: Method,
+        path: &str,
+        body: Option<&impl Serialize>,
+    ) -> ApiResult<T> {
+        let request = self.request(method, path).bearer_auth(access_token);
+        self.send(if let Some(body) = body { request.json(body) } else { request }).await
+    }
+
+    pub async fn reminders(&self, access_token: &str) -> ApiResult<RemindersPage> {
+        self.mine(access_token, Method::GET, "/v1/reminders", NOTHING).await
+    }
+
+    pub async fn add_reminder(&self, access_token: &str, new: &NewReminder) -> ApiResult<Reminder> {
+        self.mine(access_token, Method::POST, "/v1/reminders", Some(new)).await
+    }
+
+    pub async fn change_reminder(&self, access_token: &str, id: &str, change: &ChangeReminder) -> ApiResult<Reminder> {
+        self.mine(access_token, Method::PATCH, &one_of("reminders", id), Some(change)).await
+    }
+
+    pub async fn memories(&self, access_token: &str) -> ApiResult<Vec<Fact>> {
+        let page: FactsPage = self.mine(access_token, Method::GET, "/v1/memories", NOTHING).await?;
+        Ok(page.facts)
+    }
+
+    pub async fn add_memory(&self, access_token: &str, text: &str) -> ApiResult<Fact> {
+        let fact = WriteFact { text: text.to_owned() };
+        self.mine(access_token, Method::POST, "/v1/memories", Some(&fact)).await
+    }
+
+    pub async fn change_memory(&self, access_token: &str, id: &str, text: &str) -> ApiResult<Fact> {
+        let fact = WriteFact { text: text.to_owned() };
+        self.mine(access_token, Method::PATCH, &one_of("memories", id), Some(&fact)).await
+    }
+
+    pub async fn routines(&self, access_token: &str) -> ApiResult<Vec<Routine>> {
+        let page: RoutinesPage = self.mine(access_token, Method::GET, "/v1/routines", NOTHING).await?;
+        Ok(page.routines)
+    }
+
+    pub async fn add_routine(&self, access_token: &str, routine: &WriteRoutine) -> ApiResult<Routine> {
+        self.mine(access_token, Method::POST, "/v1/routines", Some(routine)).await
+    }
+
+    pub async fn change_routine(&self, access_token: &str, id: &str, routine: &WriteRoutine) -> ApiResult<Routine> {
+        self.mine(access_token, Method::PUT, &one_of("routines", id), Some(routine)).await
+    }
+
+    pub async fn run_routine(&self, access_token: &str, id: &str) -> ApiResult<RoutineRan> {
+        let path = format!("{}/run", one_of("routines", id));
+        self.send(self.request(Method::POST, &path).bearer_auth(access_token).timeout(LONGEST_LOOK)).await
+    }
+
+    /// Deletes one thing of the user, or a whole list.
+    pub async fn delete(&self, access_token: &str, what: &Mine) -> ApiResult<()> {
+        let path = match what {
+            Mine::Reminder(id) => one_of("reminders", id),
+            Mine::Memory(id) => one_of("memories", id),
+            Mine::Routine(id) => one_of("routines", id),
+            Mine::Memories => "/v1/memories".to_owned(),
+            Mine::Activity => "/v1/activity".to_owned(),
+            Mine::Conversations => "/v1/conversations".to_owned(),
+        };
+        self.mine(access_token, Method::DELETE, &path, NOTHING).await
     }
 
     pub async fn sign_out(&self, access_token: &str) -> ApiResult<()> {

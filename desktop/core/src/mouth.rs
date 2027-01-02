@@ -11,7 +11,7 @@ const A_SECOND: u64 = 10_000_000;
 /// So much has to be there before a sentence begins, and again after it has run dry, so that a hiccup of the connection does
 /// not cut it: 120 ms, the most that the specification allows. The first piece from the server is longer than that, so nobody waits for it.
 const CUSHION_MS: usize = 120;
-/// Sound that begins in the middle would click, so it takes 5 ms.
+/// Sound that begins in the middle would click, so it takes 5 ms. So does a change of the volume.
 const FADE_MS: usize = 5;
 
 /// What the user has just heard.
@@ -69,6 +69,13 @@ pub struct Mouth {
     /// Samples a second.
     rate: usize,
     inside: Mutex<Inside>,
+    loudness: Mutex<Loudness>,
+}
+
+/// How loud the user wants the assistant (13.6), from 0 to 1, and how loud it is at this moment.
+struct Loudness {
+    wanted: f32,
+    now: f32,
 }
 
 impl Inside {
@@ -130,7 +137,7 @@ impl Inside {
 
 impl Mouth {
     pub fn new(rate: u32) -> Self {
-        Self { rate: rate as usize, inside: Mutex::default() }
+        Self { rate: rate as usize, inside: Mutex::default(), loudness: Mutex::new(Loudness { wanted: 1.0, now: 1.0 }) }
     }
 
     fn inside<T>(&self, work: impl FnOnce(&mut Inside) -> T) -> T {
@@ -198,6 +205,30 @@ impl Mouth {
             };
             u32::try_from(heard * 1000 / rate).unwrap_or(u32::MAX)
         })
+    }
+
+    /// How loud the user wants it, in percent. The ear hears half of the percent as about half as loud only if it is squared.
+    pub fn set_volume(&self, percent: u8) {
+        let part = f32::from(percent.min(100)) / 100.0;
+        self.loudness(|loudness| loudness.wanted = part * part);
+    }
+
+    fn loudness<T>(&self, work: impl FnOnce(&mut Loudness) -> T) -> T {
+        work(&mut self.loudness.lock().expect("no other thread has failed while it spoke"))
+    }
+
+    /// Makes what the sound card gets as loud as the user wants it. The orb moves with the whole voice, so this comes after it was told.
+    pub fn soften(&self, samples: &mut [i16]) {
+        let step = ((self.rate * FADE_MS / 1000).max(1) as f32).recip();
+        self.loudness(|Loudness { wanted, now }| {
+            if *wanted >= 1.0 && *now >= 1.0 {
+                return;
+            }
+            for sample in samples {
+                *now += (*wanted - *now).clamp(-step, step);
+                *sample = scaled(*sample, *now);
+            }
+        });
     }
 
     /// Plays a short sound beside everything else.
@@ -327,6 +358,30 @@ mod tests {
     /// 1000 samples a second, so that a sample is a millisecond. A fade has 5 of them, and the cushion 120.
     const RATE: u32 = 1_000;
     const MS: Ticks = A_SECOND / 1_000;
+
+    #[test]
+    fn it_is_as_loud_as_the_user_wants_it_and_changes_without_a_click() {
+        let mouth = Mouth::new(RATE);
+        let mut sound = [10_000; 20];
+        mouth.soften(&mut sound);
+        assert_eq!(sound, [10_000; 20]);
+        mouth.set_volume(50);
+        mouth.soften(&mut sound);
+        assert!(sound[0] > 7_900 && sound[1] < sound[0] && sound[2] < sound[1], "{sound:?}");
+        assert_eq!(sound[19], 2_500);
+        let mut next = [10_000; 2];
+        mouth.soften(&mut next);
+        assert_eq!(next, [2_500; 2]);
+        mouth.set_volume(0);
+        let mut last = [10_000; 20];
+        mouth.soften(&mut last);
+        assert_eq!(last[19], 0);
+        mouth.set_volume(200);
+        mouth.soften(&mut [0; 20]);
+        let mut loud = [10_000];
+        mouth.soften(&mut loud);
+        assert_eq!(loud, [10_000]);
+    }
 
     fn sound(samples: impl IntoIterator<Item = i16>) -> Vec<u8> {
         samples.into_iter().flat_map(i16::to_le_bytes).collect()

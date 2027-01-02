@@ -231,7 +231,7 @@ test("the PC hears what is due, and what it has shown is over or moves on to its
   await reminders.answer(other, once!.reminder_id, "snooze", 60);
   assert.ok(Math.abs((await reminders.upcoming(me)).find(({ text }) => text === "Once")!.in_seconds - 300) < 5, "nobody else can move it");
   // What is over is deleted after 30 days, and what is still to come is not.
-  await server.database.query("UPDATE reminders SET created_at = now() - interval '40 days', shown_at = CASE WHEN state = 'done' THEN now() - interval '40 days' END WHERE user_id = $1", [me]);
+  await server.database.query("UPDATE reminders SET created_at = now() - interval '40 days', shown_at = CASE WHEN state = 'done' THEN now() - interval '40 days' END, due_at = CASE WHEN state = 'done' THEN now() - interval '40 days' ELSE due_at END WHERE user_id = $1", [me]);
   await cleanUp(server.database);
   const { rows } = await server.database.query<{ text: string }>("SELECT text FROM reminders WHERE user_id = $1 ORDER BY text", [me]);
   assert.deepEqual(rows.map(({ text }) => text), ["", "Every day", "Next month", "Once"]);
@@ -374,6 +374,8 @@ test("a routine is checked before it is kept, and at a set time only harmless ac
   assert.match((await act({ op: "create", name: "Bad", steps: [{ action: "system_volume", parameters: "level 30" }] })).summary, /no JSON object/);
   assert.match((await act({ op: "create", name: "Bad", steps: [{ action: "routines", parameters: '{"op": "run"}' }] })).summary, /cannot run another/);
   assert.match((await act({ op: "create", name: "Bad" })).summary, /at least one action/);
+  const long = await act({ op: "create", name: "Bad", steps: [{ action: "create_note", parameters: JSON.stringify({ title: "x", text: "याद रखना ".repeat(500) }) }] });
+  assert.deepEqual([long.code, /too long for a routine/.test(long.summary)], ["not_supported", true]);
   for (const action of ["system_power", "files_delete", "screen_explain", "clipboard", "type_text", "files_read", "system_screenshot"]) {
     const parameters = { system_power: '{"mode": "shutdown"}', files_delete: '{"items": ["f_1"]}', screen_explain: '{"area": "screen"}', clipboard: '{"op": "read"}', type_text: '{"text": "x"}', files_read: "{}", system_screenshot: '{"area": "screen"}' }[action]!;
     assert.equal((await act({ op: "create", name: "Bad", schedule: "daily 09:00", steps: [{ action, parameters }] })).code, "not_supported", action);

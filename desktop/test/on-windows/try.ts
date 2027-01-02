@@ -9,13 +9,19 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, DOWN, ENTER, env, ESCAPE, F4, finish, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
+  age, ALT, APP, asUser, bar, closeMain, codeFor, control, CTRL, DATA, DOWN, ENTER, env, ESCAPE, F4, finish, firstRun, goTo, hands, J, letGo, mainWindow, measures, middle, nudge, openMain, orb, orbIsClean, page, picture, pictures, PROFILE, say, type Seen,
   server, setup, SHIFT, signIn, SPACE, start, startServer, step, stop, TALK, theAppIsNeeded, until,
 } from "./pc.ts";
 
 const EMAIL = "asha@example.com";
+/** In the middle of the title bar, one sees nothing but the window itself. */
+const solid = async (why: string): Promise<void> => {
+  const { left, right, top } = (await mainWindow())!;
+  assert.deepEqual(await hands("pixel", { x: Math.round((left + right) / 2), y: top + 24 }), [12, 31, 26], why);
+};
 
 await step("the user has no administrator rights", async () => {
   assert.notEqual(asUser("cmd.exe", "/c mkdir \"C:\\Program Files\\beckon-test\""), 0);
@@ -51,7 +57,8 @@ await step("the first start shows where one signs in", async () => {
   assert.equal(await main.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), false, "the orb moves, as on most PCs");
   assert.equal(await orb(), undefined, "nobody is signed in, so there is no orb yet");
   const { left, bottom } = (await mainWindow())!;
-  assert.deepEqual(await hands("pixel", { x: left + 40, y: bottom - 40 }), [12, 31, 26], "the window is solid, so its text can be read in front of everything");
+  assert.ok(left > 0 && bottom > 0);
+  await solid("the window is solid, so its text can be read in front of everything");
   await picture("sign-in");
 });
 
@@ -60,9 +67,17 @@ await step("signing in with a code from the email", async () => {
   const { left, top } = (await mainWindow())!;
   await hands("click", { x: left + 300, y: top + 24, times: 1 });
   await signIn(EMAIL);
-  await main.getByRole("heading", { name: "How do you want to call Sterling?" }).waitFor({ timeout: 15_000 });
-  await main.locator("kbd", { hasText: "Shift" }).waitFor();
-  await until("the orb", orb);
+  await main.getByRole("heading", { name: "Who would you like to work with?" }).waitFor({ timeout: 15_000 });
+  assert.equal(await orb(), undefined, "the orb comes when the three steps are done");
+});
+
+/** What Windows starts for this user when they sign in. */
+const startsWithWindows = (): string => { asUser("cmd.exe", "/c \"reg query HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run > C:\\Users\\Public\\run.txt 2>&1\""); return readFileSync("C:\\Users\\Public\\run.txt", "latin1"); };
+
+await step("the first run has three steps, and then the window closes and the orb is there", async () => {
+  assert.ok(!startsWithWindows().includes("beckon.exe"), "nobody has said yes to that yet");
+  await firstRun();
+  assert.match(startsWithWindows(), /Beckon\s+REG_SZ\s+".*beckon\.exe" --with-windows/, "from now on it starts with Windows");
   await picture("signed-in");
 });
 
@@ -77,10 +92,7 @@ await step("the orb stands where the design has it, and never in the list of Alt
 let notepad: Seen;
 const inNotepad = async (): Promise<boolean> => (await hands<Seen>("foreground")).handle === notepad.handle;
 
-await step("the main window closes, and the orb stays", async () => {
-  await (await page("main")).getByRole("button", { name: "Done" }).click();
-  await until("the main window to go", async () => !(await mainWindow()));
-  assert.ok(await orb());
+await step("another program is in front", async () => {
   // Another program of the same user. One of the administrator would not let itself be put aside so easily.
   asUser("notepad.exe", "", false);
   notepad = await until("Notepad", async () => ((await hands<Seen[] | null>("windows", { process: "notepad" })) ?? []).find((w) => w.visible && w.right - w.left > 200));
@@ -253,12 +265,11 @@ await step("a double click on the orb opens the main window", async () => {
   await sleep(700); // or the click of the step before would count as the first one
   await hands("click", { ...middle((await orb())!), times: 2 });
   await until("the main window", mainWindow);
-  await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 10_000 });
+  await (await page("main")).getByRole("navigation", { name: "Pages" }).waitFor({ timeout: 10_000 });
   await until("the bar to go", async () => !(await bar()));
   await picture("main-window");
   await orbIsClean();
-  const { left, top } = (await mainWindow())!;
-  assert.deepEqual(await hands<number[]>("pixel", { x: left + 40, y: top + 600 }), [12, 31, 26], "solid, because this PC has no graphics card and shows no glass");
+  await solid("solid, because this PC has no graphics card and shows no glass");
 });
 
 await step("the main window comes back as it was, again and again", async () => {
@@ -282,7 +293,9 @@ await step("it can be moved by its title bar, also after a short tap on it", asy
 });
 
 await step("while the recorder waits or its window is closed, the present shortcut works elsewhere", async () => {
-  await (await page("main")).getByRole("button", { name: "Change the shortcut for Talk" }).click();
+  const settings = await page("main");
+  await goTo(settings, "Settings", "Shortcuts");
+  await settings.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   // As long as Playwright listens, a page believes that it always has the focus.
   await letGo();
   await hands("front", { handle: notepad.handle });
@@ -302,6 +315,7 @@ await step("while the recorder waits or its window is closed, the present shortc
 
 await step("the recorder warns of a shortcut that another app has", async () => {
   const main = await page("main");
+  await goTo(main, "Settings", "Shortcuts");
   assert.ok(await hands("take", { modifiers: 3, key: J }));
   await main.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await main.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
@@ -337,6 +351,7 @@ await step("the recorder takes a new shortcut", async () => {
 
   // And back to the one that Beckon comes with, which Windows would like to keep for the menu of the window.
   const again = await openMain();
+  await goTo(again, "Settings", "Shortcuts");
   await again.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await again.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: TALK, hold: 60 });
@@ -351,6 +366,7 @@ await step("the recorder takes a new shortcut", async () => {
 
   // The other one once more, for the steps that follow.
   const last = await openMain();
+  await goTo(last, "Settings", "Shortcuts");
   await last.getByRole("button", { name: "Change the shortcut for Talk" }).click();
   await last.getByRole("textbox", { name: "Press the new shortcut" }).waitFor();
   await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
@@ -397,6 +413,47 @@ await step("while an administrator's program is in front, the orb and the shortc
     await until("the bar to go", async () => !(await bar()));
   }
   await hands("front", { handle: notepad.handle });
+});
+
+/** Something without a frame that covers the whole screen, as a game or a film does. */
+const fullScreen = (): { end(): void } => {
+  const form = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; $f.WindowState = 'Maximized'; $f.BackColor = 'Navy'; $f.Text = 'A game'; $f.TopMost = $true; $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()";
+  const game = spawn("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", form], { stdio: "ignore", env });
+  return { end: () => void game.kill() };
+};
+
+await step("while a game fills the screen, the orb is gone and the bar still opens, without its light", async () => {
+  const game = fullScreen();
+  try {
+    await until("the game", async () => (await hands<Seen[]>("all_windows")).find((w) => w.title === "A game"), 15);
+    await hands("click", { x: 960, y: 200, times: 1 });
+    await until("the orb to go", async () => !(await orb()), 12);
+    await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+    await until("the bar", bar, 5);
+    await picture("game-mode");
+    await hands("press", { keys: [ESCAPE], hold: 30 });
+    await until("the bar to go", async () => !(await bar()));
+  } finally { game.end(); }
+  await hands("front", { handle: notepad.handle });
+  await until("the orb to come back", orb, 12);
+});
+
+await step("whoever wants the orb only while something happens has it for ten seconds", async () => {
+  const main = await openMain();
+  await goTo(main, "Settings", "Appearance");
+  await main.getByRole("combobox", { name: /orb/i }).selectOption({ label: "Only while active" });
+  await closeMain();
+  const began = Date.now();
+  await until("the orb to go", async () => !(await orb()), 25);
+  say(`        gone after ${Date.now() - began} ms`);
+  await hands("press", { keys: [CTRL, ALT, J], hold: 60 });
+  await until("the orb", orb, 5);
+  await hands("press", { keys: [ESCAPE], hold: 30 });
+  const again = await openMain();
+  await goTo(again, "Settings", "Appearance");
+  await again.getByRole("combobox", { name: /orb/i }).selectOption({ label: "Always" });
+  await closeMain();
+  await until("the orb to stay", orb, 5);
 });
 
 await step("what the app needs while it does nothing", async () => {
@@ -450,16 +507,56 @@ await step("after a restart the user is still signed in, and the orb is where it
   }
   const { x, y } = middle((await orb())!);
   assert.ok(Math.abs(x - 400) < 12 && Math.abs(y - 850) < 12, `${x}, ${y}`);
-  await (await page("main")).getByRole("heading", { name: "Beckon is ready" }).waitFor({ timeout: 15_000 });
+  await (await page("main")).getByRole("navigation", { name: "Pages" }).waitFor({ timeout: 15_000 });
 });
 
 await step("a bubble says that another app has the shortcut", async () => {
   const bubble = await until("the bubble", nudge);
   const beside = (await orb())!;
   assert.equal(bubble.left + 8, beside.right - 8 + 12, "on the right, because there is no room on the left");
-  await (await page("main")).getByText("Ctrl + Alt + J is used by another app").waitFor();
+  const main = await page("main");
+  await goTo(main, "Settings", "Shortcuts");
+  await main.getByText("Ctrl + Alt + J is used by another app").waitFor();
   await picture("shortcut-taken");
   assert.ok(await hands("give_back"));
+});
+
+await step("when Windows starts the app, no window opens", async () => {
+  await stop();
+  assert.equal(asUser(APP, "--with-windows", false), 0);
+  await until("the orb", orb, 60);
+  await sleep(2_500);
+  assert.equal(await mainWindow(), undefined);
+  // Windows starting it once more changes nothing, and the user starting it opens the window.
+  assert.equal(asUser(APP, "--with-windows", false), 0);
+  await sleep(2_000);
+  assert.equal(await mainWindow(), undefined);
+  await start();
+  await until("the main window", mainWindow);
+});
+
+await step("with the glass of Windows, the app looks by itself whether it is there", async () => {
+  await stop();
+  // No machine at GitHub has a graphics card. With this, the app tries it all the same, and what it has seen stands in the log.
+  const database = new DatabaseSync(join(DATA, "beckon.db"));
+  database.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('glass_anyway', '')");
+  database.close();
+  await start();
+  await until("the main window", mainWindow, 60);
+  const seen = await until("what the app has seen", async () => {
+    const lines = readFileSync(`${DATA}\\beckon.log`, "utf8").split("\n").slice(-60).filter((line) => line.includes("glass."));
+    return lines.some((line) => line.includes("glass.is_there")) || lines.length >= 4 ? lines : undefined;
+  }, 20).catch(() => ["nothing"]);
+  measures["glass"] = seen.map((line) => line.split(" ").slice(1).join(" "));
+  await picture("glass");
+  await stop();
+  const again = new DatabaseSync(join(DATA, "beckon.db"));
+  again.exec("DELETE FROM settings WHERE key = 'glass_anyway'");
+  again.close();
+  await start();
+  await until("the main window", mainWindow, 60);
+  await sleep(1_500);
+  await solid("and without it, the window is solid");
 });
 
 await step("a second start only brings the first one to the front", async () => {
@@ -573,6 +670,7 @@ await step("the uninstaller leaves nothing behind if the user wants that", async
     throw error;
   });
   assert.ok(!keys().includes("beckon"), "and the sign-in is gone too");
+  assert.ok(!startsWithWindows().includes("beckon.exe"), "Windows does not start what is gone");
 });
 
 await step("the limits of the specification hold (8.8, 13.10)", async () => {

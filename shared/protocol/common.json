@@ -800,7 +800,7 @@
     },
     "settings": {
       "type": "object",
-      "description": "Settings of the user that are the same on all devices (13.6). Servers from before the voice do not name the greeting.",
+      "description": "Settings of the user that are the same on all devices (13.6). An older server does not name all of them.",
       "properties": {
         "character": {
           "$ref": "#/definitions/character"
@@ -833,6 +833,21 @@
         },
         "greeting": {
           "$ref": "#/definitions/greeting_mode"
+        },
+        "reply_length": {
+          "$ref": "#/definitions/reply_length"
+        },
+        "greeting_weather": {
+          "type": "boolean",
+          "description": "The first greeting of the day may speak of the weather, if the city is known (7.4)."
+        },
+        "greeting_news": {
+          "type": "boolean",
+          "description": "It may speak of one headline."
+        },
+        "greeting_pc": {
+          "type": "boolean",
+          "description": "It may say that something about the PC needs attention."
         }
       },
       "required": [
@@ -929,6 +944,25 @@
         "undo_id"
       ],
       "additionalProperties": false
+    },
+    "reply_length": {
+      "type": "string",
+      "description": "How much the assistant says when nobody asks for more.",
+      "enum": [
+        "short",
+        "normal"
+      ]
+    },
+    "repeat": {
+      "type": "string",
+      "description": "How often a reminder comes again.",
+      "enum": [
+        "daily",
+        "weekdays",
+        "weekly",
+        "monthly",
+        "yearly"
+      ]
     }
   }
 }

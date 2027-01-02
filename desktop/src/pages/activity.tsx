@@ -1,22 +1,17 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { activity, type Line, type Lines, messageOf, undo } from "./bridge.ts";
-import { WarningIcon } from "./icons.tsx";
+import { activity, clearActivity, type Line, type Lines, messageOf, undo } from "../bridge.ts";
+import { ActivityIcon, WarningIcon } from "../icons.tsx";
+import { Pills, Sure, useNow } from "../parts.tsx";
+import { clockOf, dayOf } from "../words.ts";
+import { Empty, Top, useDraft } from "./lists.tsx";
 
 const SOURCE: Record<Line["source"], string> = { voice: "By voice", typed: "Typed", phone: "From the phone", routine: "By a routine", task: "In a task", app: "In the app" };
-const DAY_MS = 86_400_000;
 /**
  * With these codes, nothing was done. With the others, only the sentence of the line knows: typing can stop in the middle, and without an
  * answer nobody can say what has become of it.
  */
 const NOT_DONE: Line["code"][] = ["not_found", "needs_choice", "denied", "needs_admin", "not_supported", "out_of_scope"];
 
-const dayOf = (at: Date): string => new Date(at.getFullYear(), at.getMonth(), at.getDate()).toDateString();
-const nameOf = (at: Date, now: Date): string => {
-  if (dayOf(at) === dayOf(now)) return "Today";
-  if (dayOf(at) === dayOf(new Date(now.getTime() - DAY_MS))) return "Yesterday";
-  return at.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
-};
-const timeOf = (at: Date): string => at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 /** How it has ended, if that has to be said. What left something to undo was done in part. */
 const endOf = ({ code, undo_id }: Line): string => (code === "done" ? "" : undo_id ? ", only in part" : NOT_DONE.includes(code) ? ", not done" : "");
 
@@ -42,8 +37,8 @@ const Entry = ({ line, onUndone }: { line: Line; onUndone: () => Promise<void> }
     setBusy(false);
   };
   return (
-    <li>
-      <time dateTime={line.at}>{timeOf(at)}</time>
+    <li class="glows">
+      <time dateTime={line.at}>{clockOf(at)}</time>
       <div>
         <p>{line.code !== "done" && <WarningIcon />}<span>{line.summary}</span></p>
         <p class="aside">{SOURCE[line.source]}{endOf(line)}</p>
@@ -54,14 +49,20 @@ const Entry = ({ line, onUndone }: { line: Line; onUndone: () => Promise<void> }
   );
 };
 
+/** Which day one looks at. Every other one is named by its own name. */
+type Filter = "all" | "today" | "yesterday" | (string & {});
+const NEAR: Record<string, Filter> = { Today: "today", Yesterday: "yesterday" };
+
 /** Everything that the assistant has done or was asked to do in the last 30 days (13.4). `added` is what has just come. */
-export const Activity = ({ added, online }: { added: Line | undefined; online: boolean }) => {
+export const Activity = ({ added, online, onSay }: { added: Line | undefined; online: boolean; onSay: (words: string) => void }) => {
   const [lines, setLines] = useState<Lines>();
+  const [filter, setFilter] = useDraft<Filter>("day", "all");
+  const [asks, setAsks] = useState(false);
   /** `older`: it was about older lines. Then it stands beside the button for them, which can be far down. */
   const [problem, setProblem] = useState<{ text: string; older: boolean }>();
   const [busy, setBusy] = useState(false);
-  const shown = useRef<Line[]>([]);
-  shown.current = lines?.items ?? [];
+  const here = useRef<Line[]>([]);
+  here.current = lines?.items ?? [];
   /** Only the last request counts. One from before can fail when the connection is long back. */
   const asked = useRef(0);
 
@@ -83,7 +84,7 @@ export const Activity = ({ added, online }: { added: Line | undefined; online: b
       for (const id of page.keys()) known.add(id);
       setLines((now) => now && { ...now, items: now.items.map((one) => ({ ...one, can_undo: page.get(one.activity_id) ?? one.can_undo })) });
     };
-    const open = shown.current.filter(({ can_undo }) => can_undo);
+    const open = here.current.filter(({ can_undo }) => can_undo);
     try {
       if (open.length > 0) await renew();
       for (const { activity_id } of open) if (!known.has(activity_id)) await renew(activity_id + 1);
@@ -106,34 +107,72 @@ export const Activity = ({ added, online }: { added: Line | undefined; online: b
     if (added.action === "undo_last") void look();
   }, [added]);
 
-  const now = new Date();
+  const now = useNow(60_000);
   const days = new Map<string, Line[]>();
   for (const line of lines?.items ?? []) {
-    const day = nameOf(new Date(line.at), now);
+    const day = dayOf(new Date(line.at), now);
     days.set(day, [...(days.get(day) ?? []), line]);
   }
+  const earlier = [...days.keys()].filter((day) => !NEAR[day]);
+  // The day that was chosen can have no lines any more, or be another one since midnight.
+  const isNear = filter === "all" || filter === "today" || filter === "yesterday";
+  const chosen = isNear || earlier.includes(filter) ? filter : "all";
+  const shown = [...days].filter(([day]) => chosen === "all" || (NEAR[day] ?? day) === chosen);
+  // Older lines can still belong to the last day that is here. All days before it are not known yet.
+  const mayHaveMore = lines?.more && (chosen === "all" || shown.length === 0 || shown.at(-1)![0] === [...days.keys()].at(-1));
   const note = problem && <p class="note" role="alert"><WarningIcon /><span>{problem.text}</span></p>;
+  const has = (lines?.items.length ?? 0) > 0;
   return (
-    <section class="activity" aria-label="Activity">
-      {(problem ? !problem.older : lines?.old) && (
-        <div class="beside">
-          {note ?? <p class="muted small">I'm offline, so this is what was here the last time.</p>}
-          <button type="button" class="button" disabled={busy} onClick={() => void load()}>Try again</button>
+    <main class="page">
+      <Top title="Activity" lead="Everything that I have done on this PC in the last 30 days.">
+        {has && <button type="button" class="button" disabled={!online} onClick={() => setAsks(true)}>Clear activity</button>}
+      </Top>
+      {has && (
+        <div class="filter">
+          <Pills title="Which day" name="day" value={isNear || chosen === "all" ? (chosen as "all") : undefined} choices={[{ value: "all", text: "All" }, { value: "today", text: "Today" }, { value: "yesterday", text: "Yesterday" }]} onChoose={setFilter} />
+          {earlier.length > 0 && (
+            <select class={`choose${isNear ? "" : " chosen"}`} aria-label="An earlier day" value={isNear ? "" : chosen} onChange={(event) => setFilter(event.currentTarget.value)}>
+              <option value="" disabled>Earlier</option>
+              {earlier.map((day) => <option key={day} value={day}>{day}</option>)}
+            </select>
+          )}
         </div>
       )}
-      {lines && lines.items.length === 0 && <p class="muted">Nothing yet. What I do on this PC will stand here for 30 days.</p>}
-      {[...days].map(([day, all]) => (
-        <section key={day}>
-          <h2>{day}</h2>
-          <ul>{all.map((line) => <Entry key={line.activity_id} line={line} onUndone={look} />)}</ul>
-        </section>
-      ))}
-      {lines?.more && (
-        <div class="beside">
-          <button type="button" class="button" disabled={busy} onClick={() => void load(lines.items.at(-1)!.activity_id)}>Show older ones</button>
-          {problem?.older && note}
-        </div>
+      <section class="activity" aria-label="Activity">
+        {(problem ? !problem.older : lines?.old) && (
+          <div class="beside">
+            {note ?? <p class="muted small">I'm offline, so this is what was here the last time.</p>}
+            <button type="button" class="button" disabled={busy} onClick={() => void load()}>Try again</button>
+          </div>
+        )}
+        {shown.map(([day, all]) => (
+          <section key={day}>
+            <h2>{day}</h2>
+            <ul>{all.map((line) => <Entry key={line.activity_id} line={line} onUndone={look} />)}</ul>
+          </section>
+        ))}
+        {has && shown.length === 0 && <p class="muted">Nothing on this day.</p>}
+        {mayHaveMore && (
+          <div class="beside">
+            <button type="button" class="button" disabled={busy} onClick={() => void load(lines.items.at(-1)!.activity_id)}>Show older ones</button>
+            {problem?.older && note}
+          </div>
+        )}
+      </section>
+      {lines && !has && <Empty sign={<ActivityIcon size={28} />} title="Nothing yet." phrase="Open the calculator" onSay={onSay}>What I do on this PC stands here for 30 days, and what can be undone has a button for that.</Empty>}
+      {asks && (
+        <Sure
+          title="Clear the whole list?" yes="Clear activity" onClose={() => setAsks(false)}
+          onYes={async () => {
+            await clearActivity();
+            // A page that is on its way still knows the old lines.
+            asked.current += 1;
+            setBusy(false);
+            setFilter("all");
+            setLines({ items: [], more: false, old: false });
+          }}
+        >The list can't be brought back, and the longer tasks that are over go with it. What was done stays as it is, and what can be undone you can still undo by voice.</Sure>
       )}
-    </section>
+    </main>
   );
 };

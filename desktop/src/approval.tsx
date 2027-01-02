@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { answerQuestion, type AppState, type Card, type Countdown, type Question } from "./bridge.ts";
+import { useCalm } from "./calm.ts";
 import { WarningIcon } from "./icons.tsx";
 import { Charge, type Phase } from "./light/charge.tsx";
 
@@ -77,7 +78,7 @@ export const Hold = ({ to, children, class: name, onSure }: { to: string; childr
   /** What holds it: the mouse, or a key by its name. `full`: only the key has to be let go. */
   const held = useRef<{ by: string; full: boolean; timer?: ReturnType<typeof setTimeout> }>(undefined);
   const firstPress = useRef(0);
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const calm = useCalm();
   useEffect(() => {
     if (!says) return undefined;
     const back = setTimeout(() => setSays(undefined), says === "again" ? AGAIN_MS : HINT_MS);

@@ -106,6 +106,7 @@ Opening a terminal and typing into it with Enter are both everyday actions with 
 **13. Some text on the glass is too faint over a white window (13.3, 15.2).**
 Grey, jade and apricot text reach about 3.9 to 1. The spec requires 4.5 to 1.
 *Suggestion:* darken the main window's tint from 0.72 to 0.85, which makes every text colour pass, or lighten those colours. I will show you both as pictures.
+*2 January 2027:* built with 0.85, and both pictures are shown to the owner at Gate 5 ([decision 0020](decisions/0020-phase-5-working-choices.md)).
 
 **14. "Delete everything" cannot delete everything (12.7, 12.10).**
 Payment records must be kept for tax, and stopping repeat trials needs a scrambled device code.
@@ -173,10 +174,10 @@ These have an obvious safe answer, so I would use it and mention it at the gate.
 | 4 | A task can ask a question, but nothing carries your answer back | Add a "waiting for your answer" state |
 | 4 | A web page could steer the server's page reader into the server's own network (11.3) | Open only public addresses, and run the reader in its own container |
 | 4 | With the PC off, a research report has nowhere to be saved (10.3) | Offer an answer now, or a report saved when the PC is back, and say which |
-| 5 | "No setting can hide the orb", but one does (13.2, 17.8) | Keep the setting and correct the promise |
-| 5 | The frosted glass of the main window did not show on your PC: plain white lay behind the green tint, although a dark window stood behind it. And over white, the tint of the design leaves small text with a contrast of 3.8, while the specification asks for 4.5 (13.3, 15.2) | The window is solid until then. In Phase 5, find the reason on your PC. Two are likely: Windows wants its frame to reach into the whole window, or it had taken the glass away because another window was active. A tint of at least 77% is dark enough |
-| 5 | The main window does not fit a full-HD laptop screen at 150% scaling (13.1) | Open it to fit, with a compact layout |
-| 5 | Activity can be cleared only by deleting the account or waiting 30 days (17.7) | Add a "Clear activity" button |
+| 5 | "No setting can hide the orb", but one does (13.2, 17.8) | Keep the setting and correct the promise. *Phase 5:* the setting is there. "Only while active" shows the orb as soon as something happens, and for ten seconds after it |
+| 5 | The frosted glass of the main window did not show on your PC: plain white lay behind the green tint, although a dark window stood behind it. And over white, the tint of the design leaves small text with a contrast of 3.8, while the specification asks for 4.5 (13.3, 15.2) | The window is solid until then. In Phase 5, find the reason on your PC. Two are likely: Windows wants its frame to reach into the whole window, or it had taken the glass away because another window was active. A tint of at least 77% is dark enough. *Phase 5:* the most likely reason is removed, the app looks by itself whether the glass is there, and it stays solid if not ([decision 0020](decisions/0020-phase-5-working-choices.md)). Only the owner's PC can show whether it works |
+| 5 | The main window does not fit a full-HD laptop screen at 150% scaling (13.1) | Open it to fit, with a compact layout. *Phase 5:* done, down to 640 by 480 |
+| 5 | Activity can be cleared only by deleting the account or waiting 30 days (17.7) | Add a "Clear activity" button. *Phase 5:* done |
 | 6 | Staging and the live system share one server and one allowance (12.12) | Keep staging small, and ask you for one more web address |
 | 6 | The live address `api.beckon.jainavinfotech.in` has two levels below the domain, and your server lets in only what comes through Cloudflare, whose free certificate covers one level (3.1, 12.12) | Measure in Phase 2 how much time the way through Cloudflare costs. If it is little, call it `beckon-api.jainavinfotech.in`. If it is much, let everybody in on port 443, or give Beckon a server of its own. *28 December 2026:* it is much, about 0.35 seconds there and back on the owner's PC ([decision 0012](decisions/0012-gate-2.md)). The server now notes whether that is Cloudflare's detour |
 | 6 | Deleting the account from the phone needs no fingerprint | Ask for a fingerprint or a fresh sign-in |

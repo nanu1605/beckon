@@ -51,7 +51,7 @@ export const findOrCreateUser = async (client: Client, identity: Identity, adult
 type Row = Settings & { id: string; email: string; time_zone: string; name: string | null; city: string | null };
 
 export const readUser = async (database: Database | Client, userId: string): Promise<{ user: User; settings: Settings }> => {
-  const { rows } = await database.query<Row>("SELECT id, email, name, address, character, humour, hindi_script, time_zone, city, greeting FROM users WHERE id = $1 AND deleted_at IS NULL", [userId]);
+  const { rows } = await database.query<Row>("SELECT id, email, name, address, character, humour, hindi_script, time_zone, city, greeting, reply_length, greeting_weather, greeting_news, greeting_pc FROM users WHERE id = $1 AND deleted_at IS NULL", [userId]);
   const row = rows[0];
   if (!row) throw new Problem(401, "sign_in_again", "Please sign in again.");
   const { id, email, name, city, ...settings } = row;
@@ -61,7 +61,7 @@ export const readUser = async (database: Database | Client, userId: string): Pro
   };
 };
 
-const CHANGEABLE = ["character", "address", "name", "humour", "hindi_script", "time_zone", "city", "greeting"] as const satisfies readonly (keyof ChangeSettings)[];
+const CHANGEABLE = ["character", "address", "name", "humour", "hindi_script", "time_zone", "city", "greeting", "reply_length", "greeting_weather", "greeting_news", "greeting_pc"] as const satisfies readonly (keyof ChangeSettings)[];
 
 /** Windows, browsers and Node still use these names. PostgreSQL knows only the present ones, depending on how it was installed. */
 const PRESENT_NAMES: Record<string, string> = {

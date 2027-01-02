@@ -46,4 +46,13 @@ export class Activity {
     const { rows } = await this.#database.query<Row>(`SELECT ${COLUMNS} FROM activity WHERE user_id = $1 AND ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $3`, [userId, before ?? null, PAGE + 1]);
     return { items: rows.slice(0, PAGE).map(item), more: rows.length > PAGE };
   }
+
+  /**
+   * The user wants none of it to be known any more. What can be undone is known to the PC, and can still be undone. A longer task that is over
+   * has written down the same once more, step by step. What it has cost stays, without any of this.
+   */
+  async empty(userId: string): Promise<void> {
+    await this.#database.query("DELETE FROM activity WHERE user_id = $1", [userId]);
+    await this.#database.query("DELETE FROM tasks WHERE user_id = $1 AND finished_at IS NOT NULL", [userId]);
+  }
 }

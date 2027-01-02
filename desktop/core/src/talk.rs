@@ -91,6 +91,8 @@ pub enum Chime {
     Listening,
     /// It is closed again, because nobody has said anything.
     Done,
+    /// Something waits for the user's yes (10.4, 13.6).
+    Asks,
 }
 
 /// What a conversation can do with the PC.
@@ -136,6 +138,8 @@ pub enum Event {
     KeyUp,
     /// The same as a tap on the shortcut (13.2).
     OrbClicked,
+    /// The same in the main window, which shows by itself what is said. So no bar opens (16.1).
+    TalkHere,
     /// The user begins to type in the bar.
     Typing,
     /// The user sends something typed. It goes out after everything else, so that the server knows what they have heard until then.
@@ -156,6 +160,8 @@ pub enum Event {
     Offline,
     /// The user has started the app, and is greeted if a connection comes soon (7.4).
     Started,
+    /// The user has just finished setting the app up, and is greeted for the first time (13.5).
+    SetUp,
     /// The assistant wants to say something by itself: how an action ended that the user has approved, or a reminder. This is
     /// its id.
     Announce(String),
@@ -360,8 +366,9 @@ pub struct Talk<B> {
     listening: Listening,
     follow_up: bool,
     locked: bool,
-    /// Until when the start of the app is worth a greeting.
+    /// Until when the start of the app is worth a greeting, and whether it is the first one of all.
     greets: Option<Duration>,
+    first_run: bool,
     /// What the assistant wants to say by itself, and until when it is worth it.
     news: VecDeque<(String, Duration)>,
     /// What was typed last, if nobody has answered it yet.
@@ -395,6 +402,7 @@ impl<B: Body> Talk<B> {
             follow_up,
             locked: false,
             greets: None,
+            first_run: false,
             news: VecDeque::new(),
             typed: None,
             key: None,
@@ -422,10 +430,10 @@ impl<B: Body> Talk<B> {
 
     pub fn handle(&mut self, now: Duration, event: Event) {
         match event {
-            Event::KeyDown => self.key_down(now),
+            Event::KeyDown => self.key_down(now, true),
             Event::KeyUp => self.key_up(now),
-            Event::OrbClicked => {
-                self.key_down(now);
+            Event::OrbClicked | Event::TalkHere => {
+                self.key_down(now, matches!(event, Event::OrbClicked));
                 self.key_up(now);
             }
             Event::Typing => self.typing(),
@@ -462,13 +470,18 @@ impl<B: Body> Talk<B> {
                     self.body.tell(OFFLINE);
                 }
             }
-            Event::Started => {
+            Event::Started | Event::SetUp => {
+                self.first_run = matches!(event, Event::SetUp);
                 self.greets = Some(now + STILL_NEW);
                 self.greet(now);
             }
             Event::Announce(id) => self.news.push_back((id, now + STILL_NEWS)),
             Event::Heard { piece, at } => self.heard(now, piece, at),
             Event::Deaf(why) => {
+                // Somebody may only have tried the microphone in the first run. It may not open by itself later, when there is one again.
+                if self.session.is_none() {
+                    self.body.stop_listening();
+                }
                 // What the assistant is saying can still be heard.
                 if self.session.as_ref().is_some_and(|session| matches!(session.phase, Phase::Reply(_))) {
                     self.close_microphone();
@@ -503,7 +516,7 @@ impl<B: Body> Talk<B> {
 
     // -- The user -------------------------------------------------------------------------------
 
-    fn key_down(&mut self, now: Duration) {
+    fn key_down(&mut self, now: Duration, opens_bar: bool) {
         if self.key.is_some() {
             return;
         }
@@ -512,7 +525,9 @@ impl<B: Body> Talk<B> {
         if self.session.is_none() {
             self.forget_words();
         }
-        self.body.open_bar();
+        if opens_bar {
+            self.body.open_bar();
+        }
         if !self.online {
             self.body.tell(OFFLINE);
         } else if self.view.muted && self.can_talk {
@@ -1020,7 +1035,9 @@ impl<B: Body> Talk<B> {
             return;
         }
         if self.can_talk && !self.locked && self.session.is_none() && self.body.may_greet() {
-            self.begin_session(SessionStartTrigger::AppStart, None, Way::Closed);
+            let is_first = std::mem::take(&mut self.first_run);
+            let trigger = if is_first { SessionStartTrigger::FirstRun } else { SessionStartTrigger::AppStart };
+            self.begin_session(trigger, None, Way::Closed);
             if let Some(session) = &mut self.session {
                 session.phase = Phase::Reply(Reply::new(0, now, now));
             }
@@ -1068,6 +1085,10 @@ impl<B: Body> Talk<B> {
     // -- The session ----------------------------------------------------------------------------
 
     fn begin_session(&mut self, trigger: SessionStartTrigger, about: Option<String>, way: Way) {
+        // Somebody may just be trying the microphone in the first run, and here it is to stay closed.
+        if way == Way::Closed {
+            self.body.stop_listening();
+        }
         let session_id = new_uuid();
         let (id, v, ts) = envelope();
         self.body.send(AppToServer::SessionStart(SessionStartMessage {
@@ -2022,6 +2043,21 @@ mod tests {
     }
 
     #[test]
+    fn in_the_main_window_one_talks_without_the_bar_and_the_first_greeting_of_all_says_so() {
+        let mut pc = Pc::new();
+        pc.on(Event::SetUp);
+        assert!(pc.notes().contains(&"start FirstRun".to_owned()));
+        pc.on(Event::Escape);
+        pc.notes();
+        pc.on(Event::TalkHere);
+        let notes = pc.notes();
+        assert!(notes.contains(&"listen".to_owned()) && !notes.contains(&"bar".to_owned()), "{notes:?}");
+        pc.on(Event::Escape);
+        pc.on(Event::Started);
+        assert!(pc.notes().contains(&"start AppStart".to_owned()), "the next start is one like all others");
+    }
+
+    #[test]
     fn the_greeting_is_heard_without_opening_the_microphone() {
         let mut pc = Pc::new();
         pc.on(Event::Offline);
@@ -2029,7 +2065,7 @@ mod tests {
         assert_eq!(pc.notes(), Vec::<String>::new());
         pc.pass(50_000);
         pc.online(true);
-        assert_eq!(pc.notes(), ["may greet?", "start AppStart", "Idle"], "nobody waits for it");
+        assert_eq!(pc.notes(), ["may greet?", "stop listening", "start AppStart", "Idle"], "nobody waits for it");
         pc.caption(0, "assistant", "Good evening, sir.");
         pc.sound(0, false);
         pc.on(Event::Audible { ready: false });
@@ -2058,7 +2094,7 @@ mod tests {
         let mut pc = Pc::new();
         // Nobody is talking, so it begins at once, and the microphone stays closed afterwards.
         pc.on(Event::Announce("ann-1".to_owned()));
-        assert_eq!(pc.notes(), ["may greet?", "start Announcement of ann-1", "Idle"]);
+        assert_eq!(pc.notes(), ["may greet?", "stop listening", "start Announcement of ann-1", "Idle"]);
         pc.caption(0, "assistant", "Two files moved.");
         pc.sound(0, false);
         pc.on(Event::Audible { ready: false });
@@ -2271,6 +2307,14 @@ mod tests {
         pc.on(Event::Deaf(Deaf::Missing));
         assert_eq!(pc.notes(), ["stop listening", "deaf Missing", "Speaking"]);
         assert_eq!(pc.shown().mode, Mode::Speaking);
+    }
+
+    /// Or it would open by itself days later, as soon as somebody plugs one in.
+    #[test]
+    fn a_microphone_that_was_only_tried_is_let_go_if_it_does_not_work() {
+        let mut pc = Pc::new();
+        pc.on(Event::Deaf(Deaf::Missing));
+        assert_eq!(pc.notes(), ["stop listening", "deaf Missing"]);
     }
 
     #[test]

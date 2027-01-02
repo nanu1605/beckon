@@ -45,6 +45,11 @@ pub fn kept(settings: &Settings, now: FileTime) -> Option<Lines> {
     Some(with_undo(settings, ActivityPage { more: false, ..page }, true, now))
 }
 
+/// The user has emptied the page. What can be undone is not part of it.
+pub fn forget(settings: &Settings) {
+    settings.remove(KEY);
+}
+
 fn with_undo(settings: &Settings, page: ActivityPage, old: bool, now: FileTime) -> Lines {
     let open = UndoLog::new(settings.clone()).open(now);
     let line = |item: ActivityItem| {
