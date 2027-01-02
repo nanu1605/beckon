@@ -74,9 +74,6 @@ impl Body for Room {
     fn finish(&mut self) {
         self.mouth.finish();
     }
-    fn lower(&mut self) {
-        self.mouth.lower();
-    }
     fn pause(&mut self) {
         self.mouth.pause();
     }
@@ -280,7 +277,7 @@ async fn a_whole_conversation_with_the_real_server() {
     room.speak(500).await;
     room.until("second answer", |seen| seen.view.mode == Mode::Speaking).await;
     // A part of the answer has been heard by then, and not only the first words.
-    sleep(Duration::from_millis(450)).await;
+    sleep(Duration::from_millis(250)).await;
     room.speak(500).await;
     room.until("silence", |seen| seen.view.says.is_empty()).await;
     room.until("third answer", |seen| seen.view.says == "One moment, sir. This is the answer.").await;
@@ -289,7 +286,8 @@ async fn a_whole_conversation_with_the_real_server() {
     assert_eq!(voice["problems"], json!([]));
     let cancelled = voice["cancelled"].as_array().unwrap();
     assert_eq!(cancelled.len(), 1);
-    assert!((400..700).contains(&cancelled[0].as_u64().unwrap()), "{cancelled:?}");
+    // The assistant speaks for about 220 ms more, until it is certain that somebody talks over it.
+    assert!((400..720).contains(&cancelled[0].as_u64().unwrap()), "{cancelled:?}");
     let replies = "SELECT text FROM messages WHERE role = 'assistant' AND how = 'voice' ORDER BY id";
     let said = rows(&server, replies, |said| said.len() >= 3).await;
     assert_eq!(said.len(), 3);

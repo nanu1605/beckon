@@ -65,15 +65,18 @@ use beckon_core::{
 };
 
 /// How much Windows can hold for a stream. It only makes gaps less likely: the delay comes from how much is in it.
-const BUFFER: i64 = 100 * 10_000;
-/// How much the loudspeaker has in advance while the assistant speaks, and while there is only silence, in rounds of the
-/// sound engine of Windows. A round is 10 ms almost everywhere. The first one is also how long it takes until the assistant
-/// gets quieter, and the second one how long a new answer has to wait. On a PC that is so busy that the loudspeaker has run
-/// dry, it is one more each time, and stays so until the app ends: the loudspeaker is opened anew for almost every conversation.
-const SPEECH_AHEAD: u32 = 4;
+const BUFFER: i64 = 200 * 10_000;
+/// How many milliseconds the loudspeaker has in advance while the assistant speaks. That delays nothing: to fall silent, the loudspeaker
+/// forgets what it has. On a PC that is so busy that it has run dry, it is 20 more each time, and stays so until the app ends, because the
+/// loudspeaker is opened anew for almost every conversation. It is never more than what a reply has when it begins (`mouth`), or the
+/// beginning would run dry. And it is at least some rounds of the sound engine of Windows, which are 10 ms almost everywhere.
+const SPEECH_AHEAD: u32 = 80;
 static AHEAD: AtomicU32 = AtomicU32::new(SPEECH_AHEAD);
+const MORE_AHEAD: u32 = 20;
+const MOST_AHEAD: u32 = 120;
+const LEAST_ROUNDS: u32 = 3;
+/// While there is only silence, it is so many rounds. So long a new answer has to wait.
 const SILENCE_AHEAD: u32 = 2;
-const MOST_AHEAD: u32 = 8;
 /// What all programs play has to come in time, because the echo can only be taken away by who knows it before the microphone
 /// hears it. And it has to hold what the assistant says, louder than this. If it fails in that for so many rounds, only the
 /// app's own sound is used.
@@ -206,7 +209,7 @@ pub enum FromSpeaker<'a> {
     },
     /// What the user has just heard of the reply.
     News(Vec<News>),
-    /// It has run dry in the middle of what the assistant says. So many rounds it gets in advance from now on.
+    /// It has run dry in the middle of what the assistant says. So many milliseconds it gets in advance from now on.
     Dry(u32),
     Problem(Problem),
 }
@@ -1124,7 +1127,7 @@ impl Playing {
         let waiting = unsafe { self.stream.client.GetCurrentPadding() }?;
         if waiting == 0 && position > 0 {
             if self.speaks {
-                self.ahead = (self.ahead + 1).min(MOST_AHEAD);
+                self.ahead = (self.ahead + MORE_AHEAD).min(MOST_AHEAD);
                 AHEAD.store(self.ahead, SeqCst);
                 tell(FromSpeaker::Dry(self.ahead));
             }
@@ -1132,8 +1135,13 @@ impl Playing {
             self.anew = self.all.is_none();
         }
         self.speaks = mouth.speaks();
-        let ahead = if self.speaks { self.ahead } else { SILENCE_AHEAD };
-        let ahead = (self.stream.round * ahead).min(self.stream.room);
+        let round = self.stream.round;
+        let ahead = if self.speaks {
+            (self.rate * self.ahead / 1_000).max(round * LEAST_ROUNDS)
+        } else {
+            round * SILENCE_AHEAD
+        };
+        let ahead = ahead.min(self.stream.room);
         self.part.resize(ahead.saturating_sub(waiting) as usize, 0);
         if !self.part.is_empty() {
             mouth.fill(&mut self.part);

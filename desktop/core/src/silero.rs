@@ -161,8 +161,13 @@ pub(crate) mod tests {
 
     /// A made-up voice: a buzz through three resonances that glide from vowel to vowel, one syllable of 180 ms for each. The
     /// model takes it for speech, so no recording of a person is needed.
-    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a test")]
     pub(crate) fn say(vowels: &str, level: f64) -> Vec<i16> {
+        say_as(130.0, 1.0, vowels, level)
+    }
+
+    /// The same as another person: how high the voice is, and how much smaller the throat.
+    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a test")]
+    pub(crate) fn say_as(height: f64, smaller: f64, vowels: &str, level: f64) -> Vec<i16> {
         let shape = |i: usize| match vowels.as_bytes()[i.min(vowels.len() - 1)] {
             b'a' => [700.0, 1200.0, 2600.0],
             b'e' => [450.0, 1900.0, 2600.0],
@@ -175,7 +180,7 @@ pub(crate) mod tests {
             .map(|i| {
                 let at = i as f64 / (180 * MS) as f64;
                 let glide = ((at.fract() - 0.6) / 0.4).max(0.0);
-                phase += 130.0 * (1.0 + 0.12 * (2.0 * PI * 2.5 * i as f64 / 16000.0).sin()) / 16000.0;
+                phase += height * (1.0 + 0.12 * (2.0 * PI * 2.5 * i as f64 / 16000.0).sin()) / 16000.0;
                 let mut x = 0.0;
                 if phase >= 1.0 {
                     phase -= 1.0;
@@ -183,7 +188,8 @@ pub(crate) mod tests {
                 }
                 for (n, past) in past.iter_mut().enumerate() {
                     let (a, b) = (shape(at as usize)[n], shape(at as usize + 1)[n]);
-                    let (pitch, narrow) = (a + (b - a) * glide, (-PI * (80.0 + 40.0 * n as f64) / 16000.0).exp());
+                    let (pitch, narrow) =
+                        ((a + (b - a) * glide) * smaller, (-PI * (80.0 + 40.0 * n as f64) / 16000.0).exp());
                     let next =
                         x + 2.0 * narrow * (2.0 * PI * pitch / 16000.0).cos() * past[0] - narrow * narrow * past[1];
                     *past = [next, past[0]];

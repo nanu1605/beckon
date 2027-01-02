@@ -20,7 +20,18 @@
 | The bar looked as if it had only 30 pictures a second | You were right. The light around it should be drawn half as often only on PCs without a graphics card, but the app took every PC for one of those. And while the bar opened, the page had to draw it anew for every picture | The graphics card opens and closes the bar alone, with every picture that your screen can show: 60, 120, 144 or more. The light moves just as smoothly |
 | The voice sometimes broke in the middle of an answer | Beckon heard itself through your loudspeaker. What is left of that after the echo is taken out sounded like the beginning of your voice, so it got much quieter for a third of a second, to let you speak. I let it give 88 answers with the real voices in eight made-up rooms. Its voice broke 204 times, and another 22 times it even stopped itself | It knows how loud these remains can be, and hardly ever takes them for you. In the same 88 answers, its voice breaks 24 times, and 16 of these are in one room with bare walls. It stops itself 4 times. The price: over a loudspeaker, you have to speak a little longer before it stops for you, mostly 0.1 to 0.3 seconds, and longer with a soft voice. Esc always stops it at once |
 
-On a real Windows at GitHub, with an echo, the recording of the old version has such a break in the first answer, 0.44 seconds long. In the new one, it is gone, and it falls silent just as quickly when somebody speaks. But I could not measure it in your room. So the app now counts how often the voice breaks and then goes on, and your server shows that in the line "Breaks" of `times.sh`. If Beckon stops altogether although you said nothing, please tell me: no program can know that.
+On a real Windows at GitHub, with an echo, the recording of the old version has such a break in the first answer, 0.44 seconds long. In the new one, it is gone, and it falls silent just as quickly when somebody speaks. But I could not measure it in your room. So the app now counts how often the voice breaks and then goes on, and your server shows that in the line "Breaks" of `times.sh`.
+
+**Version 0.4.2, on 2 January 2027.** You tried 0.4.1, and the voice still broke: in 2 of 3 answers, twice quieter, twice silent for a moment, and once without sound. My made-up rooms had been too easy. In harder ones, with the sound processing of a cheap laptop, bare walls or somebody else talking, the same happened to me too. So the repair is another one now:
+
+| What went wrong | Now |
+|---|---|
+| It got quieter or silent at every hint of a voice, to let you speak. Most of these hints were its own voice | It goes on at full volume until it is as good as certain that you speak, and then it falls silent at once. For that, it learns how much of its own voice stays behind in your room, in every range of tones. If nobody goes on speaking, it carries on where it was, and needs more the next time |
+| Once, the sound did not come in time. The voices themselves were not late: in 32 real answers, their sound always came early enough | The loudspeaker gets twice the supply, for moments in which the PC is busy, and a reply begins with more in store, for a hiccup of the internet |
+
+In 240 answers in 20 ordinary made-up rooms, its voice broke 90 times with 0.4.1, and never with 0.4.2. It can still happen in three cases: if somebody else talks in the room, in a large, empty hall, and with a microphone that keeps changing its own loudness. **The price:** it stops a little later when you talk over it. In a normal voice, that is mostly after 0.3 seconds (before: 0.2), with a headset too (before: 0.1), and with a soft voice mostly after about 1.2 seconds (before: 0.6). The specification wants 0.15 seconds. Both together are not possible over a loudspeaker. Esc always stops it at once. The numbers are in [decision 0011](../decisions/0011-phase-2-working-choices.md).
+
+Your server now also counts how often Beckon stopped although nobody said a word.
 
 ## What is there now
 
@@ -110,5 +121,5 @@ My tests of this phase have cost about $2.50 of your OpenRouter credit.
 
 ## What I need from you
 
-1. Install version 0.4.1, and tell me whether the voice still breaks.
+1. Install version 0.4.2, and tell me whether the voice still breaks, and whether it still stops soon enough for you.
 2. Your go-ahead for Phase 5. I don't begin it before.

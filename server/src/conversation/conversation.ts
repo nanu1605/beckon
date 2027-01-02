@@ -318,6 +318,7 @@ export class Conversation {
     if (!turn.over) return this.#stop(heard_ms);
     // The reply was complete here, and the app was still playing it. What the user has not heard was not said.
     if (turn.reply) {
+      this.#write(() => this.#parts.usage.writeInterrupted(turn.id, this.#userId));
       if (turn.session && turn.session === this.#voice?.session) turn.session.cancelReply(heard_ms);
       else this.#shorten(turn, heardPart({ text: turn.said, ms: turn.soundMs, complete: true }, heard_ms)); // the voice has been told anew since
     }

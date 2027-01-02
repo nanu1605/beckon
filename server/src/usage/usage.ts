@@ -161,6 +161,11 @@ export class UsageBook {
     await client.query("UPDATE turns SET heard_first_ms = $3, heard_answer_ms = $4, lowered = $5, paused = $6, gaps = $7 WHERE id = $1 AND user_id = $2", [turnId, userId, ...[first, answer, lowered, paused, gaps].map(whole)]);
   }
 
+  /** The user has stopped a reply that was complete here, and that was still being played. */
+  async writeInterrupted(turnId: string, userId: string): Promise<void> {
+    await this.#database.query("UPDATE turns SET interrupted = true WHERE id = $1 AND user_id = $2", [turnId, userId]);
+  }
+
   /** Writes down one paid request, and returns what it has cost. Without a user, it was for nobody in particular, such as a health check. */
   async writeCost(userId: string | undefined, turnId: string | undefined, kind: Kind, provider: string, usage: ProviderUsage, taskId?: string): Promise<number> {
     const [prices, { money }] = await Promise.all([this.#priceTable(), this.#settings()]);

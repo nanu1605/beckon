@@ -4,6 +4,7 @@
 pub mod act;
 pub mod api;
 pub mod browser;
+mod canceller;
 pub mod chimes;
 pub mod devices;
 pub mod ears;
@@ -13,6 +14,7 @@ pub mod level;
 pub mod link;
 pub mod log;
 pub mod mouth;
+mod over;
 pub mod place;
 pub mod preferences;
 pub mod rate;

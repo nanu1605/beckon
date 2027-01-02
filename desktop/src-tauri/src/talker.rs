@@ -55,16 +55,16 @@ impl Body for Talker {
         self.sound.finish();
     }
 
-    fn lower(&mut self) {
-        self.sound.lower();
-    }
-
     fn pause(&mut self) {
         self.sound.pause();
     }
 
     fn go_on(&mut self) {
         self.sound.go_on();
+    }
+
+    fn nobody_spoke(&mut self) {
+        self.sound.nobody_spoke();
     }
 
     fn hush(&mut self) -> u32 {

@@ -9,16 +9,10 @@ pub type Ticks = u64;
 const A_SECOND: u64 = 10_000_000;
 
 /// So much has to be there before a sentence begins, and again after it has run dry, so that a hiccup of the connection does
-/// not cut it: 80 ms.
-const CUSHION_MS: usize = 80;
+/// not cut it: 120 ms, the most that the specification allows. The first piece from the server is longer than that, so nobody waits for it.
+const CUSHION_MS: usize = 120;
 /// Sound that begins in the middle would click, so it takes 5 ms.
 const FADE_MS: usize = 5;
-/// While somebody may be starting to speak, the assistant is this loud, 15 decibels less than usual. It gets there within 20 ms, so that it
-/// does not sound like a break, stays so for 300 ms, and then takes 150 ms to come back.
-const LOW: f32 = 0.178;
-const GETS_LOW_MS: usize = 20;
-const LOW_MS: usize = 300;
-const COMES_BACK_MS: usize = 150;
 
 /// What the user has just heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +46,6 @@ struct Inside {
     flows: bool,
     /// How loud the next sample is, from 0 to 1.
     volume: f32,
-    /// So many more samples are played at a low volume. Afterwards it comes back slowly.
-    low: usize,
-    comes_back: bool,
     /// Samples of this reply that were heard, and which part of it is heard now.
     heard: usize,
     sounding: Option<bool>,
@@ -85,19 +76,6 @@ impl Inside {
     fn next(&mut self, cushion: usize) -> bool {
         self.flows = !self.waiting.is_empty() && (self.flows || self.complete || self.waiting.len() >= cushion);
         self.flows && !self.paused
-    }
-
-    /// How loud the next sample is. It goes from one volume to another in small steps, so that nothing clicks.
-    fn next_volume(&mut self, fade: f32, down: f32, back: f32) -> f32 {
-        let (to, step) = if self.low > 0 {
-            self.low -= 1;
-            (LOW, down)
-        } else {
-            (1.0, if self.comes_back && self.volume >= LOW { back } else { fade })
-        };
-        self.volume += (to - self.volume).clamp(-step, step);
-        self.comes_back &= self.volume < 1.0;
-        self.volume
     }
 
     /// The sound card has played everything up to `position`.
@@ -186,14 +164,6 @@ impl Mouth {
         self.inside(|inside| inside.complete = true);
     }
 
-    /// Quieter for a moment. Somebody may be starting to speak. It is heard as soon as the sound card has played what it has
-    /// got.
-    pub fn lower(&self) {
-        self.inside(|inside| {
-            (inside.low, inside.comes_back) = (self.rate * LOW_MS / 1000, true);
-        });
-    }
-
     /// Silence at once. What was not heard yet stays.
     pub fn pause(&self) {
         self.inside(|inside| {
@@ -253,9 +223,7 @@ impl Mouth {
 
     /// Fills what the sound card takes next, and says where in its count that begins.
     pub fn fill(&self, out: &mut [i16]) -> u64 {
-        let step = |way: f32, ms: usize| way / ((self.rate * ms / 1000).max(1) as f32);
-        let (fade, down) = (step(1.0, FADE_MS), step(1.0 - LOW, GETS_LOW_MS));
-        let (back, cushion) = (step(1.0 - LOW, COMES_BACK_MS), self.cushion());
+        let (fade, cushion) = (((self.rate * FADE_MS / 1000).max(1) as f32).recip(), self.cushion());
         self.inside(|inside| {
             let at = inside.given;
             let mut done = 0;
@@ -272,7 +240,9 @@ impl Mouth {
                     for slot in &mut rest[..samples] {
                         let sample = inside.waiting.pop_front().unwrap_or(0);
                         inside.speech.push_back(sample);
-                        *slot = scaled(sample, inside.next_volume(fade, down, back));
+                        // In small steps, so that nothing clicks.
+                        inside.volume = (inside.volume + fade).min(1.0);
+                        *slot = scaled(sample, inside.volume);
                     }
                     (samples, Some(part))
                 } else {
@@ -354,7 +324,7 @@ fn scaled(sample: i16, volume: f32) -> i16 {
 mod tests {
     use super::*;
 
-    /// 1000 samples a second, so that a sample is a millisecond. A fade has 5 of them, and the cushion 80.
+    /// 1000 samples a second, so that a sample is a millisecond. A fade has 5 of them, and the cushion 120.
     const RATE: u32 = 1_000;
     const MS: Ticks = A_SECOND / 1_000;
 
@@ -434,14 +404,14 @@ mod tests {
     fn it_waits_for_a_cushion_then_speaks_and_tells_what_is_heard_and_when() {
         let mut card = Card::new();
         card.run(100);
-        card.mouth.add(&loud(60), true);
+        card.mouth.add(&loud(100), true);
         card.run(100);
-        assert_eq!((card.heard(), card.told()), (0, vec![]), "60 ms are not enough yet");
+        assert_eq!((card.heard(), card.told()), (0, vec![]), "100 ms are not enough yet");
         card.mouth.add(&loud(40), true);
         card.run(200);
         // The sound card had some silence in advance.
-        assert_eq!(card.told(), [(220, News::Begins { ready: true }), (310, News::Waits)]);
-        assert_eq!(card.heard(), 100);
+        assert_eq!(card.told(), [(220, News::Begins { ready: true }), (350, News::Waits)]);
+        assert_eq!(card.heard(), 140);
         assert!(!card.mouth.is_empty());
         // The answer itself comes a moment later.
         card.mouth.add(&loud(100), false);
@@ -449,9 +419,9 @@ mod tests {
         card.run(200);
         assert_eq!(card.told(), [(420, News::Begins { ready: false }), (510, News::Ends)]);
         assert!(card.mouth.is_empty());
-        assert_eq!(card.mouth.hush(card.now), 200);
+        assert_eq!(card.mouth.hush(card.now), 240);
         card.run(100);
-        assert_eq!((card.heard(), card.told()), (200, vec![]));
+        assert_eq!((card.heard(), card.told()), (240, vec![]));
     }
 
     #[test]
@@ -469,7 +439,7 @@ mod tests {
     #[test]
     fn a_reply_that_was_heard_before_its_end_was_known_still_ends_once() {
         let mut card = Card::new();
-        card.mouth.add(&loud(100), false);
+        card.mouth.add(&loud(120), false);
         card.run(200);
         card.told();
         card.mouth.finish();
@@ -480,7 +450,7 @@ mod tests {
         card.mouth.add(&loud(30), false);
         card.mouth.finish();
         card.run(100);
-        assert_eq!(card.heard(), 130);
+        assert_eq!(card.heard(), 150);
         // And one without any sound.
         card.mouth.hush(card.now);
         card.told();
@@ -510,31 +480,6 @@ mod tests {
         assert_eq!(card.got[went_on + 4], 1_305, "after a fade of 5 ms it is as loud as before");
         assert_eq!(card.got[went_on], 1_301 / 5);
         assert_eq!(card.mouth.hush(card.now), 1_000);
-    }
-
-    #[test]
-    fn it_gets_quieter_at_once_and_comes_back_slowly() {
-        let mut card = Card::new();
-        card.mouth.add(&loud(2_000), false);
-        card.run(300);
-        card.mouth.lower();
-        card.run(100);
-        // Another sign that somebody speaks: it stays quiet for longer.
-        card.mouth.lower();
-        card.run(1_000);
-        let quiet = card.got.iter().filter(|sample| (170..180).contains(*sample)).count();
-        assert!((375..=460).contains(&quiet), "{quiet} ms");
-        let coming_back = card.got.iter().filter(|sample| (180..1_000).contains(*sample)).count();
-        assert!((160..=180).contains(&coming_back), "{coming_back} ms, with the 20 on the way down");
-        assert_eq!(card.got[1_000], 1_000);
-        card.mouth.finish();
-        card.run(1_000);
-        assert_eq!((card.heard(), card.mouth.hush(card.now)), (2_000, 2_000), "nothing is lost");
-        // The next reply is as loud as always.
-        card.mouth.add(&loud(100), false);
-        card.mouth.finish();
-        card.run(300);
-        assert!(card.got.iter().rev().filter(|sample| **sample == 1_000).count() > 1_000 + 90);
     }
 
     #[test]

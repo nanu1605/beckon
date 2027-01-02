@@ -9,14 +9,12 @@
 
 use std::{array, collections::VecDeque, f32::consts::TAU, ops::Range};
 
-use sonora::{
-    AudioProcessing, Config, StreamConfig,
-    config::{EchoCanceller, EchoCanceller3Config},
-};
 use sonora_fft::fft4g::Fft4g;
 
 use crate::{
+    canceller::Canceller,
     mouth::Ticks,
+    over::Over,
     rate::{BLOCK, RATE},
     reference::Reference,
 };
@@ -37,12 +35,12 @@ const ALIKE: f32 = 0.65;
 /// It is compared over so many blocks, and may be so many blocks away from where the echo usually is.
 const COMPARED: usize = 8;
 const AWAY: usize = 3;
-/// What comes back from the walls comes up to so much later, and is a little less alike.
-const FROM_THE_WALLS: usize = 15;
-const ALIKE_FROM_THERE: f32 = 0.6;
 /// To find out how long the way of the echo takes, more is compared: 800 ms. No echo is later than half a second.
 const LONG: usize = 80;
 const LATEST: usize = 50;
+/// As long as the way is not known, it is taken for a short one. What the assistant says arrives within so many blocks.
+const USUAL_WAY: usize = 1;
+const ARRIVES: usize = 4;
 /// How often that is done, and how alike both have to be.
 const EVERY: usize = 10;
 const SURE: f32 = 0.5;
@@ -95,44 +93,16 @@ const SWELLS: usize = 15;
 const A_CLICK: usize = 6;
 const HOLDS: usize = 30;
 
-/// What the canceller leaves of the assistant's voice can sound like somebody who begins to speak. So it is measured all the time how loud
-/// that was at most, compared with what was played, in decibels (`Remains`). In a room, sound fades by this much in a block, or faster.
-const RINGS_OUT: f32 = 0.6;
-/// This is forgotten by so much in a block, because the canceller gets better. It counts only after 300 ms, because by then it is clear
-/// whether a voice goes on that is no remains, but the user. And it counts only while something is played that is hardly quieter than what
-/// was played just before.
-const FORGETS: f32 = 0.07;
-const LEAST: f32 = -60.0;
-const LATER: usize = 30;
-const NEARBY: f32 = 10.0;
-const TOO_QUIET: f32 = -55.0;
-/// A judgement of the speech detection stands for so many blocks. What is left of the assistant's voice comes in short pieces, and after four
-/// judgements with a voice more than without one, it is somebody else.
-const A_JUDGEMENT: usize = 3;
-const GOES_ON: usize = 12;
-/// After so many blocks without the assistant's voice, what was not learned yet is forgotten. The user answers now.
-const OVER: usize = 20;
-/// Whoever is louder than the remains by this much, at least for a moment in the last 80 ms, is the user. By so much more, it is the user
-/// also if it sounds like what was played.
-const ABOVE: f32 = 3.0;
-const FAR_ABOVE: f32 = 10.0;
-const A_MOMENT: usize = 8;
-/// Whoever is about as loud as the remains can be the user as well, if hardly anything is left in this room.
-const NEARLY: f32 = -3.0;
-const HARDLY_ANYTHING: f32 = -8.0;
-/// What is hardly louder than the room itself can be anything. Its noise can also get louder, and then that is noticed after a few seconds.
-const OVER_THE_FLOOR: f32 = 10.0;
-const FLOOR_RISES: f32 = 0.02;
-
-/// Whose voice the microphone hears while the assistant speaks.
+/// Whose voice the microphone hears.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Whose {
+    /// Nothing of the assistant is in it. So if there is a voice, it is that of the user.
     #[default]
     TheUsers,
-    /// It can be that of the user, or what is left of the assistant's own one.
+    /// The assistant speaks, and a voice can be its own one.
     Unclear,
-    /// Most likely, it is the assistant's own one.
-    Its,
+    /// It does, and somebody speaks over it.
+    OverIt,
 }
 
 /// Whether the microphone hears what is played.
@@ -148,15 +118,16 @@ pub enum Room {
 }
 
 pub struct Echo {
-    canceller: AudioProcessing,
+    canceller: Canceller,
     reference: Reference,
     /// Blocks since something was played, and in which something was played.
     silent: usize,
     learned: usize,
     spectrum: Spectrum,
-    /// What was played, what the microphone has heard, and what is left of it.
+    /// What was played, what the microphone has heard, what is left of it after the first step of the canceller, and what at the end.
     source: Trail,
     heard: Trail,
+    first: Trail,
     left: Trail,
     /// How many blocks the way of the echo takes, if that is known, what was found the last time, and how often in a row.
     way: Option<usize>,
@@ -185,19 +156,22 @@ pub struct Echo {
     again: bool,
     /// It has given something since then. Until it does, perfect silence says nothing about the room.
     alive: bool,
-    remains: Remains,
+    over: Over,
+    /// The way of the echo that it goes by.
+    over_way: Option<usize>,
 }
 
 impl Default for Echo {
     fn default() -> Self {
         Self {
-            canceller: canceller(),
+            canceller: Canceller::default(),
             reference: Reference::new(RATE),
             silent: RINGS,
             learned: 0,
             spectrum: Spectrum::new(),
             source: Trail::new(LATEST + LONG),
             heard: Trail::new(LONG),
+            first: Trail::new(1),
             left: Trail::new(COMPARED),
             way: None,
             found: None,
@@ -217,7 +191,8 @@ impl Default for Echo {
             while_played: None,
             again: false,
             alive: false,
-            remains: Remains::default(),
+            over: Over::default(),
+            over_way: None,
         }
     }
 }
@@ -227,6 +202,7 @@ impl Echo {
     /// volume can be another one. And if it is not known yet whether there is an echo, what was heard before only made it unclear.
     pub fn begin_anew(&mut self) {
         (self.again, self.alive) = (true, false);
+        self.over.forget_the_moment();
         (self.spoken, self.loudest) = (0, 0.0);
         if self.room == Room::Unknown {
             (self.together, self.in_quiet) = (Together::new(), Together::new());
@@ -247,7 +223,7 @@ impl Echo {
     /// Takes the echo out of the next 10 ms from the microphone, which were recorded from `at` on. `itself` says that the
     /// assistant's voice is among what is played.
     pub fn remove(&mut self, block: &mut [f32; BLOCK], at: Ticks, itself: bool) {
-        let (mut source, jumped) = self.reference.take(at);
+        let (source, jumped) = self.reference.take(at);
         let again = std::mem::take(&mut self.again);
         if jumped && !again && self.sounds() {
             self.learned = 0;
@@ -259,17 +235,10 @@ impl Echo {
         }
         self.source.add(&self.spectrum, &source);
         self.heard.add(&self.spectrum, block);
-        let (played, heard) = (source, *block);
-        // Both can only fail if a block has another length.
-        let fine = self.canceller.process_render_f32(&[&played], &mut [&mut source]);
-        let left = self.canceller.process_capture_f32(&[&heard], &mut [block]);
-        debug_assert!(fine.is_ok() && left.is_ok());
+        self.canceller.play(&source);
+        let first = self.canceller.remove(block);
+        self.first.add(&self.spectrum, &first);
         self.left.add(&self.spectrum, block);
-        if itself {
-            self.remains.add(self.source.powers[0], self.left.power(), self.heard.power(), self.way);
-        } else {
-            self.remains.rest(self.heard.power());
-        }
         self.count += 1;
         self.alive |= self.heard.power() > NOTHING;
         self.look_for_quiet();
@@ -333,33 +302,40 @@ impl Echo {
         self.left.alike(&self.source, COMPARED, ways, false).is_some_and(|(_, likeness)| likeness >= ALIKE)
     }
 
-    /// The speech detection has judged the last moments of what is left.
-    pub fn is_a_voice(&mut self, voice: bool) {
-        let goes_on = &mut self.remains.goes_on;
-        *goes_on = if voice { *goes_on + A_JUDGEMENT } else { goes_on.saturating_sub(A_JUDGEMENT) };
+    /// Whether somebody speaks over the assistant. This has to be asked for every block in which its voice can be in the microphone.
+    /// `voice` says whether the speech detection hears one in what is left.
+    pub fn is_talked_over(&mut self, voice: bool) -> bool {
+        if let Some(way) = self.way {
+            let usual = self.over_way.get_or_insert(way);
+            // A voice that is heard at the same time can hide it for a while. That is no other way.
+            if self.steady >= STEADY {
+                *usual = way;
+            }
+        }
+        let way = self.over_way.unwrap_or(USUAL_WAY);
+        // It comes straight and from the nearest walls.
+        let mut arrives = [f32::MIN; BANDS];
+        for played in self.source.bands.iter().rev().skip(way).take(ARRIVES) {
+            arrives.iter_mut().zip(played).for_each(|(arrives, played)| *arrives = arrives.max(*played));
+        }
+        // While the canceller learns the way anew, a lot more is left than usual, and nobody has to have spoken.
+        let knows = self.knows_the_way();
+        self.first.bands.back().is_some_and(|left| self.over.hear(&arrives, left, voice) && knows)
     }
 
-    /// Whose voice it can be that is in what is left while the assistant speaks.
-    ///
-    /// Without this, the assistant took its own voice for the user's again and again, and got quieter for a moment. In 88 answers in eight
-    /// made-up rooms with the real voices, that happened 179 times, 25 times it fell silent, and 22 times it stopped itself. Now it is 23
-    /// times, once and 4 times. The other side of it: the user has to speak longer before it stops, mostly by 0.1 to 0.3 seconds, and between
-    /// bare walls much longer. Whoever changes something here has to try both sides.
-    pub fn whose(&self) -> Whose {
-        let ways =
-            self.way.map_or(0..LATEST + 1, |way| way.saturating_sub(AWAY)..(way + FROM_THE_WALLS + 1).min(LATEST + 1));
-        let is_alike = |(_, likeness): (usize, f32)| likeness >= ALIKE_FROM_THERE;
-        let above = self.remains.above.iter().copied().fold(f32::MIN, f32::max);
-        let sounds_like_it =
-            || self.left.alike(&self.source, COMPARED, ways, false).is_some_and(is_alike) && above < FAR_ABOVE;
-        if !self.knows_the_way() || sounds_like_it() {
-            Whose::Its
-        } else if above >= ABOVE {
-            Whose::TheUsers
-        } else if above >= NEARLY && self.remains.most.is_none_or(|most| most <= HARDLY_ANYTHING) {
-            Whose::Unclear
-        } else {
-            Whose::Its
+    /// It was not so, or it was only a cough.
+    pub fn was_not_talked_over(&mut self) {
+        self.over.was_wrong();
+    }
+
+    pub fn how_sure(&self) -> [(f32, f32); 2] {
+        self.over.how_sure()
+    }
+
+    /// The same for a block in which it cannot be.
+    pub fn is_not_talked_over(&mut self) {
+        if let Some(heard) = self.first.bands.back() {
+            self.over.rest(heard);
         }
     }
 
@@ -451,122 +427,14 @@ impl Echo {
     }
 }
 
-/// How loud what is left of the assistant's voice can be at the moment, by what was left of it until now. The canceller never takes away all
-/// of it, and that can sound like somebody who begins to speak. In a room with bare walls, a lot is left, and in others hardly anything.
-struct Remains {
-    /// How loud the last blocks were that were played, the newest first.
-    played: VecDeque<f32>,
-    /// How loud they still are in the room, where sound fades only slowly.
-    rings: f32,
-    /// How much louder or quieter than that the microphone was, without the echo. Nothing if it was hardly louder than the room itself.
-    lately: VecDeque<Option<f32>>,
-    /// The most of it, a little less with every block. Nothing as long as nothing was left that one could have heard.
-    most: Option<f32>,
-    /// For about how many blocks a voice has been going on.
-    goes_on: usize,
-    /// For how many blocks nothing was played that could leave anything.
-    still: usize,
-    /// How loud the microphone was in its quietest moments: the noise of the room.
-    floor: f32,
-    /// By how much the last blocks were louder than what could be left.
-    above: VecDeque<f32>,
-}
-
-impl Default for Remains {
-    fn default() -> Self {
-        Self {
-            played: VecDeque::new(),
-            rings: decibels(0.0),
-            lately: VecDeque::new(),
-            most: None,
-            goes_on: 0,
-            still: 0,
-            floor: 0.0,
-            above: VecDeque::new(),
-        }
-    }
-}
-
-impl Remains {
-    /// The next block, in which the assistant speaks: how loud it was, and what the microphone has heard without the echo and with it.
-    fn add(&mut self, played: f32, left: f32, heard: f32, way: Option<usize>) {
-        self.played.push_front(decibels(played));
-        self.played.truncate(LATEST + AWAY);
-        let begins = way.map_or(0, |way| way.saturating_sub(2));
-        let arrives = self.played.iter().skip(begins).take(if way.is_some() { 5 } else { LATEST + AWAY });
-        let arrives = arrives.copied().fold(decibels(0.0), f32::max);
-        self.rings = arrives.max(self.rings - RINGS_OUT);
-        self.look_at_the_floor(heard);
-        let (left, noise) = (decibels(left), self.floor + OVER_THE_FLOOR);
-        self.above.push_front(left - (self.rings + self.most.unwrap_or(LEAST)).max(noise));
-        self.above.truncate(A_MOMENT);
-        // While nothing is played, nothing can be learned, and nothing is forgotten.
-        if arrives < TOO_QUIET {
-            self.still += 1;
-            if self.still > OVER {
-                self.lately.clear();
-            }
-            return;
-        }
-        self.still = 0;
-        if arrives < self.rings - NEARBY {
-            return;
-        }
-        self.lately.push_back((left > noise).then_some(left - self.rings));
-        if self.lately.len() > LATER {
-            let mut before = self.lately.pop_front().flatten();
-            // That is the user, whom it has not noticed yet. Whoever learned their voice as remains would never notice them.
-            if self.goes_on >= GOES_ON {
-                before = before.zip(self.most).map(|(before, most)| before.min(most));
-            }
-            self.most = self.most.into_iter().chain(before).reduce(f32::max).map(|most| (most - FORGETS).max(LEAST));
-        }
-    }
-
-    /// The assistant does not speak. What is played besides, such as a film, says nothing about its voice.
-    fn rest(&mut self, heard: f32) {
-        self.look_at_the_floor(heard);
-        self.played.clear();
-        self.lately.clear();
-        self.above.clear();
-        self.rings = decibels(0.0);
-    }
-
-    fn look_at_the_floor(&mut self, heard: f32) {
-        // Perfect silence, as some microphones give it at the beginning, says nothing about a room.
-        if heard > 2.0 * NOTHING {
-            self.floor = (self.floor + FLOOR_RISES).min(decibels(heard));
-        }
-    }
-}
-
-fn decibels(power: f32) -> f32 {
-    10.0 * (power + NOTHING).log10()
-}
-
-fn canceller() -> AudioProcessing {
-    let mut tuning = EchoCanceller3Config::default();
-    // Usually, it lets a voice that begins through only little by little. Here the assistant has to fall silent at once.
-    tuning.suppressor.normal_tuning.max_inc_factor = 4.0;
-    tuning.suppressor.nearend_tuning.max_inc_factor = 4.0;
-    tuning.suppressor.floor_first_increase = 0.001;
-    let one_channel = StreamConfig::new(RATE, 1);
-    AudioProcessing::builder()
-        .config(Config { echo_canceller: Some(EchoCanceller::default()), ..Config::default() })
-        .capture_config(one_channel)
-        .render_config(one_channel)
-        .echo_canceller3_config(tuning)
-        .build()
-}
-
 /// The sound of 25 ms is taken apart into its tones, 31 Hz from one to the next, and these are put together to bands that
 /// get wider towards the top, as in the ear.
 const SPAN: usize = 400;
 const TONES: usize = 512;
-const BANDS: usize = 18;
+pub const BANDS: usize = 18;
 /// Below this sum of all bands, 45 decibels less than that of a usual voice, a block is silent.
 const SILENT_BANDS: f32 = -45.0 * BANDS as f32;
-type Bands = [f32; BANDS];
+pub type Bands = [f32; BANDS];
 /// The tones from 250 to 3,800 Hz, in which a voice has almost all of its power.
 const VOICE: Range<usize> = 8..123;
 

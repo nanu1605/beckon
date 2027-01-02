@@ -180,7 +180,8 @@ await step("whoever talks over the assistant silences it", async () => {
   }
   measures["voice_to_silence_with_echo_ms"] = took.map(Math.round);
   measures["voice_to_silence_ms"] = inQuiet.map(Math.round);
-  assert.ok(median(inQuiet) < 400 && median(took) < 700, "it stops before the user has said two words");
+  // Since 0.4.2, it goes on as if nothing were until it is certain.
+  assert.ok(median(inQuiet) < 500 && median(took) < 900, "it stops before the user has said three words");
 });
 
 /** Another program plays the story again and again, as a film in the background would. */

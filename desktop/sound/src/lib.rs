@@ -6,6 +6,7 @@
 mod wasapi;
 
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
@@ -17,6 +18,7 @@ use beckon_core::{
     chimes,
     devices::{Device, Pick, Side},
     ears::Ears,
+    echo::Whose,
     level::Level,
     mouth::{Mouth, Ticks},
     preferences::Preferences,
@@ -31,6 +33,8 @@ use self::wasapi::{FromMicrophone, FromSpeaker, Learned, Microphone, Problem, Sp
 const SPEAKS: u32 = 24_000;
 /// The orb moves with every 20 ms of what the assistant says.
 const LEVEL_PIECE: usize = SPEAKS as usize / 50;
+/// The loudspeaker gets that 80 ms before it is heard (`wasapi::SPEECH_AHEAD`). The orb waits for half of them, and has 50 ms to move.
+const ORB_WAITS: usize = 2;
 /// The loudspeaker is closed when nothing was played for so long. Opening it again takes a moment.
 const RESTS_AFTER: Ticks = 3 * 10_000_000;
 
@@ -173,10 +177,6 @@ impl Sound {
         self.0.speak_without_a_speaker();
     }
 
-    pub fn lower(&self) {
-        self.0.mouth.lower();
-    }
-
     pub fn pause(&self) {
         self.0.mouth.pause();
         self.hurry();
@@ -184,6 +184,11 @@ impl Sound {
 
     pub fn go_on(&self) {
         self.0.mouth.go_on();
+    }
+
+    /// The assistant has fallen silent because somebody seemed to speak over it, and then there was nobody.
+    pub fn nobody_spoke(&self) {
+        locked(&self.0.ears).nobody_spoke();
     }
 
     pub fn hush(&self) -> u32 {
@@ -221,7 +226,7 @@ impl Sound {
             treatments: &[Treatment::Raw, Treatment::Usual, Treatment::Call],
             learned: self.0.learned.clone(),
         };
-        let (inside, mut level) = (Arc::downgrade(&self.0), Level::default());
+        let (inside, mut level, mut over) = (Arc::downgrade(&self.0), Level::default(), false);
         let hear = move |what: FromMicrophone| {
             let Some(inside) = inside.upgrade().filter(|inside| inside.listening.load(SeqCst) == number) else {
                 return;
@@ -236,7 +241,18 @@ impl Sound {
                     }
                 }
                 FromMicrophone::Sound { samples, rate, at } => {
-                    for piece in locked(&inside.ears).hear(samples, rate, at, inside.mouth.speaks()) {
+                    let mut ears = locked(&inside.ears);
+                    let pieces = ears.hear(samples, rate, at, inside.mouth.speaks());
+                    // If the assistant ever falls silent although nobody has spoken, one finds here how sure it was.
+                    for piece in &pieces {
+                        let now = piece.whose == Whose::OverIt;
+                        if now && !over {
+                            (inside.note)("voice.over", &ears.how_sure());
+                        }
+                        over = now;
+                    }
+                    drop(ears);
+                    for piece in pieces {
                         (inside.level)(Mode::Listening, level.hear(&piece.sound));
                         let at = inside.since(piece.ends);
                         inside.tell(Event::Heard { piece, at });
@@ -266,6 +282,7 @@ impl Sound {
         self.0.voiceless.store(false, SeqCst);
         let inside = Arc::downgrade(&self.0);
         let (mut level, mut kept, mut used) = (Level::default(), Vec::new(), wasapi::now());
+        let mut coming = VecDeque::with_capacity(ORB_WAITS + 1);
         let hear = move |what: FromSpeaker| {
             let Some(inside) = inside.upgrade() else { return };
             match what {
@@ -284,7 +301,12 @@ impl Sound {
                     kept.extend_from_slice(samples);
                     let (pieces, rest) = kept.as_chunks::<LEVEL_PIECE>();
                     for piece in pieces {
-                        (inside.level)(Mode::Speaking, level.hear(piece));
+                        coming.push_back(level.hear(piece));
+                        if coming.len() > ORB_WAITS
+                            && let Some(level) = coming.pop_front()
+                        {
+                            (inside.level)(Mode::Speaking, level);
+                        }
                     }
                     kept = rest.to_vec();
                     inside.rest_if_nothing_is_said(&mut used);

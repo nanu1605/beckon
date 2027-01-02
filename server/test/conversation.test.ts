@@ -81,8 +81,13 @@ test("a spoken turn goes all the way: words, first words, answer, what it took, 
   // Behind Cloudflare, it says where. And what is paid for nobody in particular does not make talking look dearer than it is.
   await server.database.query("UPDATE turns SET way_ms = 340, way_through = 'FRA', voice_out_ms = 120000 - voice_in_ms");
   me.line.send({ type: "turn.heard", session_id: me.session, turn: 1, first_sound_ms: 940, answer_ms: 1_100, heard_ms: 700, lowered: 2, paused: 0, gaps: 1 });
-  await eventually(async () => assert.match((await timesOf(server.database, 24)).join("\n"), /^Breaks {10}in 1 of 1 answers: 2 x quieter, 0 x silent for a moment, 1 x no sound$/m));
-  await server.database.query("UPDATE turns SET lowered = 0, gaps = 0");
+  await eventually(async () => assert.match((await timesOf(server.database, 24)).join("\n"), /^Breaks {10}in 1 of 1 answers: 2 x quieter, 1 x no sound$/m));
+  // A pause while something is done is none. And whoever is silent after an interruption has not interrupted.
+  await server.database.query("UPDATE turns SET lowered = 0, acted_ms = 800, interrupted = true");
+  await server.database.query("INSERT INTO turns (id, user_id, at, how, provider, backup, voice_in_ms, voice_out_ms, interrupted, failed) SELECT gen_random_uuid(), user_id, now(), how, provider, backup, 0, 0, false, 'nothing_heard.nothing_heard' FROM turns");
+  assert.match((await timesOf(server.database, 24)).join("\n"), /^Breaks {10}none in 1 answers, and 1 x it stopped although nobody said a word$/m);
+  await server.database.query("DELETE FROM turns WHERE failed IS NOT NULL");
+  await server.database.query("UPDATE turns SET gaps = 0, acted_ms = NULL, interrupted = false");
   const later = (await timesOf(server.database, 24)).join("\n");
   assert.match(later, /^Breaks {10}none in 1 answers$/m);
   assert.match(later, /^The way {9}0\.34 s to the app and back, through Cloudflare in FRA$/m);
@@ -135,7 +140,8 @@ test("the user talks over the reply: it stops at once, and only what was heard w
   await eventually(async () => assert.deepEqual((await said(me)).map((m) => m.text), ["Tell me a story.", "Once upon a—", "Another one.", "There was a queen,—", "Thanks.", "You are welcome."]));
   assert.deepEqual(main.sessions[0]!.cancelled, [300, 400]);
   const turns = await rows<{ interrupted: boolean }>("SELECT interrupted FROM turns WHERE user_id = $1 ORDER BY at", me);
-  assert.deepEqual(turns.map((t) => t.interrupted), [true, false, false]);
+  // The second one was complete here already, but not at the user's ear.
+  assert.deepEqual(turns.map((t) => t.interrupted), [true, true, false]);
   fine();
   me.close();
 });

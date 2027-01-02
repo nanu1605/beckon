@@ -17,13 +17,11 @@ const SILENCE: f32 = 0.35;
 /// So many judgements in a row have to hold a voice. Each stands for 32 ms, and no click is as long as three of them. In 118
 /// recorded sentences, no beginning was missed this way, and only one came too early.
 const BEGIN: usize = 3;
-/// While the assistant speaks, it has to be quicker, but the assistant's own voice can leave a trace in the microphone. So
-/// already a hint of a voice counts for something, and two judgements in a row are enough if it is clearly the user's. A single hint is
-/// none: with every one, the assistant gets quieter for a moment, and the user hears that.
-const HINT: f32 = 0.4;
-const HINTS: usize = 2;
+/// While something is played, it has to be a clear voice, and then two judgements in a row are enough.
 const CLEAR: f32 = 0.8;
-const BEGIN_OVER_THE_ASSISTANT: usize = 2;
+const BEGIN_OVER_SOUND: usize = 2;
+/// When somebody speaks over the assistant, that is noticed a little later than the first word. So much of what was there before counts.
+const BEFORE: usize = 25;
 
 /// How many pieces a time takes.
 pub fn pieces(time: Duration) -> usize {
@@ -32,8 +30,6 @@ pub fn pieces(time: Duration) -> usize {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
-    /// Somebody may be talking over the assistant.
-    Hint,
     Begun,
     Ended,
 }
@@ -42,10 +38,10 @@ pub struct SpeechFinder {
     /// So many quiet pieces end what somebody says.
     ends_after: usize,
     speaking: bool,
-    /// Judgements in a row with a voice, with one that is surely the user's, and with a hint of one.
+    /// Judgements in a row with a voice.
     in_a_row: usize,
-    surely: usize,
-    hints: usize,
+    /// In which of the last pieces there was a voice: one bit for each.
+    lately: u32,
     quiet: usize,
     /// Pieces with a voice since the last beginning.
     voiced: usize,
@@ -53,20 +49,12 @@ pub struct SpeechFinder {
 
 impl SpeechFinder {
     pub fn new(silence: Duration) -> Self {
-        Self {
-            ends_after: pieces(silence).max(1),
-            speaking: false,
-            in_a_row: 0,
-            surely: 0,
-            hints: 0,
-            quiet: 0,
-            voiced: 0,
-        }
+        Self { ends_after: pieces(silence).max(1), speaking: false, in_a_row: 0, lately: 0, quiet: 0, voiced: 0 }
     }
 
     /// Takes the next piece: how probable a voice is in it by the last judgement, whether that judgement is a new one,
     /// whether something is played meanwhile, and whose voice it can be.
-    pub fn hear(&mut self, voice: f32, new: bool, over_the_assistant: bool, whose: Whose) -> Option<Found> {
+    pub fn hear(&mut self, voice: f32, new: bool, over_sound: bool, whose: Whose) -> Option<Found> {
         if self.speaking {
             if voice >= VOICE {
                 self.voiced += 1;
@@ -75,20 +63,27 @@ impl SpeechFinder {
             if self.quiet < self.ends_after {
                 return None;
             }
-            (self.speaking, self.in_a_row, self.surely, self.hints) = (false, 0, 0, 0);
+            (self.speaking, self.in_a_row, self.lately) = (false, 0, 0);
             return Some(Found::Ended);
+        }
+        self.lately = (self.lately << 1 | u32::from(voice >= VOICE)) & ((1 << BEFORE) - 1);
+        // Somebody far away is no reason, and only the judgement says how near they are.
+        if whose == Whose::OverIt && self.lately != 0 {
+            (self.speaking, self.quiet, self.voiced) = (true, 0, self.lately.count_ones() as usize);
+            return Some(Found::Begun);
+        }
+        // The assistant must not stop because of itself, so here the speech detection alone says nothing.
+        if whose != Whose::TheUsers {
+            self.in_a_row = 0;
+            return None;
         }
         if !new {
             return None;
         }
-        let sure = if over_the_assistant { CLEAR } else { VOICE };
-        // The assistant must neither stop itself nor get quieter because of itself.
-        let user = whose == Whose::TheUsers;
-        self.in_a_row = if voice >= sure && whose != Whose::Its { self.in_a_row + 1 } else { 0 };
-        self.surely = if voice >= sure && user { self.surely + 1 } else { 0 };
-        self.hints = if over_the_assistant && voice >= HINT && user { self.hints + 1 } else { 0 };
-        if self.in_a_row < BEGIN && !(over_the_assistant && self.surely >= BEGIN_OVER_THE_ASSISTANT) {
-            return (self.hints >= HINTS).then_some(Found::Hint);
+        let (sure, enough) = if over_sound { (CLEAR, BEGIN_OVER_SOUND) } else { (VOICE, BEGIN) };
+        self.in_a_row = if voice >= sure { self.in_a_row + 1 } else { 0 };
+        if self.in_a_row < enough {
+            return None;
         }
         (self.speaking, self.quiet, self.voiced) = (true, 0, self.in_a_row);
         Some(Found::Begun)
@@ -110,15 +105,7 @@ impl SpeechFinder {
 
     /// Begins anew, for example when the microphone has been opened again.
     pub fn forget(&mut self) {
-        *self = Self {
-            ends_after: self.ends_after,
-            speaking: false,
-            in_a_row: 0,
-            surely: 0,
-            hints: 0,
-            quiet: 0,
-            voiced: 0,
-        };
+        *self = Self { ends_after: self.ends_after, speaking: false, in_a_row: 0, lately: 0, quiet: 0, voiced: 0 };
     }
 
     /// Whether a piece with this judgement is quiet, for the server (8.3).
@@ -168,20 +155,25 @@ mod tests {
     }
 
     #[test]
-    fn over_the_assistant_a_hint_counts_and_only_a_clear_voice_is_enough() {
+    fn while_something_is_played_only_a_clear_voice_begins_and_it_does_so_quickly() {
         let mut finder = SpeechFinder::new(Duration::from_millis(600));
-        // What the assistant's voice can leave behind.
-        assert_eq!(run(&mut finder, true, &[(0.3, 2_000)]), []);
-        assert_eq!(run(&mut finder, true, &[(0.6, 40), (0.9, 20), (0.2, 200)]), [40, 60].map(|at| (at, Found::Hint)));
-        assert!(!finder.speaking());
+        assert_eq!(run(&mut finder, true, &[(0.7, 2_000), (0.9, 20), (0.2, 100)]), []);
         assert_eq!(run(&mut finder, true, &[(0.9, 300)]), [(40, Found::Begun)]);
+    }
+
+    #[test]
+    fn what_can_be_the_assistants_own_voice_begins_nothing_until_somebody_speaks_over_it() {
+        let mut finder = SpeechFinder::new(Duration::from_millis(600));
+        assert!((0..500).all(|_| finder.hear(0.95, true, true, Whose::Unclear).is_none()) && !finder.speaking());
+        // What was heard shortly before belongs to it.
         finder.forget();
-        // A single one is none, and so is everything that can be its own voice.
-        assert_eq!(run(&mut finder, true, &[(0.6, 20), (0.2, 100), (0.9, 20), (0.2, 100)]), []);
-        assert!((0..50).all(|_| finder.hear(0.95, true, true, Whose::Its).is_none()) && !finder.speaking());
-        // If it is not clear, it takes one more.
-        let found: Vec<_> = (0..3).map(|_| finder.hear(0.95, true, true, Whose::Unclear)).collect();
-        assert_eq!(found, [None, None, Some(Found::Begun)]);
+        for voice in [0.9; 10].into_iter().chain([0.1; 8]) {
+            assert_eq!(finder.hear(voice, true, true, Whose::Unclear), None);
+        }
+        assert_eq!(finder.hear(0.9, true, true, Whose::OverIt), Some(Found::Begun));
+        assert_eq!(finder.voiced(), Duration::from_millis(220));
+        assert_eq!(finder.hear(0.9, true, true, Whose::OverIt), None, "once is enough");
+        assert_eq!(run(&mut finder, true, &[(0.1, 600)]), [(600, Found::Ended)]);
     }
 
     #[test]

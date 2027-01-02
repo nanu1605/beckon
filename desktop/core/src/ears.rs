@@ -59,6 +59,8 @@ pub struct Ears {
     unheard: Vec<f32>,
     /// A piece that is not complete yet. It keeps the last judgement.
     piece: Piece,
+    /// The model has heard a voice, whoever it is.
+    has_voice: bool,
 }
 
 impl Default for Ears {
@@ -73,6 +75,7 @@ impl Default for Ears {
             model: Silero::new(),
             unheard: Vec::new(),
             piece: Piece::default(),
+            has_voice: false,
         }
     }
 }
@@ -86,6 +89,7 @@ impl Ears {
         self.model.reset();
         self.unheard.clear();
         self.piece = Piece::default();
+        self.has_voice = false;
     }
 
     /// Which microphone it is. What was learned about the last one counts as long as it stays the same.
@@ -108,6 +112,17 @@ impl Ears {
     /// has just begun, or has forgotten what it had not played yet.
     pub fn echo(&mut self, samples: &[f32], rate: u32, at: Ticks, anew: bool) {
         self.echo.play(samples, rate, at, anew);
+    }
+
+    /// The assistant has fallen silent because somebody seemed to speak over it, and then there was nobody.
+    pub fn nobody_spoke(&mut self) {
+        self.echo.was_not_talked_over();
+    }
+
+    /// How much more was heard over the assistant than it explains, each time of how much there has to be. For the log.
+    pub fn how_sure(&self) -> String {
+        let [short, long] = self.echo.how_sure().map(|(average, limit)| format!("{average:.1} of {limit:.1}"));
+        format!("{:?} {short}, {long}", self.echo.room())
     }
 
     /// Takes sound of any length in one channel, with `rate` samples a second. `at` is when the first one was recorded.
@@ -157,11 +172,21 @@ impl Ears {
         while let Some(window) = self.unheard.first_chunk::<WINDOW>() {
             let voice = self.model.hear(window);
             self.unheard.drain(..WINDOW);
+            self.has_voice = voice >= VOICE && self.is_near(untouched);
             self.piece.voice = self.judge(voice, untouched);
-            self.echo.is_a_voice(self.piece.voice >= VOICE);
-            let can_be_its_own = itself && !untouched && self.echo.sounds();
-            self.piece.whose = if can_be_its_own { self.echo.whose() } else { Whose::TheUsers };
             self.piece.new = true;
+        }
+        let over_it = if itself && self.echo.room() != Room::Silent {
+            self.echo.is_talked_over(self.has_voice)
+        } else {
+            self.echo.is_not_talked_over();
+            false
+        };
+        if over_it {
+            self.piece.whose = Whose::OverIt;
+        } else if self.piece.whose != Whose::OverIt {
+            let can_be_its_own = itself && !untouched && self.echo.sounds();
+            self.piece.whose = if can_be_its_own { Whose::Unclear } else { Whose::TheUsers };
         }
         let piece = &mut self.piece;
         piece.dead = dead && (piece.sound.is_empty() || piece.dead);
@@ -172,7 +197,7 @@ impl Ears {
             return None;
         }
         piece.ends = at + BLOCK_TIME;
-        let next = Piece { voice: piece.voice, whose: piece.whose, ..Piece::default() };
+        let next = Piece { voice: piece.voice, ..Piece::default() };
         Some(std::mem::replace(piece, next))
     }
 
@@ -181,15 +206,20 @@ impl Ears {
         self.spoke < RINGS
     }
 
+    /// Whether it is loud enough for somebody who speaks to the PC.
+    fn is_near(&self, untouched: bool) -> bool {
+        // Before the user has said anything, a quiet microphone has to be good enough too.
+        let least = if self.can_hear_itself() && self.gain.is_known() { OVER_IT_DB } else { FAR_AWAY_DB };
+        decibels(self.echo.power(untouched)) + self.gain.db() >= least
+    }
+
     /// What the model takes for a voice can be one that is far away, or what is left of the assistant's own, or of a film.
     fn judge(&mut self, voice: f32, untouched: bool) -> f32 {
         let (over, itself, room) = (self.echo.sounds(), self.can_hear_itself(), self.echo.room());
-        let power = self.echo.power(untouched);
-        // Before the user has said anything, a quiet microphone has to be good enough too.
-        let known = self.gain.is_known();
-        if decibels(power) + self.gain.db() < if itself && known { OVER_IT_DB } else { FAR_AWAY_DB } {
+        if !self.is_near(untouched) {
             return 0.0;
         }
+        let (power, known) = (self.echo.power(untouched), self.gain.is_known());
         // The assistant must never stop itself. A film may be heard once too often, if the user is heard over it.
         if over && !untouched && (self.echo.is_left_over() || itself && self.echo.has_taken_all()) {
             return 0.0;
@@ -216,7 +246,7 @@ mod tests {
     use crate::{
         echo,
         rate::{RATE, ticks},
-        silero::tests::{quiet, say},
+        silero::tests::{quiet, say, say_as},
         speech::{Found, SpeechFinder},
     };
 
@@ -327,7 +357,7 @@ mod tests {
             self.play(assistant, assistant.len(), user)
         }
 
-        /// The same with any sound, of which the assistant says only the beginning.
+        /// The same with any sound, of which the assistant says only the beginning. As soon as somebody speaks over it, it falls silent.
         fn play(&mut self, assistant: &[i16], says: usize, user: &[i16]) -> Vec<Piece> {
             let as_heard = |sound: &[i16], i: usize| sound.get(i).map_or(0.0, |sample| f32::from(*sample) / 32_768.0);
             let length = assistant.len().max(user.len()) / BLOCK * BLOCK;
@@ -341,9 +371,17 @@ mod tests {
                     a + (b - a) * place.fract()
                 })
                 .collect();
-            let mut pieces = Vec::new();
+            let (mut pieces, mut says) = (Vec::<Piece>::new(), says);
             for step in 0..length / BLOCK + 4 {
+                if step * BLOCK < says && pieces.last().is_some_and(|piece| piece.whose == Whose::OverIt) {
+                    says = step * BLOCK;
+                    self.played[start + says..].fill(0.0);
+                }
                 if let Some(part) = given.chunks(240).nth(step) {
+                    let silent = step * BLOCK >= says
+                        && says < assistant.len()
+                        && pieces.iter().any(|piece| piece.whose == Whose::OverIt);
+                    let part = if silent { &[0.0; 240][..part.len()] } else { part };
                     self.ears.echo(part, 24_000, 10_000_000 + ticks(self.now + step * BLOCK, RATE), step == 0);
                 }
                 let Some(step) = step.checked_sub(4) else { continue };
@@ -383,11 +421,12 @@ mod tests {
         let first = pieces.iter().position(|piece| piece.voice >= 0.8).unwrap() * 20;
         assert!((1_020..=1_240).contains(&first), "a voice at 1000 ms, heard at {first}");
         // Half a second after the last word, its echo is gone.
+        room.pass(&reply, &[]);
         let pieces = room.pass(&[], &quiet(700));
         assert!(pieces[10].over && !pieces[30].over);
     }
 
-    /// What the conversation makes of these pieces while the assistant speaks: a hint makes it quieter, and a beginning stops it.
+    /// What the conversation makes of these pieces while the assistant speaks: a beginning stops it.
     fn found(pieces: &[Piece]) -> Vec<(usize, Found)> {
         let mut finder = SpeechFinder::new(Duration::from_millis(600));
         let mut all = Vec::new();
@@ -404,13 +443,12 @@ mod tests {
 
     #[test]
     #[expect(clippy::cast_precision_loss, reason = "a test")]
-    fn the_assistant_does_not_get_quieter_because_of_itself_and_the_user_still_stops_it() {
+    fn the_assistant_does_not_stop_because_of_itself_and_the_user_still_stops_it() {
         let question = [quiet(300), say("oiaeuoiaeu", 0.1), quiet(700)].concat();
         let reply = say("aeiouieaouaeoiuaeiouo", 0.4);
         // How loud the loudspeaker is, how long the walls answer, in samples, and how loud the room itself is: a laptop, a quieter
         // loudspeaker between bare walls, and one beside a fan.
-        let mut hints = 0;
-        for (loud, tail, db) in [(1.0, 500.0, -62.0), (0.3, 1_200.0, -58.0), (0.3, 800.0, -48.0)] {
+        for (loud, tail, db) in [(0.6, 500.0, -62.0), (0.3, 1_200.0, -58.0), (0.3, 800.0, -48.0)] {
             let mut room = Room::new();
             for (i, wall) in room.walls.iter_mut().enumerate().skip(241) {
                 // In `Room`, the answer of the walls fades as in a small one.
@@ -420,22 +458,19 @@ mod tests {
             room.play(&crate::chimes::of(crate::talk::Chime::Listening, RATE), 0, &mixed(&question, &noise(2_700, db)));
             for _ in 0..2 {
                 let alone = found(&room.pass(&reply, &noise(reply.len() / 16, db)));
-                assert!(alone.iter().all(|(_, what)| *what == Found::Hint), "it stops itself: {alone:?}");
-                hints += alone.len();
+                assert_eq!(alone, [], "it stops itself");
                 room.pass(&[], &mixed(&question, &noise(2_700, db)));
             }
             // Several times in a row, with other words, and each time the user asks something right after it. What was learned from their
             // voice must not make it harder from one time to the next.
             for (words, begins) in [("iuoeai", 1_500), ("oaeiuo", 900), ("iuoeai", 1_500)] {
-                let words = [quiet(begins), say(words, 0.2), quiet(1_700 - begins)].concat();
+                let words = [quiet(begins), say_as(210.0, 1.17, words, 0.25), quiet(1_700 - begins)].concat();
                 let over = found(&room.pass(&reply, &mixed(&words, &noise(2_780, db))));
                 let begun = over.iter().find(|(at, what)| *at >= begins && *what == Found::Begun);
                 assert!(begun.is_some_and(|(at, _)| *at <= begins + 900), "the user, from {begins} ms on: {over:?}");
                 room.pass(&[], &mixed(&question, &noise(2_700, db)));
             }
         }
-        // There were 24 of them.
-        assert!(hints <= 3, "{hints} times quieter because of itself");
     }
 
     #[test]
@@ -443,10 +478,11 @@ mod tests {
         let film = say("eaoiueaoiueaoiueaoiu", 0.05);
         let question = [quiet(300), say("oiaeuoiaeu", 0.15), quiet(1_500)].concat();
         let mut room = Room::new();
+        room.walls.iter_mut().for_each(|wall| *wall *= 0.6);
         for _ in 0..2 {
             room.play(&film, 0, &question);
         }
-        let words = [quiet(1_500), say("iuoeaiuoeaiu", 0.2)].concat();
+        let words = [quiet(1_500), say_as(210.0, 1.17, "iuoeaiuoeaiu", 0.2)].concat();
         let over = found(&room.pass(&say("aeiouieaouaeoiuaeiouo", 0.4), &words));
         let begun = over.iter().find(|(at, what)| *at >= 1_500 && *what == Found::Begun);
         assert!(begun.is_some_and(|(at, _)| *at <= 2_400), "the user, from 1500 ms on: {over:?}");

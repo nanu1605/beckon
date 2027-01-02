@@ -21,7 +21,7 @@ use tokio::{
 
 use crate::{
     ears::Piece,
-    echo::Room,
+    echo::{Room, Whose},
     link::envelope,
     mouth::News,
     secret::new_uuid,
@@ -32,10 +32,15 @@ use crate::{
 const HOLD: Duration = Duration::from_millis(300);
 /// So much of the sound before the first word goes along (8.3): 300 ms, and the time that the first judgement of it takes.
 const BEFORE: Duration = Duration::from_millis(340);
-/// A little more is kept, because a voice is only noticed after a few pieces.
+/// A little more is kept, because a voice is only noticed after a few pieces. Over the assistant's voice from a loudspeaker, that can
+/// take longer. Whatever lies before a pause of the third length was something else.
 const KEPT: Duration = Duration::from_millis(500);
+const KEPT_MEANWHILE: Duration = Duration::from_secs(2);
+const A_PAUSE: Duration = Duration::from_millis(400);
 /// Whoever talks over the assistant for this long means it. A cough or a door does not, and the assistant goes on.
 const SURELY: Duration = Duration::from_millis(200);
+/// Once it has fallen silent for somebody, they have to go on for so long. Its own voice does not.
+const CONFIRMS: Duration = Duration::from_millis(100);
 /// While something is played and nothing is known about the room, it takes up to two seconds until it is clear who speaks. In
 /// most cases it takes one.
 const UNCLEAR: Duration = Duration::from_secs(2);
@@ -97,11 +102,11 @@ pub trait Body {
     fn speak(&mut self, sound: &[u8], ready: bool);
     /// Nothing more comes for this reply. [`Event::Spoken`] follows when the user has heard the last of it.
     fn finish(&mut self);
-    /// Speaks quieter at once, for a moment.
-    fn lower(&mut self);
     /// Falls silent at once, and keeps the rest.
     fn pause(&mut self);
     fn go_on(&mut self);
+    /// The assistant fell silent because somebody seemed to speak over it, and there was nobody. The ears learn from that.
+    fn nobody_spoke(&mut self) {}
     /// Falls silent at once, and forgets the rest. Returns how many milliseconds of the reply were heard.
     fn hush(&mut self) -> u32;
     fn send(&mut self, message: AppToServer);
@@ -269,38 +274,33 @@ impl Reply {
 /// (`times.sh`). If the assistant takes its own voice for the user's and stops altogether, that counts as interrupted: nobody but the user knows better.
 #[derive(Default)]
 struct Breaks {
-    /// How often the assistant got quieter, or fell silent, because somebody seemed to speak.
-    lowered: u32,
+    /// How often the assistant fell silent, because somebody seemed to speak.
     paused: u32,
     /// How often its sound did not come in time.
     gaps: u32,
-    /// The last hint of a voice. If somebody really begins to speak after it, it was none of these.
-    hint: Option<Duration>,
     /// When everything that had come was heard, in the middle of the answer.
     dry: Option<Duration>,
 }
 
 impl Breaks {
-    /// Hints that follow each other so closely are one.
-    const ONE: Duration = Duration::from_millis(450);
     /// Between two sentences, the assistant can also do something. Then the next one comes later than any sound that is only late.
     const WORKS: Duration = Duration::from_millis(1_500);
+}
 
-    fn hint(&mut self, now: Duration) {
-        self.begins(now);
-        self.hint = Some(now);
+/// With which of these pieces the user has begun to speak.
+fn where_it_began(kept: &VecDeque<Piece>) -> usize {
+    let (mut first, mut quiet) = (kept.len(), 0);
+    for (index, piece) in kept.iter().enumerate().rev() {
+        if piece.voice >= VOICE {
+            (first, quiet) = (index, 0);
+        } else {
+            quiet += 1;
+            if first < kept.len() && quiet > pieces(A_PAUSE) {
+                break;
+            }
+        }
     }
-
-    /// Somebody seems to begin to speak. A hint just before belongs to it, and an older one was a mistake.
-    fn begins(&mut self, now: Duration) {
-        let last = self.hint.take();
-        self.lowered += u32::from(last.is_some_and(|last| now.saturating_sub(last) > Self::ONE));
-    }
-
-    /// The reply is over.
-    fn close(&mut self) {
-        self.lowered += u32::from(self.hint.take().is_some());
-    }
+    if first < kept.len() { first } else { 0 }
 }
 
 enum Phase {
@@ -330,8 +330,13 @@ struct Session {
     /// The number of the last turn.
     turn: u32,
     phase: Phase,
-    /// Somebody may be talking over the assistant. It is paused until that is clear.
+    /// Somebody may be talking over the assistant, and it is not certain yet. If it is `paused` meanwhile, it may have to go on.
     doubt: bool,
+    paused: bool,
+    /// After so much voice it is certain.
+    enough: Duration,
+    /// The last one who began to speak did so over the assistant's voice from a loudspeaker.
+    broke_in: bool,
     /// The microphone waits this long for somebody to speak.
     waits_until: Option<Duration>,
     /// Some sound has come from the microphone. That of a Bluetooth headset needs seconds, and only then can the user begin.
@@ -515,6 +520,13 @@ impl<B: Body> Talk<B> {
             return;
         }
         self.cut();
+        if let Some(session) = &mut self.session {
+            session.broke_in = false;
+            // What was kept for longer was for somebody who speaks over the assistant without a key.
+            if !session.finder.speaking() {
+                session.kept.drain(..session.kept.len().saturating_sub(pieces(KEPT)));
+            }
+        }
         if self.session.as_ref().is_some_and(|session| session.over || session.way == Way::Closed) {
             self.end_session();
         }
@@ -593,7 +605,8 @@ impl<B: Body> Talk<B> {
             session.unclear.clear();
             self.body.stop_listening();
         }
-        if std::mem::take(&mut session.doubt) {
+        session.doubt = false;
+        if std::mem::take(&mut session.paused) {
             self.body.go_on();
         }
     }
@@ -659,7 +672,8 @@ impl<B: Body> Talk<B> {
 
     fn react(&mut self, now: Duration, piece: Piece, at: Duration) {
         let Some(session) = &mut self.session else { return };
-        let found = session.finder.hear(piece.voice, piece.new, piece.over, piece.whose);
+        let whose = piece.whose;
+        let found = session.finder.hear(piece.voice, piece.new, piece.over, whose);
         if let Phase::Hearing { last_word, voiced, .. } = &mut session.phase {
             if piece.voice >= VOICE {
                 *last_word = at;
@@ -675,40 +689,58 @@ impl<B: Body> Talk<B> {
         session.kept.push_back(piece);
         // While the key is down, everything since then counts, and while somebody seems to talk over the assistant too.
         if session.way != Way::Undecided && !session.doubt && !session.finder.speaking() {
-            while session.kept.len() > pieces(KEPT) {
+            let longest = if whose == Whose::Unclear { KEPT_MEANWHILE } else { KEPT };
+            while session.kept.len() > pieces(longest) {
                 session.kept.pop_front();
             }
         }
         if session.way == Way::Undecided {
             return;
         }
+        let over_it = whose == Whose::OverIt;
+        let voiced = session.finder.voiced();
         if !session.doubt {
             match (&mut session.phase, found) {
-                (Phase::Quiet, Some(Found::Begun)) => self.begin_turn(now),
-                // Before it is certain that somebody speaks, the assistant gets quieter already. So the user is heard better, and
-                // does not have to wait until it stops.
-                (Phase::Reply(reply), Some(Found::Hint)) if reply.audible => {
-                    reply.breaks.hint(now);
-                    self.body.lower();
+                (Phase::Quiet, Some(Found::Begun)) => {
+                    session.broke_in = over_it;
+                    self.begin_turn(now);
                 }
                 (Phase::Reply(reply), Some(Found::Begun)) => {
-                    reply.breaks.begins(now);
-                    session.doubt = true;
-                    self.body.pause();
+                    (session.doubt, session.broke_in) = (true, over_it);
+                    // With a headset, a cough or somebody else in the room looks the same for a moment. The user would hear how the
+                    // voice breaks, so it goes on until this is as good as certain. As long as it says nothing, nobody hears that it waits.
+                    if over_it || !reply.audible {
+                        session.enough = if over_it { voiced + CONFIRMS } else { SURELY };
+                        session.paused = true;
+                        self.body.pause();
+                    }
                 }
                 _ => {}
             }
-        } else if session.finder.voiced() >= SURELY {
+        } else if !session.paused && (over_it || voiced >= SURELY) {
+            if matches!(session.phase, Phase::Reply(_)) {
+                // It can still be the assistant's own voice, which ends now, or a long cough.
+                (session.paused, session.broke_in, session.enough) = (true, over_it, voiced + CONFIRMS);
+                self.body.pause();
+            } else {
+                self.begin_turn(now);
+            }
+        } else if session.paused && voiced >= session.enough {
             self.cut();
             self.begin_turn(now);
         } else if found == Some(Found::Ended) || session.finder.silence() >= ONLY_A_COUGH {
             session.doubt = false;
             session.finder.forget();
-            if let Phase::Reply(reply) = &mut session.phase {
-                reply.since = now;
-                reply.breaks.paused += 1;
+            if std::mem::take(&mut session.paused) {
+                if std::mem::take(&mut session.broke_in) {
+                    self.body.nobody_spoke();
+                }
+                if let Phase::Reply(reply) = &mut session.phase {
+                    reply.since = now;
+                    reply.breaks.paused += u32::from(reply.audible);
+                }
+                self.body.go_on();
             }
-            self.body.go_on();
         }
     }
 
@@ -716,18 +748,11 @@ impl<B: Body> Talk<B> {
     fn begin_turn(&mut self, now: Duration) {
         let Some(session) = &mut self.session else { return };
         session.turn += 1;
-        (session.waits_until, session.doubt) = (None, false);
+        (session.waits_until, session.doubt, session.paused) = (None, false, false);
         let kept = std::mem::take(&mut session.kept);
         let voiced = kept.iter().filter(|piece| piece.voice >= VOICE).count();
         session.phase = Phase::Hearing { since: now, last_word: now, voiced };
-        let from = if session.way == Way::HandsFree {
-            let first = kept.iter().position(|piece| piece.voice >= VOICE).unwrap_or(0);
-            // A voice from a moment ago that was no speech does not count.
-            let first = first.max(kept.len().saturating_sub(pieces(KEPT)));
-            first.saturating_sub(pieces(BEFORE))
-        } else {
-            0
-        };
+        let from = if session.way == Way::HandsFree { where_it_began(&kept).saturating_sub(pieces(BEFORE)) } else { 0 };
         (self.view.hears, self.view.says) = (String::new(), String::new());
         for piece in kept.into_iter().skip(from) {
             self.send_piece(piece);
@@ -803,7 +828,7 @@ impl<B: Body> Talk<B> {
         };
         self.report(heard_ms);
         let Some(session) = &mut self.session else { return };
-        (session.phase, session.doubt) = (Phase::Quiet, false);
+        (session.phase, session.doubt, session.paused) = (Phase::Quiet, false, false);
         let (id, v, ts) = envelope();
         let session_id = session.id.clone();
         self.body.send(AppToServer::Interrupt(InterruptMessage {
@@ -833,7 +858,6 @@ impl<B: Body> Talk<B> {
         let Some(Session { id: session_id, phase: Phase::Reply(reply), .. }) = &mut self.session else { return };
         let Some(first) = reply.first.filter(|_| reply.turn > 0) else { return };
         let (id, v, ts) = envelope();
-        reply.breaks.close();
         let adds_up = self.adds_up_breaks;
         let count = |breaks: u32| adds_up.then_some(breaks.into());
         let last_word = reply.last_word;
@@ -847,7 +871,8 @@ impl<B: Body> Talk<B> {
             first_sound_ms: waited(first),
             answer_ms: reply.answer.filter(|answer| *answer != first).map(waited),
             heard_ms: heard_ms.into(),
-            lowered: count(reply.breaks.lowered),
+            // Since 0.4.2, it never gets quieter any more.
+            lowered: count(0),
             paused: count(reply.breaks.paused),
             gaps: count(reply.breaks.gaps),
         });
@@ -865,12 +890,24 @@ impl<B: Body> Talk<B> {
         }
         let window = time(self.listening.follow_up_ms);
         let Some(session) = &mut self.session else { return };
-        session.phase = Phase::Quiet;
+        (session.phase, session.paused) = (Phase::Quiet, false);
+        // Not a single word was in what it took for somebody's.
+        if !session.doubt && std::mem::take(&mut session.broke_in) && !sound && self.view.hears.is_empty() {
+            self.body.nobody_spoke();
+        }
         // After something that Beckon has said by itself, the microphone never opens (decision 0009).
-        if session.over || session.way != Way::HandsFree || !self.follow_up || window.is_zero() {
+        if session.over || session.way != Way::HandsFree {
             return self.end_session();
         }
-        session.waits_until = Some(now + window);
+        // Somebody may have just begun to speak, during its last word.
+        let waits = if self.follow_up && !window.is_zero() {
+            window
+        } else if session.doubt {
+            SURELY + ONLY_A_COUGH
+        } else {
+            return self.end_session();
+        };
+        session.waits_until = Some(now + waits);
     }
 
     // -- The server -----------------------------------------------------------------------------
@@ -943,6 +980,10 @@ impl<B: Body> Talk<B> {
                 if self.session.is_some() || (error.about.is_some() && error.about == self.typed) =>
             {
                 self.typed = None;
+                // It may have been somebody after all.
+                if let Some(session) = &mut self.session {
+                    session.broke_in = false;
+                }
                 self.body.tell(&error.message);
             }
             _ => {}
@@ -1045,6 +1086,9 @@ impl<B: Body> Talk<B> {
             turn: 0,
             phase: Phase::Quiet,
             doubt: false,
+            paused: false,
+            broke_in: false,
+            enough: SURELY,
             waits_until: None,
             hears: false,
             dead: true,
@@ -1119,7 +1163,7 @@ impl<B: Body> Talk<B> {
         self.view.mode = match &self.session {
             None => Mode::Idle,
             Some(session) => match &session.phase {
-                Phase::Reply(_) if session.doubt => Mode::Listening,
+                Phase::Reply(_) if session.paused => Mode::Listening,
                 Phase::Reply(reply) if reply.audible => Mode::Speaking,
                 // Nobody has asked for a greeting, so nobody waits for it.
                 Phase::Reply(reply) if reply.turn == 0 => Mode::Idle,
@@ -1197,14 +1241,14 @@ mod tests {
         fn finish(&mut self) {
             self.note("finish");
         }
-        fn lower(&mut self) {
-            self.note("lower");
-        }
         fn pause(&mut self) {
             self.note("pause");
         }
         fn go_on(&mut self) {
             self.note("go on");
+        }
+        fn nobody_spoke(&mut self) {
+            self.note("nobody spoke");
         }
         fn hush(&mut self) -> u32 {
             self.note("hush");
@@ -1312,11 +1356,15 @@ mod tests {
 
         /// The microphone hears something for a while.
         fn hear(&mut self, voice: f32, ms: u64) {
+            self.hear_as(Whose::TheUsers, voice, ms);
+        }
+
+        fn hear_as(&mut self, whose: Whose, voice: f32, ms: u64) {
             for _ in 0..ms / PIECE_MS {
                 self.pass(PIECE_MS);
                 let over = self.talk.shown.mode == Mode::Speaking;
-                let piece =
-                    Piece { sound: vec![1; 320], voice, new: true, over, room: Room::Echoes, ..Piece::default() };
+                let room = Room::Echoes;
+                let piece = Piece { sound: vec![1; 320], voice, new: true, over, room, whose, ..Piece::default() };
                 self.on(Event::Heard { piece, at: self.now });
             }
         }
@@ -1506,24 +1554,21 @@ mod tests {
         let mut pc = Pc::new();
         pc.until_the_assistant_speaks();
         pc.hear(0.3, 2_000);
-        assert_eq!(pc.notes(), Vec::<String>::new());
-        pc.hear(0.45, 20);
-        pc.hear(0.1, 200);
-        assert_eq!(pc.notes(), Vec::<String>::new(), "a single hint is none");
         pc.hear(0.45, 40);
-        assert_eq!(pc.notes(), ["lower"], "a hint of a voice");
         pc.hear(0.1, 200);
         pc.hear(0.9, 100);
-        assert_eq!(pc.notes(), ["pause", "Listening"], "within 150 ms (8.8)");
+        assert_eq!(pc.notes(), Vec::<String>::new(), "it goes on as if nothing were, until that is certain");
         pc.talk.body().heard_ms = 2_100;
         pc.talk.body().sent.clear();
         // The numbers go on, so the notes have to as well.
         let before = pc.talk.session.as_ref().unwrap().number;
         pc.talk.session.as_mut().unwrap().number = 0;
+        pc.hear(0.9, 120);
+        assert_eq!(pc.notes(), ["pause", "Listening"], "after 0.2 seconds");
         pc.hear(0.9, 100);
         assert_eq!(pc.notes(), ["hush", "heard 1: 1000 None 2100", "interrupt 1 at 2100"]);
         assert!(before > 0);
-        pc.hear(0.9, 500);
+        pc.hear(0.9, 380);
         pc.hear(0.05, 600);
         assert_eq!(pc.notes(), ["end of 2 after 600", "Working"]);
         // From 340 ms before the first word on, although that was still in doubt.
@@ -1541,14 +1586,14 @@ mod tests {
     fn what_sounds_like_a_voice_that_breaks_is_counted() {
         let mut pc = Pc::new();
         pc.until_the_assistant_speaks();
-        // Three hints in a row are one. After a while, the next one is another.
-        pc.hear(0.45, 80);
-        pc.hear(0.1, 1_000);
-        pc.hear(0.45, 40);
-        pc.hear(0.1, 1_000);
-        // A cough
+        // With a headset, nobody hears anything of a cough.
         pc.hear(0.9, 140);
         pc.hear(0.05, 1_000);
+        // Over a loudspeaker, the assistant takes something for somebody who speaks over it, and it was nobody.
+        pc.hear_as(Whose::Unclear, 0.9, 1_000);
+        pc.hear_as(Whose::Unclear, 0.1, 500);
+        pc.hear_as(Whose::OverIt, 0.9, 20);
+        pc.hear_as(Whose::Unclear, 0.05, 1_000);
         // Its sound comes too late, and the PC is busy. And once it does something between two sentences.
         pc.on(Event::Waiting);
         pc.pass(400);
@@ -1561,7 +1606,7 @@ mod tests {
         pc.talk.body().heard_ms = 4_000;
         pc.on(Event::Spoken);
         let notes = pc.notes();
-        assert!(notes.iter().any(|note| note.ends_with("4000, breaks [2, 1, 2]")), "{notes:?}");
+        assert!(notes.iter().any(|note| note.ends_with("4000, breaks [0, 1, 2]")), "{notes:?}");
 
         // An older server would refuse the whole message.
         let mut pc = Pc::new();
@@ -1575,17 +1620,121 @@ mod tests {
     }
 
     #[test]
-    fn a_cough_only_makes_the_assistant_wait_for_a_moment() {
+    fn with_a_headset_the_assistant_goes_on_through_a_cough_and_stops_for_a_word() {
         let mut pc = Pc::new();
         pc.until_the_assistant_speaks();
-        pc.hear(0.9, 140);
-        pc.hear(0.05, 280);
+        for _ in 0..3 {
+            pc.hear(0.9, 180);
+            pc.hear(0.05, 400);
+        }
+        assert_eq!(pc.notes(), Vec::<String>::new());
+        pc.hear(0.9, 340);
+        assert_eq!(pc.notes(), ["pause", "Listening", "hush", "heard 1: 1000 None 0", "interrupt 1 at 0"]);
+        // A long cough, or its own voice because the headset was pulled out a moment ago: nothing of the reply is lost.
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear(0.9, 260);
+        pc.hear(0.05, 300);
+        assert_eq!(pc.notes(), ["pause", "Listening", "go on", "Speaking"]);
+        // Its last word is over while somebody has just begun to speak. That is no interruption, and nothing of it is lost.
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.state("listening", 1);
+        pc.hear(0.9, 100);
+        pc.on(Event::Spoken);
+        pc.notes();
+        let before = pc.talk.body().sent.len();
+        pc.hear(0.9, 400);
+        pc.hear(0.05, 600);
+        assert_eq!(pc.notes(), ["end of 2 after 600", "Working"]);
+        assert!(pc.talk.body().sent.len() - before >= (100 + 400 + 600) / 20);
+        // Also if the microphone closes after a reply. Without a word, it does so a moment later.
+        for (goes_on, last) in [(400, "Working"), (40, "Idle")] {
+            let mut pc = Pc::new();
+            pc.on(Event::FollowUp(false));
+            pc.until_the_assistant_speaks();
+            pc.state("listening", 1);
+            pc.hear(0.9, 100);
+            pc.on(Event::Spoken);
+            assert!(!pc.notes().contains(&"stop listening".to_owned()));
+            pc.hear(0.9, goes_on);
+            pc.hear(0.05, 600);
+            assert_eq!(pc.notes().last().unwrap(), last);
+        }
+    }
+
+    #[test]
+    fn whoever_holds_the_key_over_the_assistant_sends_nothing_of_what_it_has_just_said() {
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear_as(Whose::Unclear, 0.05, 3_000);
+        let before = pc.talk.body().sent.len();
+        pc.on(Event::KeyDown);
+        pc.hear(0.9, 1_000);
+        pc.on(Event::KeyUp);
+        let sent = (pc.talk.body().sent.len() - before) * 20;
+        assert!((1_500..=1_520).contains(&sent), "{sent}");
+    }
+
+    #[test]
+    fn whoever_speaks_over_the_loudspeaker_is_noticed_later_and_all_of_it_is_sent() {
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear_as(Whose::Unclear, 0.05, 3_000);
+        // The canceller lets only parts of it through.
+        for _ in 0..4 {
+            pc.hear_as(Whose::Unclear, 0.9, 100);
+            pc.hear_as(Whose::Unclear, 0.05, 200);
+        }
+        assert_eq!(pc.notes(), Vec::<String>::new());
+        let before = pc.talk.body().sent.len();
+        pc.hear_as(Whose::OverIt, 0.9, 20);
+        assert_eq!(pc.notes(), ["pause", "Listening"]);
+        pc.hear(0.9, 100);
+        assert_eq!(pc.notes(), ["hush", "heard 1: 1000 None 0", "interrupt 1 at 0"]);
+        let sent = (pc.talk.body().sent.len() - before) * 20;
+        assert!((340 + 1_200 + 60..=340 + 1_200 + 120).contains(&sent), "{sent}");
+    }
+
+    #[test]
+    fn when_it_stops_and_there_was_not_a_word_the_ears_learn_from_it() {
+        // The assistant has stopped because of its own voice, and the server finds nothing in what it got.
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear_as(Whose::Unclear, 0.9, 200);
+        pc.hear_as(Whose::OverIt, 0.9, 140);
+        pc.hear(0.05, 600);
+        assert!(pc.notes().ends_with(&["end of 2 after 600".to_owned(), "Working".to_owned()]));
+        pc.state("listening", 2);
+        assert_eq!(pc.notes(), ["hush", "nobody spoke", "Listening"]);
+        // And now somebody has really said something, to which there is nothing to say.
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear_as(Whose::Unclear, 0.9, 200);
+        pc.hear_as(Whose::OverIt, 0.9, 140);
+        pc.hear(0.05, 600);
+        pc.caption(2, "user", "Never mind.");
+        pc.state("listening", 2);
+        assert!(!pc.notes().contains(&"nobody spoke".to_owned()));
+    }
+
+    #[test]
+    fn what_was_only_the_assistants_own_voice_makes_it_wait_for_a_moment() {
+        let mut pc = Pc::new();
+        pc.until_the_assistant_speaks();
+        pc.hear_as(Whose::Unclear, 0.9, 100);
+        pc.hear_as(Whose::OverIt, 0.9, 40);
+        pc.hear_as(Whose::Unclear, 0.05, 280);
         assert_eq!(pc.notes(), ["pause", "Listening"]);
         // Meanwhile more of the reply comes.
         pc.sound(1, false);
         pc.state("listening", 1);
         pc.hear(0.05, 40);
-        assert_eq!(pc.notes(), ["speak 4800", "finish", "go on", "Speaking"]);
+        assert_eq!(
+            pc.notes(),
+            ["speak 4800", "finish", "nobody spoke", "go on", "Speaking"],
+            "and the ears learn from it"
+        );
         assert_eq!(pc.talk.session.as_ref().unwrap().turn, 1);
         pc.on(Event::Spoken);
         pc.hear(0.9, 40);
@@ -1740,7 +1889,7 @@ mod tests {
             let mut pc = Pc::new();
             pc.until_the_assistant_speaks();
             // Somebody seems to talk over the assistant, and it is not certain yet.
-            pc.hear(0.95, 60);
+            pc.hear_as(Whose::OverIt, 0.95, 60);
             assert!(pc.notes().contains(&"pause".to_owned()), "{what}");
             pc.on(end);
             let notes = pc.notes();
