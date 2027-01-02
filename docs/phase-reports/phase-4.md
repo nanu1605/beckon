@@ -127,4 +127,4 @@ My tests of this phase have cost about $2.50 of your OpenRouter credit.
 ## What I need from you
 
 1. Install version 0.4.2, and tell me whether the voice still breaks, and whether it still stops soon enough for you.
-2. Your go-ahead for Phase 5. I don't begin it before.
+2. ~~Your go-ahead for Phase 5.~~ You gave it on 2 January 2027 ([decision 0019](../decisions/0019-gate-4.md)).

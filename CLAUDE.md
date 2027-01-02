@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| Current phase | **Phase 4: complex tasks** (spec section 19.1), started on 1 January 2027. It is built, and on 1 January 2027 the owner said: "All tasks worked." The bar that they found too slow is repaired in version 0.4.1, and the voice that broke in version 0.4.2, which the owner has not tried yet (`docs/phase-reports/phase-4.md`). Its three questions are answered (`docs/decisions/0018-longer-tasks-in-the-plans.md`) |
-| Gate | **Gate 4.** The five examples of level 2 in section 11.1 run from start to finish. They do. Phase 5 waits for the owner's go-ahead |
-| Not allowed yet | Anything of Phase 5 or later |
-| Done | Phase 0, the voice test, Phase 1, the foundations, Phase 2, the voice on Windows, and Phase 3, simple actions on the PC (`docs/phase-reports/phase-3.md`, `docs/decisions/0015-gate-3.md`). The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
+| Current phase | **Phase 5: the full Windows app** (spec section 19.1), started on 2 January 2027 after the owner's go-ahead (`docs/decisions/0019-gate-4.md`). They have not said yet whether the voice still breaks with version 0.4.2. If it does, that comes first |
+| Gate | **Gate 5.** The owner compares the windows with the pictures of the design, and the budgets of 13.10 are met |
+| Not allowed yet | Anything of Phase 6 or later |
+| Done | Phase 0, the voice test, Phase 1, the foundations, Phase 2, the voice on Windows, Phase 3, simple actions on the PC (`docs/phase-reports/phase-3.md`, `docs/decisions/0015-gate-3.md`), and Phase 4, longer tasks (`docs/phase-reports/phase-4.md`, `docs/decisions/0019-gate-4.md`). The owner's test server runs behind Cloudflare (`docs/decisions/0008-through-cloudflare.md`) |
 
 Update this table when a gate is passed. Decisions go in `docs/decisions/`, one short file each. Gate reports go in `docs/phase-reports/`.
 
