@@ -1344,7 +1344,8 @@ test("the keyboard can hold a button too, and Cancel and Esc need no holding", a
   await page.keyboard.press("Escape");
   await soon(() => assert.deepEqual(answers(fake).slice(1), [{ id: "q1", answer: "cancel" }, { id: "q1", answer: "cancel" }]));
   await page.getByRole("button", { name: "Open in app" }).click();
-  await lastCalled(fake, "open_main");
+  // On a busy machine, the card says its height only after that.
+  await called(fake, "open_main");
   assert.deepEqual(fake.complaints, []);
 });
 
