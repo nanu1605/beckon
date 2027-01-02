@@ -276,6 +276,12 @@ said=$(printf '%s\nreplace\n' "$secret" | bash restore.sh "$WORK/$file" 2>&1) ||
 [ "$(version)" = first ] || bad "the server is not back"
 ok "a copy can be looked at, and can take the place of the database"
 
+# From here on, this script fetches the new versions itself. The timer would sometimes be quicker, and then there is nothing left to do.
+if [ -d /run/systemd/system ]; then
+  systemctl is-active --quiet beckon-staging-update.timer beckon-staging-backup.timer || bad "the timers"
+  systemctl stop beckon-staging-update.timer
+fi
+
 # New versions. A part of Docker can hold the lock a moment longer than the script that has started it. The timer simply comes back then.
 update() { flock .lock true; ./update.sh "$@"; }
 update > "$WORK/said"
@@ -327,7 +333,6 @@ has "$said" "uses other settings than its file" "a file that is not in use is no
 ok "a web server with other settings than its file is left alone"
 
 if [ -d /run/systemd/system ]; then
-  systemctl is-active --quiet beckon-staging-update.timer beckon-staging-backup.timer || bad "the timers"
   systemctl start beckon-staging-update.service || bad "the timer's program"
   ok "the timers run"
 fi
