@@ -85,6 +85,10 @@ pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
     with_com(LOOKING, move || open_windows::in_use(before, &own)).flatten()
 }
 
+pub fn kind_of_front(own: &[isize]) -> &'static str {
+    open_windows::kind_of_front(own)
+}
+
 /// A click has given one of the small windows of this app the keyboard. The one that the user has worked in before gets it back. Returns
 /// whether that has worked, or nothing if something else is in front by now, such as what the click has opened, or if there is no other one.
 pub fn give_back(clicked: isize, small: &[isize]) -> Option<bool> {

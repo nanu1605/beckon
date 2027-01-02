@@ -220,26 +220,50 @@ pub fn is_ours(window: HWND, own: &[isize]) -> bool {
 /// held the button of the card with the mouse is in the card, and means the window that they came from. Nobody works on the desktop or in
 /// the taskbar, and the main window of this app is never touched.
 pub fn in_use(before: Option<isize>, own: &[isize]) -> Option<Window> {
-    // While one window hands over to the next, there is none for a moment, or the desktop is in front. When the card goes after an approval
-    // and the PC is busy, that can take a while, and now and then Windows gives the keyboard to nobody. Then the window that was in front
-    // before gets it from here, unless the user has gone to the desktop themselves.
-    let nobody = |front: HWND| front.is_invalid() || is_desktop_or_taskbar(front);
-    let somebody = || !nobody(in_front()) && (before.is_some() || !is_ours(in_front(), own));
-    if !wait(Duration::from_millis(600), somebody)
-        && nobody(in_front())
-        && let Some(last) = last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last))
+    // While one window hands over to the next, there is none for a moment. Or the desktop is in front, or the card that has just gone: Windows
+    // still names it, and then it is no window any more. On a busy PC that can take a while, and now and then Windows gives the keyboard to
+    // nobody. Then the window that was in front before gets it from here, unless the user has gone to the desktop themselves.
+    let is_settled = || {
+        let front = in_front();
+        if is_ours(front, own) {
+            before.is_some() || is_in_alt_tab(front, None)
+        } else {
+            exists(front) && is_shown(front) && !is_desktop_or_taskbar(front)
+        }
+    };
+    let last = || last_of_others(own).filter(|last| !is_desktop_or_taskbar(*last));
+    if !wait(Duration::from_millis(600), is_settled)
+        && !is_ours(in_front(), own)
+        && let Some(last) = last()
     {
         bring_to_front(last);
-        wait(Duration::from_millis(900), somebody);
+        wait(Duration::from_millis(900), is_settled);
     }
     let front = in_front();
     let window = match before {
         _ if !is_ours(front, own) => front,
         Some(before) => handle(before),
         None if is_in_alt_tab(front, None) => return None,
-        None => last_of_others(own)?,
+        None => last()?,
     };
-    (exists(window) && !is_desktop_or_taskbar(window)).then(|| describe(window))
+    let window = if exists(window) { window } else { last()? };
+    (!is_desktop_or_taskbar(window)).then(|| describe(window))
+}
+
+/// What is in front, without a name. For the log, if there is no window to work in.
+pub fn kind_of_front(own: &[isize]) -> &'static str {
+    let front = in_front();
+    if front.is_invalid() {
+        "nobody"
+    } else if !exists(front) {
+        "gone"
+    } else if is_ours(front, own) {
+        "ours"
+    } else if is_desktop_or_taskbar(front) {
+        "desktop"
+    } else {
+        "another"
+    }
 }
 
 fn is_desktop_or_taskbar(window: HWND) -> bool {

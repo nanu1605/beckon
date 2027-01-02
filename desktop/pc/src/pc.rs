@@ -40,6 +40,8 @@ pub trait Home: Send + Sync + 'static {
     fn be_silent(&self);
     /// Closes the quick bar, so that the window of the user has the keyboard again.
     fn step_aside(&self);
+    /// A line in the log, with one simple word. Never a name of an app or a file.
+    fn note(&self, what: &'static str, word: &'static str);
 }
 
 pub struct Windows<H> {
@@ -240,6 +242,9 @@ impl<H: Home> Pc for Windows<H> {
     fn type_text(&self, text: &str, enter: bool, stop: &AtomicBool) -> ActionResult {
         // While the bar is open, only it knows which window the user means.
         let window = self.in_use();
+        if window.is_none() {
+            self.home.note("typing.no_window", apps::kind_of_front(&self.home.windows()));
+        }
         self.home.step_aside();
         typing::type_text(window, text, enter, stop)
     }

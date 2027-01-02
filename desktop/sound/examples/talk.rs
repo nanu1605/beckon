@@ -79,10 +79,6 @@ mod windows {
         fn finish(&mut self) {
             self.sound.finish();
         }
-        fn lower(&mut self) {
-            say(self.start, "lower", Value::Null);
-            self.sound.lower();
-        }
         fn pause(&mut self) {
             say(self.start, "pause", Value::Null);
             self.sound.pause();

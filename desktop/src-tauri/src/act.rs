@@ -220,6 +220,10 @@ impl Home for Here {
         self.app().folder.join(DRAFTS)
     }
 
+    fn note(&self, what: &'static str, word: &'static str) {
+        self.app().log.event_with(what, word);
+    }
+
     fn step_aside(&self) {
         if self.app().surfaces.bar_is_open() {
             self.app().surfaces.on_main_thread(|surfaces| surfaces.close_quick_bar("action"));
