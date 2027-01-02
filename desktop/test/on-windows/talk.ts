@@ -164,8 +164,10 @@ await step("the assistant does not hear itself in a room with an echo", async ()
   measures["answer_without_silence_ms"] = Math.round(SPOKEN_MS);
   assert.equal(await cancelled(), stops, "it was never interrupted");
   // A single break makes an answer longer. Before each one the loudspeaker starts anew, and that is when it used to happen.
-  const broken = lengths.filter((length) => length > Math.min(...lengths, SPOKEN_MS) + 100);
+  const broken = lengths.filter((length) => length > Math.min(...lengths) + 100);
   assert.deepEqual(broken.map(Math.round), [], "no answer has a break");
+  // Before the story, there are short words that were spoken beforehand, such as "One moment, sir."
+  assert.ok(Math.min(...lengths) < SPOKEN_MS + 700, "and they do not all have one");
 });
 
 await step("whoever talks over the assistant silences it", async () => {

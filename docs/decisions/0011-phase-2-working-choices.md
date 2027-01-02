@@ -59,15 +59,18 @@ The specification leaves these open, or two parts of it disagree. Where a choice
 | | Version 0.4.1 | Version 0.4.2 |
 |---|---|---|
 | 20 ordinary rooms, 240 answers: quieter, silent for a moment, or stopped although nobody spoke | 90 times | never |
-| 3 rooms with a microphone that changes its own loudness, 36 answers | 12 times | 8 times |
-| A large, empty hall, 12 answers | 24 times | 7 times |
-| 4 rooms in which somebody else talks, 48 answers | 50 times | 34 times |
-| A normal voice over a loudspeaker: silence after | 0.17 s in half of the cases, 1.1 s in 9 of 10 | 0.29 s, 1.8 s |
-| A soft voice over a loudspeaker | 0.56 s, 3.2 s | 1.2 s, 4.0 s |
+| The same 240 answers, when the loudspeaker begins some thousandths of a second earlier or later each time | 133 times | 3 times |
+| 3 rooms with a microphone that changes its own loudness, 36 answers | 12 times | 5 times |
+| A large, empty hall, 12 answers | 24 times | 2 times |
+| 4 rooms in which somebody else talks, 48 answers | 50 times | 33 times |
+| A normal voice over a loudspeaker: silence after | 0.17 s in half of the cases, 1.1 s in 9 of 10 | 0.23 s, 1.8 s |
+| A soft voice over a loudspeaker | 0.56 s, 3.2 s. 6 of 100 sentences are not noticed | 1.2 s. 12 of 100 sentences are not noticed |
 | With a headset | 0.07 s, 0.09 s | 0.27 s, 0.35 s |
-| A single word such as "Stop!" in a normal voice over a loudspeaker is noticed | 80 of 108 times | 74 of 108 times |
+| A single word such as "Stop!" in a normal voice over a loudspeaker is noticed | 80 of 108 times | 78 of 108 times |
 
-The times are those in ordinary rooms. In two of a hundred cases, a whole sentence in a normal voice is not noticed, and Esc or the shortcut is needed.
+The times are those in ordinary rooms. In one or two of a hundred cases, a whole sentence in a normal voice is not noticed, and Esc or the shortcut is needed.
+
+The second row came from the trial on Windows: whenever the loudspeaker starts anew, Windows can play a little earlier or later than before. The canceller then loses the echo for about a second, and nearly the whole voice of the assistant is left. The app notices that, because in the tones in which the microphone hears as much as always, hardly anything is taken away any more. Until the canceller has found the echo again, only what the microphone itself hears counts.
 
 ## The app (7.9, 13.1 to 13.3, 13.13, 17.7)
 
