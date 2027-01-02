@@ -1139,7 +1139,8 @@ const animated = async ({ page }: Fake, work: () => Promise<void>): Promise<{ na
   for (const { ph, id2, args } of all.filter(({ name }) => name === "Animation").sort((a, b) => a.ts - b.ts)) {
     const [id, data] = [id2?.local ?? "", args?.data];
     if (ph === "b") animations.push(now.set(id, { name: data?.displayName ?? "", slow: undefined }).get(id)!);
-    else if (data?.compositeFailed) now.get(id)!.slow = `${data.compositeFailed} ${data.unsupportedProperties?.join(" ") ?? ""}`;
+    // One that had begun before is not among them.
+    else if (data?.compositeFailed && now.has(id)) now.get(id)!.slow = `${data.compositeFailed} ${data.unsupportedProperties?.join(" ") ?? ""}`;
   }
   return animations;
 };
