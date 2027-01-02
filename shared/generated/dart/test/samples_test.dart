@@ -30,7 +30,7 @@ void main() {
 
   test('every message from the server survives the way there and back', () {
     final all = samples('server-to-app');
-    expect(all, hasLength(21));
+    expect(all, hasLength(22));
     all.forEach((name, json) {
       final message = ServerToApp.fromJson(json);
       expect(message, isNot(isA<UnknownServerToApp>()), reason: name);

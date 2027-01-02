@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { messageOf } from "../bridge.ts";
-import { Note, useRequest } from "../parts.tsx";
+import { isLost, Note, useRequest } from "../parts.tsx";
 
 /**
  * What the pages keep while another one is open: the lists, as they were the last time, and what somebody has begun to write. It belongs to one
@@ -83,7 +83,7 @@ export const useList = <T,>(name: string, get: () => Promise<T>, online: boolean
 /** The top of a page: its name, one line that says what it is for, and what one can do with all of it. */
 export const Top = ({ title, lead, children }: { title: string; lead: string; children?: ComponentChildren }) => (
   <header class="top">
-    <div><h1>{title}</h1><p class="lead">{lead}</p></div>
+    <div><h1 tabIndex={-1}>{title}</h1><p class="lead">{lead}</p></div>
     {children && <div class="does">{children}</div>}
   </header>
 );
@@ -111,6 +111,51 @@ export const Small = ({ look = "", name, what, off = false, pressed, onPress, ch
   // The second click of a double click hits what has come to this place meanwhile.
   <button type="button" class={`tiny ${look}`} title={name} aria-label={`${name}: ${what}`} aria-expanded={pressed} disabled={off} onClick={(event) => { if (event.detail < 2) onPress(); }}>{children}</button>
 );
+
+/**
+ * What comes after something was deleted or put off: a word for whoever can't see that it has worked, and a place for the keyboard, because the
+ * button that was pressed has gone. Each row says with `data-row` which one it is, and its buttons are known by their `title`.
+ */
+export const useAfterwards = () => {
+  const page = useRef<HTMLElement>(null);
+  const [words, setWords] = useState("");
+  // The same words once more would not be said again.
+  useEffect(() => {
+    if (!words) return undefined;
+    const heard = setTimeout(() => setWords(""), 5_000);
+    return () => clearTimeout(heard);
+  }, [words]);
+  const rows = (): HTMLElement[] => [...(page.current?.querySelectorAll<HTMLElement>(".rows > [data-row]") ?? [])];
+  const settle = (says: string, find: () => Element | null | undefined): void => {
+    setWords(says);
+    // First everything has to be drawn, so that the button that gets the focus can take it. Whoever is somewhere else by now stays there.
+    setTimeout(() => { if (isLost()) ((find() as HTMLElement | null | undefined) ?? page.current?.querySelector("h1"))?.focus(); });
+  };
+  const buttonOf = (row: HTMLElement | undefined, button: string) => row?.querySelector(`[title="${button}"]:enabled`);
+  return {
+    page,
+    told: <p class="unseen" role="status">{words}</p>,
+    settle,
+    /** Asked before the row goes. Afterwards the same button of the next one has the focus, or that of the one before. */
+    leaves: (row: string, button: string) => {
+      const at = rows().findIndex(({ dataset }) => dataset["row"] === row);
+      setWords("");
+      return (says: string): void => settle(says, () => { const now = rows(); return buttonOf(now[at], button) ?? buttonOf(now[at - 1], button); });
+    },
+    /** The row is still there, perhaps at another place. */
+    stays: (row: string, button: string, says: string): void => settle(says, () => buttonOf(rows().find(({ dataset }) => dataset["row"] === row), button)),
+  };
+};
+export type Afterwards = ReturnType<typeof useAfterwards>;
+
+/** When a row goes that was switched off or taken away, and the keyboard was on it, the name of the group gets it. */
+export const useShrinking = (many: number): void => {
+  const had = useRef(many);
+  useLayoutEffect(() => {
+    if (many < had.current && isLost()) document.querySelector<HTMLElement>(".group-of h2")?.focus({ preventScroll: true });
+    had.current = many;
+  }, [many]);
+};
 
 /** A row that can be taken away. It says beside itself what went wrong. */
 export const useRow = () => {

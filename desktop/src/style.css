@@ -97,7 +97,7 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 
 /* A row or a card on which one can do something lights up softly where the mouse is. The light only moves and fades. */
 .glows { position: relative; isolation: isolate; overflow: clip; }
-.glows::before { content: ""; position: absolute; z-index: -1; left: -170px; top: -170px; width: 340px; height: 340px; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 15%, transparent), transparent); transform: translate(var(--x, 50%), var(--y, 50%)); opacity: 0; transition: opacity 0.25s; }
+.glows::before { content: ""; position: absolute; z-index: -1; left: -170px; top: -170px; width: 340px; height: 340px; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 7%, transparent), transparent); transform: translate(var(--x, 50%), var(--y, 50%)); opacity: 0; transition: opacity 0.25s; }
 .glows:hover::before { opacity: 1; }
 
 /* The pages. They come in with a short slide. */
@@ -159,6 +159,14 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 .said-here.empty-here { margin-top: 0; }
 .said-here p { overflow-wrap: anywhere; white-space: pre-line; }
 .said-here .heard { color: var(--muted); }
+/* A long text that somebody has pasted must not push the answer out of sight. */
+.said-here .wrote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.said-here .aside { font-size: 15px; line-height: 22px; color: var(--muted); }
+/* It is always there, so that a screen reader knows it. Empty, it takes no room. */
+.said-here [role="status"]:empty { margin-top: -10px; }
+/* This box cuts off what stands out of it. */
+.said-here :focus-visible { outline-offset: -2px; }
+.said-here .button.main:focus-visible { outline-color: var(--ink); }
 .said-here .spoken { font-size: 21px; line-height: 30px; animation: shows 0.2s ease-out; }
 .said-here .failed { display: flex; gap: 12px; font-size: 16px; line-height: 24px; }
 .said-here .failed svg { flex: none; margin-top: 2px; color: var(--amber); }
@@ -211,6 +219,8 @@ button:disabled, [aria-disabled="true"] { cursor: default; opacity: 0.5; }
 .top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
 .top > div:first-child { flex: 1 1 260px; min-width: 0; }
 .page h1 { font-size: 30px; line-height: 38px; font-weight: 500; letter-spacing: -0.01em; }
+/* They get the focus when the button that had it has gone. */
+.top h1, .group-of > h2 { width: fit-content; max-width: 100%; border-radius: 6px; }
 .page .lead { margin-top: 2px; color: var(--muted); }
 .top .does { flex: none; display: flex; flex-wrap: wrap; gap: 10px; }
 .back { display: flex; align-items: center; gap: 8px; margin-left: -12px; }
@@ -326,8 +336,9 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 .pills label.chosen { color: var(--ivory); font-weight: 500; }
 
 /* The settings: the groups on the left, and one of them on the right */
-.page.settings { display: grid; grid-template-columns: 204px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0 36px; padding: 0 max(0px, (100% - 980px) / 2) 0 0; overflow: hidden; }
-.groups { position: relative; overflow: hidden auto; padding: 24px 0 14px 24px; display: flex; flex-direction: column; }
+.page.settings { display: grid; grid-template-columns: 210px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0 30px; padding: 0 max(0px, (100% - 980px) / 2) 0 0; overflow: hidden; }
+/* On the right, there has to be room for the ring around the button that has the focus. */
+.groups { position: relative; overflow: hidden auto; padding: 24px 6px 14px 24px; display: flex; flex-direction: column; }
 .groups h1 { margin: 0 0 8px 12px; }
 .groups button { position: relative; flex: none; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); text-align: left; transition: color 0.2s, background-color 0.16s; }
 .groups button:hover { background-color: var(--fill); color: var(--ivory); }
@@ -352,11 +363,13 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choose { height: 44px; min-width: 180px; max-width: min(240px, 50%); padding: 0 10px; border-radius: 10px; border: 1px solid rgba(244, 241, 232, 0.24); background: var(--fill); text-overflow: ellipsis; cursor: pointer; }
 .choose:hover, select.field:hover { background-color: rgba(244, 241, 232, 0.1); }
+/* One below the other, they all begin at the same place. */
+.row > .choose { width: 240px; padding-left: 12px; }
 /* The list opens as Windows draws it, and only its arrow is our own. */
 .choose, .page select.field { appearance: none; padding-right: 36px; background-image: url("arrow.svg"); background-repeat: no-repeat; background-position: right 12px center; }
 .filter .choose { min-width: 0; max-width: 100%; border-radius: 12px; color: var(--muted); }
 .filter .choose.chosen { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.page .field.short { width: min(200px, 50%); flex: none; height: 44px; padding: 0 12px; border-radius: 10px; }
+.page .field.short { width: min(240px, 50%); flex: none; height: 44px; padding: 0 12px; border-radius: 10px; }
 .switch { appearance: none; flex: none; width: 46px; height: 26px; margin: 0; border-radius: 13px; border: 1px solid rgba(244, 241, 232, 0.4); background: transparent; position: relative; cursor: pointer; transition: background-color 0.2s, border-color 0.2s; }
 .switch::before { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.2s cubic-bezier(0.3, 0.8, 0.3, 1), background-color 0.2s; }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
@@ -389,7 +402,7 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 .stacked .keys { margin-top: 8px; flex-wrap: wrap; }
 .recorder { min-height: 76px; padding: 16px; border-radius: 14px; border: 1px dashed var(--accent); display: grid; place-items: center; }
 @media (max-width: 820px) {
-  .page.settings { grid-template-columns: 150px minmax(0, 1fr); gap: 0 16px; }
+  .page.settings { grid-template-columns: 156px minmax(0, 1fr); gap: 0 10px; }
   .groups { padding-left: 12px; }
   .group-of { padding-right: 16px; }
   .groups h1 { font-size: 22px; line-height: 30px; }
@@ -457,13 +470,15 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 .tries p { font-size: 14px; line-height: 20px; color: var(--muted); overflow-wrap: anywhere; }
 .tries div > div { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; }
 @media (max-height: 640px) {
-  .setup { padding-top: 18px; padding-bottom: 14px; }
+  .setup { padding-top: 14px; padding-bottom: 12px; }
   .welcome h1 { font-size: 32px; line-height: 40px; }
   .setup > .lead { margin-top: 6px; }
   .two, .called, .calls { margin-top: 16px; }
   .who { padding: 14px 20px 18px; }
   .who > div { margin-top: 12px; }
   .calls { gap: 10px; }
+  .calls .stacked { padding: 6px 0; }
+  .card.tries { padding-top: 10px; padding-bottom: 10px; }
   .ways { margin-top: 14px; }
   .setup > .line { padding-top: 12px; }
 }
@@ -486,7 +501,7 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 
 /* The floating orb */
 .floating { touch-action: none; position: fixed; inset: 8px; border-radius: 50%; padding: 0; border: 1px solid rgba(244, 241, 232, 0.24); background: var(--glass-small); box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45); display: grid; place-items: center; transition: opacity 0.25s; }
-.floating.offline .orb { opacity: 0.45; }
+:is(.floating, .large-orb).offline .orb { opacity: 0.45; }
 /* Its window is 8 px larger on each side. */
 .floating.pulses { animation: pulse 0.9s 0.4s ease-in-out; }
 @keyframes pulse { 50% { transform: scale(1.09); filter: brightness(1.35); } }
@@ -782,7 +797,7 @@ select.field { background: var(--fill); text-overflow: ellipsis; }
 /* The light that falls on it just after it has come out of the bar. Never higher than the answer, or that could be scrolled. */
 .answer::before { content: ""; position: absolute; inset: 0 0 auto; height: min(70px, 100%); border-radius: 19px 19px 0 0; opacity: 0; pointer-events: none; background: linear-gradient(90deg, transparent 18px, var(--accent) 8%, var(--accent) 92%, transparent calc(100% - 18px)) 0 0 / 100% 1px no-repeat, linear-gradient(180deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent); animation: shines 0.7s ease-out; }
 .answer.leaving { opacity: 0; }
-.answer p + p { margin-top: 10px; }
+.answer p + [role="status"] { margin-top: 10px; }
 .answer .aside { font-size: 15px; line-height: 22px; color: var(--muted); }
 .answer .button { margin-top: 14px; }
 .next { display: flex; flex-wrap: wrap; gap: 10px; }

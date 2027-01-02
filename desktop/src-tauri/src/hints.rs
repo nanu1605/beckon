@@ -138,7 +138,7 @@ impl App {
             }
             Some(Does::Say(words)) if in_main => {
                 self.go_to(Page::Talk, None);
-                let _ = self.ask(&words);
+                let _ = self.ask(&words, true);
             }
             // The answer needs a place.
             Some(Does::Say(words)) => {
@@ -146,7 +146,7 @@ impl App {
                 let handle = self.handle.clone();
                 spawn(async move {
                     sleep(BAR_OPENS).await;
-                    let _ = handle.state::<Self>().ask(&words);
+                    let _ = handle.state::<Self>().ask(&words, false);
                 });
             }
         }

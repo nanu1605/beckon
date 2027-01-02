@@ -23,7 +23,7 @@ use beckon_sound::Devices;
 use crate::{
     app::{App, AppEvent, Checked, Group, Help, Page},
     hotkeys::Name,
-    surfaces::{NUDGE, ORB_WINDOW},
+    surfaces::{MAIN, NUDGE, ORB_WINDOW},
     win,
 };
 
@@ -227,8 +227,8 @@ pub fn remove_folder(app: State<'_, App>, path: &str) {
 }
 
 #[tauri::command]
-pub fn ask(app: State<'_, App>, text: &str) -> Result<(), String> {
-    app.ask(text)
+pub fn ask(window: WebviewWindow, app: State<'_, App>, text: &str) -> Result<(), String> {
+    app.ask(text, window.label() == MAIN)
 }
 
 #[tauri::command]

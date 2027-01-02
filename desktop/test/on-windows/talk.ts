@@ -95,7 +95,7 @@ await step("one hears a sample of both, the microphone is tried without the serv
   await main.getByRole("button", { name: "Choose Sterling" }).click();
   await main.getByRole("button", { name: "Next" }).click();
   await main.getByRole("button", { name: "Try the microphone" }).click();
-  await main.getByText("The orb moves with your voice").waitFor({ timeout: 5_000 });
+  await main.getByText(/The orb moves with your voice|Say something|I can hear you/).first().waitFor({ timeout: 5_000 });
   await sleep(1_500);
   assert.ok(readFileSync(`${DATA}\\beckon.log`, "utf8").includes("microphone.open"), "it listens");
   await picture("microphone-tried");

@@ -292,17 +292,19 @@ const QuickBar = () => {
         <Light rounded={ROUNDED} colour={COLOUR[character]} mode={does} on={!away && !game} home="left" level={level} round={`${openings}`} />
         <span class="rim" aria-hidden="true"><span class="slides"><Tip rounded={ROUNDED} colour={COLOUR[character]} on={!away && !game} /></span></span>
         <OrbView character={character} mode={does} muted={muted} microphone={microphone} level={level} size={56} mini />
+        {/* Whoever can't see the orb hears what it shows (13.12). It is there before there is a word in it, or the first one would be missed. */}
+        <span class="unseen" aria-live="polite">{away || does === "idle" ? "" : STATE[does]}</span>
       </form>
       {seen && (
         <section
           class={`answer${leaving ? " leaving" : ""}`}
-          role="status"
           // A click with the mouse brings the focus here as well. That alone holds nothing: the mouse can be far away by now.
           onFocusIn={(event) => setInside((event.target as Element).matches(":focus-visible"))}
           onFocusOut={() => setInside(false)}
         >
           {reads && <p>{reads}</p>}
-          {note && <p class={reads ? "aside" : undefined}>{note.text}</p>}
+          {/* Nobody has to be told what they hear anyway, so only what is typed or remarked is announced. */}
+          {note && <div role="status"><p class={reads ? "aside" : undefined}>{note.text}</p></div>}
           {note?.help && <button type="button" class="button main" onClick={() => void help(note.help!)}>{HELPS[note.help]}</button>}
           <Found all={found} />
           <Sources all={sources} />

@@ -415,15 +415,15 @@ await step("while an administrator's program is in front, the orb and the shortc
   await hands("front", { handle: notepad.handle });
 });
 
-/** Something without a frame that covers the whole screen, as a game or a film does. */
-const fullScreen = (): { end(): void } => {
-  const form = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; $f.WindowState = 'Maximized'; $f.BackColor = 'Navy'; $f.Text = 'A game'; $f.TopMost = $true; $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()";
+/** A large window of another program. Without a frame, it covers the whole screen, as a game or a film does. */
+const largeWindow = (title: string, frame: "None" | "Sizable"): { end(): void } => {
+  const form = `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = '${frame}'; $f.WindowState = 'Maximized'; $f.BackColor = 'Navy'; $f.Text = '${title}'; $f.TopMost = ('${frame}' -eq 'None'); $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()`;
   const game = spawn("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", form], { stdio: "ignore", env });
   return { end: () => void game.kill() };
 };
 
 await step("while a game fills the screen, the orb is gone and the bar still opens, without its light", async () => {
-  const game = fullScreen();
+  const game = largeWindow("A game", "None");
   try {
     await until("the game", async () => (await hands<Seen[]>("all_windows")).find((w) => w.title === "A game"), 15);
     await hands("click", { x: 960, y: 200, times: 1 });
@@ -456,16 +456,34 @@ await step("whoever wants the orb only while something happens has it for ten se
   await until("the orb to stay", orb, 5);
 });
 
-await step("what the app needs while it does nothing", async () => {
+/** What the app needs in so many seconds, while nobody looks into its pages. */
+const needs = async (name: string, seconds: number): Promise<void> => {
   await letGo();
   await sleep(6_000);
   interface Use { processes: number; private_mb: number; cpu_seconds: number; cores: number }
   const first = await hands<Use>("measure", { process: "beckon" });
-  await sleep(20_000);
+  await sleep(seconds * 1_000);
   const second = await hands<Use>("measure", { process: "beckon" });
-  measures["idle_private_mb"] = second.private_mb;
-  measures["idle_processes"] = second.processes;
-  measures["idle_cpu_percent_of_pc"] = +((second.cpu_seconds - first.cpu_seconds) / 20 / second.cores * 100).toFixed(2);
+  measures[`${name}_private_mb`] = second.private_mb;
+  measures[`${name}_processes`] = second.processes;
+  measures[`${name}_cpu_percent_of_pc`] = +((second.cpu_seconds - first.cpu_seconds) / seconds / second.cores * 100).toFixed(2);
+};
+await step("what the app needs while it does nothing", () => needs("idle", 20));
+
+await step("what the main window needs while one sees it, and behind another window", async () => {
+  await openMain();
+  await needs("main_open", 10);
+  const other = largeWindow("A large window", "Sizable");
+  try {
+    await until("the large window", async () => (await hands<Seen[]>("all_windows")).find((w) => w.title === "A large window"), 15);
+    await needs("main_covered", 10);
+    const main = await page("main");
+    // How often its page would draw now.
+    measures["main_covered_draws_in_2_s"] = await main.evaluate("new Promise((done) => { let times = 0; const draw = () => { times += 1; requestAnimationFrame(draw); }; requestAnimationFrame(draw); setTimeout(() => done(times), 2000); })");
+    measures["main_covered_is"] = await main.evaluate("document.visibilityState");
+  } finally { other.end(); }
+  await hands("front", { handle: notepad.handle });
+  await closeMain();
 });
 
 await step("the icon beside the clock opens the main window, and ends the app", async () => {

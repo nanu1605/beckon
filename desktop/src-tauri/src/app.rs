@@ -38,7 +38,7 @@ use beckon_pc::{
 use beckon_protocol::{
     identity::{SHORT_NAME, STAGING_API_HOST},
     protocol::{
-        AppToServer, Character, DeviceInfo, DeviceKind, NoticeKind, PROTOCOL_VERSION, PcStatusMessage,
+        AppToServer, Character, DeviceInfo, DeviceKind, GreetingMode, NoticeKind, PROTOCOL_VERSION, PcStatusMessage,
         PersonalChangedWhat, Plan, PlanId, Platform, ReminderAnswerMessage, ServerToApp, Suggestion, TextInputMessage,
         Usage, WebSource, WelcomeMessage,
     },
@@ -190,9 +190,9 @@ pub enum Wrong {
 
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Trouble {
-    kind: Wrong,
-    text: String,
-    help: Option<Help>,
+    pub kind: Wrong,
+    pub text: String,
+    pub help: Option<Help>,
 }
 
 /// Everything that the pages show. They get it anew whenever something changes.
@@ -360,6 +360,8 @@ pub struct App {
     pub locked: AtomicBool,
     /// The user has not allowed the microphone, and the app waits for that.
     waits: AtomicBool,
+    /// What was typed last was typed in the main window.
+    asked_in_main: AtomicBool,
     /// When the app has started. All times in a conversation count from here.
     pub start: Instant,
     /// What does something on this PC (`act.rs`).
@@ -509,6 +511,7 @@ impl App {
             pulses: AtomicBool::new(false),
             locked: AtomicBool::new(false),
             waits: AtomicBool::new(false),
+            asked_in_main: AtomicBool::new(false),
             start,
             doing: OnceLock::new(),
             reminders,
@@ -886,8 +889,9 @@ impl App {
                         self.change(|view| view.suggestions = answer.suggestions);
                     }
                     if !answer.text.is_empty() {
-                        // Whoever has asked in the main window reads the answer there.
-                        let bar = self.surfaces.bar_is_open() || !self.surfaces.main_is_open();
+                        // Whoever has asked in the main window reads the answer there, also if the bar is open by now.
+                        let main = self.surfaces.main_is_open() && self.asked_in_main.load(SeqCst);
+                        let bar = !main && (self.surfaces.bar_is_open() || !self.surfaces.main_is_open());
                         self.tell(
                             if bar { QUICK_BAR } else { MAIN },
                             AppEvent::Answer { text: answer.text, help: None },
@@ -965,8 +969,9 @@ impl App {
         self.send(LinkCommand::Send(Box::new(AppToServer::PcStatus(PcStatusMessage { id, v, ts, status }))));
     }
 
-    /// Sends what the user has typed. The conversation does it, because the server has to know first what was heard until then.
-    pub fn ask(&self, text: &str) -> Result<(), String> {
+    /// Sends what the user has typed, or a sentence on which they have clicked. The conversation does it, because the server has to know first
+    /// what was heard until then. `in_main`: the answer belongs into the main window.
+    pub fn ask(&self, text: &str, in_main: bool) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > LONGEST_TEXT {
             return Err("This is too long. Say it in fewer words.".to_owned());
@@ -974,6 +979,7 @@ impl App {
         if !locked(&self.view).online {
             return Err(OFFLINE.to_owned());
         }
+        self.asked_in_main.store(in_main, SeqCst);
         self.nothing_found();
         self.order(Order::Front);
         self.order(Order::Asked(self.start.elapsed()));
@@ -1149,6 +1155,7 @@ impl App {
         if let Change::StartWithWindows(on) = change {
             return self.start_with_windows(on);
         }
+        let is_another_microphone = matches!(change, Change::Microphone(_));
         let mut preferences = locked(&self.view).preferences.clone();
         if let Some(change) = preferences.change(&self.settings, change) {
             let me = self.session.change_settings(&change).await.map_err(|error| error.message().to_owned())?;
@@ -1164,7 +1171,13 @@ impl App {
         self.talk(Event::FollowUp(preferences.follow_up));
         self.sound.choose(Chosen::from(&preferences));
         self.sound.set_volume(preferences.volume);
-        self.change(|view| view.preferences = preferences);
+        self.change(|view| {
+            view.preferences = preferences;
+            // What was wrong with the last one says nothing about this one. If it does not work either, the next try says so.
+            if is_another_microphone {
+                view.trouble.take_if(|trouble| trouble.kind == Wrong::Microphone);
+            }
+        });
         // The glass, the orb, what moves and what counts as a game can be others now.
         self.look_at_the_windows();
         self.look_changes.notify_one();
@@ -1206,11 +1219,14 @@ impl App {
     /// of another message, but comes after it.
     pub fn greet(&self, text: &str) {
         // How a task has ended stands on its card, and then in its bubble. The assistant says it too, and nobody has to read it twice.
-        let has_ended = {
+        let is_not_read = {
             let view = locked(&self.view);
-            view.outcome.is_some() || view.task.as_ref().is_some_and(Task::is_over)
+            let has_ended = view.outcome.is_some() || view.task.as_ref().is_some_and(Task::is_over);
+            // Without captions, what is spoken stands nowhere. A greeting that is only written is no caption.
+            let Preferences { captions, greeting, .. } = &view.preferences;
+            has_ended || (!captions && *greeting == GreetingMode::Spoken)
         };
-        if has_ended {
+        if is_not_read {
             return;
         }
         let mut greeting = locked(&self.greeting);

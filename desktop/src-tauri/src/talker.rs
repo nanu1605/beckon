@@ -19,7 +19,7 @@ use crate::{
 };
 
 const NO_MICROPHONE: &str = "I can't hear you. This PC has no microphone, or it is not connected.";
-const BLOCKED: &str = "I can't hear you. Windows does not let me use the microphone.";
+pub const BLOCKED: &str = "I can't hear you. Windows does not let me use the microphone.";
 const BROKEN: &str = "I can't hear you. The microphone doesn't work, or another app uses it.";
 const SWITCHED_OFF: &str =
     "I can't hear you. The microphone is switched off, perhaps with a key or a switch on your PC.";

@@ -3,7 +3,7 @@ import { activity, clearActivity, type Line, type Lines, messageOf, undo } from 
 import { ActivityIcon, WarningIcon } from "../icons.tsx";
 import { Pills, Sure, useNow } from "../parts.tsx";
 import { clockOf, dayOf } from "../words.ts";
-import { Empty, Top, useDraft } from "./lists.tsx";
+import { Empty, Top, useAfterwards, useDraft } from "./lists.tsx";
 
 const SOURCE: Record<Line["source"], string> = { voice: "By voice", typed: "Typed", phone: "From the phone", routine: "By a routine", task: "In a task", app: "In the app" };
 /**
@@ -58,6 +58,7 @@ export const Activity = ({ added, online, onSay }: { added: Line | undefined; on
   const [lines, setLines] = useState<Lines>();
   const [filter, setFilter] = useDraft<Filter>("day", "all");
   const [asks, setAsks] = useState(false);
+  const { page: main, told, settle } = useAfterwards();
   /** `older`: it was about older lines. Then it stands beside the button for them, which can be far down. */
   const [problem, setProblem] = useState<{ text: string; older: boolean }>();
   const [busy, setBusy] = useState(false);
@@ -123,10 +124,11 @@ export const Activity = ({ added, online, onSay }: { added: Line | undefined; on
   const note = problem && <p class="note" role="alert"><WarningIcon /><span>{problem.text}</span></p>;
   const has = (lines?.items.length ?? 0) > 0;
   return (
-    <main class="page">
+    <main ref={main} class="page">
       <Top title="Activity" lead="Everything that I have done on this PC in the last 30 days.">
         {has && <button type="button" class="button" disabled={!online} onClick={() => setAsks(true)}>Clear activity</button>}
       </Top>
+      {told}
       {has && (
         <div class="filter">
           <Pills title="Which day" name="day" value={isNear || chosen === "all" ? (chosen as "all") : undefined} choices={[{ value: "all", text: "All" }, { value: "today", text: "Today" }, { value: "yesterday", text: "Yesterday" }]} onChoose={setFilter} />
@@ -170,6 +172,7 @@ export const Activity = ({ added, online, onSay }: { added: Line | undefined; on
             setBusy(false);
             setFilter("all");
             setLines({ items: [], more: false, old: false });
+            settle("Deleted", () => null);
           }}
         >The list can't be brought back, and the longer tasks that are over go with it. What was done stays as it is, and what can be undone you can still undo by voice.</Sure>
       )}

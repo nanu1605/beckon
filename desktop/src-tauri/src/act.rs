@@ -91,6 +91,11 @@ impl Outside for Near {
     }
 
     fn send(&self, message: AppToServer) {
+        if let AppToServer::ActionResult(done) = &message
+            && done.result.code == ResultCode::OutOfScope
+        {
+            self.app().has_looked_outside();
+        }
         self.app().send(LinkCommand::Send(Box::new(message)));
     }
 
@@ -404,6 +409,13 @@ impl App {
     /// A page of the main window, and a part of the settings.
     pub fn go_to(&self, page: Page, group: Option<Group>) {
         self.change(|view| (view.page, view.group) = (page, group.unwrap_or(view.group)));
+    }
+
+    /// Something lies in a folder that the user has not allowed. Whoever opens the settings now wants to see the folders.
+    fn has_looked_outside(&self) {
+        if locked(&self.view).page != Page::Settings {
+            self.change(|view| view.group = Group::Folders);
+        }
     }
 
     /// The user has emptied the page "Activity". The server has done so already.

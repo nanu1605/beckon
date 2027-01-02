@@ -4,7 +4,7 @@ import { addMemory, changeMemory, deleteMemory, forgetEverything, memories } fro
 import { BinIcon, MemoryIcon, PencilIcon } from "../icons.tsx";
 import { Note, Sure, useNow, useRequest } from "../parts.tsx";
 import { dayOf } from "../words.ts";
-import { Empty, type List, Small, Standing, Top, useDraft, useList, useRow } from "./lists.tsx";
+import { type Afterwards, Empty, type List, Small, Standing, Top, useAfterwards, useDraft, useList, useRow } from "./lists.tsx";
 
 /** The server takes no longer fact than this. */
 const LONGEST = 300;
@@ -36,7 +36,7 @@ const Add = ({ list }: { list: List<Fact[]> }) => {
 };
 
 /** One fact. It is changed where it stands. */
-const Row = ({ fact, list, changing, onChange, isGone }: { fact: Fact; list: List<Fact[]>; changing: Changing | undefined; onChange: (next: Changing | undefined) => void; isGone: boolean }) => {
+const Row = ({ fact, list, changing, onOpen, onChange, isGone, after }: { fact: Fact; list: List<Fact[]>; changing: Changing | undefined; onOpen: () => void; onChange: (next: Changing | undefined) => void; isGone: boolean; after: Afterwards }) => {
   const { busy, run, note } = useRow();
   const now = useNow(60_000);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -67,7 +67,7 @@ const Row = ({ fact, list, changing, onChange, isGone }: { fact: Fact; list: Lis
   };
   if (changing) {
     return (
-      <li class="changes">
+      <li data-row={fact.id} class="changes">
         <form onSubmit={(event) => { event.preventDefault(); save(); }}>
           <textarea
             ref={field} class="field" rows={1} aria-label="Change what I remember" maxLength={LONGEST} value={changing.text}
@@ -87,12 +87,16 @@ const Row = ({ fact, list, changing, onChange, isGone }: { fact: Fact; list: Lis
       </li>
     );
   }
+  const forget = (): void => {
+    const gone = after.leaves(fact.id, "Forget");
+    void run(async () => { await deleteMemory(fact.id); list.put((all) => all.filter(({ id }) => id !== fact.id)); }).then((worked) => { if (worked) gone("Forgotten"); });
+  };
   return (
-    <li class={`glows${busy ? " goes" : ""}`}>
+    <li data-row={fact.id} class={`glows${busy ? " goes" : ""}`}>
       <div class="what"><p>{fact.text}</p><p class="aside">Since {dayOf(new Date(fact.created_at), now).replace(/^(Today|Yesterday)$/, (day) => day.toLowerCase())}</p>{note}</div>
       <div ref={pencil} class="tools">
-        <Small name="Change" what={fact.text} off={busy || list.offline} onPress={() => onChange({ fact, at: (list.all ?? []).indexOf(fact), text: fact.text })}><PencilIcon /></Small>
-        <Small name="Forget" what={fact.text} off={busy || list.offline} onPress={() => void run(async () => { await deleteMemory(fact.id); list.put((all) => all.filter(({ id }) => id !== fact.id)); })}><BinIcon /></Small>
+        <Small name="Change" what={fact.text} off={busy || list.offline} onPress={onOpen}><PencilIcon /></Small>
+        <Small name="Forget" what={fact.text} off={busy || list.offline} onPress={forget}><BinIcon /></Small>
       </div>
     </li>
   );
@@ -101,22 +105,37 @@ const Row = ({ fact, list, changing, onChange, isGone }: { fact: Fact; list: Lis
 /** What the assistant remembers about the user (13.4). */
 export const Memory = ({ online, changed, onSay }: { online: boolean; changed: number; onSay: (words: string) => void }) => {
   const list = useList("memories", memories, online, changed);
-  const [changing, setChanging] = useDraft<Changing | undefined>("changed fact", undefined);
+  /** The fact that is being changed, and every other one that somebody has begun to change. */
+  const [open, setOpen] = useDraft<string | undefined>("open fact", undefined);
+  const [drafts, setDrafts] = useDraft<Record<string, Changing>>("changed facts", {});
   const [asks, setAsks] = useState(false);
+  const after = useAfterwards();
   const all = list.all ?? [];
+  const changing = open === undefined ? undefined : drafts[open];
+  const begin = (fact: Fact): void => {
+    // What was typed the last time is still there. What was only looked at may be another one by now.
+    setDrafts((now) => (now[fact.id] && now[fact.id]!.text !== now[fact.id]!.fact.text ? now : { ...now, [fact.id]: { fact, at: all.indexOf(fact), text: fact.text } }));
+    setOpen(fact.id);
+  };
+  const change = (id: string) => (next: Changing | undefined): void => {
+    setDrafts(({ [id]: _, ...others }) => (next ? { ...others, [id]: next } : others));
+    // Somebody can have gone on to another one while this one was being saved.
+    if (!next) setOpen((now) => (now === id ? undefined : now));
+  };
   const isGone = changing !== undefined && list.all !== undefined && !all.some(({ id }) => id === changing.fact.id);
   // What somebody is changing keeps its place, also if the list has lost it.
   const shown = isGone ? all.toSpliced(Math.max(0, changing.at), 0, changing.fact) : all;
   return (
-    <main class="page">
+    <main ref={after.page} class="page">
       <Top title="Memory" lead="What I know about you, because you have told me. Passwords and card numbers I never keep.">
         {all.length > 0 && <button type="button" class="button" disabled={list.offline} onClick={() => setAsks(true)}>Forget everything</button>}
       </Top>
+      {after.told}
       <Add list={list} />
       <Standing list={list} what="What I remember" />
       {shown.length > 0 && (
         <ul class="rows" aria-label="What I remember">
-          {shown.map((fact) => <Row key={fact.id} fact={fact} list={list} changing={changing?.fact.id === fact.id ? changing : undefined} onChange={setChanging} isGone={isGone && changing.fact.id === fact.id} />)}
+          {shown.map((fact) => <Row key={fact.id} fact={fact} list={list} changing={open === fact.id ? changing : undefined} onOpen={() => begin(fact)} onChange={change(fact.id)} isGone={isGone && open === fact.id} after={after} />)}
         </ul>
       )}
       {list.all && shown.length === 0 && !list.problem && (
@@ -125,7 +144,7 @@ export const Memory = ({ online, changed, onSay }: { online: boolean; changed: n
       {asks && (
         <Sure
           title="Forget everything?" yes="Forget everything" onClose={() => setAsks(false)}
-          onYes={async () => { await forgetEverything(); list.put(() => []); setChanging(undefined); }}
+          onYes={async () => { await forgetEverything(); list.put(() => []); setDrafts({}); setOpen(undefined); after.settle("Forgotten", () => null); }}
         >{all.length === 1 ? "I remember one thing about you." : `I remember ${all.length} things about you.`} It can't be brought back.</Sure>
       )}
     </main>

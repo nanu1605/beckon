@@ -969,10 +969,16 @@ await step("every page of the main window follows what the assistant does, and o
   await picture("page-talk-answer");
   // A page that is open shows at once what the user has asked the assistant for.
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  /** Text from outside is in play by now, so the assistant has to ask before it keeps something for good. */
+  const agreed = async (tool: string, args: Record<string, unknown>, words: string): Promise<void> => {
+    assert.equal((await act(tool, args, words)).code, "needs_choice");
+    const result = await act(tool, args, "yes");
+    assert.ok(result.ok, result.summary);
+  };
   const pages: [string, () => Promise<unknown>, string][] = [
     ["Reminders", () => act("reminders", { op: "create", text: "Call the bank", when: `${tomorrow}T16:00` }, "remind me tomorrow at four to call the bank"), "Call the bank"],
-    ["Memory", () => act("memory", { op: "remember", text: "The car is due for service in March." }, "remember that the car is due for service in March"), "due for service"],
-    ["Routines", () => act("routines", { op: "create", name: "Start my work day", phrases: ["good morning"], steps: [{ action: "system_volume", parameters: "{\"level\": 30}" }, { action: "pc_status", parameters: "{}" }] }, "make a routine called start my work day"), "Start my work day"],
+    ["Memory", () => agreed("memory", { op: "remember", text: "The blue scooter needs new tyres in May." }, "remember that the blue scooter needs new tyres in May"), "The blue scooter"],
+    ["Routines", () => agreed("routines", { op: "create", name: "Before the meeting", phrases: ["good morning"], steps: [{ action: "system_volume", parameters: "{\"level\": 30}" }, { action: "pc_status", parameters: "{}" }] }, "make a routine called before the meeting"), "Before the meeting"],
   ];
   for (const [name, asks, shows] of pages) {
     await goTo(main, name);

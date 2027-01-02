@@ -1,11 +1,13 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
-  addFolder, allHints, type AppState, askAgain, clearActivity, deleteConversations, type Device, goTo, mute, type Preferences, removeFolder, type SettingsGroup, showLicences, signOut, soundDevices, switchFolder,
+  addFolder, allHints, type AppState, askAgain, clearActivity, deleteConversations, goTo, mute, type Preferences, removeFolder, type SettingsGroup, showLicences, signOut, switchFolder,
 } from "../bridge.ts";
 import { TickIcon } from "../icons.tsx";
 import { Act, type Changes, type Choice, Choose, Note, Pills, Sure, Switch, useChanges, useGlider, useNow, useRequest } from "../parts.tsx";
 import { addressOf, CHARACTER, LONGEST_ADDRESS, longDate, planOf } from "../words.ts";
+import { ChooseDevice, useDevices, withPresent } from "./devices.tsx";
+import { useShrinking } from "./lists.tsx";
 import { Shortcuts } from "./shortcuts.tsx";
 
 /** The groups of the settings (13.6), in the order in which they stand there. */
@@ -24,12 +26,6 @@ const GROUPS: [SettingsGroup, string, string][] = [
   ["privacy", "Privacy", "What is kept, and how to delete it."],
   ["general", "General", "About this app and your account."],
 ];
-
-/** Windows gives a device a new id and a number when it sits in another socket: "Microphone (2- USB Audio)". The app knows it all the same (core/src/devices.rs). */
-const withoutNumber = (name: string): string => name.replace(/\(\d+- /, "(");
-const present = (list: Device[], picked: Device | null): Device | null => (picked && (list.find(({ id }) => id === picked.id) ?? list.find(({ name }) => withoutNumber(name) === withoutNumber(picked.name)))) ?? picked;
-/** What was chosen elsewhere, or is unplugged now, stays in the list, or the page would show something else than what counts. */
-const withPresent = (choices: Choice[], value: string, text: string): Choice[] => (choices.some((choice) => choice.value === value) ? choices : [...choices, { value, text }]);
 
 /** What each group gets: the settings as they are shown, and how to change them. */
 interface Given { state: AppState; changes: Changes }
@@ -119,24 +115,14 @@ const Volume = ({ value, onChange }: { value: number; onChange: (percent: number
 
 const Voice = ({ state, changes }: Given) => {
   const { shown, change } = changes;
-  const [devices, setDevices] = useState<Awaited<ReturnType<typeof soundDevices>>>({ microphones: [], speakers: [] });
-  // The user may have plugged something in while another window was in front.
-  useEffect(() => {
-    const look = (): void => { soundDevices().then(setDevices, () => undefined); };
-    look();
-    addEventListener("focus", look);
-    return () => removeEventListener("focus", look);
-  }, []);
-  const [microphone, speaker] = [present(devices.microphones, shown.microphone), present(devices.speakers, shown.speaker)];
-  const device = (list: Device[], picked: Device | null): Choice[] => withPresent([{ value: "", text: "As in Windows" }, ...list.map(({ id, name: text }) => ({ value: id, text }))], picked?.id ?? "", `${picked?.name}, not connected`);
-  const pick = (key: "microphone" | "speaker", list: Device[]) => (id: string): void => change(key, list.find((one) => one.id === id) ?? null);
+  const devices = useDevices();
   return (
     <>
-      <Choose title="Microphone" value={microphone?.id ?? ""} choices={device(devices.microphones, microphone)} onChoose={pick("microphone", devices.microphones)} />
+      <ChooseDevice title="Microphone" list={devices.microphones} picked={shown.microphone} onPick={(one) => change("microphone", one)} />
       <Switch title="Mute microphone" help="While it is muted, I hear nothing at all." on={state.talking.muted} onChange={() => void mute()} />
       <Failed changes={changes} of={["microphone"]} />
       {state.trouble?.kind === "microphone" && <Note>{state.trouble.text}</Note>}
-      <Choose title="Speaker" value={speaker?.id ?? ""} choices={device(devices.speakers, speaker)} onChoose={pick("speaker", devices.speakers)} />
+      <ChooseDevice title="Speaker" list={devices.speakers} picked={shown.speaker} onPick={(one) => change("speaker", one)} />
       <Volume value={shown.volume} onChange={(percent) => change("volume", percent)} />
       <Switch title="Keep listening after a reply" help="For a few seconds, you can go on talking without the shortcut." on={shown.follow_up} onChange={(on) => change("follow_up", on)} />
       <Switch title="Sounds" help="A short sound when I begin to listen, and when I have heard you." on={shown.sounds} onChange={(on) => change("sounds", on)} />
@@ -203,7 +189,7 @@ const Game = ({ state, changes }: Given) => {
   const { shown: { game }, change } = changes;
   return (
     <>
-      <div class="row"><span class="words"><span>Game mode</span><small>{{ automatic: "It begins when a game, a film or a presentation fills the screen.", on: "It is on until you choose something else.", off: "I never hold back, also in a game." }[game]}</small></span><Pills title="Game mode" name="game" value={game} choices={[{ value: "automatic", text: "Automatic" }, { value: "on", text: "On" }, { value: "off", text: "Off" }]} onChoose={(value) => change("game", value)} /></div>
+      <div class="row"><span class="words"><span>Game mode</span><small>{{ automatic: "It begins when a game, a film or a presentation fills the screen.", on: "It is on until you choose something else.", off: "The orb and the cards stay, also in a game. While something fills the screen, I still say nothing by myself." }[game]}</small></span><Pills title="Game mode" name="game" value={game} choices={[{ value: "automatic", text: "Automatic" }, { value: "on", text: "On" }, { value: "off", text: "Off" }]} onChoose={(value) => change("game", value)} /></div>
       <Failed changes={changes} of={["game"]} />
       <p class="muted small about">{state.game ? "It is on now. " : ""}The floating orb hides, nothing moves, and I say nothing by myself. Your shortcut still works.</p>
     </>
@@ -213,6 +199,7 @@ const Game = ({ state, changes }: Given) => {
 /** What the user has always allowed, with a switch to take it back (10.4). */
 const Permissions = ({ state, changes }: Given) => {
   const { always } = state.rules;
+  useShrinking(always.length);
   return (
     <>
       <Act title="Always allowed" help={always.length ? "I do this without asking. Switch it off, and I ask again." : "Nothing. I ask before I move, delete or shut down."}>{null}</Act>
@@ -227,6 +214,7 @@ const Permissions = ({ state, changes }: Given) => {
 const Folders = ({ state }: Given) => {
   const { busy, problem, run } = useRequest();
   const { usual, added } = state.rules;
+  useShrinking(added.length);
   return (
     <>
       {usual.map(({ which, name, on }) => <Switch key={which} title={name} on={on} onChange={(now) => void switchFolder(which, now)} />)}
@@ -251,7 +239,7 @@ const Email = ({ changes }: Given) => (
 
 /** What the plan gives for a day, in words. What it does not have at all is not hidden. */
 const limitsOf = ({ typed_messages_a_day: typed, live_answers_a_day: answers, complex_tasks_a_day: tasks, hard_tasks_a_month: hard, voice_minutes_a_day: voice }: NonNullable<AppState["plan"]>["limits"]): [string, string][] => [
-  ["Voice", `${voice} ${voice === 1 ? "minute" : "minutes"} a day`], ["Typed messages", `${typed} a day`], ["Answers from the web", `${answers} a day`], ["Longer tasks", `${tasks} a day`], ["Hard tasks", hard ? `${hard} a month` : "None"],
+  ["Voice", `${voice} ${voice === 1 ? "minute" : "minutes"} a day`], ["Typed messages", `${typed} a day`], ["Answers from the web", `${answers} a day`], ["Longer tasks", `${tasks} a day`], ["Harder tasks, with my strongest model", hard ? `${hard} a month` : "Not in this plan"],
 ];
 
 const PlanGroup = ({ state: { plan, minutes } }: Given) => {
@@ -328,7 +316,7 @@ export const Settings = ({ state }: { state: AppState }) => {
         {GROUPS.map(([name, text]) => <button key={name} type="button" aria-current={name === group ? "true" : undefined} onClick={() => void goTo("settings", name)}>{text}</button>)}
       </nav>
       <section key={group} class="group-of" aria-label={title}>
-        <h2>{title}</h2>
+        <h2 tabIndex={-1}>{title}</h2>
         <p class="lead">{lead}</p>
         {Content ? <div class="card"><Content state={state} changes={changes} /></div> : <Shortcuts state={state} />}
       </section>

@@ -15,9 +15,19 @@ const COLOUR = { sterling: colourOf(ACCENT.sterling), vesper: colourOf(ACCENT.ve
 
 /** So long an answer keeps its place. After that, something that the assistant offers may take it. */
 const READS_MS = 60_000;
+/** No answer takes so long while nothing goes on and nobody is asked anything. After that, one can type again. */
+const PATIENCE_MS = 60_000;
 
 /** Something that was typed here, and its answer. Or only a message that the user should see. */
-interface Exchange { asked: string; answer?: string; help?: Help | undefined; /** It could not be sent. */ failed?: boolean }
+interface Exchange {
+  asked: string;
+  answer?: string;
+  help?: Help | undefined;
+  /** It could not be sent. */
+  failed?: boolean;
+  /** Something else has been said since it came. */
+  past?: boolean;
+}
 
 /**
  * What is typed and answered on the page Talk. It lives as long as the window, so that nobody loses anything who looks something up on another
@@ -37,13 +47,29 @@ export const useTalk = () => {
   const told = useRef(false);
   /** When the last answer came, or the last conversation ended. */
   const last = useRef(-Infinity);
+  /** What the program has said last, and the words that stood there when the last answer came. */
+  const now = useRef<AppState>(undefined);
+  const before = useRef("");
+  const patience = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const write = (words: string): void => { typed.current = words; setText(words); };
-  const wait = (on: boolean): void => { waits.current = on; setWaiting(on); };
+  const wait = (on: boolean): void => {
+    waits.current = on;
+    setWaiting(on);
+    clearTimeout(patience.current);
+    if (!on) return;
+    const look = (): void => {
+      // A question that waits for the user, or something that is being said, can take as long as it likes.
+      if (now.current && (now.current.card || now.current.talking.mode !== "idle")) patience.current = setTimeout(look, PATIENCE_MS);
+      else fail("That took too long. Send it again.");
+    };
+    patience.current = setTimeout(look, PATIENCE_MS);
+  };
+  const spokenIn = (state: AppState | undefined): string => JSON.stringify([state?.talking.hears, state?.talking.says]);
+  const tell = (next: Exchange): void => { before.current = spokenIn(now.current); last.current = Date.now(); setExchange(next); };
   const fail = (words: string): void => {
     wait(false);
-    last.current = Date.now();
-    setExchange({ asked: "", answer: words, failed: true });
+    tell({ asked: "", answer: words, failed: true });
     if (typed.current) return;
     isBack.current = true;
     write(sent.current);
@@ -59,18 +85,25 @@ export const useTalk = () => {
   };
   const hear = (event: AppEvent): void => {
     if (event.kind === "answer") {
+      // The card above says the same already, with the button that helps, and it stays there as long as it is true.
+      if (event.text === now.current?.trouble?.text) {
+        if (waits.current) { wait(false); tell({ asked: sent.current }); }
+        return;
+      }
       const asked = waits.current || isBack.current ? sent.current : "";
       wait(false);
-      last.current = Date.now();
-      setExchange({ asked, answer: event.text, help: event.help ?? undefined });
+      tell({ asked, answer: event.text, help: event.help ?? undefined });
       // It has arrived after all, although the connection broke off in between, so nobody has to send it again.
       if (isBack.current) write("");
       isBack.current = false;
     }
     if (event.kind !== "state") return;
-    const { online, talking: { live, mode } } = event.state;
+    now.current = event.state;
+    const { online, talking: { live, mode, hears, says } } = event.state;
     // A new conversation has nothing to do with what stood here before, and nobody waits for a typed answer any more.
     if (live && !wasLive.current) { wait(false); setExchange(undefined); }
+    // A remark, or an answer that comes late, must not hide what is said after it.
+    else if (live && (hears || says) && spokenIn(event.state) !== before.current) setExchange((one) => (one?.answer === undefined || one.past ? one : { ...one, past: true }));
     if (!live && wasLive.current) last.current = Date.now();
     wasLive.current = live;
     if (mode === "listening") told.current = false;
@@ -119,7 +152,7 @@ const isGoing = ({ talking: { live, mode } }: AppState): boolean => live || mode
 
 /** The large words, and the line under them (16.1, 16.2). */
 const wordsOf = (state: AppState, waiting: boolean, now: Date): [string, string] => {
-  const { online, can_talk, account, preferences, shortcuts: { talk }, talking: { mode, muted, microphone, live } } = state;
+  const { online, can_talk, plan, account, preferences, shortcuts: { talk }, talking: { mode, muted, microphone, live } } = state;
   const name = CHARACTER[account!.character];
   if (online) {
     if (mode === "speaking") return [`${name} is speaking`, microphone && !muted ? "Speak at any time to interrupt." : "Press Esc to stop."];
@@ -128,7 +161,8 @@ const wordsOf = (state: AppState, waiting: boolean, now: Date): [string, string]
   }
   if (state.task) return wordsOfTask(state, state.task);
   if (!online) return ["I'm offline", "I'll be back when the connection returns."];
-  const how = !can_talk ? "The voice is not set up on this server yet. You can type."
+  const how = !can_talk && !plan ? "Connecting."
+    : !can_talk ? "The voice is not set up on this server yet. You can type."
     : muted ? "Your microphone is off. You can type."
     : talk.problem ? "Click the orb, or type."
     : `Press ${talk.keys.join(" + ")}, or click the orb.`;
@@ -204,7 +238,14 @@ const HintCard = ({ hint }: { hint: Hint }) => {
 };
 
 /** What is wrong, as long as it is, with a button that helps (13.13). */
-const TroubleCard = ({ trouble }: { trouble: NonNullable<AppState["trouble"]> }) => (
+interface Wrong { text: string; help: Help | null }
+const wrongIn = ({ trouble, shortcuts }: AppState): Wrong | undefined => {
+  if (trouble) return trouble;
+  // Another app has one of the shortcuts. Nothing else on this page would say so.
+  const taken = Object.values(shortcuts).find(({ problem }) => problem)?.problem;
+  return taken ? { text: taken, help: "shortcuts" } : undefined;
+};
+const TroubleCard = ({ trouble }: { trouble: Wrong }) => (
   <section class="offers warns" role="alert">
     <WarningIcon />
     <div><p>{trouble.text}</p></div>
@@ -214,7 +255,7 @@ const TroubleCard = ({ trouble }: { trouble: NonNullable<AppState["trouble"]> })
 
 /** The field in which one types, and the button for the microphone. */
 const Composer = ({ state, talk }: { state: AppState; talk: TalkState }) => {
-  const { account, can_talk, talking: { mode, muted, microphone } } = state;
+  const { account, can_talk, plan, talking: { mode, muted, microphone } } = state;
   const field = useRef<HTMLInputElement>(null);
   const going = isGoing(state);
   const does = talk.waiting && mode === "idle" ? "working" : mode;
@@ -236,9 +277,10 @@ const Composer = ({ state, talk }: { state: AppState; talk: TalkState }) => {
         {/* While somebody speaks or works, the same light runs around it as around the bar. At rest there is none. */}
         <Light rounded={24} colour={COLOUR[account!.character]} mode={does} on={does !== "idle" || microphone} home="left" level={level} />
       </div>
-      {can_talk && (
+      {/* Until the server has said what it can do, the button keeps its place. */}
+      {(can_talk || !plan) && (
         <button
-          type="button" class={`mic${microphone && !muted ? " open" : going ? " going" : ""}`} aria-label={going ? "End the conversation" : muted ? "Switch the microphone on" : "Talk"}
+          type="button" class={`mic${microphone && !muted ? " open" : going ? " going" : ""}`} disabled={!can_talk} aria-label={going ? "End the conversation" : muted ? "Switch the microphone on" : "Talk"}
           onClick={(event) => { if (event.detail < 2) void (muted && !going ? mute() : talkHere(!going)); }}
         >{muted ? <MicOffIcon /> : <MicIcon />}</button>
       )}
@@ -246,38 +288,62 @@ const Composer = ({ state, talk }: { state: AppState; talk: TalkState }) => {
   );
 };
 
+/** So near to its end, the last words are in sight. */
+const NEAR = 24;
 /** What was said or typed last, and what came of it. */
 const Said = ({ state, talk, onHeight }: { state: AppState; talk: TalkState; onHeight: (height: number) => void }) => {
   const { exchange } = talk;
-  const { captions } = state.preferences;
   const { hears, says } = state.talking;
-  const spoken = !exchange && captions;
-  const [asked, answer] = exchange ? [exchange.asked && `You wrote: ${exchange.asked}`, exchange.answer ?? ""] : spoken ? [hears && `You said: ${hears}`, says] : ["", ""];
-  const box = useRef<HTMLDivElement>(null);
-  // What is being said stays in sight. Whoever has scrolled up to read stays there.
-  const atEnd = useRef(true);
-  useLayoutEffect(() => { if (spoken && atEnd.current) box.current!.scrollTop = box.current!.scrollHeight; }, [spoken, hears, says]);
+  // Without captions, nothing of what is spoken stands here, so an older answer stays as it is.
+  const spoken = state.preferences.captions && (!exchange || exchange.past === true);
+  const answer = spoken ? says : (exchange?.answer ?? "");
+  const [box, all] = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  const [question, reply] = [useRef<HTMLParagraphElement>(null), useRef<HTMLParagraphElement>(null)];
+
+  // What is being said stays in sight, also above the files and sources that stand under it. Whoever has scrolled away to read stays there.
+  const follows = useRef(true);
+  const sizes = useRef("");
+  const size = (): string => `${box.current!.clientHeight} ${all.current!.offsetHeight}`;
+  const place = (): number => {
+    const words = reply.current ?? question.current;
+    return words ? Math.max(0, words.offsetTop + words.offsetHeight - all.current!.offsetTop - box.current!.clientHeight) : 0;
+  };
+  const follow = useRef((): void => undefined);
+  follow.current = () => {
+    sizes.current = size();
+    if (spoken && follows.current) box.current!.scrollTop = place();
+  };
+  useLayoutEffect(() => { if (!says) follows.current = true; follow.current(); }, [spoken, hears, says]);
   // A typed answer is read from its beginning.
-  useLayoutEffect(() => { if (exchange) box.current!.scrollTop = 0; }, [exchange]);
-  const all = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (!spoken) box.current!.scrollTop = 0; }, [exchange]);
   useLayoutEffect(() => {
-    const look = (): void => onHeight(all.current!.offsetHeight);
+    const look = (): void => { onHeight(all.current!.offsetHeight); follow.current(); };
     const watcher = new ResizeObserver(look);
     watcher.observe(all.current!);
+    watcher.observe(box.current!);
     return () => { watcher.disconnect(); onHeight(0); };
   }, []);
+
   const { found, sources, suggestions } = state;
+  const failed = !spoken && exchange?.failed;
   const isDone = !talk.waiting && state.talking.mode !== "working";
-  const has = Boolean(asked || answer || (isDone && (found.length || sources.length || offersNext(suggestions, answer))));
+  const has = Boolean(exchange || (spoken && (hears || says)) || (isDone && (found.length || sources.length || offersNext(suggestions, answer))));
   return (
-    <div ref={box} class={`said-here${has ? "" : " empty-here"}`} onScroll={(event) => { const { scrollTop, clientHeight, scrollHeight } = event.currentTarget; atEnd.current = scrollTop + clientHeight > scrollHeight - 24; }}>
+    <div
+      ref={box} class={`said-here${has ? "" : " empty-here"}`}
+      // If the size has changed in between, the browser has moved it, and not the user.
+      onScroll={() => { if (sizes.current === size()) follows.current = Math.abs(box.current!.scrollTop - place()) < NEAR; }}
+    >
       <div ref={all}>
-        {asked && <p class="heard">{asked}</p>}
-        <div role="status">{answer && <p key={exchange ? "typed" : "spoken"} class={`spoken${exchange?.failed ? " failed" : ""}`}>{exchange?.failed && <WarningIcon />}<span>{answer}</span></p>}</div>
+        {spoken && hears && <p ref={question} class="heard">You said: {hears}</p>}
+        {!spoken && exchange?.asked && <p class="heard wrote">You wrote: {exchange.asked}</p>}
+        {/* Nobody has to be told what they hear anyway, so only what is typed or remarked is announced. */}
+        {spoken && says && <p ref={reply} class="spoken"><span>{says}</span></p>}
+        <div role="status">{exchange?.answer && <p class={spoken ? "aside" : `spoken${failed ? " failed" : ""}`}>{failed && <WarningIcon />}<span>{exchange.answer}</span></p>}</div>
         {exchange?.help && <button type="button" class="button main" onClick={() => void help(exchange.help!)}>{HELPS[exchange.help]}</button>}
         {isDone && <Found all={found} />}
         {isDone && <Sources all={sources} />}
-        {isDone && !exchange?.failed && <Next all={suggestions} answer={answer} onSay={talk.send} />}
+        {isDone && !failed && <Next all={suggestions} answer={answer} onSay={talk.send} />}
       </div>
     </div>
   );
@@ -285,7 +351,8 @@ const Said = ({ state, talk, onHeight }: { state: AppState; talk: TalkState; onH
 
 /** The page Talk (16.1, 16.2): the orb, what goes on, what was said, and the field to type in. */
 export const Talk = ({ state, talk }: { state: AppState; talk: TalkState }) => {
-  const { account, talking, preferences, hint, trouble, card } = state;
+  const { account, talking, preferences, hint, card } = state;
+  const wrong = wrongIn(state);
   const now = useNow(20_000);
   const page = useRef<HTMLElement>(null);
   const [orb, head] = [useRef<HTMLButtonElement>(null), useRef<HTMLDivElement>(null)];
@@ -305,18 +372,18 @@ export const Talk = ({ state, talk }: { state: AppState; talk: TalkState }) => {
     return () => removeEventListener("keydown", escape);
   }, [going]);
 
-  const offers = hint && !trouble && !going && !talk.waiting && !talk.isNew(now) ? hint : undefined;
+  const offers = hint && !wrong && !going && !talk.waiting && !talk.isNew(now) ? hint : undefined;
   return (
     <main ref={page} class={`talk${isLow ? " low" : ""}`}>
       <button
-        ref={orb} type="button" class="large-orb" disabled={!state.can_talk} aria-label={going ? "Stop" : `Talk to ${CHARACTER[account!.character]}`}
+        ref={orb} type="button" class={`large-orb${state.online ? "" : " offline"}`} disabled={!state.can_talk} aria-label={going ? "Stop" : `Talk to ${CHARACTER[account!.character]}`}
         onClick={(event) => { if (event.detail < 2) void talkHere(!going); }}
       >
         <OrbView character={account!.character} mode={mode} muted={talking.muted} microphone={talking.microphone} level={level} size={size} beside={talking.mode === "idle" && !talk.waiting} follows={preferences.follow_mouse} />
       </button>
       {/* It says once what goes on, for whoever can't see the orb. */}
       <div ref={head} class="headline" role="status"><h1>{headline}</h1><p class="lead">{line}</p></div>
-      {trouble && <TroubleCard trouble={trouble} />}
+      {wrong && <TroubleCard trouble={wrong} />}
       {offers ? <><HintCard key={offers.id} hint={offers} /><div class="said-here empty-here" /></> : <Said state={state} talk={talk} onHeight={setSays} />}
       <Composer state={state} talk={talk} />
     </main>

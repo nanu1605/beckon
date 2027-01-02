@@ -7,3 +7,4 @@
 brand/** -text
 docs/design/** -text
 *.onnx binary
+*.pcm binary

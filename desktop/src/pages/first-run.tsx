@@ -3,11 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Character } from "../../../shared/generated/typescript/protocol.ts";
 import { SHORT_NAME } from "../../../shared/generated/typescript/identity.ts";
 import { type AppState, finishSetUp, hearSample, help, messageOf, setPreference, tryMicrophone } from "../bridge.ts";
+import { useCalm } from "../calm.ts";
 import { MicIcon, PauseIcon, PlayIcon, TickIcon } from "../icons.tsx";
 import { OrbView } from "../orb/orb.tsx";
-import { Note, Switch, useRequest } from "../parts.tsx";
+import { Note, Switch, useChanges, useRequest } from "../parts.tsx";
 import { level } from "../state.ts";
 import { addressOf, CHARACTER, greetingAt, HELPS, LONGEST_ADDRESS } from "../words.ts";
+import { ChooseDevice, useDevices } from "./devices.tsx";
 import { Shortcuts } from "./shortcuts.tsx";
 
 const MANNER: Record<Character, string> = { sterling: "Composed, precise and quietly amused.", vesper: "Poised, quick and a step ahead." };
@@ -78,7 +80,8 @@ const CALLED: { value: Called; text: string }[] = [{ value: "sir", text: "Sir" }
 const How = ({ state, onBack, onDone }: { state: AppState; onBack: () => void; onDone: () => void }) => {
   const { address, name: known, character } = state.preferences;
   const [called, setCalled] = useState<Called>(() => (["sir", "ma'am", "boss", ""].includes(address) ? (address as Called) : "name"));
-  const [name, setName] = useState(() => addressOf(known ?? address));
+  // "sir" from the last time is no name.
+  const [name, setName] = useState(() => addressOf(known ?? (CALLED.some(({ value }) => value === address) ? "" : address)));
   const field = useRef<HTMLInputElement>(null);
   const { busy, problem, run, clear } = useRequest();
   const clicked = useRef(false);
@@ -117,6 +120,22 @@ const How = ({ state, onBack, onDone }: { state: AppState; onBack: () => void; o
   );
 };
 
+/** The microphone hears something, and not only the noise of the room (`level.rs`). */
+const VOICE = 0.3;
+/** Whether the microphone that is being tried has heard somebody. The moving orb alone says it to nobody who can't see it, or for whom nothing may move. */
+const useHeard = (tries: boolean): boolean => {
+  const [heard, setHeard] = useState(false);
+  useEffect(() => {
+    setHeard(false);
+    if (!tries) return undefined;
+    // What was loud before can still stand there.
+    const before = level();
+    const look = setInterval(() => { if (level() > VOICE && level() !== before) setHeard(true); }, 100);
+    return () => clearInterval(look);
+  }, [tries]);
+  return tries && heard;
+};
+
 /** How do you want to call them? The shortcut, a try with the microphone, and whether the app starts with Windows. */
 const Call = ({ state, starts, setStarts, onBack }: { state: AppState; starts: boolean; setStarts: (on: boolean) => void; onBack: () => void }) => {
   const { character, tries } = { character: state.preferences.character, tries: state.tries_microphone };
@@ -127,6 +146,15 @@ const Call = ({ state, starts, setStarts, onBack }: { state: AppState; starts: b
   const microphone = useRequest();
   const size = useOrbSize(520, 108, 76);
   const trouble = state.trouble?.kind === "microphone" ? state.trouble : undefined;
+  const [heard, calm] = [useHeard(tries), useCalm()];
+  // The settings can't be opened yet, so another microphone is chosen here. The list stays when that has helped.
+  const { shown, failed, change } = useChanges(state.preferences);
+  const { microphones } = useDevices();
+  const [picks, setPicks] = useState(false);
+  useEffect(() => { if (trouble?.help === "microphone") setPicks(true); }, [trouble]);
+  const says = trouble ? `${trouble.text}${trouble.help === "privacy" ? " Switch on “Let desktop apps access your microphone” there." : ""}`
+    : !tries ? "Try whether I can hear you. Nothing of it is sent."
+    : heard ? "I can hear you." : calm ? "Say something." : "Say something. The orb moves with your voice.";
   useEffect(() => () => void tryMicrophone(false), []);
   const finish = (): void => {
     void run(async () => {
@@ -152,10 +180,12 @@ const Call = ({ state, starts, setStarts, onBack }: { state: AppState; starts: b
             <OrbView character={character} mode={tries ? "listening" : "idle"} level={level} size={size} />
             <div>
               <h2>Microphone</h2>
-              <p role="status">{trouble ? trouble.text : tries ? "Say something. The orb moves with your voice." : "Try whether I can hear you. Nothing of it is sent."}</p>
+              <p role="status">{says}</p>
+              {picks && <ChooseDevice title="Which microphone" list={microphones} picked={shown.microphone} onPick={(one) => change("microphone", one)} />}
+              {failed && <Note>{failed.text}</Note>}
               <div>
                 <button type="button" class="button" onClick={(event) => { if (event.detail < 2) void microphone.run(() => tryMicrophone(!tries)); }}><MicIcon />{tries ? "Stop" : "Try the microphone"}</button>
-                {trouble?.help && <button type="button" class="button main" onClick={() => void help(trouble.help!)}>{HELPS[trouble.help]}</button>}
+                {trouble?.help === "privacy" && <button type="button" class="button main" onClick={() => void help("privacy")}>{HELPS.privacy}</button>}
               </div>
               {microphone.problem && <Note>{microphone.problem}</Note>}
             </div>
@@ -173,16 +203,21 @@ const Call = ({ state, starts, setStarts, onBack }: { state: AppState; starts: b
  * go on where they were. The browser may refuse to keep anything. Then it begins at the beginning, as it always can.
  */
 const KEPT = "first-run";
+/** Is there if the app shall not start with Windows. */
+const STAYS_OFF = "first-run-stays-off";
 const keptStep = (): number => { try { const step = Number(localStorage.getItem(KEPT)); return step === 2 || step === 3 ? step : 1; } catch { return 1; } };
 const keepStep = (step: number): void => { try { localStorage.setItem(KEPT, String(step)); } catch { /* It is only a help. */ } };
+const keptStart = (): boolean => { try { return localStorage.getItem(STAYS_OFF) === null; } catch { return true; } };
+const keepStart = (on: boolean): void => { try { if (on) localStorage.removeItem(STAYS_OFF); else localStorage.setItem(STAYS_OFF, "1"); } catch { /* It is only a help. */ } };
 /** It is over, or somebody else signs in now. */
-export const forgetStep = (): void => { try { localStorage.removeItem(KEPT); } catch { /* Nothing was kept. */ } };
+export const forgetStep = (): void => { try { localStorage.removeItem(KEPT); localStorage.removeItem(STAYS_OFF); } catch { /* Nothing was kept. */ } };
 
 /** The first run (13.5, 16.4), after somebody has signed in. They can go back, and what they have chosen is still chosen. */
 export const FirstRun = ({ state }: { state: AppState }) => {
   const [step, goTo] = useState(keptStep);
   /** Whether the app starts with Windows. It does unless somebody switches it off, and Windows learns of it at the end. */
-  const [starts, setStarts] = useState(true);
+  const [starts, setIt] = useState(keptStart);
+  const setStarts = (on: boolean): void => { keepStart(on); setIt(on); };
   const setStep = (next: number): void => { keepStep(next); goTo(next); };
   return step === 1 ? <Who key="who" state={state} onChosen={() => setStep(2)} />
     : step === 2 ? <How key="how" state={state} onBack={() => setStep(1)} onDone={() => setStep(3)} />

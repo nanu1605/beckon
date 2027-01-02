@@ -10,7 +10,8 @@ use tauri::{Manager, async_runtime::spawn};
 use tokio::time::sleep;
 
 use crate::{
-    app::{App, VERSION, locked},
+    app::{App, Help, Trouble, VERSION, Wrong, locked},
+    talker::BLOCKED,
     win,
 };
 
@@ -44,6 +45,12 @@ impl App {
         });
         if !is_done {
             self.surfaces.open_main();
+            // Whoever does not try the microphone should hear of it too (13.5). The app begins anew when it is allowed.
+            if !win::microphone_is_allowed() {
+                let (kind, help) = (Wrong::Microphone, Some(Help::Privacy));
+                self.change(|view| view.trouble = Some(Trouble { kind, text: BLOCKED.to_owned(), help }));
+                self.wait_for_the_microphone();
+            }
         }
         self.look_changes.notify_one();
     }

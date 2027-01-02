@@ -4,7 +4,7 @@ import { addRoutine, changeRoutine, deleteRoutine, messageOf, routines, runRouti
 import { BackIcon, BinIcon, CrossIcon, DownIcon, PencilIcon, PlayIcon, PlusIcon, RoutinesIcon, TickIcon, UpIcon, WarningIcon } from "../icons.tsx";
 import { Note, Sure, useNow, useRequest } from "../parts.tsx";
 import { dateOf, DAYS, momentOf, readSchedule, scheduleInWords, writeSchedule } from "../words.ts";
-import { Empty, type List, Small, Standing, Top, useDraft, useList } from "./lists.tsx";
+import { Empty, type List, Small, Standing, Top, useAfterwards, useDraft, useList } from "./lists.tsx";
 import { type Draft as Step, inWords, type KindName, KIND_NAMES, KINDS, type Kind, needsYou, newStep, readStep, type Values, writeStep, wrongWith } from "./steps.ts";
 
 const LONGEST = { name: 80, phrase: 120 };
@@ -228,7 +228,7 @@ const Card = ({ routine, list, now, onEdit, onDelete }: { routine: Routine; list
   const { name, phrases, steps, schedule, next_run } = routine;
   const isOnce = readSchedule(schedule)?.how === "once";
   return (
-    <li class="routine glows" data-routine={routine.id}>
+    <li class="routine glows" data-row={routine.id}>
       <div class="what">
         <h2>{name}</h2>
         {phrases.length > 0 && <p class="aside">{phrases.map((phrase) => `“${phrase}”`).join(", ")}</p>}
@@ -253,12 +253,12 @@ export const Routines = ({ online, changed, onSay }: { online: boolean; changed:
   const [leaves, setLeaves] = useState(false);
   /** The one that was just saved gets the keyboard, or the button for a new one. */
   const saved = useRef<string>(undefined);
-  const page = useRef<HTMLElement>(null);
+  const { page, told, leaves: goes } = useAfterwards();
   const now = useNow(30_000);
   const all = list.all ?? [];
   const was = useRef(false);
   useLayoutEffect(() => {
-    if (was.current && !draft) (page.current!.querySelector<HTMLElement>(`[data-routine="${saved.current}"] .tiny`) ?? page.current!.querySelector<HTMLElement>(".top button"))?.focus();
+    if (was.current && !draft) (page.current!.querySelector<HTMLElement>(`[data-row="${saved.current}"] .tiny`) ?? page.current!.querySelector<HTMLElement>(".top button"))?.focus();
     was.current = draft !== undefined;
   }, [draft !== undefined]);
   if (draft) {
@@ -269,7 +269,7 @@ export const Routines = ({ online, changed, onSay }: { online: boolean; changed:
         <header class="top"><div class="back"><button type="button" class="tiny" title="Back" aria-label="Back to the list" onClick={leave}><BackIcon /></button><h1>{draft.id ? "Change the routine" : "New routine"}</h1></div></header>
         {list.offline && <p class="standing muted small" role="status">I'm offline. You can go on writing, and save it when the connection is back.</p>}
         <Editor list={list} draft={draft} setDraft={setDraft} onSaved={(id) => { saved.current = id; }} onLeave={leave} />
-        {leaves && <Sure title="Leave it unsaved?" yes="Throw it away" onClose={() => setLeaves(false)} onYes={async () => setDraft(undefined)}>What you have written here is not saved yet.</Sure>}
+        {leaves && <Sure title="Leave it unsaved?" yes="Throw it away" onClose={() => setLeaves(false)} onYes={async () => { setLeaves(false); setDraft(undefined); }}>What you have written here is not saved yet.</Sure>}
       </main>
     );
   }
@@ -278,12 +278,14 @@ export const Routines = ({ online, changed, onSay }: { online: boolean; changed:
       <Top title="Routines" lead="One phrase, and I do several things one after another.">
         <button type="button" class="button main" disabled={list.offline || all.length >= MOST.routines} onClick={() => { saved.current = undefined; setDraft(begins(fresh())); }}><PlusIcon />New routine</button>
       </Top>
+      {told}
       <Standing list={list} what="Your routines" />
       {all.length > 0 && <ul class="rows cards" aria-label="Routines">{all.map((one) => <Card key={one.id} routine={one} list={list} now={now} onEdit={() => { saved.current = one.id; setDraft(begins(draftOf(one))); }} onDelete={() => setDeletes(one)} />)}</ul>}
       {list.all && all.length === 0 && !list.problem && (
         <Empty sign={<RoutinesIcon size={28} />} title="No routines yet" phrase="Create a routine called Start my work day" onSay={onSay}>A routine opens your apps, sets the volume and plays your music, all with one phrase.</Empty>
       )}
-      {deletes && <Sure title={`Delete “${deletes.name}”?`} yes="Delete it" onClose={() => setDeletes(undefined)} onYes={async () => { await deleteRoutine(deletes.id); list.put((now_) => now_.filter(({ id }) => id !== deletes.id)); }}>It can't be brought back. What it has done stays as it is.</Sure>}
+      {/* The next question can come before the browser has said that the last one is closed. */}
+      {deletes && <Sure key={deletes.id} title={`Delete “${deletes.name}”?`} yes="Delete it" onClose={() => setDeletes((now_) => (now_ === deletes ? undefined : now_))} onYes={async () => { const gone = goes(deletes.id, "Delete"); await deleteRoutine(deletes.id); list.put((now_) => now_.filter(({ id }) => id !== deletes.id)); gone("Deleted"); }}>It can't be brought back. What it has done stays as it is.</Sure>}
     </main>
   );
 };

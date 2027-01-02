@@ -73,7 +73,8 @@ export const Choose = ({ title, help, value, choices, onChoose }: { title: strin
 );
 
 export const Switch = ({ title, help, on, off = false, onChange }: { title: string; help?: string | undefined; on: boolean; off?: boolean; onChange: (on: boolean) => void }) => (
-  <label class={`row${off ? " off" : ""}`}><Words title={title} help={help} /><input type="checkbox" role="switch" aria-label={title} class="switch" checked={on} disabled={off} onChange={(event) => onChange(event.currentTarget.checked)} /></label>
+  // The second click of a double click hits what has come to this place meanwhile.
+  <label class={`row${off ? " off" : ""}`} onClick={(event) => { if (event.detail > 1) event.preventDefault(); }}><Words title={title} help={help} /><input type="checkbox" role="switch" aria-label={title} class="switch" checked={on} disabled={off} onChange={(event) => onChange(event.currentTarget.checked)} /></label>
 );
 
 /** Something that one can do, such as to sign out. */
@@ -126,20 +127,28 @@ export const useGlider = (box: { current: HTMLElement | null }, chosen: string, 
   return glider;
 };
 
+/** Nobody can go on with the keyboard from here. For a moment, the focus is still on a button that can't be seen or pressed any more. */
+export const isLost = (): boolean => { const one = document.activeElement; return !one || one === document.body || !one.checkVisibility() || one.matches(":disabled"); };
+
 /**
  * A second question before something is gone for good. The dialog of the browser keeps the focus in it, closes with Escape, and gives the focus
- * back to where it was.
+ * back to where it was. If that has gone with the rest, the name of the page or of the group gets it.
  */
 export const Sure = ({ title, children, yes, onYes, onClose }: { title: string; children: ComponentChildren; yes: string; onYes: () => Promise<unknown>; onClose: () => void }) => {
   const box = useRef<HTMLDialogElement>(null);
   const { busy, problem, run } = useRequest();
   useLayoutEffect(() => { box.current!.showModal(); }, []);
+  const end = (): void => {
+    box.current?.close();
+    setTimeout(() => { if (isLost()) document.querySelector<HTMLElement>("main :is(h1, h2)[tabindex]")?.focus(); });
+  };
   return (
     <dialog
       ref={box} class="sure" aria-labelledby="sure" onClose={onClose}
       // While it is being done, nobody can take it back any more.
       onCancel={(event) => { if (busy) event.preventDefault(); }}
-      onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) box.current!.close(); }}
+      // The second press of a double click, with which somebody has opened it, lands here as well.
+      onMouseDown={(event) => { if (event.detail < 2 && event.target === event.currentTarget && !busy) box.current!.close(); }}
     >
       <div>
         <h2 id="sure">{title}</h2>
@@ -150,7 +159,7 @@ export const Sure = ({ title, children, yes, onYes, onClose }: { title: string; 
           <button
             type="button" class="button main" disabled={busy}
             // Whoever clicks twice by habit has not read the question.
-            onClick={(event) => { if (event.detail < 2) void run(onYes).then((worked) => { if (worked) box.current?.close(); }); }}
+            onClick={(event) => { if (event.detail < 2) void run(onYes).then((worked) => { if (worked) end(); }); }}
           >{yes}</button>
         </div>
       </div>
